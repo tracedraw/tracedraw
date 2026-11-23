@@ -120,7 +120,7 @@ atualiza as prévias sem reiniciar as linhas já carregadas.
 
 Clique em uma fonte para aplicá-la ao texto selecionado. Sem texto selecionado,
 o clique não altera o desenho. Arraste uma prévia com texto para o desenho para
-criar um objeto de texto artístico com esse texto e essa fonte no ponto solto.
+criar um objeto de texto artístico com esse texto e essa fonte no ponto de soltura.
 O objeto usa o tamanho normal de texto novo e pode ser desfeito em uma etapa.
 Este painel é separado do [[docker.font_sampler]], que continua disponível
 para comparar um conjunto escolhido de fontes em um tamanho definido.
