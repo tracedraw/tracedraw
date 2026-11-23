@@ -12692,6 +12692,7 @@ status.embedded_updated = "{name} আবার অঙ্কনে সংরক�
 docker.font_preview = "ফন্ট প্রিভিউ" # mt
 font_preview.sample = "নমুনা লেখা" # mt
 font_preview.search = "ফন্ট খুঁজুন" # mt
+font_preview.columns = "কলাম" # mt
 font_preview.search_hint = "ফন্টের নাম লিখুন" # mt
 font_preview.favorites = "পছন্দের" # mt
 font_preview.recent = "সাম্প্রতিক ফন্ট" # mt

@@ -86,6 +86,30 @@ pub fn next_batch_end(loaded: usize, total: usize, page_size: usize) -> usize {
     loaded.saturating_add(page_size).min(total)
 }
 
+fn grid_columns(columns: usize) -> usize {
+    columns.clamp(1, 5)
+}
+
+fn grid_row_count(item_count: usize, columns: usize) -> usize {
+    let columns = grid_columns(columns);
+    item_count.div_ceil(columns)
+}
+
+fn initial_grid_batch_size(viewport_height: f32, row_height: f32, columns: usize) -> usize {
+    initial_batch_size(viewport_height, row_height).saturating_mul(grid_columns(columns))
+}
+
+fn grid_item_rect(area: egui::Rect, index: usize, columns: usize, row_height: f32) -> egui::Rect {
+    let columns = grid_columns(columns);
+    let width = area.width() / columns as f32;
+    let column = index % columns;
+    let row = index / columns;
+    egui::Rect::from_min_size(
+        area.min + egui::vec2(column as f32 * width, row as f32 * row_height),
+        egui::vec2(width, row_height),
+    )
+}
+
 /// A snapshot carried from a preview row to the canvas.
 #[derive(Debug, Clone)]
 pub struct FontPreviewDrag {
@@ -118,6 +142,22 @@ pub fn font_preview_docker(app: &mut crate::app::App, ui: &mut egui::Ui) {
             .hint_text(tr("font_preview.search_hint"))
             .desired_width(f32::INFINITY),
     );
+    app.settings.font_preview_columns = app.settings.font_preview_columns.clamp(1, 5);
+    ui.horizontal(|ui| {
+        ui.label(tr("font_preview.columns"));
+        egui::ComboBox::from_id_salt("font_preview_columns")
+            .selected_text(app.settings.font_preview_columns.to_string())
+            .show_ui(ui, |ui| {
+                for columns in 1..=5 {
+                    ui.selectable_value(
+                        &mut app.settings.font_preview_columns,
+                        columns,
+                        columns.to_string(),
+                    );
+                }
+            });
+    });
+    let columns = usize::from(app.settings.font_preview_columns);
     app.font_previews.refresh();
     let groups = group_font_families(
         &app.font_families,
@@ -175,18 +215,22 @@ pub fn font_preview_docker(app: &mut crate::app::App, ui: &mut egui::Ui) {
             ui.label(egui::RichText::new(tr(key)).strong());
             let count = if key == "font_preview.all" {
                 if app.font_preview.loaded_all == 0 {
-                    app.font_preview.loaded_all =
-                        initial_batch_size(ui.clip_rect().bottom() - ui.cursor().top(), ROW_HEIGHT)
-                            .min(families.len());
+                    app.font_preview.loaded_all = initial_grid_batch_size(
+                        ui.clip_rect().bottom() - ui.cursor().top(),
+                        ROW_HEIGHT,
+                        columns,
+                    )
+                    .min(families.len());
                 } else if app.font_preview.paging_scroll_armed
                     && (viewport.min.y > 0.0 || scroll_forward)
-                    && ui.cursor().top() + app.font_preview.loaded_all as f32 * ROW_HEIGHT
+                    && ui.cursor().top()
+                        + grid_row_count(app.font_preview.loaded_all, columns) as f32 * ROW_HEIGHT
                         <= ui.clip_rect().bottom() + ROW_HEIGHT
                 {
                     app.font_preview.loaded_all = next_batch_end(
                         app.font_preview.loaded_all,
                         families.len(),
-                        initial_batch_size(viewport.height(), ROW_HEIGHT),
+                        initial_grid_batch_size(viewport.height(), ROW_HEIGHT, columns),
                     );
                 }
                 app.font_preview.loaded_all
@@ -194,109 +238,119 @@ pub fn font_preview_docker(app: &mut crate::app::App, ui: &mut egui::Ui) {
                 families.len()
             };
             let (area, _) = ui.allocate_exact_size(
-                egui::vec2(ui.available_width(), count as f32 * ROW_HEIGHT),
+                egui::vec2(
+                    ui.available_width(),
+                    grid_row_count(count, columns) as f32 * ROW_HEIGHT,
+                ),
                 egui::Sense::hover(),
             );
             let near = ui.clip_rect().expand(ROW_HEIGHT);
-            let first = ((near.top() - area.top()) / ROW_HEIGHT).floor().max(0.0) as usize;
-            let end =
-                (((near.bottom() - area.top()) / ROW_HEIGHT).ceil().max(0.0) as usize).min(count);
-            for (index, family) in families.iter().enumerate().take(end).skip(first) {
-                let rect = egui::Rect::from_min_size(
-                    area.min + egui::vec2(0.0, index as f32 * ROW_HEIGHT),
-                    egui::vec2(area.width(), ROW_HEIGHT),
-                );
-                let star_rect = egui::Rect::from_min_max(
-                    egui::pos2((rect.right() - 30.0).max(rect.left()), rect.top()),
-                    rect.right_bottom(),
-                );
-                let row_rect =
-                    egui::Rect::from_min_max(rect.min, egui::pos2(star_rect.left(), rect.bottom()));
-                let row = ui.interact(
-                    row_rect,
-                    egui::Id::new(("font_preview", "row", family.as_str())),
-                    egui::Sense::click_and_drag(),
-                );
-                row.widget_info(|| {
-                    egui::WidgetInfo::labeled(egui::WidgetType::Button, true, family)
-                });
-                let payload = FontPreviewDrag {
-                    family: family.clone(),
-                    sample: sample.clone(),
-                };
-                if !payload.family.is_empty() && !payload.sample.trim().is_empty() {
-                    row.dnd_set_drag_payload(payload);
-                }
-                if row.clicked() {
-                    apply = Some(family.clone());
-                }
-                let starred = app.settings.font_preview_favorites.contains(family);
-                let star = ui.interact(
-                    star_rect,
-                    egui::Id::new(("font_preview", "star", family.as_str())),
-                    egui::Sense::click(),
-                );
-                let star_label = tr(if starred {
-                    "font_preview.remove_favorite"
-                } else {
-                    "font_preview.add_favorite"
-                });
-                star.widget_info(|| {
-                    egui::WidgetInfo::labeled(egui::WidgetType::Button, true, &star_label)
-                });
-                if star.clone().on_hover_text(star_label).clicked() {
-                    favorite = Some(family.clone());
-                }
-                let painter = ui.painter().with_clip_rect(rect.intersect(ui.clip_rect()));
-                if row.hovered() || row.has_focus() {
-                    painter.rect_filled(row_rect, 2.0, ui.visuals().widgets.hovered.bg_fill);
-                }
-                painter.text(
-                    star_rect.center(),
-                    egui::Align2::CENTER_CENTER,
-                    if starred { "★" } else { "☆" },
-                    egui::FontId::proportional(19.0),
-                    ui.visuals().text_color(),
-                );
-                let text_painter = painter.with_clip_rect(row_rect.intersect(ui.clip_rect()));
-                text_painter.text(
-                    row_rect.min + egui::vec2(5.0, 3.0),
-                    egui::Align2::LEFT_TOP,
-                    family,
-                    egui::FontId::proportional(11.0),
-                    ui.visuals().weak_text_color(),
-                );
-                if start.elapsed() < PREVIEW_BUDGET {
-                    let ppp = ui.ctx().pixels_per_point();
-                    if let Some(picture) = app.font_previews.picture(
-                        ui.ctx(),
-                        family,
-                        &sample,
-                        (false, false),
-                        24.0 * ppp,
-                    ) {
-                        let size = picture.texture.size_vec2() / ppp;
-                        let image_rect =
-                            egui::Rect::from_min_size(row_rect.min + egui::vec2(5.0, 22.0), size);
-                        text_painter.image(
-                            picture.texture.id(),
-                            image_rect,
-                            egui::Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(1.0, 1.0)),
-                            ui.visuals().text_color(),
-                        );
-                    } else {
-                        text_painter.text(
-                            row_rect.min + egui::vec2(5.0, 25.0),
-                            egui::Align2::LEFT_TOP,
-                            tr("font_preview.unavailable"),
-                            egui::FontId::proportional(12.0),
-                            ui.visuals().weak_text_color(),
-                        );
+            let first_row = ((near.top() - area.top()) / ROW_HEIGHT).floor().max(0.0) as usize;
+            let end_row = (((near.bottom() - area.top()) / ROW_HEIGHT).ceil().max(0.0) as usize)
+                .min(grid_row_count(count, columns));
+            for row_index in first_row..end_row {
+                for column_index in 0..columns {
+                    let index = row_index * columns + column_index;
+                    let Some(family) = families.get(index).filter(|_| index < count) else {
+                        continue;
+                    };
+                    let rect = grid_item_rect(area, index, columns, ROW_HEIGHT);
+                    let star_rect = egui::Rect::from_min_max(
+                        egui::pos2((rect.right() - 30.0).max(rect.left()), rect.top()),
+                        rect.right_bottom(),
+                    );
+                    let row_rect = egui::Rect::from_min_max(
+                        rect.min,
+                        egui::pos2(star_rect.left(), rect.bottom()),
+                    );
+                    let row = ui.interact(
+                        row_rect,
+                        egui::Id::new(("font_preview", "row", family.as_str())),
+                        egui::Sense::click_and_drag(),
+                    );
+                    row.widget_info(|| {
+                        egui::WidgetInfo::labeled(egui::WidgetType::Button, true, family)
+                    });
+                    let payload = FontPreviewDrag {
+                        family: family.clone(),
+                        sample: sample.clone(),
+                    };
+                    if !payload.family.is_empty() && !payload.sample.trim().is_empty() {
+                        row.dnd_set_drag_payload(payload);
                     }
-                } else {
-                    ui.ctx().request_repaint();
+                    if row.clicked() {
+                        apply = Some(family.clone());
+                    }
+                    let starred = app.settings.font_preview_favorites.contains(family);
+                    let star = ui.interact(
+                        star_rect,
+                        egui::Id::new(("font_preview", "star", family.as_str())),
+                        egui::Sense::click(),
+                    );
+                    let star_label = tr(if starred {
+                        "font_preview.remove_favorite"
+                    } else {
+                        "font_preview.add_favorite"
+                    });
+                    star.widget_info(|| {
+                        egui::WidgetInfo::labeled(egui::WidgetType::Button, true, &star_label)
+                    });
+                    if star.clone().on_hover_text(star_label).clicked() {
+                        favorite = Some(family.clone());
+                    }
+                    let painter = ui.painter().with_clip_rect(rect.intersect(ui.clip_rect()));
+                    if row.hovered() || row.has_focus() {
+                        painter.rect_filled(row_rect, 2.0, ui.visuals().widgets.hovered.bg_fill);
+                    }
+                    painter.text(
+                        star_rect.center(),
+                        egui::Align2::CENTER_CENTER,
+                        if starred { "★" } else { "☆" },
+                        egui::FontId::proportional(19.0),
+                        ui.visuals().text_color(),
+                    );
+                    let text_painter = painter.with_clip_rect(row_rect.intersect(ui.clip_rect()));
+                    text_painter.text(
+                        row_rect.min + egui::vec2(5.0, 3.0),
+                        egui::Align2::LEFT_TOP,
+                        family,
+                        egui::FontId::proportional(11.0),
+                        ui.visuals().weak_text_color(),
+                    );
+                    if start.elapsed() < PREVIEW_BUDGET {
+                        let ppp = ui.ctx().pixels_per_point();
+                        if let Some(picture) = app.font_previews.picture(
+                            ui.ctx(),
+                            family,
+                            &sample,
+                            (false, false),
+                            24.0 * ppp,
+                        ) {
+                            let size = picture.texture.size_vec2() / ppp;
+                            let image_rect = egui::Rect::from_min_size(
+                                row_rect.min + egui::vec2(5.0, 22.0),
+                                size,
+                            );
+                            text_painter.image(
+                                picture.texture.id(),
+                                image_rect,
+                                egui::Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(1.0, 1.0)),
+                                ui.visuals().text_color(),
+                            );
+                        } else {
+                            text_painter.text(
+                                row_rect.min + egui::vec2(5.0, 25.0),
+                                egui::Align2::LEFT_TOP,
+                                tr("font_preview.unavailable"),
+                                egui::FontId::proportional(12.0),
+                                ui.visuals().weak_text_color(),
+                            );
+                        }
+                    } else {
+                        ui.ctx().request_repaint();
+                    }
+                    row.on_hover_text(tr("font_preview.apply"));
                 }
-                row.on_hover_text(tr("font_preview.apply"));
             }
         }
         if groups.favorites.is_empty() && groups.recent.is_empty() && groups.all.is_empty() {
@@ -494,6 +548,26 @@ mod tests {
     }
 
     #[test]
+    fn changing_columns_preserves_loaded_items_and_scroll_position() {
+        let ctx = crate::theme::ui_context();
+        let mut app = crate::app::App::headless();
+        app.font_families = (0..100).map(|i| format!("Family {i:03}")).collect();
+        app.settings.font_preview_columns = 1;
+        scroll_font_list(&ctx, &mut app);
+        let scroll_before = font_list_scroll_offset(&ctx);
+        let loaded_before = app.font_preview.loaded_all;
+
+        app.settings.font_preview_columns = 4;
+        panel(&ctx, &mut app, vec![]);
+
+        assert!(
+            app.font_preview.loaded_all >= loaded_before,
+            "column changes keep the loaded page and may extend it to preserve scrolling"
+        );
+        assert_font_list_scroll_preserved(&ctx, scroll_before);
+    }
+
+    #[test]
     fn font_preview_favorite_toggle_persists() {
         let ctx = crate::theme::ui_context();
         let mut app = crate::app::App::headless();
@@ -601,48 +675,70 @@ mod tests {
     }
 
     #[test]
-    fn font_preview_scroll_appends_and_search_resets() {
+    fn font_preview_initial_batch_counts_items_across_one_to_five_columns() {
         let ctx = crate::theme::ui_context();
-        let mut app = crate::app::App::headless();
-        app.font_families = (0..100).map(|i| format!("Family {i:03}")).collect();
-        panel(&ctx, &mut app, vec![]);
-        let initial = app.font_preview.loaded_all;
-        // The first batch fills the viewport and its partial last row permits scrolling.
-        panel(
-            &ctx,
-            &mut app,
-            vec![
-                egui::Event::PointerMoved(egui::pos2(200.0, 450.0)),
-                egui::Event::MouseWheel {
-                    unit: egui::MouseWheelUnit::Point,
-                    phase: egui::TouchPhase::Move,
-                    delta: egui::vec2(0.0, -8.0),
-                    modifiers: egui::Modifiers::NONE,
-                },
-            ],
-        );
-        for _ in 0..4 {
+        for columns in 1..=5 {
+            let mut app = crate::app::App::headless();
+            app.font_families = (0..100).map(|i| format!("Family {i:03}")).collect();
+            app.settings.font_preview_columns = columns;
             panel(&ctx, &mut app, vec![]);
+            assert_eq!(
+                app.font_preview.loaded_all % usize::from(columns),
+                0,
+                "the initial page must contain whole rows at {columns} columns"
+            );
         }
-        assert!(
-            app.font_preview.loaded_all > initial,
-            "near-end scroll appends rows"
-        );
-        assert!(
-            app.font_preview.loaded_all <= initial + 8,
-            "one viewport-sized batch"
-        );
-        app.font_preview.filter = "Family 09".into();
-        panel(&ctx, &mut app, vec![]);
-        // read_response also consults the previous egui pass.
-        panel(&ctx, &mut app, vec![]);
-        assert!(app.font_preview.loaded_all <= initial);
-        assert!(ctx
-            .read_response(egui::Id::new(("font_preview", "row", "Family 090")))
-            .is_some());
-        assert!(ctx
-            .read_response(egui::Id::new(("font_preview", "row", "Family 000")))
-            .is_none());
+    }
+
+    #[test]
+    fn font_preview_scroll_appends_and_search_resets() {
+        for columns in 1u8..=5 {
+            let ctx = crate::theme::ui_context();
+            let mut app = crate::app::App::headless();
+            app.font_families = (0..100).map(|i| format!("Family {i:03}")).collect();
+            app.settings.font_preview_columns = columns;
+            panel(&ctx, &mut app, vec![]);
+            let initial = app.font_preview.loaded_all;
+            assert_eq!(initial % usize::from(columns), 0);
+            // The first batch fills the viewport and permits a near-end scroll.
+            panel(
+                &ctx,
+                &mut app,
+                vec![
+                    egui::Event::PointerMoved(egui::pos2(200.0, 450.0)),
+                    egui::Event::MouseWheel {
+                        unit: egui::MouseWheelUnit::Point,
+                        phase: egui::TouchPhase::Move,
+                        delta: egui::vec2(0.0, -8.0),
+                        modifiers: egui::Modifiers::NONE,
+                    },
+                ],
+            );
+            for _ in 0..4 {
+                panel(&ctx, &mut app, vec![]);
+            }
+            assert!(
+                app.font_preview.loaded_all > initial,
+                "near-end scroll appends rows at {columns} columns"
+            );
+            assert_eq!(app.font_preview.loaded_all % usize::from(columns), 0);
+            assert!(
+                app.font_preview.loaded_all
+                    <= initial + initial_grid_batch_size(500.0, ROW_HEIGHT, usize::from(columns)),
+                "one viewport-sized batch at {columns} columns"
+            );
+            app.font_preview.filter = "Family 09".into();
+            panel(&ctx, &mut app, vec![]);
+            // read_response also consults the previous egui pass.
+            panel(&ctx, &mut app, vec![]);
+            assert!(app.font_preview.loaded_all <= initial);
+            assert!(ctx
+                .read_response(egui::Id::new(("font_preview", "row", "Family 090")))
+                .is_some());
+            assert!(ctx
+                .read_response(egui::Id::new(("font_preview", "row", "Family 000")))
+                .is_none());
+        }
     }
 
     fn names(values: &[&str]) -> Vec<String> {
@@ -686,6 +782,25 @@ mod tests {
         assert_eq!(initial_batch_size(-10.0, 30.0), 1);
         assert_eq!(initial_batch_size(300.0, 0.0), 1);
         assert_eq!(initial_batch_size(f32::NAN, 30.0), 1);
+    }
+
+    #[test]
+    fn grid_geometry_and_page_size_cover_one_to_five_columns() {
+        let area = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(500.0, 300.0));
+        for columns in 1usize..=5 {
+            let cell = grid_item_rect(area, columns, columns, ROW_HEIGHT);
+            assert_eq!(cell.min.x, 0.0);
+            assert_eq!(cell.width(), 500.0 / columns as f32);
+            assert_eq!(cell.min.y, ROW_HEIGHT);
+            assert_eq!(cell.height(), ROW_HEIGHT);
+            let last_first_row = grid_item_rect(area, columns - 1, columns, ROW_HEIGHT);
+            assert_eq!(last_first_row.max.x, 500.0);
+            assert_eq!(last_first_row.min.y, 0.0);
+            assert_eq!(
+                initial_grid_batch_size(129.0, ROW_HEIGHT, columns),
+                3 * columns
+            );
+        }
     }
 
     #[test]

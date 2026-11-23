@@ -12687,6 +12687,7 @@ status.embedded_updated = "Đã lưu {name} trở lại bản vẽ." # mt
 docker.font_preview = "Xem trước phông chữ" # mt
 font_preview.sample = "Văn bản mẫu" # mt
 font_preview.search = "Tìm phông chữ" # mt
+font_preview.columns = "Cột" # mt
 font_preview.search_hint = "Nhập tên phông chữ" # mt
 font_preview.favorites = "Yêu thích" # mt
 font_preview.recent = "Phông chữ gần đây" # mt

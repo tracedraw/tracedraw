@@ -12692,6 +12692,7 @@ status.embedded_updated = "{name} çizime geri kaydedildi." # mt
 docker.font_preview = "Yazı tipi önizlemesi" # mt
 font_preview.sample = "Örnek metin" # mt
 font_preview.search = "Yazı tipi ara" # mt
+font_preview.columns = "Sütunlar" # mt
 font_preview.search_hint = "Yazı tipi adı yazın" # mt
 font_preview.favorites = "Sık kullanılanlar" # mt
 font_preview.recent = "Son yazı tipleri" # mt

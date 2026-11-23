@@ -12692,6 +12692,7 @@ status.embedded_updated = "{name} uložen zpět do kresby." # mt
 docker.font_preview = "Náhled písem" # mt
 font_preview.sample = "Ukázkový text" # mt
 font_preview.search = "Hledat písma" # mt
+font_preview.columns = "Sloupce" # mt
 font_preview.search_hint = "Zadejte název písma" # mt
 font_preview.favorites = "Oblíbená" # mt
 font_preview.recent = "Nedávná písma" # mt

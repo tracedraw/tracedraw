@@ -12692,6 +12692,7 @@ status.embedded_updated = "{name} वापस ड्रॉइंग में �
 docker.font_preview = "फ़ॉन्ट पूर्वावलोकन" # mt
 font_preview.sample = "नमूना पाठ" # mt
 font_preview.search = "फ़ॉन्ट खोजें" # mt
+font_preview.columns = "कॉलम" # mt
 font_preview.search_hint = "फ़ॉन्ट का नाम लिखें" # mt
 font_preview.favorites = "पसंदीदा" # mt
 font_preview.recent = "हाल के फ़ॉन्ट" # mt

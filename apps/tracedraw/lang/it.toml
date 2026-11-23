@@ -12692,6 +12692,7 @@ status.embedded_updated = "{name} salvato di nuovo nel disegno." # mt
 docker.font_preview = "Anteprima caratteri" # mt
 font_preview.sample = "Testo di esempio" # mt
 font_preview.search = "Cerca caratteri" # mt
+font_preview.columns = "Colonne" # mt
 font_preview.search_hint = "Digita il nome di un carattere" # mt
 font_preview.favorites = "Preferiti" # mt
 font_preview.recent = "Caratteri recenti" # mt

@@ -107,15 +107,17 @@ them.
 ## The Font Preview panel {#font-preview}
 
 Open [[docker.font_preview]] from [[menu.text > menu.text.font_preview]]. Type
-sample text at the top and search by font name. The panel shows saved favorites
-first, then up to five recent fonts, then the remaining fonts in **All**. A
-font appears in only one group. Click its star to add or remove it from saved
-favorites.
+sample text at the top and search by font name. Choose one to five columns for
+the font previews; TraceDraw remembers this choice. The panel shows saved
+favorites first, then up to five recent fonts, then the remaining fonts in
+**All**. A font appears in only one group. Click its star to add or remove it
+from saved favorites.
 
-The **All** list loads enough rows to fill the space below Favorites and Recent.
-Scroll down to load more. Searching or changing group membership starts the
-list again; editing the sample text updates previews without resetting the
-loaded list.
+The **All** list loads enough grid rows to fill the space below Favorites and
+Recent. Scroll down to load more. Changing the column count rearranges the
+loaded fonts and keeps the current scroll position. Searching starts the list
+again; editing the sample text or changing group membership keeps the loaded
+list.
 
 Click a font to apply it to selected text. With no text selected, clicking does
 not change the drawing. Drag a nonblank preview onto the drawing to create one

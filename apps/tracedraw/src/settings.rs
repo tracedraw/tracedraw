@@ -944,6 +944,12 @@ pub struct Settings {
     /// Favorite font families in Font Preview.
     #[serde(default)]
     pub font_preview_favorites: Vec<String>,
+    /// Number of columns in Font Preview's progressive font list.
+    #[serde(
+        default = "default_font_preview_columns",
+        deserialize_with = "deserialize_font_preview_columns"
+    )]
+    pub font_preview_columns: u8,
     /// The font lists' filter choices show beside the list: left open,
     /// they show again the next time a font list opens (#867).
     #[serde(default)]
@@ -2924,6 +2930,7 @@ impl Default for Settings {
             pixel_save_layers: false,
             recent_fonts: Vec::new(),
             font_preview_favorites: Vec::new(),
+            font_preview_columns: default_font_preview_columns(),
             font_filter_open: false,
             font_english_names: true,
             show_recent_fonts: true,
@@ -3437,6 +3444,17 @@ fn default_focus_visibility() -> u8 {
     20
 }
 
+fn default_font_preview_columns() -> u8 {
+    1
+}
+
+fn deserialize_font_preview_columns<'de, D>(deserializer: D) -> Result<u8, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    Ok(u8::deserialize(deserializer)?.clamp(1, 5))
+}
+
 #[cfg(test)]
 mod tests {
     /// The same drawing opened from the file manager and from File >
@@ -3475,7 +3493,31 @@ mod tests {
         settings.font_preview_favorites = vec!["Noto Sans".into(), "DejaVu Serif".into()];
         let json = serde_json::to_string(&settings).expect("save settings");
         let restored: super::Settings = serde_json::from_str(&json).expect("load settings");
-        assert_eq!(restored.font_preview_favorites, ["Noto Sans", "DejaVu Serif"]);
+        assert_eq!(
+            restored.font_preview_favorites,
+            ["Noto Sans", "DejaVu Serif"]
+        );
+    }
+
+    #[test]
+    fn font_preview_columns_default_round_trip_and_clamp() {
+        let old: super::Settings =
+            serde_json::from_str(r#"{"language":"en"}"#).expect("old settings");
+        assert_eq!(old.font_preview_columns, 1);
+        assert_eq!(super::Settings::default().font_preview_columns, 1);
+
+        let mut settings = old;
+        settings.font_preview_columns = 4;
+        let json = serde_json::to_string(&settings).expect("save settings");
+        let restored: super::Settings = serde_json::from_str(&json).expect("load settings");
+        assert_eq!(restored.font_preview_columns, 4);
+
+        let below_range: super::Settings =
+            serde_json::from_str(r#"{"font_preview_columns":0}"#).expect("clamp low column count");
+        let above_range: super::Settings =
+            serde_json::from_str(r#"{"font_preview_columns":9}"#).expect("clamp high column count");
+        assert_eq!(below_range.font_preview_columns, 1);
+        assert_eq!(above_range.font_preview_columns, 5);
     }
 
     /// Stored defaults from an earlier version (RGB black text, and any

@@ -12692,6 +12692,7 @@ status.embedded_updated = "{name} wieder in der Zeichnung gespeichert." # mt
 docker.font_preview = "Schriftvorschau" # mt
 font_preview.sample = "Beispieltext" # mt
 font_preview.search = "Schriften suchen" # mt
+font_preview.columns = "Spalten" # mt
 font_preview.search_hint = "Schriftname eingeben" # mt
 font_preview.favorites = "Favoriten" # mt
 font_preview.recent = "Zuletzt verwendete Schriften" # mt

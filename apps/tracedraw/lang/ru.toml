@@ -12692,6 +12692,7 @@ status.embedded_updated = "{name} снова сохранён в рисунке.
 docker.font_preview = "Предпросмотр шрифтов" # mt
 font_preview.sample = "Образец текста" # mt
 font_preview.search = "Поиск шрифтов" # mt
+font_preview.columns = "Столбцы" # mt
 font_preview.search_hint = "Введите название шрифта" # mt
 font_preview.favorites = "Избранное" # mt
 font_preview.recent = "Недавние шрифты" # mt

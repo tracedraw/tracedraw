@@ -12692,6 +12692,7 @@ status.embedded_updated = "{name} opnieuw in de tekening opgeslagen." # mt
 docker.font_preview = "Lettertypevoorbeeld" # mt
 font_preview.sample = "Voorbeeldtekst" # mt
 font_preview.search = "Lettertypen zoeken" # mt
+font_preview.columns = "Kolommen" # mt
 font_preview.search_hint = "Typ een lettertypenaam" # mt
 font_preview.favorites = "Favorieten" # mt
 font_preview.recent = "Recente lettertypen" # mt

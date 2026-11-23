@@ -12692,6 +12692,7 @@ status.embedded_updated = "{name} zapisano z powrotem w rysunku." # mt
 docker.font_preview = "Podgląd czcionek" # mt
 font_preview.sample = "Tekst przykładowy" # mt
 font_preview.search = "Szukaj czcionek" # mt
+font_preview.columns = "Kolumny" # mt
 font_preview.search_hint = "Wpisz nazwę czcionki" # mt
 font_preview.favorites = "Ulubione" # mt
 font_preview.recent = "Ostatnie czcionki" # mt

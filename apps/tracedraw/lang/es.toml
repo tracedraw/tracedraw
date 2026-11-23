@@ -12692,6 +12692,7 @@ status.embedded_updated = "{name} guardado de nuevo en el dibujo." # mt
 docker.font_preview = "Vista previa de fuentes" # mt
 font_preview.sample = "Texto de muestra" # mt
 font_preview.search = "Buscar fuentes" # mt
+font_preview.columns = "Columnas" # mt
 font_preview.search_hint = "Escribe el nombre de una fuente" # mt
 font_preview.favorites = "Favoritas" # mt
 font_preview.recent = "Fuentes recientes" # mt

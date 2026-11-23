@@ -12692,6 +12692,7 @@ status.embedded_updated = "{name} 已存回繪圖。" # mt
 docker.font_preview = "字型預覽" # mt
 font_preview.sample = "範例文字" # mt
 font_preview.search = "搜尋字型" # mt
+font_preview.columns = "欄數" # mt
 font_preview.search_hint = "輸入字型名稱" # mt
 font_preview.favorites = "收藏" # mt
 font_preview.recent = "最近使用的字型" # mt

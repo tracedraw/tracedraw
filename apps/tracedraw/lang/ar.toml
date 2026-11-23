@@ -12692,6 +12692,7 @@ status.embedded_updated = "حُفظ {name} مجددًا داخل الرسم." # 
 docker.font_preview = "معاينة الخطوط" # mt
 font_preview.sample = "نص العينة" # mt
 font_preview.search = "البحث عن الخطوط" # mt
+font_preview.columns = "الأعمدة" # mt
 font_preview.search_hint = "اكتب اسم خط" # mt
 font_preview.favorites = "المفضلة" # mt
 font_preview.recent = "الخطوط الحديثة" # mt

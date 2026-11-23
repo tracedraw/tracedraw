@@ -12692,6 +12692,7 @@ status.embedded_updated = "{name} réenregistré dans le dessin." # mt
 docker.font_preview = "Aperçu des polices" # mt
 font_preview.sample = "Texte exemple" # mt
 font_preview.search = "Rechercher des polices" # mt
+font_preview.columns = "Colonnes" # mt
 font_preview.search_hint = "Saisir un nom de police" # mt
 font_preview.favorites = "Favoris" # mt
 font_preview.recent = "Polices récentes" # mt

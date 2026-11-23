@@ -12692,6 +12692,7 @@ status.embedded_updated = "ບັນທຶກ {name} ກັບເຂົ້າໃ
 docker.font_preview = "ຕົວຢ່າງຟອນ" # mt
 font_preview.sample = "ຂໍ້ຄວາມຕົວຢ່າງ" # mt
 font_preview.search = "ຄົ້ນຫາຟອນ" # mt
+font_preview.columns = "ຖັນ" # mt
 font_preview.search_hint = "ພິມຊື່ຟອນ" # mt
 font_preview.favorites = "ລາຍການທີ່ມັກ" # mt
 font_preview.recent = "ຟອນທີ່ໃຊ້ຫຼ້າສຸດ" # mt

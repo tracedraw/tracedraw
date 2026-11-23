@@ -84,8 +84,10 @@ than 20%.
   no panic and a page left in the document.
 - Font Preview UI tests cover opening the separate panel from the Text menu,
   saving and removing favorites, the five-font recent group, applying a font
-  only to selected text, viewport-sized initial loading, scroll paging,
-  search reset, and keeping the loaded list when sample text changes. Canvas
+  only to selected text, the default and saved one-to-five column choice,
+  grid cell geometry, viewport-sized item loading and scroll paging at each
+  column count, search reset, and keeping loaded items and scroll position when
+  the column count changes. Canvas
   drag tests cover creating one selected artistic text object with the sample,
   font and exact drop position in one undo step, plus no changes for blank
   samples and drops outside the canvas. See `font_preview_*` and

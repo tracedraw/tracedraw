@@ -12692,6 +12692,7 @@ status.embedded_updated = "{name} を図面に保存し直しました。" # mt
 docker.font_preview = "フォントプレビュー" # mt
 font_preview.sample = "サンプルテキスト" # mt
 font_preview.search = "フォントを検索" # mt
+font_preview.columns = "列" # mt
 font_preview.search_hint = "フォント名を入力" # mt
 font_preview.favorites = "お気に入り" # mt
 font_preview.recent = "最近使ったフォント" # mt

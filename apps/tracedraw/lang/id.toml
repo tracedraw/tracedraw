@@ -12692,6 +12692,7 @@ status.embedded_updated = "{name} disimpan kembali ke dalam gambar." # mt
 docker.font_preview = "Pratinjau Font" # mt
 font_preview.sample = "Teks contoh" # mt
 font_preview.search = "Cari font" # mt
+font_preview.columns = "Kolom" # mt
 font_preview.search_hint = "Ketik nama font" # mt
 font_preview.favorites = "Favorit" # mt
 font_preview.recent = "Font terbaru" # mt
