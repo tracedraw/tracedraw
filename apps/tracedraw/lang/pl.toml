@@ -12687,3 +12687,18 @@ status.embed_too_big = "{name} jest za duży, by trzymać go w rysunku (najwyże
 status.embedded_file = "{name} jest trzymany w rysunku; kliknij dwukrotnie jego obiekt, aby go otworzyć." # mt
 status.embedded_opened = "Otwarto {name}; zapisz go tam, aby zaktualizować rysunek." # mt
 status.embedded_updated = "{name} zapisano z powrotem w rysunku." # mt
+
+# Font Preview
+docker.font_preview = "Podgląd czcionek" # mt
+font_preview.sample = "Tekst przykładowy" # mt
+font_preview.search = "Szukaj czcionek" # mt
+font_preview.search_hint = "Wpisz nazwę czcionki" # mt
+font_preview.favorites = "Ulubione" # mt
+font_preview.recent = "Ostatnie czcionki" # mt
+font_preview.all = "Wszystkie czcionki" # mt
+font_preview.remove_favorite = "Usuń z ulubionych" # mt
+font_preview.add_favorite = "Dodaj do ulubionych" # mt
+font_preview.unavailable = "Podgląd niedostępny" # mt
+font_preview.apply = "Kliknij, aby zastosować do zaznaczonego tekstu; przeciągnij na rysunek, aby utworzyć tekst" # mt
+font_preview.no_matches = "Brak pasujących czcionek" # mt
+menu.text.font_preview = "Podgląd czcionek" # mt

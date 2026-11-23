@@ -12687,3 +12687,18 @@ status.embed_too_big = "{name} je příliš velký na uložení v kresbě (nejv�
 status.embedded_file = "{name} je uložen v kresbě; otevřete jej dvojklikem na jeho objekt." # mt
 status.embedded_opened = "{name} otevřen; uložte jej tam a kresba se aktualizuje." # mt
 status.embedded_updated = "{name} uložen zpět do kresby." # mt
+
+# Font Preview
+docker.font_preview = "Náhled písem" # mt
+font_preview.sample = "Ukázkový text" # mt
+font_preview.search = "Hledat písma" # mt
+font_preview.search_hint = "Zadejte název písma" # mt
+font_preview.favorites = "Oblíbená" # mt
+font_preview.recent = "Nedávná písma" # mt
+font_preview.all = "Všechna písma" # mt
+font_preview.remove_favorite = "Odebrat z oblíbených" # mt
+font_preview.add_favorite = "Přidat do oblíbených" # mt
+font_preview.unavailable = "Náhled není dostupný" # mt
+font_preview.apply = "Kliknutím použijete na vybraný text; přetažením do kresby vytvoříte text" # mt
+font_preview.no_matches = "Žádná odpovídající písma" # mt
+menu.text.font_preview = "Náhled písem" # mt

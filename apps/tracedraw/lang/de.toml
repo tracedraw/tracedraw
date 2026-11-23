@@ -12687,3 +12687,18 @@ status.embed_too_big = "{name} ist zu groß, um in der Zeichnung gespeichert zu 
 status.embedded_file = "{name} ist in der Zeichnung gespeichert; ein Doppelklick auf sein Objekt öffnet die Datei." # mt
 status.embedded_opened = "{name} geöffnet; dort speichern, um die Zeichnung zu aktualisieren." # mt
 status.embedded_updated = "{name} wieder in der Zeichnung gespeichert." # mt
+
+# Font Preview
+docker.font_preview = "Schriftvorschau" # mt
+font_preview.sample = "Beispieltext" # mt
+font_preview.search = "Schriften suchen" # mt
+font_preview.search_hint = "Schriftname eingeben" # mt
+font_preview.favorites = "Favoriten" # mt
+font_preview.recent = "Zuletzt verwendete Schriften" # mt
+font_preview.all = "Alle Schriften" # mt
+font_preview.remove_favorite = "Aus Favoriten entfernen" # mt
+font_preview.add_favorite = "Zu Favoriten hinzufügen" # mt
+font_preview.unavailable = "Vorschau nicht verfügbar" # mt
+font_preview.apply = "Klicken, um die Schrift auf ausgewählten Text anzuwenden; in die Zeichnung ziehen, um Text zu erstellen" # mt
+font_preview.no_matches = "Keine passenden Schriften" # mt
+menu.text.font_preview = "Schriftvorschau" # mt

@@ -12687,3 +12687,18 @@ status.embed_too_big = "{name} は大きすぎて図面に保存できません 
 status.embedded_file = "{name} を図面に保存しました。オブジェクトをダブルクリックすると開きます。" # mt
 status.embedded_opened = "{name} を開きました。そちらで保存すると図面が更新されます。" # mt
 status.embedded_updated = "{name} を図面に保存し直しました。" # mt
+
+# Font Preview
+docker.font_preview = "フォントプレビュー" # mt
+font_preview.sample = "サンプルテキスト" # mt
+font_preview.search = "フォントを検索" # mt
+font_preview.search_hint = "フォント名を入力" # mt
+font_preview.favorites = "お気に入り" # mt
+font_preview.recent = "最近使ったフォント" # mt
+font_preview.all = "すべてのフォント" # mt
+font_preview.remove_favorite = "お気に入りから削除" # mt
+font_preview.add_favorite = "お気に入りに追加" # mt
+font_preview.unavailable = "プレビューを表示できません" # mt
+font_preview.apply = "クリックして選択したテキストに適用。図面にドラッグしてテキストを作成" # mt
+font_preview.no_matches = "一致するフォントがありません" # mt
+menu.text.font_preview = "フォントプレビュー" # mt

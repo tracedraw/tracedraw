@@ -266,7 +266,7 @@ pub fn docker_topic(t: DockerTab) -> &'static str {
         DockerTab::Guidelines => "pages-layout/guidelines-and-grid#guidelines-docker",
         DockerTab::Grid => "pages-layout/guidelines-and-grid#grid-panel",
         DockerTab::Fonts => "text/fonts",
-        DockerTab::FontSampler => "text/fonts#font-sampler",
+        DockerTab::FontSampler | DockerTab::FontPreview => "text/fonts#font-sampler",
         DockerTab::Corners => "lines-shapes/rectangles-and-ellipses#corners",
         DockerTab::JoinCurves => "lines-shapes/join-curves",
         DockerTab::FitToPath => "objects/align-distribute#fit-to-path",

@@ -12687,3 +12687,18 @@ status.embed_too_big = "{name} çizimin içinde tutulamayacak kadar büyük (en 
 status.embedded_file = "{name} çizimin içinde tutuluyor; açmak için nesnesine çift tıklayın." # mt
 status.embedded_opened = "{name} açıldı; çizimi güncellemek için orada kaydedin." # mt
 status.embedded_updated = "{name} çizime geri kaydedildi." # mt
+
+# Font Preview
+docker.font_preview = "Yazı tipi önizlemesi" # mt
+font_preview.sample = "Örnek metin" # mt
+font_preview.search = "Yazı tipi ara" # mt
+font_preview.search_hint = "Yazı tipi adı yazın" # mt
+font_preview.favorites = "Sık kullanılanlar" # mt
+font_preview.recent = "Son yazı tipleri" # mt
+font_preview.all = "Tüm yazı tipleri" # mt
+font_preview.remove_favorite = "Sık kullanılanlardan kaldır" # mt
+font_preview.add_favorite = "Sık kullanılanlara ekle" # mt
+font_preview.unavailable = "Önizleme kullanılamıyor" # mt
+font_preview.apply = "Seçili metne uygulamak için tıklayın; metin oluşturmak için çizime sürükleyin" # mt
+font_preview.no_matches = "Eşleşen yazı tipi yok" # mt
+menu.text.font_preview = "Yazı tipi önizlemesi" # mt

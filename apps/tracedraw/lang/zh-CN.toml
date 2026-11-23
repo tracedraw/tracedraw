@@ -12687,3 +12687,18 @@ status.embed_too_big = "{name} 太大，无法保存在绘图中（最多 64 MB�
 status.embedded_file = "{name} 已保存在绘图中；双击其对象即可打开。" # mt
 status.embedded_opened = "已打开 {name}；在那里保存即可更新绘图。" # mt
 status.embedded_updated = "{name} 已存回绘图。" # mt
+
+# Font Preview
+docker.font_preview = "字体预览" # mt
+font_preview.sample = "示例文本" # mt
+font_preview.search = "搜索字体" # mt
+font_preview.search_hint = "输入字体名称" # mt
+font_preview.favorites = "收藏" # mt
+font_preview.recent = "最近使用的字体" # mt
+font_preview.all = "所有字体" # mt
+font_preview.remove_favorite = "取消收藏" # mt
+font_preview.add_favorite = "添加到收藏" # mt
+font_preview.unavailable = "预览不可用" # mt
+font_preview.apply = "单击以应用到所选文本；拖到绘图中以创建文本" # mt
+font_preview.no_matches = "没有匹配的字体" # mt
+menu.text.font_preview = "字体预览" # mt

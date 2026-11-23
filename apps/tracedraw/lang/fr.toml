@@ -12687,3 +12687,18 @@ status.embed_too_big = "{name} est trop volumineux pour être gardé dans le des
 status.embedded_file = "{name} est gardé dans le dessin ; double-cliquez sur son objet pour l'ouvrir." # mt
 status.embedded_opened = "{name} ouvert ; enregistrez-le là-bas pour mettre le dessin à jour." # mt
 status.embedded_updated = "{name} réenregistré dans le dessin." # mt
+
+# Font Preview
+docker.font_preview = "Aperçu des polices" # mt
+font_preview.sample = "Texte exemple" # mt
+font_preview.search = "Rechercher des polices" # mt
+font_preview.search_hint = "Saisir un nom de police" # mt
+font_preview.favorites = "Favoris" # mt
+font_preview.recent = "Polices récentes" # mt
+font_preview.all = "Toutes les polices" # mt
+font_preview.remove_favorite = "Retirer des favoris" # mt
+font_preview.add_favorite = "Ajouter aux favoris" # mt
+font_preview.unavailable = "Aperçu indisponible" # mt
+font_preview.apply = "Cliquer pour appliquer au texte sélectionné ; glisser sur le dessin pour créer du texte" # mt
+font_preview.no_matches = "Aucune police correspondante" # mt
+menu.text.font_preview = "Aperçu des polices" # mt

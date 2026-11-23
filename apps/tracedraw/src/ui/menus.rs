@@ -5299,6 +5299,9 @@ fn text_menu(app: &mut App, ui: &mut Ui) {
     if item(ui, "menu.text.text_statistics", "", true) {
         app.dialog = Dialog::TextStatistics;
     }
+    if item(ui, "menu.text.font_preview", "", true) {
+        app.open_docker(DockerTab::FontPreview);
+    }
     if item(ui, "menu.text.font_sampler", "", true) {
         app.show_dockers = true;
         app.docker_tab = DockerTab::FontSampler;

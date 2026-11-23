@@ -12687,3 +12687,18 @@ status.embed_too_big = "{name} terlalu besar untuk disimpan di dalam gambar (mak
 status.embedded_file = "{name} disimpan di dalam gambar; klik dua kali objeknya untuk membukanya." # mt
 status.embedded_opened = "{name} dibuka; simpan di sana untuk memperbarui gambar." # mt
 status.embedded_updated = "{name} disimpan kembali ke dalam gambar." # mt
+
+# Font Preview
+docker.font_preview = "Pratinjau Font" # mt
+font_preview.sample = "Teks contoh" # mt
+font_preview.search = "Cari font" # mt
+font_preview.search_hint = "Ketik nama font" # mt
+font_preview.favorites = "Favorit" # mt
+font_preview.recent = "Font terbaru" # mt
+font_preview.all = "Semua font" # mt
+font_preview.remove_favorite = "Hapus dari favorit" # mt
+font_preview.add_favorite = "Tambahkan ke favorit" # mt
+font_preview.unavailable = "Pratinjau tidak tersedia" # mt
+font_preview.apply = "Klik untuk menerapkan ke teks terpilih; seret ke gambar untuk membuat teks" # mt
+font_preview.no_matches = "Tidak ada font yang cocok" # mt
+menu.text.font_preview = "Pratinjau Font" # mt

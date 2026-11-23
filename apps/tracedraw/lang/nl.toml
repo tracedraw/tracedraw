@@ -12687,3 +12687,18 @@ status.embed_too_big = "{name} is te groot om in de tekening te bewaren (hoogste
 status.embedded_file = "{name} wordt in de tekening bewaard; dubbelklik op het object om het te openen." # mt
 status.embedded_opened = "{name} geopend; sla het daar op om de tekening bij te werken." # mt
 status.embedded_updated = "{name} opnieuw in de tekening opgeslagen." # mt
+
+# Font Preview
+docker.font_preview = "Lettertypevoorbeeld" # mt
+font_preview.sample = "Voorbeeldtekst" # mt
+font_preview.search = "Lettertypen zoeken" # mt
+font_preview.search_hint = "Typ een lettertypenaam" # mt
+font_preview.favorites = "Favorieten" # mt
+font_preview.recent = "Recente lettertypen" # mt
+font_preview.all = "Alle lettertypen" # mt
+font_preview.remove_favorite = "Uit favorieten verwijderen" # mt
+font_preview.add_favorite = "Aan favorieten toevoegen" # mt
+font_preview.unavailable = "Voorbeeld niet beschikbaar" # mt
+font_preview.apply = "Klik om op geselecteerde tekst toe te passen; sleep naar de tekening om tekst te maken" # mt
+font_preview.no_matches = "Geen overeenkomende lettertypen" # mt
+menu.text.font_preview = "Lettertypevoorbeeld" # mt

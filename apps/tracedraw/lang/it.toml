@@ -12687,3 +12687,18 @@ status.embed_too_big = "{name} è troppo grande per essere tenuto nel disegno (a
 status.embedded_file = "{name} è tenuto nel disegno; fai doppio clic sul suo oggetto per aprirlo." # mt
 status.embedded_opened = "{name} aperto; salvalo lì per aggiornare il disegno." # mt
 status.embedded_updated = "{name} salvato di nuovo nel disegno." # mt
+
+# Font Preview
+docker.font_preview = "Anteprima caratteri" # mt
+font_preview.sample = "Testo di esempio" # mt
+font_preview.search = "Cerca caratteri" # mt
+font_preview.search_hint = "Digita il nome di un carattere" # mt
+font_preview.favorites = "Preferiti" # mt
+font_preview.recent = "Caratteri recenti" # mt
+font_preview.all = "Tutti i caratteri" # mt
+font_preview.remove_favorite = "Rimuovi dai preferiti" # mt
+font_preview.add_favorite = "Aggiungi ai preferiti" # mt
+font_preview.unavailable = "Anteprima non disponibile" # mt
+font_preview.apply = "Fai clic per applicare al testo selezionato; trascina sul disegno per creare testo" # mt
+font_preview.no_matches = "Nessun carattere corrispondente" # mt
+menu.text.font_preview = "Anteprima caratteri" # mt

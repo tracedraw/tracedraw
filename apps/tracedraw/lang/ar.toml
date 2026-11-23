@@ -12687,3 +12687,18 @@ status.embed_too_big = "{name} أكبر من أن يُحفظ داخل الرسم
 status.embedded_file = "حُفظ {name} داخل الرسم؛ انقر نقرًا مزدوجًا على كائنه لفتحه." # mt
 status.embedded_opened = "فُتح {name}؛ احفظه هناك لتحديث الرسم." # mt
 status.embedded_updated = "حُفظ {name} مجددًا داخل الرسم." # mt
+
+# Font Preview
+docker.font_preview = "معاينة الخطوط" # mt
+font_preview.sample = "نص العينة" # mt
+font_preview.search = "البحث عن الخطوط" # mt
+font_preview.search_hint = "اكتب اسم خط" # mt
+font_preview.favorites = "المفضلة" # mt
+font_preview.recent = "الخطوط الحديثة" # mt
+font_preview.all = "كل الخطوط" # mt
+font_preview.remove_favorite = "إزالة من المفضلة" # mt
+font_preview.add_favorite = "إضافة إلى المفضلة" # mt
+font_preview.unavailable = "المعاينة غير متاحة" # mt
+font_preview.apply = "انقر لتطبيق الخط على النص المحدد؛ اسحب إلى الرسم لإنشاء نص" # mt
+font_preview.no_matches = "لا توجد خطوط مطابقة" # mt
+menu.text.font_preview = "معاينة الخطوط" # mt

@@ -12687,3 +12687,18 @@ status.embed_too_big = "{name} অঙ্কনের ভিতরে রাখ�
 status.embedded_file = "{name} অঙ্কনের ভিতরে রাখা হয়েছে; খুলতে এর অবজেক্টে ডাবল-ক্লিক করুন।" # mt
 status.embedded_opened = "{name} খোলা হয়েছে; অঙ্কন হালনাগাদ করতে সেখানে সংরক্ষণ করুন।" # mt
 status.embedded_updated = "{name} আবার অঙ্কনে সংরক্ষিত হয়েছে।" # mt
+
+# Font Preview
+docker.font_preview = "ফন্ট প্রিভিউ" # mt
+font_preview.sample = "নমুনা লেখা" # mt
+font_preview.search = "ফন্ট খুঁজুন" # mt
+font_preview.search_hint = "ফন্টের নাম লিখুন" # mt
+font_preview.favorites = "পছন্দের" # mt
+font_preview.recent = "সাম্প্রতিক ফন্ট" # mt
+font_preview.all = "সব ফন্ট" # mt
+font_preview.remove_favorite = "পছন্দের থেকে সরান" # mt
+font_preview.add_favorite = "পছন্দের তালিকায় যোগ করুন" # mt
+font_preview.unavailable = "প্রিভিউ উপলভ্য নয়" # mt
+font_preview.apply = "নির্বাচিত লেখায় প্রয়োগ করতে ক্লিক করুন; লেখা তৈরি করতে অঙ্কনে টেনে আনুন" # mt
+font_preview.no_matches = "কোনো মিলে যাওয়া ফন্ট নেই" # mt
+menu.text.font_preview = "ফন্ট প্রিভিউ" # mt

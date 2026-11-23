@@ -12687,3 +12687,18 @@ status.embed_too_big = "{name} ໃຫຍ່ເກີນໄປທີ່ຈະເ�
 status.embedded_file = "{name} ຖືກເກັບໄວ້ໃນຮູບແຕ້ມ; ຄລິກສອງເທື່ອໃສ່ວັດຖຸຂອງມັນເພື່ອເປີດ." # mt
 status.embedded_opened = "ເປີດ {name} ແລ້ວ; ບັນທຶກຢູ່ທີ່ນັ້ນເພື່ອອັບເດດຮູບແຕ້ມ." # mt
 status.embedded_updated = "ບັນທຶກ {name} ກັບເຂົ້າໃນຮູບແຕ້ມແລ້ວ." # mt
+
+# Font Preview
+docker.font_preview = "ຕົວຢ່າງຟອນ" # mt
+font_preview.sample = "ຂໍ້ຄວາມຕົວຢ່າງ" # mt
+font_preview.search = "ຄົ້ນຫາຟອນ" # mt
+font_preview.search_hint = "ພິມຊື່ຟອນ" # mt
+font_preview.favorites = "ລາຍການທີ່ມັກ" # mt
+font_preview.recent = "ຟອນທີ່ໃຊ້ຫຼ້າສຸດ" # mt
+font_preview.all = "ຟອນທັງໝົດ" # mt
+font_preview.remove_favorite = "ເອົາອອກຈາກລາຍການທີ່ມັກ" # mt
+font_preview.add_favorite = "ເພີ່ມໃສ່ລາຍການທີ່ມັກ" # mt
+font_preview.unavailable = "ບໍ່ມີຕົວຢ່າງ" # mt
+font_preview.apply = "ຄລິກເພື່ອນຳໃຊ້ກັບຂໍ້ຄວາມທີ່ເລືອກ; ລາກໃສ່ຮູບແຕ້ມເພື່ອສ້າງຂໍ້ຄວາມ" # mt
+font_preview.no_matches = "ບໍ່ພົບຟອນທີ່ກົງກັນ" # mt
+menu.text.font_preview = "ຕົວຢ່າງຟອນ" # mt

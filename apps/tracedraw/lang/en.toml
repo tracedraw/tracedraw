@@ -12687,3 +12687,18 @@ status.embed_too_big = "{name} is too big to keep inside the drawing (64 MB at m
 status.embedded_file = "{name} is kept inside the drawing; double-click its object to open it."
 status.embedded_opened = "{name} opened; save it there to update the drawing."
 status.embedded_updated = "{name} saved back into the drawing."
+
+# Font Preview
+docker.font_preview = "Font Preview"
+font_preview.sample = "Sample text"
+font_preview.search = "Search fonts"
+font_preview.search_hint = "Type a font name"
+font_preview.favorites = "Favorites"
+font_preview.recent = "Recent fonts"
+font_preview.all = "All fonts"
+font_preview.remove_favorite = "Remove from favorites"
+font_preview.add_favorite = "Add to favorites"
+font_preview.unavailable = "Preview unavailable"
+font_preview.apply = "Click to apply to selected text; drag onto the drawing to create text"
+font_preview.no_matches = "No matching fonts"
+menu.text.font_preview = "Font Preview"

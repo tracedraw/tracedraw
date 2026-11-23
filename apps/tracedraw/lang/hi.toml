@@ -12687,3 +12687,18 @@ status.embed_too_big = "{name} ड्रॉइंग में रखने क�
 status.embedded_file = "{name} ड्रॉइंग में रखी गई है; खोलने के लिए इसके ऑब्जेक्ट पर डबल-क्लिक करें।" # mt
 status.embedded_opened = "{name} खुल गई; ड्रॉइंग अपडेट करने के लिए उसे वहीं सहेजें।" # mt
 status.embedded_updated = "{name} वापस ड्रॉइंग में सहेजी गई।" # mt
+
+# Font Preview
+docker.font_preview = "फ़ॉन्ट पूर्वावलोकन" # mt
+font_preview.sample = "नमूना पाठ" # mt
+font_preview.search = "फ़ॉन्ट खोजें" # mt
+font_preview.search_hint = "फ़ॉन्ट का नाम लिखें" # mt
+font_preview.favorites = "पसंदीदा" # mt
+font_preview.recent = "हाल के फ़ॉन्ट" # mt
+font_preview.all = "सभी फ़ॉन्ट" # mt
+font_preview.remove_favorite = "पसंदीदा से हटाएँ" # mt
+font_preview.add_favorite = "पसंदीदा में जोड़ें" # mt
+font_preview.unavailable = "पूर्वावलोकन उपलब्ध नहीं है" # mt
+font_preview.apply = "चयनित पाठ पर लागू करने के लिए क्लिक करें; पाठ बनाने के लिए चित्र पर खींचें" # mt
+font_preview.no_matches = "कोई मेल खाने वाला फ़ॉन्ट नहीं" # mt
+menu.text.font_preview = "फ़ॉन्ट पूर्वावलोकन" # mt

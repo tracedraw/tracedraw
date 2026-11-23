@@ -1179,7 +1179,7 @@ pub(crate) fn tab_icon(tab: DockerTab) -> Option<TabIcon> {
         }
         DockerTab::Grid => Some(|p, r| action_pic(p, r, crate::ui::icons::Action::ShowGrid)),
         DockerTab::Fonts => Some(|p, r| glyph_pic(p, r, Glyph::FontManager)),
-        DockerTab::FontSampler => Some(|p, r| letters(p, r, "Aa", 11.0)),
+        DockerTab::FontSampler | DockerTab::FontPreview => Some(|p, r| letters(p, r, "Aa", 11.0)),
         DockerTab::Corners => Some(|p, r| {
             // A corner rounded off.
             let c = r.center();

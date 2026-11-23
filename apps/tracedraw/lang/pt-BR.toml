@@ -12687,3 +12687,18 @@ status.embed_too_big = "{name} é grande demais para ficar dentro do desenho (no
 status.embedded_file = "{name} fica dentro do desenho; clique duas vezes no objeto para abrir." # mt
 status.embedded_opened = "{name} aberto; salve lá para atualizar o desenho." # mt
 status.embedded_updated = "{name} salvo de volta no desenho." # mt
+
+# Font Preview
+docker.font_preview = "Prévia de fontes" # mt
+font_preview.sample = "Texto de exemplo" # mt
+font_preview.search = "Pesquisar fontes" # mt
+font_preview.search_hint = "Digite o nome de uma fonte" # mt
+font_preview.favorites = "Favoritas" # mt
+font_preview.recent = "Fontes recentes" # mt
+font_preview.all = "Todas as fontes" # mt
+font_preview.remove_favorite = "Remover das favoritas" # mt
+font_preview.add_favorite = "Adicionar às favoritas" # mt
+font_preview.unavailable = "Prévia indisponível" # mt
+font_preview.apply = "Clique para aplicar ao texto selecionado; arraste para o desenho para criar texto" # mt
+font_preview.no_matches = "Nenhuma fonte correspondente" # mt
+menu.text.font_preview = "Prévia de fontes" # mt
