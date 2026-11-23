@@ -2084,6 +2084,21 @@ impl App {
         self.clear_live_guides();
         self.pointer_screen = response.ctx.pointer_latest_pos();
         self.edge_scroll(response);
+        if let Some(payload) = response
+            .dnd_release_payload::<crate::ui::font_preview_docker::FontPreviewDrag>()
+        {
+            if let Some(screen) = response
+                .interact_pointer_pos()
+                .or_else(|| response.ctx.pointer_latest_pos())
+            {
+                self.create_font_preview_text(
+                    self.view.to_page(screen),
+                    &payload.sample,
+                    &payload.family,
+                );
+            }
+            return;
+        }
         // egui ends a drag when the right button of a right click goes up
         // and then hovers nothing while the left one is held: the
         // transform goes on with the latest pointer position.

@@ -8101,6 +8101,41 @@ impl App {
         }
     }
 
+    /// Create a selected artistic-text shape from a Font Preview drop.
+    /// The shape is added through one command so the drop is one undo step.
+    pub fn create_font_preview_text(
+        &mut self,
+        at: Point,
+        text: &str,
+        family: &str,
+    ) -> Option<ShapeId> {
+        if text.trim().is_empty() || family.trim().is_empty() {
+            return None;
+        }
+
+        self.finish_text();
+        self.bar_to_new_text_style();
+        let mut span = TextSpan::new(text, family, self.text_size_pt);
+        span.bold = self.text_bold;
+        span.italic = self.text_italic;
+        let mut para = tracedraw_core::ParagraphStyle::default();
+        para.hyphenate = self.text_hyphenation;
+        let id = self.new_shape_styled(
+            ShapeKind::Text {
+                spans: vec![span],
+                origin: at,
+                frame: None,
+                align: self.text_align,
+                para,
+                on_path: None,
+            },
+            |_| {},
+        )?;
+        self.select(vec![id]);
+        crate::ui::font_list::remember(&mut self.settings.recent_fonts, family);
+        Some(id)
+    }
+
     /// How much larger than its font size a text shows on the page: the
     /// vertical scale of its transformation (with its groups'). A text
     /// scaled with the Pick tool shows its size as seen, and a size typed

@@ -9,6 +9,7 @@ use crate::app::{App, Drag, Handle, HandleMods};
 use crate::interaction::skew_transform;
 use crate::tools::Tool;
 use crate::ui::cursors::{for_tool, resize_icon, ShapeMark, ToolCursor};
+use crate::ui::font_preview_docker::FontPreviewDrag;
 use egui::{Event, Modifiers, PointerButton, Pos2};
 use tracedraw_core::geometry::{Affine, Point, Rect, Vec2};
 use tracedraw_core::{ShapeId, ShapeKind};
@@ -393,6 +394,142 @@ fn shape_count(app: &App) -> usize {
 
 fn close(a: f64, b: f64) -> bool {
     (a - b).abs() < 0.05
+}
+
+/// Drag a Font Preview payload from a source widget onto (or past) a
+/// canvas response, using egui's native drag-and-drop lifecycle.
+fn drag_font_preview(
+    ctx: &egui::Context,
+    app: &mut App,
+    payload: FontPreviewDrag,
+    release: Pos2,
+) {
+    let source = egui::Rect::from_min_size(Pos2::new(20.0, 20.0), egui::vec2(120.0, 50.0));
+    let canvas = egui::Rect::from_min_size(Pos2::new(250.0, 100.0), egui::vec2(800.0, 700.0));
+    let mut run = |events: Vec<Event>| {
+        let mut input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                Pos2::ZERO,
+                egui::vec2(1600.0, 1000.0),
+            )),
+            events,
+            ..Default::default()
+        };
+        crate::pen::filter_raw_input(ctx, &mut input);
+        crate::interaction::release_chorded_left(ctx, &mut input);
+        let mut out = ctx.run_ui(input, |ui| {
+            let source_response = ui.interact(
+                source,
+                egui::Id::new("font_preview_test_source"),
+                egui::Sense::click_and_drag(),
+            );
+            source_response.dnd_set_drag_payload(payload.clone());
+            let canvas_response = ui.interact(
+                canvas,
+                egui::Id::new("font_preview_test_canvas"),
+                egui::Sense::click_and_drag(),
+            );
+            app.canvas_input(&canvas_response, Modifiers::NONE);
+        });
+        out.textures_delta.clear();
+    };
+
+    run(vec![Event::PointerMoved(source.center())]);
+    run(vec![button(
+        source.center(),
+        true,
+        PointerButton::Primary,
+        Modifiers::NONE,
+    )]);
+    for i in 1..=4 {
+        let at = source.center() + (release - source.center()) * (i as f32 / 4.0);
+        run(vec![Event::PointerMoved(at)]);
+    }
+    run(vec![button(
+        release,
+        false,
+        PointerButton::Primary,
+        Modifiers::NONE,
+    )]);
+    run(Vec::new());
+}
+
+#[test]
+fn dropping_font_preview_creates_text_at_canvas_point() {
+    let (ctx, mut app, _) = setup();
+    app.select(Vec::new());
+    let canvas_point = Pos2::new(400.0, 300.0);
+    let expected = app.view.to_page(canvas_point);
+    let before_count = shape_count(&app);
+    let before_steps = app.engine.history_labels().0.len();
+
+    drag_font_preview(
+        &ctx,
+        &mut app,
+        FontPreviewDrag {
+            family: "DejaVu Sans".into(),
+            sample: "Preview text".into(),
+        },
+        canvas_point,
+    );
+
+    assert_eq!(shape_count(&app), before_count + 1);
+    assert_eq!(app.engine.history_labels().0.len(), before_steps + 1);
+    let id = app.selection.first().copied().expect("created text selected");
+    let shape = app.doc().find_shape(id).expect("created text shape");
+    let ShapeKind::Text { spans, origin, .. } = &shape.kind else {
+        panic!("drop creates artistic text");
+    };
+    assert_eq!(spans[0].text, "Preview text");
+    assert_eq!(spans[0].font_family, "DejaVu Sans");
+    assert!(close(origin.x, expected.x));
+    assert!(close(origin.y, expected.y));
+    assert_eq!(app.settings.recent_fonts.first().map(String::as_str), Some("DejaVu Sans"));
+}
+
+#[test]
+fn dropping_font_preview_outside_canvas_does_nothing() {
+    let (ctx, mut app, _) = setup();
+    app.select(Vec::new());
+    let before_count = shape_count(&app);
+    let before_steps = app.engine.history_labels().0.len();
+    let before_selection = app.selection.clone();
+
+    drag_font_preview(
+        &ctx,
+        &mut app,
+        FontPreviewDrag {
+            family: "DejaVu Sans".into(),
+            sample: "Preview text".into(),
+        },
+        Pos2::new(1200.0, 900.0),
+    );
+
+    assert_eq!(shape_count(&app), before_count);
+    assert_eq!(app.engine.history_labels().0.len(), before_steps);
+    assert_eq!(app.selection, before_selection);
+}
+
+#[test]
+fn dropping_empty_font_preview_does_nothing() {
+    let (ctx, mut app, _) = setup();
+    app.select(Vec::new());
+    let before_count = shape_count(&app);
+    let before_steps = app.engine.history_labels().0.len();
+
+    drag_font_preview(
+        &ctx,
+        &mut app,
+        FontPreviewDrag {
+            family: "DejaVu Sans".into(),
+            sample: "  \n".into(),
+        },
+        Pos2::new(400.0, 300.0),
+    );
+
+    assert_eq!(shape_count(&app), before_count);
+    assert_eq!(app.engine.history_labels().0.len(), before_steps);
+    assert!(app.selection.is_empty());
 }
 
 #[test]
