@@ -261,6 +261,7 @@ only the Welcome Screen is open. The menus can show your own shortcuts; see
 | [[menu.text.drop_cap]] | [Paragraphs](../text/paragraphs.md) |
 | [[menu.text.text_statistics]] | [Proofing](../text/writing-tools.md) |
 | [[menu.text.font_sampler]] | [Fonts and glyphs](../text/fonts.md) |
+| [[menu.text.font_preview]] | [Fonts and glyphs](../text/fonts.md#font-preview) |
 | [[menu.text.edit_text]] | [Adding text](../text/adding-text.md) |
 | [[menu.text.insert_placeholder_text]] | [Adding text](../text/adding-text.md) |
 | [[menu.text.insert_formatting_code]] | [Adding text](../text/adding-text.md) |

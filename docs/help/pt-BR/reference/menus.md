@@ -262,6 +262,7 @@ próprios atalhos; veja
 | [[menu.text.drop_cap]] | [Tabulações, colunas, marcadores e capitulares](../text/paragraphs.md) |
 | [[menu.text.text_statistics]] | [Ferramentas de escrita](../text/writing-tools.md) |
 | [[menu.text.font_sampler]] | [Fontes e glifos](../text/fonts.md) |
+| [[menu.text.font_preview]] | [Fontes e glifos](../text/fonts.md#font-preview) |
 | [[menu.text.edit_text]] | [Adicionar e editar texto](../text/adding-text.md) |
 | [[menu.text.insert_placeholder_text]] | [Adicionar e editar texto](../text/adding-text.md) |
 | [[menu.text.insert_formatting_code]] | [Adicionar e editar texto](../text/adding-text.md) |

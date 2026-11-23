@@ -46,6 +46,7 @@ clique em qualquer das duas abas fecha e abre a coluna sem desfazer a divisão.
 | [[docker.guidelines]] |  | [→](../pages-layout/guidelines-and-grid.md#guidelines-docker) |
 | [[docker.fonts]] | <kbd>Ctrl+F12</kbd> | [→](../text/fonts.md) |
 | [[docker.font_sampler]] |  | [→](../text/fonts.md#font-sampler) |
+| [[docker.font_preview]] |  | [→](../text/fonts.md#font-preview) |
 | [[docker.corners_docker]] |  | [→](../lines-shapes/rectangles-and-ellipses.md#corners) |
 | [[docker.join_curves]] |  | [→](../lines-shapes/join-curves.md) |
 | [[docker.coordinates]] |  | [→](../objects/transforming.md#coordinates) |

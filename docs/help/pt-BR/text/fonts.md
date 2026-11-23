@@ -105,6 +105,26 @@ para compará-las.
   as fontes do desenho.
 - Clique em uma amostra para dar essa fonte ao texto selecionado.
 
+## O painel Prévia de fontes {#font-preview}
+
+Abra [[docker.font_preview]] em [[menu.text > menu.text.font_preview]]. Digite
+um texto de exemplo no alto e pesquise pelo nome da fonte. O painel mostra
+primeiro as favoritas salvas, depois até cinco fontes recentes e, em seguida,
+as demais fontes em **Todas as fontes**. Cada fonte aparece em apenas um
+grupo. Clique na estrela para adicionar ou remover uma favorita.
+
+A lista de **Todas as fontes** carrega linhas suficientes para preencher o
+espaço abaixo de Favoritas e Recentes. Role para baixo para carregar mais.
+Uma pesquisa ou mudança nos grupos reinicia a lista; editar o texto de exemplo
+atualiza as prévias sem reiniciar as linhas já carregadas.
+
+Clique em uma fonte para aplicá-la ao texto selecionado. Sem texto selecionado,
+o clique não altera o desenho. Arraste uma prévia com texto para o desenho para
+criar um objeto de texto artístico com esse texto e essa fonte no ponto solto.
+O objeto usa o tamanho normal de texto novo e pode ser desfeito em uma etapa.
+Este painel é separado do [[docker.font_sampler]], que continua disponível
+para comparar um conjunto escolhido de fontes em um tamanho definido.
+
 ## O painel Glifos {#glyphs}
 
 O painel [[docker.glyphs]] ([[menu.text > menu.text.glyphs]],

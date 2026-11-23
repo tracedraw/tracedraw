@@ -82,6 +82,15 @@ than 20%.
   (drags across the page and from an object, clicks on an object, on
   empty space and with the right button, then Esc). All must pass with
   no panic and a page left in the document.
+- Font Preview UI tests cover opening the separate panel from the Text menu,
+  saving and removing favorites, the five-font recent group, applying a font
+  only to selected text, viewport-sized initial loading, scroll paging,
+  search reset, and keeping the loaded list when sample text changes. Canvas
+  drag tests cover creating one selected artistic text object with the sample,
+  font and exact drop position in one undo step, plus no changes for blank
+  samples and drops outside the canvas. See `font_preview_*` and
+  `dropping_font_preview_*` in `apps/tracedraw/src/ui/font_preview_docker.rs`
+  and `apps/tracedraw/src/pick_drag_tests.rs`.
 - `.cdr` writing: a document with a rectangle (radius, dashed outline,
   name, transparency), a radial gradient ellipse, a transformed curve with
   a CMYK fill, bold text, a group, a 2 x 2 bitmap and a second page is

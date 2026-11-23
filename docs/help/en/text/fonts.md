@@ -104,6 +104,26 @@ them.
   the fonts of the drawing.
 - Click a sample to give that font to the selected text.
 
+## The Font Preview panel {#font-preview}
+
+Open [[docker.font_preview]] from [[menu.text > menu.text.font_preview]]. Type
+sample text at the top and search by font name. The panel shows saved favorites
+first, then up to five recent fonts, then the remaining fonts in **All**. A
+font appears in only one group. Click its star to add or remove it from saved
+favorites.
+
+The **All** list loads enough rows to fill the space below Favorites and Recent.
+Scroll down to load more. Searching or changing group membership starts the
+list again; editing the sample text updates previews without resetting the
+loaded list.
+
+Click a font to apply it to selected text. With no text selected, clicking does
+not change the drawing. Drag a nonblank preview onto the drawing to create one
+artistic text object with the sample and that font at the drop point. It uses
+the normal new-text size and can be undone as one step. The Font Preview panel
+is separate from the [[docker.font_sampler]], which remains available for
+comparing a chosen set of fonts at a set size.
+
 ## The Glyphs panel {#glyphs}
 
 The [[docker.glyphs]] panel ([[menu.text > menu.text.glyphs]],
