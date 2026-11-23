@@ -10,7 +10,6 @@ pub struct FontPreviewState {
     pub filter: String,
     pub loaded_all: usize,
     paging_filter: String,
-    paging_groups: FontGroups,
     paging_scroll_armed: bool,
 }
 
@@ -126,13 +125,12 @@ pub fn font_preview_docker(app: &mut crate::app::App, ui: &mut egui::Ui) {
         &app.settings.recent_fonts,
         &app.font_preview.filter,
     );
-    let reset = app.font_preview.paging_groups != groups
-        || app.font_preview.paging_filter != app.font_preview.filter;
+    let reset = app.font_preview.paging_filter != app.font_preview.filter;
     app.font_preview.reset_paging_if_filter_changed();
     if reset {
-        app.font_preview.loaded_all = 0;
         app.font_preview.paging_scroll_armed = false;
-        app.font_preview.paging_groups = groups.clone();
+    } else {
+        app.font_preview.loaded_all = app.font_preview.loaded_all.min(groups.all.len());
     }
     let start = web_time::Instant::now();
     let mut apply = None;
@@ -385,6 +383,116 @@ mod tests {
         }
     }
 
+    fn font_list_scroll_offset(ctx: &egui::Context) -> f32 {
+        let id = egui::Id::new((ctx.viewport_id(), "__top_ui"))
+            .with(egui::IdSalt::new("font_preview_fonts"));
+        egui::containers::scroll_area::State::load(ctx, id)
+            .expect("font list scroll state")
+            .offset
+            .y
+    }
+
+    fn assert_font_list_scroll_preserved(ctx: &egui::Context, before: f32) {
+        let after = font_list_scroll_offset(ctx);
+        assert!(
+            after > before / 2.0 && (after - before).abs() < 32.0,
+            "scroll should remain near {before}, got {after}"
+        );
+    }
+
+    fn scroll_font_list(ctx: &egui::Context, app: &mut crate::app::App) {
+        panel(ctx, app, vec![]);
+        let at = egui::pos2(200.0, 450.0);
+        for _ in 0..3 {
+            panel(
+                ctx,
+                app,
+                vec![
+                    egui::Event::PointerMoved(at),
+                    egui::Event::MouseWheel {
+                        unit: egui::MouseWheelUnit::Point,
+                        phase: egui::TouchPhase::Move,
+                        delta: egui::vec2(0.0, -80.0),
+                        modifiers: egui::Modifiers::NONE,
+                    },
+                ],
+            );
+            panel(ctx, app, vec![]);
+        }
+        for _ in 0..8 {
+            panel(ctx, app, vec![]);
+        }
+        assert!(font_list_scroll_offset(ctx) > 0.0, "test scrolled the list");
+    }
+
+    #[test]
+    fn favoriting_a_font_preserves_font_list_scroll_position() {
+        let ctx = crate::theme::ui_context();
+        let mut app = crate::app::App::headless();
+        app.font_families = (0..100).map(|i| format!("Family {i:03}")).collect();
+        scroll_font_list(&ctx, &mut app);
+        let scroll_before = font_list_scroll_offset(&ctx);
+        let loaded_before = app.font_preview.loaded_all;
+        click_control(&ctx, &mut app, "star", "Family 005");
+        panel(&ctx, &mut app, vec![]);
+        assert_eq!(app.settings.font_preview_favorites, ["Family 005"]);
+        assert_eq!(app.font_preview.loaded_all, loaded_before);
+        assert_font_list_scroll_preserved(&ctx, scroll_before);
+    }
+
+    #[test]
+    fn applying_a_font_preserves_font_list_scroll_position() {
+        use tracedraw_core::{ParagraphStyle, ShapeKind, TextAlign, TextSpan};
+        let ctx = crate::theme::ui_context();
+        let mut app = crate::app::App::headless();
+        app.font_families = (0..100).map(|i| format!("Family {i:03}")).collect();
+        let id = app
+            .new_shape(ShapeKind::Text {
+                spans: vec![TextSpan::new("Text", "Family 000", 24.0)],
+                origin: tracedraw_core::geometry::Point::new(20.0, 20.0),
+                frame: None,
+                align: TextAlign::Left,
+                para: ParagraphStyle::default(),
+                on_path: None,
+            })
+            .unwrap();
+        app.select(vec![id]);
+        scroll_font_list(&ctx, &mut app);
+        let scroll_before = font_list_scroll_offset(&ctx);
+        let loaded_before = app.font_preview.loaded_all;
+        click_control(&ctx, &mut app, "row", "Family 005");
+        panel(&ctx, &mut app, vec![]);
+        assert_eq!(
+            app.settings.recent_fonts.first().map(String::as_str),
+            Some("Family 005")
+        );
+        assert_eq!(app.font_preview.loaded_all, loaded_before);
+        assert_font_list_scroll_preserved(&ctx, scroll_before);
+    }
+
+    #[test]
+    fn creating_text_from_a_preview_preserves_font_list_scroll_position() {
+        let ctx = crate::theme::ui_context();
+        let mut app = crate::app::App::headless();
+        app.font_families = (0..100).map(|i| format!("Family {i:03}")).collect();
+        scroll_font_list(&ctx, &mut app);
+        let scroll_before = font_list_scroll_offset(&ctx);
+        let loaded_before = app.font_preview.loaded_all;
+        app.create_font_preview_text(
+            tracedraw_core::geometry::Point::new(25.0, 30.0),
+            "Preview text",
+            "Family 003",
+        )
+        .unwrap();
+        panel(&ctx, &mut app, vec![]);
+        assert_eq!(
+            app.settings.recent_fonts.first().map(String::as_str),
+            Some("Family 003")
+        );
+        assert_eq!(app.font_preview.loaded_all, loaded_before);
+        assert_font_list_scroll_preserved(&ctx, scroll_before);
+    }
+
     #[test]
     fn font_preview_favorite_toggle_persists() {
         let ctx = crate::theme::ui_context();
@@ -487,8 +595,8 @@ mod tests {
         app.settings.font_preview_favorites = names(&["Family 000", "Family 001", "Family 002"]);
         panel(&ctx, &mut app, vec![]);
         assert!(
-            app.font_preview.loaded_all < initial,
-            "favorites use some of All's first viewport"
+            app.font_preview.loaded_all == initial,
+            "changing groups preserves the loaded All page"
         );
     }
 
