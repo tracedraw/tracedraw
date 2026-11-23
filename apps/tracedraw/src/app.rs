@@ -1929,6 +1929,8 @@ pub struct App {
     pub pan_inertia: crate::view_motion::PanInertia,
     /// The Font Sampler docker.
     pub font_sampler: crate::ui::font_sampler::FontSampler,
+    /// The Font Preview docker's input and progressive loading state.
+    pub font_preview: crate::ui::font_preview_docker::FontPreviewState,
     /// View > Draw in Perspective.
     pub perspective: Option<crate::perspective_draw::Session>,
     /// Effects > Effect Picker.
@@ -3805,6 +3807,7 @@ impl App {
             benchmark: Default::default(),
             pan_inertia: Default::default(),
             font_sampler: Default::default(),
+            font_preview: Default::default(),
             perspective: None,
             effect_picker: Default::default(),
             comments: Default::default(),

@@ -941,6 +941,9 @@ pub struct Settings {
     /// The font lists' fonts used last, newest first.
     #[serde(default)]
     pub recent_fonts: Vec<String>,
+    /// Favorite font families in Font Preview.
+    #[serde(default)]
+    pub font_preview_favorites: Vec<String>,
     /// The font lists' filter choices show beside the list: left open,
     /// they show again the next time a font list opens (#867).
     #[serde(default)]
@@ -2920,6 +2923,7 @@ impl Default for Settings {
             pixel_keep_layers: true,
             pixel_save_layers: false,
             recent_fonts: Vec::new(),
+            font_preview_favorites: Vec::new(),
             font_filter_open: false,
             font_english_names: true,
             show_recent_fonts: true,
@@ -3459,6 +3463,19 @@ mod tests {
         s.touch_recent(&dir.join(".").join("a.tdraw"));
         assert_eq!(s.recent_files.len(), 1);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn font_preview_favorites_default_and_round_trip() {
+        let old: super::Settings =
+            serde_json::from_str(r#"{"language":"en"}"#).expect("old settings");
+        assert!(old.font_preview_favorites.is_empty());
+        assert!(super::Settings::default().font_preview_favorites.is_empty());
+        let mut settings = old;
+        settings.font_preview_favorites = vec!["Noto Sans".into(), "DejaVu Serif".into()];
+        let json = serde_json::to_string(&settings).expect("save settings");
+        let restored: super::Settings = serde_json::from_str(&json).expect("load settings");
+        assert_eq!(restored.font_preview_favorites, ["Noto Sans", "DejaVu Serif"]);
     }
 
     /// Stored defaults from an earlier version (RGB black text, and any

@@ -67,6 +67,7 @@ pub mod focus_bar;
 pub mod font_list;
 pub mod chart_dialog;
 pub mod font_manager;
+pub mod font_preview_docker;
 pub mod font_sampler;
 pub mod formula_dialog;
 pub mod pins_dialog;
