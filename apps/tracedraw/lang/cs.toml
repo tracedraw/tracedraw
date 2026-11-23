@@ -12703,3 +12703,4 @@ font_preview.unavailable = "Náhled není dostupný" # mt
 font_preview.apply = "Kliknutím použijete na vybraný text; přetažením do kresby vytvoříte text" # mt
 font_preview.no_matches = "Žádná odpovídající písma" # mt
 menu.text.font_preview = "Náhled písem" # mt
+dialog.local_build = "Místní sestavení: {version}" # mt

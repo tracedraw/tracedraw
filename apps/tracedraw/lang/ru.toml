@@ -12703,3 +12703,4 @@ font_preview.unavailable = "Предпросмотр недоступен" # mt
 font_preview.apply = "Нажмите для применения к выделенному тексту; перетащите на рисунок для создания текста" # mt
 font_preview.no_matches = "Подходящие шрифты не найдены" # mt
 menu.text.font_preview = "Предпросмотр шрифтов" # mt
+dialog.local_build = "Локальная сборка: {version}" # mt

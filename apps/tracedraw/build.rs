@@ -1,6 +1,12 @@
 // Embed the icon and version info into the Windows executable, and list
 // the fonts bundled into the browser build.
 fn main() {
+    println!("cargo:rerun-if-env-changed=TRACEDRAW_LOCAL_VERSION");
+    if let Ok(version) = std::env::var("TRACEDRAW_LOCAL_VERSION") {
+        if !version.trim().is_empty() {
+            println!("cargo:rustc-env=TRACEDRAW_LOCAL_VERSION={version}");
+        }
+    }
     web_fonts();
     println!("cargo:rerun-if-changed=../../assets/icon/tracedraw.ico");
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows") {

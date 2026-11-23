@@ -12703,3 +12703,4 @@ font_preview.unavailable = "Voorbeeld niet beschikbaar" # mt
 font_preview.apply = "Klik om op geselecteerde tekst toe te passen; sleep naar de tekening om tekst te maken" # mt
 font_preview.no_matches = "Geen overeenkomende lettertypen" # mt
 menu.text.font_preview = "Lettertypevoorbeeld" # mt
+dialog.local_build = "Lokale build: {version}" # mt

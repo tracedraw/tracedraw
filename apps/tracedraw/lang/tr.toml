@@ -12703,3 +12703,4 @@ font_preview.unavailable = "Önizleme kullanılamıyor" # mt
 font_preview.apply = "Seçili metne uygulamak için tıklayın; metin oluşturmak için çizime sürükleyin" # mt
 font_preview.no_matches = "Eşleşen yazı tipi yok" # mt
 menu.text.font_preview = "Yazı tipi önizlemesi" # mt
+dialog.local_build = "Yerel derleme: {version}" # mt

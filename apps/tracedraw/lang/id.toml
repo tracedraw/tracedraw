@@ -12703,3 +12703,4 @@ font_preview.unavailable = "Pratinjau tidak tersedia" # mt
 font_preview.apply = "Klik untuk menerapkan ke teks terpilih; seret ke gambar untuk membuat teks" # mt
 font_preview.no_matches = "Tidak ada font yang cocok" # mt
 menu.text.font_preview = "Pratinjau Font" # mt
+dialog.local_build = "Build lokal: {version}" # mt

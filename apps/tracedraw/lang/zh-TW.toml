@@ -12703,3 +12703,4 @@ font_preview.unavailable = "無法預覽" # mt
 font_preview.apply = "按一下以套用至所選文字；拖到繪圖中以建立文字" # mt
 font_preview.no_matches = "沒有符合的字型" # mt
 menu.text.font_preview = "字型預覽" # mt
+dialog.local_build = "本機版本：{version}" # mt

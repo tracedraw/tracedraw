@@ -12703,3 +12703,4 @@ font_preview.unavailable = "ບໍ່ມີຕົວຢ່າງ" # mt
 font_preview.apply = "ຄລິກເພື່ອນຳໃຊ້ກັບຂໍ້ຄວາມທີ່ເລືອກ; ລາກໃສ່ຮູບແຕ້ມເພື່ອສ້າງຂໍ້ຄວາມ" # mt
 font_preview.no_matches = "ບໍ່ພົບຟອນທີ່ກົງກັນ" # mt
 menu.text.font_preview = "ຕົວຢ່າງຟອນ" # mt
+dialog.local_build = "ສ້າງໃນເຄື່ອງ: {version}" # mt

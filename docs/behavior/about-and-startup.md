@@ -11,8 +11,10 @@ button) 480 points wide:
   (`#5CAEFF`) curves on the right with one selected node (a square node,
   two handles along the tangent, round handle ends), the 76 px
   application icon, the name in the bold face at 29 px ("Trace" white,
-  "Draw" `#7FC3FF`), the tagline and the version in a rounded chip,
-  then a green ALPHA badge whose tooltip says the program is at an
+  "Draw" `#7FC3FF`), the tagline and the upstream version in a rounded
+  chip. A locally built package can also show its local build version on
+  the next line when `TRACEDRAW_LOCAL_VERSION` was set at compile time,
+  with a green ALPHA badge beside the version chip whose tooltip says the program is at an
   early stage: most tools work, some features are missing or
   incomplete, keep copies of important files, report problems on
   GitHub.

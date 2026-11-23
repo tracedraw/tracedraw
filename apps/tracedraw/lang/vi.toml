@@ -12698,3 +12698,4 @@ font_preview.unavailable = "Không có bản xem trước" # mt
 font_preview.apply = "Nhấp để áp dụng cho văn bản đã chọn; kéo vào bản vẽ để tạo văn bản" # mt
 font_preview.no_matches = "Không có phông chữ phù hợp" # mt
 menu.text.font_preview = "Xem trước phông chữ" # mt
+dialog.local_build = "Bản dựng cục bộ: {version}" # mt

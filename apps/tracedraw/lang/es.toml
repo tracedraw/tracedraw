@@ -12703,3 +12703,4 @@ font_preview.unavailable = "Vista previa no disponible" # mt
 font_preview.apply = "Haz clic para aplicar al texto seleccionado; arrastra al dibujo para crear texto" # mt
 font_preview.no_matches = "No hay fuentes coincidentes" # mt
 menu.text.font_preview = "Vista previa de fuentes" # mt
+dialog.local_build = "Versión local: {version}" # mt

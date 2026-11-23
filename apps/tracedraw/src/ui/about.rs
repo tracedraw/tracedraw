@@ -22,6 +22,14 @@ const BODY_TOP: f32 = 12.0;
 /// it meets the window border.
 const BLEED: f32 = 14.0 + crate::ui::chrome::EDGE;
 
+fn local_version_line(version: Option<&str>) -> Option<String> {
+    let version = version?.trim();
+    if version.is_empty() {
+        return None;
+    }
+    Some(trf("dialog.local_build", &[("version", version)]))
+}
+
 /// The banner across the top of the dialog body.
 fn banner(ui: &mut Ui, icon: Option<&TextureHandle>) {
     let (slot, _) = ui.allocate_exact_size(
@@ -54,8 +62,19 @@ fn banner(ui: &mut Ui, icon: Option<&TextureHandle>) {
         FontId::proportional(11.5),
         Color32::from_rgb(0xE4, 0xEC, 0xF8),
     );
+    let local_version = local_version_line(option_env!("TRACEDRAW_LOCAL_VERSION"));
+    let local_version = local_version.map(|text| {
+        painter.layout_no_wrap(
+            text,
+            FontId::proportional(10.5),
+            Color32::from_rgb(0xC8, 0xD7, 0xEB),
+        )
+    });
     let chip = version.size() + Vec2::new(16.0, 6.0);
-    let block_h = name.size().y + 2.0 + tagline.size().y + 10.0 + chip.y;
+    let local_version_h = local_version
+        .as_ref()
+        .map_or(0.0, |version| version.size().y + 2.0);
+    let block_h = name.size().y + 2.0 + tagline.size().y + 10.0 + chip.y + local_version_h;
     let left = icon_rect.right() + 20.0;
     let mut y = rect.center().y - block_h / 2.0;
     let name_h = name.size().y;
@@ -73,6 +92,13 @@ fn banner(ui: &mut Ui, icon: Option<&TextureHandle>) {
         egui::StrokeKind::Inside,
     );
     painter.galley(chip_rect.min + Vec2::new(8.0, 3.0), version, Color32::WHITE);
+    if let Some(local_version) = local_version {
+        painter.galley(
+            Pos2::new(chip_rect.left() + 1.0, chip_rect.bottom() + 2.0),
+            local_version,
+            Color32::from_rgb(0xC8, 0xD7, 0xEB),
+        );
+    }
     // The ALPHA badge beside the version, its meaning on hover.
     let alpha = painter.layout_no_wrap(
         tr("dialog.alpha"),
@@ -181,6 +207,17 @@ pub fn about_dialog(app: &mut App, ctx: &Context, close: &mut bool) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn local_build_version_is_shown_only_when_nonempty() {
+        assert_eq!(local_version_line(None), None);
+        assert_eq!(local_version_line(Some("")), None);
+        assert_eq!(local_version_line(Some("  ")), None);
+        assert_eq!(
+            local_version_line(Some("0.51.0+git.20261123.3.local1")),
+            Some("Local build: 0.51.0+git.20261123.3.local1".to_owned()),
+        );
+    }
 
     #[test]
     fn the_about_box_draws_on_the_welcome_screen() {

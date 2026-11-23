@@ -12703,3 +12703,4 @@ font_preview.unavailable = "Vorschau nicht verfügbar" # mt
 font_preview.apply = "Klicken, um die Schrift auf ausgewählten Text anzuwenden; in die Zeichnung ziehen, um Text zu erstellen" # mt
 font_preview.no_matches = "Keine passenden Schriften" # mt
 menu.text.font_preview = "Schriftvorschau" # mt
+dialog.local_build = "Lokaler Build: {version}" # mt

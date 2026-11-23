@@ -12703,3 +12703,4 @@ font_preview.unavailable = "पूर्वावलोकन उपलब्ध
 font_preview.apply = "चयनित पाठ पर लागू करने के लिए क्लिक करें; पाठ बनाने के लिए चित्र पर खींचें" # mt
 font_preview.no_matches = "कोई मेल खाने वाला फ़ॉन्ट नहीं" # mt
 menu.text.font_preview = "फ़ॉन्ट पूर्वावलोकन" # mt
+dialog.local_build = "स्थानीय बिल्ड: {version}" # mt

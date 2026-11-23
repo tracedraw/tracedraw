@@ -12703,3 +12703,4 @@ font_preview.unavailable = "Anteprima non disponibile" # mt
 font_preview.apply = "Fai clic per applicare al testo selezionato; trascina sul disegno per creare testo" # mt
 font_preview.no_matches = "Nessun carattere corrispondente" # mt
 menu.text.font_preview = "Anteprima caratteri" # mt
+dialog.local_build = "Build locale: {version}" # mt

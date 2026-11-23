@@ -12703,3 +12703,4 @@ font_preview.unavailable = "プレビューを表示できません" # mt
 font_preview.apply = "クリックして選択したテキストに適用。図面にドラッグしてテキストを作成" # mt
 font_preview.no_matches = "一致するフォントがありません" # mt
 menu.text.font_preview = "フォントプレビュー" # mt
+dialog.local_build = "ローカルビルド: {version}" # mt
