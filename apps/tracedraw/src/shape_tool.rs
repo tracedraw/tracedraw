@@ -409,7 +409,7 @@ impl App {
             for n in nodes::nodes(&(t * path)) {
                 let chosen = shown.contains(&(*id, n.index));
                 let mut spots = vec![n.pos];
-                if chosen {
+                if chosen && self.node_selection.len() == 1 {
                     spots.extend(n.ctrl_in);
                     spots.extend(n.ctrl_out);
                 }

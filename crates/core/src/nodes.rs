@@ -666,11 +666,10 @@ pub fn delete_node(path: &BezPath, index: usize) -> BezPath {
     BezPath::from_vec(els)
 }
 
-/// Delete the nodes `indices` together. Two or more neighbouring nodes
-/// going at once become one curve between the nodes either side, fitted
-/// to the old segments, so the outline keeps its general shape even when
-/// every segment was a line (#675). A lone node goes as [`delete_node`]
-/// takes it. One pass over the path, however many nodes go.
+/// Delete the nodes `indices` together. A run joined entirely by straight
+/// segments stays a line; if the run or either neighboring segment is a
+/// curve, the replacement is fitted to the old segments. A lone node goes
+/// as [`delete_node`] takes it. One pass over the path, however many nodes go.
 pub fn delete_nodes(path: &BezPath, indices: &[usize]) -> BezPath {
     let els: Vec<PathEl> = normalize(path).elements().to_vec();
     let gone: std::collections::HashSet<usize> = indices.iter().copied().collect();
@@ -757,12 +756,19 @@ fn rebuild_without(
             [one] => *one,
             [seg_a, seg_b] => joined_segment(start, *seg_a, *seg_b).unwrap_or(PathEl::LineTo(end)),
             _ => {
-                // The kept nodes' sides outside the run: a curve there (or
-                // in the run's end segment) holds the tangent, so a smooth
-                // node stays smooth; between lines the handle is free.
-                let hold_start = !is_line(segs.first()) || !is_line(nodes[a].2.as_ref());
-                let hold_end = !is_line(segs.last()) || !is_line(leaving(c).as_ref());
-                fitted_run(start, &segs, hold_start, hold_end).unwrap_or(PathEl::LineTo(end))
+                let only_lines = segs.iter().all(|seg| matches!(seg, PathEl::LineTo(_)))
+                    && is_line(nodes[a].2.as_ref())
+                    && is_line(leaving(c).as_ref());
+                if only_lines {
+                    PathEl::LineTo(end)
+                } else {
+                    // The kept nodes' sides outside the run: a curve there
+                    // (or in the run's end segment) holds the tangent, so a
+                    // smooth node stays smooth.
+                    let hold_start = !is_line(segs.first()) || !is_line(nodes[a].2.as_ref());
+                    let hold_end = !is_line(segs.last()) || !is_line(leaving(c).as_ref());
+                    fitted_run(start, &segs, hold_start, hold_end).unwrap_or(PathEl::LineTo(end))
+                }
             }
         };
         let closing = closed && i + 1 == ends.len();
@@ -3157,22 +3163,14 @@ mod tests {
         p
     }
 
-    /// Two neighbouring line nodes deleted together become one curve
-    /// fitted to the old corner, keeping the outer directions (#675).
+    /// A run of deleted nodes between lines becomes a straight line.
     #[test]
-    fn neighbouring_line_nodes_deleted_together_become_a_curve() {
+    fn neighbouring_line_nodes_deleted_together_become_a_line() {
         let q = delete_nodes(&square(), &[1, 2]);
         let els = q.elements();
         assert_eq!(nodes(&q).len(), 2, "{els:?}");
         assert_eq!(els[0], PathEl::MoveTo(Point::new(0.0, 0.0)));
-        let PathEl::CurveTo(c1, c2, end) = els[1] else {
-            panic!("a curve: {els:?}");
-        };
-        assert_eq!(end, Point::new(0.0, 10.0));
-        // The curve reaches out towards the old right side.
-        assert!(c1.x > 5.0 && c2.x > 5.0, "{c1:?} {c2:?}");
-        let b = kurbo::Shape::bounding_box(&q);
-        assert!(b.x1 > 6.0 && b.x1 < 12.0, "{b:?}");
+        assert_eq!(els[1], PathEl::LineTo(Point::new(0.0, 10.0)));
         // The closing line is still the ClosePath's own.
         assert_eq!(els.len(), 3);
         assert_eq!(els[2], PathEl::ClosePath);
@@ -3193,6 +3191,12 @@ mod tests {
         let ns = nodes(&p);
         assert_eq!(ns.len(), 4);
         let q = delete_nodes(&p, &[ns[1].index, ns[2].index]);
+        assert!(
+            q.elements()
+                .iter()
+                .any(|e| matches!(e, PathEl::CurveTo(..))),
+            "the joined curve run stays a curve: {q:?}"
+        );
         let left = nodes(&q);
         assert_eq!(left.len(), 2, "{q:?}");
         for n in &left {
@@ -3220,6 +3224,10 @@ mod tests {
         p.line_to((40.0, 0.0));
         p.line_to((50.0, 0.0));
         let q = delete_nodes(&p, &[2, 3]);
+        assert!(
+            q.elements().iter().any(|e| matches!(e, PathEl::CurveTo(..))),
+            "the line run next to a curve remains a curve: {q:?}"
+        );
         let ns = nodes(&q);
         assert_eq!(ns.len(), 4, "{q:?}");
         let n = ns[1];
@@ -3290,27 +3298,22 @@ mod tests {
         );
     }
 
-    /// A run through a closed curve's start goes the same way: the curve
-    /// starts at the next node kept.
+    /// A run of deleted nodes between straight segments stays straight,
+    /// including when it crosses a closed path's start.
     #[test]
-    fn a_run_through_the_start_of_a_closed_curve_becomes_a_curve() {
+    fn a_run_through_the_start_of_a_closed_path_stays_straight() {
         let q = delete_nodes(&square(), &[0, 3]);
         let els = q.elements();
         assert_eq!(nodes(&q).len(), 2, "{els:?}");
         assert_eq!(els[0], PathEl::MoveTo(Point::new(10.0, 0.0)));
         assert_eq!(els[1], PathEl::LineTo(Point::new(10.0, 10.0)));
-        let PathEl::CurveTo(c1, c2, end) = els[2] else {
-            panic!("a curve: {els:?}");
-        };
-        assert_eq!(end, Point::new(10.0, 0.0));
-        assert!(c1.x < 7.0 && c2.x < 7.0, "{c1:?} {c2:?}");
-        assert_eq!(els[3], PathEl::ClosePath);
+        assert_eq!(els[2], PathEl::ClosePath);
     }
 
-    /// On an open curve the run between the ends becomes one curve; a run
+    /// On an open path a run of nodes between lines becomes a line; a run
     /// at an end only shortens it.
     #[test]
-    fn runs_on_an_open_curve() {
+    fn runs_on_an_open_path() {
         let mut p = BezPath::new();
         p.move_to((0.0, 0.0));
         p.line_to((10.0, 0.0));
@@ -3319,12 +3322,9 @@ mod tests {
         p.line_to((40.0, 0.0));
         let q = delete_nodes(&p, &[1, 2, 3]);
         assert_eq!(q.elements().len(), 2, "{q:?}");
-        let PathEl::CurveTo(_, _, end) = q.elements()[1] else {
-            panic!("a curve: {q:?}");
-        };
-        assert_eq!(end, Point::new(40.0, 0.0));
-        assert!(kurbo::Shape::bounding_box(&q).y1 > 2.0, "{q:?}");
-        // The last two nodes: the curve ends at the third.
+        assert_eq!(q.elements()[1], PathEl::LineTo(Point::new(40.0, 0.0)));
+        // Deleting the final nodes shortens the path without changing the
+        // earlier corner.
         let q = delete_nodes(&p, &[3, 4]);
         assert_eq!(nodes(&q).len(), 3, "{q:?}");
         assert_eq!(

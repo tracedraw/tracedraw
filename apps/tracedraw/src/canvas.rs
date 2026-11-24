@@ -4096,7 +4096,7 @@ fn draw_node_marquees(app: &App, painter: &Painter) {
 /// Shape tool overlay, as Options > Nodes and Handles sets it: nodes
 /// shaped by type (cusp, smooth, symmetrical), the selected ones filled
 /// with the main colour, the others white or hollow, the first node of a
-/// curve larger, handles of the selected nodes, and the first and last
+/// curve larger, handles of one selected node, and the first and last
 /// nodes turned along the curve to show its direction (#3038).
 fn draw_nodes(app: &App, painter: &Painter) {
     use tracedraw_core::nodes;

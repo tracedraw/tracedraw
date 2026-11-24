@@ -3872,10 +3872,9 @@ fn dropping_an_end_node_on_another_end_node_joins_them() {
     );
 }
 
-/// Two neighbouring line nodes deleted together leave a curve keeping
-/// the outline's general shape, not a straight line (#675).
+/// Two neighbouring line nodes deleted together leave a straight line.
 #[test]
-fn deleting_two_neighbouring_line_nodes_leaves_a_curve() {
+fn deleting_two_neighbouring_line_nodes_leaves_a_line() {
     use tracedraw_core::geometry::{PathEl, Shape as _};
     let (ctx, mut app, id) = setup();
     app.convert_to_curves();
@@ -3895,15 +3894,14 @@ fn deleting_two_neighbouring_line_nodes_leaves_a_curve() {
         other => panic!("not a curve: {other:?}"),
     };
     assert_eq!(tracedraw_core::nodes::nodes(&p).len(), 2, "{p:?}");
-    assert!(
-        p.elements()
-            .iter()
-            .any(|e| matches!(e, PathEl::CurveTo(..))),
+    assert_eq!(
+        p.elements()[1],
+        PathEl::LineTo(Point::new(10.0, 40.0)),
         "{p:?}"
     );
-    // The curve bulges out towards where the right side was.
+    // The straight replacement passes between the two remaining nodes.
     let b = p.bounding_box();
-    assert!(b.x1 > 35.0 && b.x1 < 65.0, "{b:?}");
+    assert_eq!(b.x1, 10.0, "{b:?}");
     // One undo step brings the nodes back.
     app.undo();
     let p = match app.doc().find_shape(id).map(|s| s.kind.clone()) {
@@ -13455,6 +13453,43 @@ fn frame_shapes(ctx: &egui::Context, app: &mut App, events: Vec<Event>) -> Vec<e
     all
 }
 
+#[test]
+fn node_control_handles_show_only_for_a_single_selected_node() {
+    use tracedraw_core::nodes::Which;
+
+    let (ctx, mut app, _) = setup();
+    let mut path = tracedraw_core::BezPath::new();
+    path.move_to((100.0, 100.0));
+    path.curve_to((110.0, 130.0), (140.0, 130.0), (150.0, 100.0));
+    let id = app
+        .new_shape(ShapeKind::Path {
+            path,
+            closed: false,
+        })
+        .expect("a curve");
+    app.select(vec![id]);
+    app.set_tool(Tool::Shape);
+    app.node_selection = vec![(id, 0), (id, 1)];
+
+    let control_heads = |shapes: &[egui::Shape]| {
+        shapes
+            .iter()
+            .filter(|s| {
+                matches!(s, egui::Shape::Path(ps) if ps.closed && ps.points.len() == 3
+                    && ps.stroke.color == egui::epaint::ColorMode::Solid(egui::Color32::WHITE))
+            })
+            .count()
+    };
+    assert_eq!(control_heads(&frame_shapes(&ctx, &mut app, Vec::new())), 0);
+    let control = Point::new(110.0, 130.0);
+    assert_eq!(app.ctrl_handle_at(control), None);
+    assert!(!app.near_selected_nodes(control));
+
+    app.node_selection = vec![(id, 0)];
+    assert_eq!(control_heads(&frame_shapes(&ctx, &mut app, Vec::new())), 1);
+    assert_eq!(app.ctrl_handle_at(control), Some((id, 0, Which::Out)));
+}
+
 /// Overlays show on any colour (#670): a rectangle being drawn has a
 /// black line on a white one over its outline, the selection handles
 /// are black with a white edge, and a node's control handle is dashed on
@@ -13540,7 +13575,7 @@ fn overlays_are_drawn_on_a_white_line() {
                 && ps.stroke.color == egui::epaint::ColorMode::Solid(egui::Color32::WHITE))
         })
         .count();
-    assert!(heads >= 2, "{heads}");
+    assert!(heads >= 1, "one selected node shows its control handle");
     // The handle line: white under blue dashes of the same width, so
     // the dashes go blue and white in turn (#670).
     assert!(shapes.iter().any(|s| matches!(s, egui::Shape::LineSegment { stroke, .. }

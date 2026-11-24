@@ -57,8 +57,8 @@ over a control handle, a wave over a segment.
   segment to mark a spot, then press <kbd>+</kbd> to add a node there.
 - <kbd>Delete</kbd> or <kbd>-</kbd> deletes the selected nodes; <kbd>+</kbd>
   adds a node in the middle of each segment that ends at them. Neighbouring
-  nodes deleted together leave one curve fitted to the old outline, so the
-  shape keeps its general form.
+  nodes deleted between straight segments leave one straight line. If the
+  deletion joins a line and a curve or two curves, the result stays a curve.
 - With nodes selected, <kbd>C</kbd> makes them cusp, <kbd>S</kbd> smooth
   and <kbd>Y</kbd> symmetrical.
 - With nodes selected, <kbd>Ctrl+C</kbd> copies the segments between them as

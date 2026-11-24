@@ -1718,7 +1718,9 @@ pub fn edit_keeping_fillets(
         }
         if let Some((seg, i)) = sub.segs.last() {
             let start = sub.segs.first().map(|(s, _)| s.eval(0.0));
-            if start.is_some_and(|p| (seg.eval(1.0) - p).hypot() < 1e-9) && !chosen_nodes.contains(i) {
+            if start.is_some_and(|p| (seg.eval(1.0) - p).hypot() < 1e-9)
+                && !chosen_nodes.contains(i)
+            {
                 chosen_nodes.push(*i);
             }
         }
