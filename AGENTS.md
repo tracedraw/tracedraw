@@ -145,5 +145,8 @@ behind it, and never add a feature without updating the row.
 
 ## Local fork delivery rules
 
-- After the user approves an implementation, commit the completed task and its relevant documentation and fixtures before reporting completion. Keep generated packages and build outputs ignored, and leave no task changes uncommitted.
-- When updating or installing the local app, sync and rebase the local customization branch while preserving all user changes, then build and install from that branch. Never substitute a plain upstream build for the customized local app.
+Standing workflow: sync, rebase, fix conflicts, build, install.
+
+- After completing any task, always commit its changes, including relevant documentation and fixtures. Keep generated packages and build outputs ignored; leave no completed task work uncommitted.
+- Preserve all user changes in the local installed build. Sync and rebase the local customization branch, resolve conflicts by integrating upstream and local intent, verify the result, then build and install from that branch.
+- Never substitute a plain upstream build for the customized local app or drop local features to resolve conflicts. Preserve recovery references and existing stashes. Ask only when a conflict requires a genuinely ambiguous product decision.
