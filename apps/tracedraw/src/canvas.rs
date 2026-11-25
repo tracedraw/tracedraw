@@ -4096,8 +4096,9 @@ fn draw_node_marquees(app: &App, painter: &Painter) {
 /// Shape tool overlay, as Options > Nodes and Handles sets it: nodes
 /// shaped by type (cusp, smooth, symmetrical), the selected ones filled
 /// with the main colour, the others white or hollow, the first node of a
-/// curve larger, handles of one selected node, and the first and last
-/// nodes turned along the curve to show its direction (#3038).
+/// curve larger, handles of one selected node and its immediate neighbours,
+/// and the first and last nodes turned along the curve to show its direction
+/// (#3038).
 fn draw_nodes(app: &App, painter: &Painter) {
     use tracedraw_core::nodes;
     let view = &app.view;
@@ -4343,9 +4344,7 @@ fn draw_nodes(app: &App, painter: &Painter) {
             painter.add(egui::Shape::line(pts, EStroke::new(1.0, outline)));
         }
         let all = nodes::nodes(path);
-        // The nodes whose handles show (#4337): one chosen node and its
-        // neighbours, none while several are chosen.
-        let shown = app.handle_nodes();
+        let visible_control_nodes = app.visible_control_nodes(s.id, path, &all);
         // The direction (#3038, #2578): the first node of every subpath is
         // a triangle pointing the way the curve leaves it, and the last
         // node of an open subpath one pointing the way it arrives, so
@@ -4374,7 +4373,7 @@ fn draw_nodes(app: &App, painter: &Painter) {
             let selected = app.node_selection.contains(&(s.id, n.index))
                 && chosen_segment != Some((s.id, n.index));
             let p = view.to_screen(s.transform * n.pos);
-            if shown.contains(&(s.id, n.index)) && chosen_segment != Some((s.id, n.index)) {
+            if visible_control_nodes.contains(&n.index) && chosen_segment != Some((s.id, n.index)) {
                 for c in [n.ctrl_in, n.ctrl_out].into_iter().flatten() {
                     let cp = view.to_screen(s.transform * c);
                     draw_control_handle(painter, p, cp, main, prefs.control_head());

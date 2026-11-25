@@ -13454,7 +13454,7 @@ fn frame_shapes(ctx: &egui::Context, app: &mut App, events: Vec<Event>) -> Vec<e
 }
 
 #[test]
-fn node_control_handles_show_only_for_a_single_selected_node() {
+fn node_control_handles_show_for_a_single_node_and_its_neighbours() {
     use tracedraw_core::nodes::Which;
 
     let (ctx, mut app, _) = setup();
@@ -13486,8 +13486,13 @@ fn node_control_handles_show_only_for_a_single_selected_node() {
     assert!(!app.near_selected_nodes(control));
 
     app.node_selection = vec![(id, 0)];
-    assert_eq!(control_heads(&frame_shapes(&ctx, &mut app, Vec::new())), 1);
+    assert_eq!(control_heads(&frame_shapes(&ctx, &mut app, Vec::new())), 2);
     assert_eq!(app.ctrl_handle_at(control), Some((id, 0, Which::Out)));
+    let adjacent_control = Point::new(140.0, 130.0);
+    assert_eq!(
+        app.ctrl_handle_at(adjacent_control),
+        Some((id, 1, Which::In))
+    );
 }
 
 /// Overlays show on any colour (#670): a rectangle being drawn has a

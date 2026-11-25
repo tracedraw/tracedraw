@@ -406,10 +406,12 @@ impl App {
             let Some((path, _, t)) = self.path_of(*id) else {
                 continue;
             };
-            for n in nodes::nodes(&(t * path)) {
-                let chosen = shown.contains(&(*id, n.index));
+            let path = t * path;
+            let all = nodes::nodes(&path);
+            let handles = self.visible_control_nodes(*id, &path, &all);
+            for n in all {
                 let mut spots = vec![n.pos];
-                if chosen && self.node_selection.len() == 1 {
+                if handles.contains(&n.index) {
                     spots.extend(n.ctrl_in);
                     spots.extend(n.ctrl_out);
                 }
@@ -421,6 +423,46 @@ impl App {
         self.shape_tool_shapes()
             .iter()
             .any(|s| crate::kind_nodes::node_at(s, p, reach).is_some())
+    }
+
+    /// Nodes whose control handles are visible: the chosen node and its
+    /// immediate neighbours on the same open or closed subpath. A multi-node
+    /// selection keeps every handle hidden.
+    pub(crate) fn visible_control_nodes(
+        &self,
+        id: ShapeId,
+        path: &BezPath,
+        all: &[nodes::Node],
+    ) -> Vec<usize> {
+        let [(selected_id, selected_index)] = self.node_selection.as_slice() else {
+            return Vec::new();
+        };
+        if *selected_id != id {
+            return Vec::new();
+        }
+        let Some(selected_pos) = all.iter().position(|n| n.index == *selected_index) else {
+            return Vec::new();
+        };
+        let first = (0..=selected_pos)
+            .rev()
+            .find(|&i| all[i].is_start)
+            .unwrap_or(selected_pos);
+        let end = (selected_pos + 1..all.len())
+            .find(|&i| all[i].is_start)
+            .unwrap_or(all.len());
+        let closed = nodes::segment_into(path, all[first].index).is_some();
+        let mut visible = vec![*selected_index];
+        if selected_pos > first {
+            visible.push(all[selected_pos - 1].index);
+        } else if closed && end > first + 1 {
+            visible.push(all[end - 1].index);
+        }
+        if selected_pos + 1 < end {
+            visible.push(all[selected_pos + 1].index);
+        } else if closed && end > first + 1 {
+            visible.push(all[first].index);
+        }
+        visible
     }
 
     /// A rectangle, ellipse or polygon node of the selection under the
@@ -494,20 +536,19 @@ impl App {
             }
             return best.map(|b| b.0);
         }
-        // The nodes whose handles show (#4337), each curve worked out once.
-        let shown = self.handle_nodes();
-        for (k, &(id, _)) in shown.iter().enumerate() {
-            if shown[..k].iter().any(|s| s.0 == id) {
-                continue;
-            }
-            let Some((path, _, t)) = self.path_of(id) else {
-                continue;
-            };
-            for n in nodes::nodes(&(t * path)) {
-                if shown.contains(&(id, n.index)) {
-                    take((id, n.index, Which::In), n.ctrl_in);
-                    take((id, n.index, Which::Out), n.ctrl_out);
-                }
+        let [(id, _)] = self.node_selection.as_slice() else {
+            return None;
+        };
+        let Some((path, _, t)) = self.path_of(*id) else {
+            return None;
+        };
+        let path = t * path;
+        let all = nodes::nodes(&path);
+        let handles = self.visible_control_nodes(*id, &path, &all);
+        for n in all {
+            if handles.contains(&n.index) {
+                take((*id, n.index, Which::In), n.ctrl_in);
+                take((*id, n.index, Which::Out), n.ctrl_out);
             }
         }
         best.map(|b| b.0)
