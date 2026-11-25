@@ -142,3 +142,8 @@ behind it, and never add a feature without updating the row.
   as bare literals in the UI.
 - Acceptance criteria in `docs/acceptance.md` are tests; when one changes,
   change the test.
+
+## Local fork delivery rules
+
+- After the user approves an implementation, commit the completed task and its relevant documentation and fixtures before reporting completion. Keep generated packages and build outputs ignored, and leave no task changes uncommitted.
+- When updating or installing the local app, sync and rebase the local customization branch while preserving all user changes, then build and install from that branch. Never substitute a plain upstream build for the customized local app.
