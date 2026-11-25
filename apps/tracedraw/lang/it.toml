@@ -12704,3 +12704,10 @@ font_preview.apply = "Fai clic per applicare al testo selezionato; trascina sul 
 font_preview.no_matches = "Nessun carattere corrispondente" # mt
 menu.text.font_preview = "Anteprima caratteri" # mt
 dialog.local_build = "Build locale: {version}" # mt
+
+options.preview_fit_page = "Adatta la pagina allo schermo" # mt
+options.preview_fit_page_tip = "F9 mostra la pagina intera grande quanto lo schermo permette, invece del disegno allo zoom che ha nella finestra. I tasti più e meno continuano a zoomare." # mt
+docker.title_floating_desc = "Trascinare il titolo per spostare il pannello. Doppio clic per riagganciarlo dove era. Clic destro per Riaggancia e per scegliere dove metterlo." # mt
+menu.object.copy_layer_effects_from = "Effetti livello da..." # mt
+drop.copy_effects_here = "Copia qui gli effetti livello" # mt
+effects.drag_to_object = "Trascinare il nome su un altro oggetto della pagina per dargli una copia di questo effetto." # mt

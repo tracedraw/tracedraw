@@ -12699,3 +12699,10 @@ font_preview.apply = "Nhấp để áp dụng cho văn bản đã chọn; kéo v
 font_preview.no_matches = "Không có phông chữ phù hợp" # mt
 menu.text.font_preview = "Xem trước phông chữ" # mt
 dialog.local_build = "Bản dựng cục bộ: {version}" # mt
+
+options.preview_fit_page = "Vừa trang với màn hình" # mt
+options.preview_fit_page_tip = "F9 hiển thị toàn bộ trang lớn nhất mà màn hình cho phép, thay vì bản vẽ ở mức thu phóng trong cửa sổ. Phím cộng và trừ vẫn thu phóng." # mt
+docker.title_floating_desc = "Kéo tiêu đề để di chuyển bảng điều khiển. Nhấp đúp để gắn lại bảng vào chỗ cũ. Nhấp chuột phải để Gắn lại và chọn nơi đặt nó." # mt
+menu.object.copy_layer_effects_from = "Hiệu ứng lớp từ..." # mt
+drop.copy_effects_here = "Sao chép hiệu ứng lớp vào đây" # mt
+effects.drag_to_object = "Kéo tên lên một đối tượng khác trên trang để gán cho nó một bản sao của hiệu ứng này." # mt

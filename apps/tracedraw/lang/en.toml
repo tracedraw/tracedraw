@@ -12704,3 +12704,10 @@ font_preview.apply = "Click to apply to selected text; drag onto the drawing to 
 font_preview.no_matches = "No matching fonts"
 menu.text.font_preview = "Font Preview"
 dialog.local_build = "Local build: {version}"
+
+options.preview_fit_page = "Fit the page to the screen"
+options.preview_fit_page_tip = "F9 shows the whole page as large as the screen allows, instead of the drawing at the zoom it has in the window. The plus and minus keys still zoom."
+docker.title_floating_desc = "Drag the title to move the panel. Double-click it to dock the panel back where it was. Right-click it for Dock Back and where to put it."
+menu.object.copy_layer_effects_from = "Layer Effects From..."
+drop.copy_effects_here = "Copy Layer Effects Here"
+effects.drag_to_object = "Drag the name onto another object on the page to give it a copy of this effect."

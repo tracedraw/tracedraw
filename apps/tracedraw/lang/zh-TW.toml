@@ -12704,3 +12704,10 @@ font_preview.apply = "按一下以套用至所選文字；拖到繪圖中以建�
 font_preview.no_matches = "沒有符合的字型" # mt
 menu.text.font_preview = "字型預覽" # mt
 dialog.local_build = "本機版本：{version}" # mt
+
+options.preview_fit_page = "頁面符合螢幕" # mt
+options.preview_fit_page_tip = "F9 將整個頁面盡可能大地顯示在螢幕上，而不是依視窗中的縮放顯示繪圖。加號和減號鍵仍可縮放。" # mt
+docker.title_floating_desc = "拖曳標題以移動面板。按兩下可將面板停靠回原本的位置。按右鍵可停靠回去並選擇放置位置。" # mt
+menu.object.copy_layer_effects_from = "圖層效果來源..." # mt
+drop.copy_effects_here = "將圖層效果複製到此處" # mt
+effects.drag_to_object = "將名稱拖曳到頁面上的另一個物件上，即可為其加上此效果的副本。" # mt

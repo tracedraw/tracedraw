@@ -12704,3 +12704,10 @@ font_preview.apply = "ຄລິກເພື່ອນຳໃຊ້ກັບຂໍ�
 font_preview.no_matches = "ບໍ່ພົບຟອນທີ່ກົງກັນ" # mt
 menu.text.font_preview = "ຕົວຢ່າງຟອນ" # mt
 dialog.local_build = "ສ້າງໃນເຄື່ອງ: {version}" # mt
+
+options.preview_fit_page = "ປັບໜ້າໃຫ້ພໍດີໜ້າຈໍ" # mt
+options.preview_fit_page_tip = "F9 ສະແດງໜ້າທັງໝົດໃຫຍ່ເທົ່າທີ່ໜ້າຈໍອະນຸຍາດ ແທນທີ່ຈະເປັນຮູບແຕ້ມຕາມການຊູມໃນໜ້າຕ່າງ. ປຸ່ມບວກ ແລະ ລົບ ຍັງຊູມໄດ້." # mt
+docker.title_floating_desc = "ແກ່ແຖບຫົວຂໍ້ເພື່ອຍ້າຍແຜງ. ຄລິກສອງເທື່ອເພື່ອເອົາແຜງກັບໄປຕິດບ່ອນເດີມ. ຄລິກຂວາເພື່ອກັບໄປຕິດ ແລະ ເລືອກບ່ອນຈັດວາງ." # mt
+menu.object.copy_layer_effects_from = "ຜົນກະທົບຊັ້ນຈາກ..." # mt
+drop.copy_effects_here = "ສຳເນົາຜົນກະທົບຊັ້ນມາບ່ອນນີ້" # mt
+effects.drag_to_object = "ແກ່ຊື່ໄປໃສ່ວັດຖຸອື່ນໃນໜ້າເພື່ອໃຫ້ມັນມີສຳເນົາຂອງຜົນກະທົບນີ້." # mt

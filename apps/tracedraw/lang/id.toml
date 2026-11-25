@@ -12704,3 +12704,10 @@ font_preview.apply = "Klik untuk menerapkan ke teks terpilih; seret ke gambar un
 font_preview.no_matches = "Tidak ada font yang cocok" # mt
 menu.text.font_preview = "Pratinjau Font" # mt
 dialog.local_build = "Build lokal: {version}" # mt
+
+options.preview_fit_page = "Paskan halaman ke layar" # mt
+options.preview_fit_page_tip = "F9 menampilkan seluruh halaman sebesar yang dimungkinkan layar, bukan gambar pada zoom di jendela. Tombol plus dan minus tetap memperbesar dan memperkecil." # mt
+docker.title_floating_desc = "Seret judul untuk memindahkan panel. Klik dua kali untuk menambatkan panel kembali ke tempatnya. Klik kanan untuk Tambatkan Kembali dan memilih tempatnya." # mt
+menu.object.copy_layer_effects_from = "Efek Lapisan dari..." # mt
+drop.copy_effects_here = "Salin efek lapisan ke sini" # mt
+effects.drag_to_object = "Seret nama ke objek lain di halaman untuk memberinya salinan efek ini." # mt
