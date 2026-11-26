@@ -66,19 +66,24 @@ pub fn contour_controls_in(app: &mut App, ui: &mut Ui, wrap: bool) {
         use crate::ui::docker_form::section;
 
         section(ui, Some(&tr("docker.contour_alignment")));
-        group_row(ui, true, |ui| changed |= direction_controls(ui, &mut s));
+        ui.add_space(4.0);
+        group_row(ui, true, |ui| {
+            changed |= direction_controls(ui, &mut s, true)
+        });
         group_row(ui, true, |ui| changed |= steps_control(ui, &mut s));
         group_row(ui, true, |ui| changed |= offset_control(app, ui, &mut s));
 
+        ui.add_space(6.0);
         section(ui, Some(&tr("contour.corners")));
-        group_row(ui, true, |ui| changed |= corner_control(ui, &mut s));
+        group_row(ui, true, |ui| changed |= corner_control(ui, &mut s, true));
 
         section(ui, Some(&tr("docker.color_blend")));
-        group_row(ui, true, |ui| changed |= blend_control(ui, &mut s));
+        group_row(ui, true, |ui| changed |= blend_control(ui, &mut s, true));
         group_row(ui, true, |ui| {
             changed |= color_controls(ui, &palette, &mut s)
         });
 
+        ui.add_space(6.0);
         section(ui, Some(&tr("docker.blend_acceleration")));
         group_row(ui, true, |ui| {
             changed |= accel(ui, "docker.object_acceleration", &mut s.accel_objects);
@@ -87,14 +92,16 @@ pub fn contour_controls_in(app: &mut App, ui: &mut Ui, wrap: bool) {
             changed |= accel(ui, "docker.color_acceleration", &mut s.accel_colors);
         });
     } else {
-        group_row(ui, false, |ui| changed |= direction_controls(ui, &mut s));
+        group_row(ui, false, |ui| {
+            changed |= direction_controls(ui, &mut s, false)
+        });
         group_row(ui, false, |ui| {
             changed |= steps_control(ui, &mut s);
             changed |= offset_control(app, ui, &mut s);
-            changed |= corner_control(ui, &mut s);
+            changed |= corner_control(ui, &mut s, false);
         });
         group_row(ui, false, |ui| {
-            changed |= blend_control(ui, &mut s);
+            changed |= blend_control(ui, &mut s, false);
             changed |= color_controls(ui, &palette, &mut s);
         });
         group_row(ui, false, |ui| {
@@ -114,15 +121,24 @@ pub fn contour_controls_in(app: &mut App, ui: &mut Ui, wrap: bool) {
     }
 }
 
-fn direction_controls(ui: &mut Ui, s: &mut ContourSettings) -> bool {
+fn direction_controls(ui: &mut Ui, s: &mut ContourSettings, icons: bool) -> bool {
     let mut changed = false;
     for d in ContourDirection::ALL {
-        if ui
-            .iselectable(s.direction == d, d.key())
-            .rich_tip(crate::ui::tips::keyed(d.key()))
-            .clicked()
-            && s.direction != d
-        {
+        let clicked = if icons {
+            fixed_icon_choice(
+                ui,
+                s.direction == d,
+                crate::ui::tips::keyed(d.key()),
+                |p, r, c| {
+                    crate::ui::btn_icons::draw(p, r, d.key(), c);
+                },
+            )
+        } else {
+            ui.iselectable(s.direction == d, d.key())
+                .rich_tip(crate::ui::tips::keyed(d.key()))
+                .clicked()
+        };
+        if clicked && s.direction != d {
             s.direction = d;
             changed = true;
         }
@@ -169,48 +185,130 @@ fn offset_control(app: &App, ui: &mut Ui, s: &mut ContourSettings) -> bool {
     }
 }
 
-fn corner_control(ui: &mut Ui, s: &mut ContourSettings) -> bool {
+fn corner_control(ui: &mut Ui, s: &mut ContourSettings, icons: bool) -> bool {
     let mut changed = false;
-    crate::ui::keynav::ComboBox::from_id_salt("contour_corners")
-        .selected_text(tr(join_key(s.corners)))
-        .width(80.0)
-        .show_ui(ui, |ui| {
-            for j in [Join::Miter, Join::Round, Join::Bevel] {
-                if ui
-                    .selectable_label(s.corners == j, tr(join_key(j)))
-                    .clicked()
-                    && s.corners != j
-                {
-                    s.corners = j;
-                    changed = true;
+    if !icons {
+        crate::ui::keynav::ComboBox::from_id_salt("contour_corners")
+            .selected_text(tr(join_key(s.corners)))
+            .width(80.0)
+            .show_ui(ui, |ui| {
+                for j in [Join::Miter, Join::Round, Join::Bevel] {
+                    if ui
+                        .selectable_label(s.corners == j, tr(join_key(j)))
+                        .clicked()
+                        && s.corners != j
+                    {
+                        s.corners = j;
+                        changed = true;
+                    }
                 }
-            }
-        })
-        .response
-        .rich_tip(tr("contour.corners"));
+            })
+            .response
+            .rich_tip(tr("contour.corners"));
+        return changed;
+    }
+    for (j, pic, desc_key) in [
+        (
+            Join::Miter,
+            crate::ui::outline_pen::Pic::JoinMiter,
+            "docker.join_miter_desc",
+        ),
+        (
+            Join::Round,
+            crate::ui::outline_pen::Pic::JoinRound,
+            "docker.join_round_desc",
+        ),
+        (
+            Join::Bevel,
+            crate::ui::outline_pen::Pic::JoinBevel,
+            "docker.join_bevel_desc",
+        ),
+    ] {
+        let tip = format!("{}\n{}", tr(join_key(j)), tr(desc_key));
+        if crate::ui::outline_pen::pic_button_tipped(ui, pic, s.corners == j, true, &tip)
+            && s.corners != j
+        {
+            s.corners = j;
+            changed = true;
+        }
+    }
     changed
 }
 
-fn blend_control(ui: &mut Ui, s: &mut ContourSettings) -> bool {
+fn blend_control(ui: &mut Ui, s: &mut ContourSettings, icons: bool) -> bool {
     let mut changed = false;
-    crate::ui::keynav::ComboBox::from_id_salt("contour_blend")
-        .selected_text(tr(blend_key(s.color_blend)))
-        .width(110.0)
-        .show_ui(ui, |ui| {
-            for b in 0..3u8 {
-                if ui
-                    .selectable_label(s.color_blend == b, tr(blend_key(b)))
-                    .clicked()
-                    && s.color_blend != b
-                {
-                    s.color_blend = b;
-                    changed = true;
+    if !icons {
+        crate::ui::keynav::ComboBox::from_id_salt("contour_blend")
+            .selected_text(tr(blend_key(s.color_blend)))
+            .width(110.0)
+            .show_ui(ui, |ui| {
+                for b in 0..3u8 {
+                    if ui
+                        .selectable_label(s.color_blend == b, tr(blend_key(b)))
+                        .clicked()
+                        && s.color_blend != b
+                    {
+                        s.color_blend = b;
+                        changed = true;
+                    }
                 }
-            }
-        })
-        .response
-        .rich_tip(tr("docker.color_blend"));
+            })
+            .response
+            .rich_tip(tr("docker.color_blend"));
+        return changed;
+    }
+    for b in 0..3u8 {
+        let key = blend_key(b);
+        if fixed_icon_choice(
+            ui,
+            s.color_blend == b,
+            crate::ui::tips::keyed(key),
+            |p, r, c| {
+                draw_blend_icon(p, r, b, c);
+            },
+        ) && s.color_blend != b
+        {
+            s.color_blend = b;
+            changed = true;
+        }
+    }
     changed
+}
+
+fn fixed_icon_choice(
+    ui: &mut Ui,
+    selected: bool,
+    tip: String,
+    draw: impl FnOnce(&egui::Painter, egui::Rect, egui::Color32),
+) -> bool {
+    let (rect, response) = ui.allocate_exact_size(egui::vec2(28.0, 24.0), egui::Sense::click());
+    let response = response.rich_tip(tip);
+    crate::theme::paint_icon_button(ui.painter(), rect, response.hovered(), selected);
+    draw(
+        ui.painter(),
+        rect.shrink(4.0),
+        crate::ui::propbar::icon_color(response.enabled()),
+    );
+    response.clicked()
+}
+
+fn draw_blend_icon(p: &egui::Painter, r: egui::Rect, blend: u8, color: egui::Color32) {
+    let stroke = egui::Stroke::new(1.3, color);
+    if blend == 0 {
+        p.line_segment([r.left_bottom(), r.right_top()], stroke);
+        return;
+    }
+    let center = r.center();
+    let radius = r.width().min(r.height()) / 2.0;
+    let point = |k: usize| {
+        let angle = std::f32::consts::PI * (0.15 + 1.4 * k as f32 / 12.0);
+        let angle = if blend == 1 { -angle } else { angle };
+        center + egui::vec2(angle.cos(), angle.sin()) * radius
+    };
+    for k in 0..12 {
+        p.line_segment([point(k), point(k + 1)], stroke);
+    }
+    p.circle_filled(point(12), 2.2, color);
 }
 
 fn color_controls(
@@ -289,46 +387,103 @@ pub fn contour_actions(app: &mut App, ui: &mut Ui) {
 pub fn contour_actions_in(app: &mut App, ui: &mut Ui, wrap: bool) {
     let has = app.selected_contour().is_some();
     let bare = has_bare(app);
-    group_row(ui, wrap, |ui| {
-        if bare
-            && ui
-                .ibutton("docker.apply")
+    if wrap {
+        if bare {
+            let width = ui.available_width();
+            if ui
+                .add_sized(
+                    egui::vec2(width, 26.0),
+                    crate::ui::btn_icons::Ib::new("docker.apply"),
+                )
                 .rich_tip(crate::ui::tips::pair("docker.apply", "contour.apply_desc"))
                 .clicked()
-        {
-            app.add_contour();
+            {
+                app.add_contour();
+            }
         }
-        if ui
-            .add_enabled(has, crate::ui::btn_icons::Ib::new("contour.clear"))
-            .rich_tip(crate::ui::tips::keyed("contour.clear"))
-            .clicked()
-        {
-            app.clear_contour();
-        }
-        if ui
-            .add_enabled(has, crate::ui::btn_icons::Ib::new("docker.break_apart"))
-            .rich_tip(crate::ui::tips::pair(
-                "docker.break_apart",
-                "toolbar.effect_break_apart_desc",
-            ))
-            .clicked()
-        {
-            app.break_effect_groups();
-        }
-        if ui
-            .add_enabled(
-                !app.selection.is_empty(),
-                crate::ui::btn_icons::Ib::new("contour.copy_from"),
-            )
-            .rich_tip(crate::ui::tips::pair(
-                "contour.copy_from",
-                "contour.copy_from_desc",
-            ))
-            .clicked()
-        {
-            start_copy_contour(app);
-        }
-    });
+        ui.horizontal(|ui| {
+            if ui
+                .add_enabled(
+                    has,
+                    crate::ui::btn_icons::Ib::with_text("contour.clear", "")
+                        .min_size(egui::vec2(28.0, 24.0)),
+                )
+                .rich_tip(crate::ui::tips::keyed("contour.clear"))
+                .clicked()
+            {
+                app.clear_contour();
+            }
+            if ui
+                .add_enabled(
+                    has,
+                    crate::ui::btn_icons::Ib::with_text("docker.break_apart", "")
+                        .min_size(egui::vec2(28.0, 24.0)),
+                )
+                .rich_tip(crate::ui::tips::pair(
+                    "docker.break_apart",
+                    "toolbar.effect_break_apart_desc",
+                ))
+                .clicked()
+            {
+                app.break_effect_groups();
+            }
+            if ui
+                .add_enabled(
+                    !app.selection.is_empty(),
+                    crate::ui::btn_icons::Ib::with_text("contour.copy_from", "")
+                        .min_size(egui::vec2(28.0, 24.0)),
+                )
+                .rich_tip(crate::ui::tips::pair(
+                    "contour.copy_from",
+                    "contour.copy_from_desc",
+                ))
+                .clicked()
+            {
+                start_copy_contour(app);
+            }
+        });
+    } else {
+        group_row(ui, false, |ui| {
+            if bare
+                && ui
+                    .ibutton("docker.apply")
+                    .rich_tip(crate::ui::tips::pair("docker.apply", "contour.apply_desc"))
+                    .clicked()
+            {
+                app.add_contour();
+            }
+            if ui
+                .add_enabled(has, crate::ui::btn_icons::Ib::new("contour.clear"))
+                .rich_tip(crate::ui::tips::keyed("contour.clear"))
+                .clicked()
+            {
+                app.clear_contour();
+            }
+            if ui
+                .add_enabled(has, crate::ui::btn_icons::Ib::new("docker.break_apart"))
+                .rich_tip(crate::ui::tips::pair(
+                    "docker.break_apart",
+                    "toolbar.effect_break_apart_desc",
+                ))
+                .clicked()
+            {
+                app.break_effect_groups();
+            }
+            if ui
+                .add_enabled(
+                    !app.selection.is_empty(),
+                    crate::ui::btn_icons::Ib::new("contour.copy_from"),
+                )
+                .rich_tip(crate::ui::tips::pair(
+                    "contour.copy_from",
+                    "contour.copy_from_desc",
+                ))
+                .clicked()
+            {
+                start_copy_contour(app);
+            }
+        });
+    }
 }
 
 /// The bar.
@@ -345,7 +500,7 @@ pub fn contour_bar(app: &mut App, ui: &mut Ui) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use tracedraw_core::{geometry::Rect, ShapeKind};
+    use tracedraw_core::{ShapeKind, geometry::Rect};
 
     #[test]
     fn the_bar_and_the_panel_draw() {
