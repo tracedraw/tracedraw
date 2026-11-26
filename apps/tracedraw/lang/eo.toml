@@ -12680,3 +12680,20 @@ status.embed_too_big = "{name} estas tro granda por teni en la desegnaĵo (maksi
 status.embedded_file = "{name} estas tenata en la desegnaĵo; duoble alklaku ĝian objekton por malfermi ĝin." # mt
 status.embedded_opened = "{name} malfermita; konservu ĝin tie por ĝisdatigi la desegnaĵon." # mt
 status.embedded_updated = "{name} konservita reen en la desegnaĵon." # mt
+
+# Local customization labels (English fallback)
+dialog.local_build = "Local build: {version}"
+docker.font_preview = "Font Preview"
+font_preview.add_favorite = "Add to favorites"
+font_preview.all = "All fonts"
+font_preview.apply = "Click to apply to selected text; drag onto the drawing to create text"
+font_preview.columns = "Columns"
+font_preview.favorites = "Favorites"
+font_preview.no_matches = "No matching fonts"
+font_preview.recent = "Recent fonts"
+font_preview.remove_favorite = "Remove from favorites"
+font_preview.sample = "Sample text"
+font_preview.search = "Search fonts"
+font_preview.search_hint = "Type a font name"
+font_preview.unavailable = "Preview unavailable"
+menu.text.font_preview = "Font Preview"

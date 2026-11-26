@@ -40,6 +40,7 @@ paneli ve onu açıklayan sayfayı listeler.
 | [[docker.symbols]] | <kbd>Ctrl+F3</kbd> | [→](../objects/symbols.md) |
 | [[docker.pages]] |  | [→](../pages-layout/pages.md#pages-docker) |
 | [[docker.guidelines]] |  | [→](../pages-layout/guidelines-and-grid.md#guidelines-docker) |
+| [[docker.font_preview]] | [Font Preview](../text/fonts.md#font-preview) |
 | [[docker.fonts]] | <kbd>Ctrl+F12</kbd> | [→](../text/fonts.md) |
 | [[docker.font_sampler]] |  | [→](../text/fonts.md#font-sampler) |
 | [[docker.corners_docker]] |  | [→](../lines-shapes/rectangles-and-ellipses.md#corners) |

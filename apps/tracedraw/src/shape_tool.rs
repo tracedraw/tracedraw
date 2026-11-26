@@ -401,7 +401,6 @@ impl App {
     /// selection: a press there that took nothing is a near miss.
     pub(crate) fn near_selected_nodes(&self, p: Point) -> bool {
         let reach = 3.0 * self.settings.nodes.pick_px() / self.view.zoom as f64;
-        let shown = self.handle_nodes();
         for id in &self.node_targets() {
             let Some((path, _, t)) = self.path_of(*id) else {
                 continue;

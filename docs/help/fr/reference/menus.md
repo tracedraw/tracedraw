@@ -256,6 +256,7 @@ propres raccourcis ; voir
 
 | Commande | Voir |
 |---|---|
+| [[menu.text.font_preview]] | [Font Preview](../text/fonts.md#font-preview) |
 | [[menu.text.tabs]] | [Tabs, columns, bullets and drop caps](../text/paragraphs.md) |
 | [[menu.text.columns]] | [Tabs, columns, bullets and drop caps](../text/paragraphs.md) |
 | [[menu.text.bullets]] | [Tabs, columns, bullets and drop caps](../text/paragraphs.md) |
