@@ -937,6 +937,40 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    #[test]
+    fn an_already_read_cdr_does_not_show_the_large_file_notice_again() {
+        let dir = temp_dir("opened-cdr-no-notice");
+        let path = dir.join("drawing.cdr");
+        std::fs::File::create(&path)
+            .expect("file")
+            .set_len(crate::opening::BACKGROUND_FROM)
+            .expect("make a large file");
+
+        let mut app = App::headless();
+        app.save_on_worker = true;
+        let base = app.docs.len();
+        let doc = tracedraw_core::Document::new(
+            "from cdr",
+            tracedraw_core::geometry::Size::new(80.0, 60.0),
+        );
+        app.opened_read = Some((
+            path.clone(),
+            Ok(crate::opening::OpenedFile::Cdr(
+                doc,
+                Box::new(tracedraw_cdr::ParseReport::default()),
+            )),
+        ));
+
+        app.open_path_with_password(path, "");
+
+        assert!(
+            app.open_notice.is_none(),
+            "an already-read CDR must not be queued for a second open"
+        );
+        assert_eq!(app.docs.len(), base + 1, "the worker's CDR result is opened immediately");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     /// Open drawings keep their files (#2130): the file of every open
     /// drawing, in the front tab or another, is held from the frame after
     /// it is opened or saved until the drawing is closed or saved under
