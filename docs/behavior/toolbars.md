@@ -460,6 +460,19 @@ bar. Only the property bar changes; the other toolbars and the menus
 keep their names
 (`ui::bars::tests::icons_only_drops_the_names_and_moves_the_hint`).
 
+### Less used controls under "···"
+
+The object bar (the property bar with objects picked) ends with a "···"
+button (#4568). It holds the nudge distances (Nudge, Super nudge and
+Micro nudge, the steps of the arrow keys), which are settings rather
+than something changed while drawing, and a Show on the Bar list with a
+box for each group it can hold: the nudge distances and the shaping
+commands. With several objects picked, the seven shaping commands (Weld
+to Boundary) are one drop-down on the bar until Shaping is ticked, which
+puts them back as seven buttons. What is ticked is kept in
+`settings.bar_items["property_on_bar"]`
+(`ui::propbar::tests::less_used_controls_wait_under_more`).
+
 ### The property bar wraps
 
 The property bar docked at the top or the bottom does not slide: when

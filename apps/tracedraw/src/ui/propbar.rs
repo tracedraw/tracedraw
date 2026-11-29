@@ -1911,6 +1911,66 @@ pub fn nudge_part(app: &mut App, ui: &mut Ui) {
     }
 }
 
+/// The groups of controls a property bar keeps under its "..." button
+/// until they are put on the bar (#4568), by id, with their name.
+pub const MORE_GROUPS: [(&str, &str); 2] = [
+    (MORE_NUDGE, "toolbar.nudge_tip"),
+    (MORE_SHAPING, "menu.object.shaping"),
+];
+/// The nudge distances of the object bar.
+pub const MORE_NUDGE: &str = "nudge";
+/// The seven shaping buttons, one drop-down otherwise.
+pub const MORE_SHAPING: &str = "shaping";
+/// Where the groups put on the bar are kept in `settings.bar_items`.
+const ON_BAR: &str = "property_on_bar";
+
+/// Whether the group `id` is on the property bar rather than under its
+/// "..." button (#4568).
+pub fn on_bar(app: &App, id: &str) -> bool {
+    app.settings
+        .bar_items
+        .get(ON_BAR)
+        .is_some_and(|ids| ids.iter().any(|i| i == id))
+}
+
+/// Put the group `id` on the property bar, or back under "...".
+pub fn set_on_bar(app: &mut App, id: &str, on: bool) {
+    let ids = app.settings.bar_items.entry(ON_BAR.to_string()).or_default();
+    ids.retain(|i| i != id);
+    if on {
+        ids.push(id.to_string());
+    }
+    if ids.is_empty() {
+        app.settings.bar_items.remove(ON_BAR);
+    }
+}
+
+/// The More button ("···") at the end of the object bar (#4568): the controls
+/// kept off the bar (the nudge distances), and for each group a box that
+/// puts it on the bar.
+pub fn more_button(app: &mut App, ui: &mut Ui) {
+    let r = ui
+        .add(egui::Button::new(egui::RichText::new("···").size(16.0)))
+        .rich_tip(crate::ui::tips::pair("bars.more_controls", "bars.more_controls_tip"));
+    egui::Popup::menu(&r)
+        .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
+        .show(|ui| {
+            ui.set_min_width(220.0);
+            if !on_bar(app, MORE_NUDGE) {
+                ui.label(egui::RichText::new(tr("toolbar.nudge_tip")).strong());
+                ui.horizontal(|ui| nudge_part(app, ui));
+                ui.separator();
+            }
+            ui.label(egui::RichText::new(tr("bars.show_on_bar")).strong());
+            for (id, key) in MORE_GROUPS {
+                let mut on = on_bar(app, id);
+                if ui.checkbox(&mut on, tr(key)).changed() {
+                    set_on_bar(app, id, on);
+                }
+            }
+        });
+}
+
 /// Resize the current page, or every page when "all pages" is on, as one
 /// undo step.
 /// Portrait or Landscape on the property bar: the pages turned, the zoom
@@ -3768,7 +3828,7 @@ pub fn arrange_part(app: &mut App, ui: &mut Ui) -> bool {
         app.break_apart();
     }
     sep(ui);
-    for (pic, key, hint, op, need_many) in [
+    let shaping = [
         (
             Pic::Weld,
             "menu.object.weld",
@@ -3818,16 +3878,38 @@ pub fn arrange_part(app: &mut App, ui: &mut Ui) -> bool {
             Shaping::Boundary,
             false,
         ),
-    ] {
-        let on = if need_many {
+    ];
+    let ready = |app: &App, op: Shaping, need_many: bool| {
+        if need_many {
             app.shaping_ready(op)
         } else {
-            !shapes.is_empty()
-        };
-        let tip = format!("{}\n{}", tr(key), tr(hint));
-        if pic_button(ui, pic, &tip, on, false).clicked() {
-            app.shaping(op);
+            !app.selected_rc().is_empty()
         }
+    };
+    if on_bar(app, MORE_SHAPING) {
+        for (pic, key, hint, op, need_many) in shaping {
+            let on = ready(app, op, need_many);
+            let tip = format!("{}\n{}", tr(key), tr(hint));
+            if pic_button(ui, pic, &tip, on, false).clicked() {
+                app.shaping(op);
+            }
+        }
+    } else {
+        // The seven shaping commands in one drop-down (#4568).
+        let r = pic_button(ui, Pic::Weld, &tr("menu.object.shaping"), true, false);
+        egui::Popup::menu(&r).show(|ui| {
+            for (_, key, hint, op, need_many) in shaping {
+                let on = ready(app, op, need_many);
+                if ui
+                    .add_enabled(on, egui::Button::new(tr(key)))
+                    .on_hover_text(tr(hint))
+                    .clicked()
+                {
+                    app.shaping(op);
+                    ui.close();
+                }
+            }
+        });
     }
     sep(ui);
     if pic_button(
@@ -3990,6 +4072,50 @@ pub fn order_part(app: &mut App, ui: &mut Ui) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The object bar keeps the nudge distances and the shaping buttons
+    /// off the bar until they are put on it with "..." (#4568): the bar is
+    /// shorter by them, and putting them back makes it longer again.
+    #[test]
+    fn less_used_controls_wait_under_more() {
+        let ctx = crate::theme::ui_context();
+        let mut app = App::headless();
+        app.show_welcome = false;
+        for x in [10.0, 80.0] {
+            app.new_shape(tracedraw_core::document::ShapeKind::Rect {
+                rect: tracedraw_core::geometry::Rect::new(x, 10.0, x + 40.0, 40.0),
+                radius: 0.0,
+                corners: None,
+            });
+        }
+        app.select_all();
+        let natural = |app: &mut App| -> f32 {
+            for _ in 0..3 {
+                let input = egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(1600.0, 900.0),
+                    )),
+                    ..Default::default()
+                };
+                let mut out = ctx.run_ui(input, |ui| crate::ui::root(app, ui));
+                out.textures_delta.clear();
+            }
+            let salt = crate::ui::bars::Bar::Property.salt();
+            ctx.data(|d| d.get_temp::<f32>(egui::Id::new(("bar_natural", salt))))
+                .expect("the property bar's length")
+        };
+        assert!(!on_bar(&app, MORE_NUDGE) && !on_bar(&app, MORE_SHAPING));
+        let short = natural(&mut app);
+        set_on_bar(&mut app, MORE_NUDGE, true);
+        set_on_bar(&mut app, MORE_SHAPING, true);
+        let long = natural(&mut app);
+        assert!(long > short + 250.0, "{short} then {long}");
+        set_on_bar(&mut app, MORE_NUDGE, false);
+        set_on_bar(&mut app, MORE_SHAPING, false);
+        assert!(!app.settings.bar_items.contains_key(ON_BAR));
+        assert_eq!(natural(&mut app), short);
+    }
     use tracedraw_core::geometry::Rect as R;
 
     /// A horizontal line has no height and a vertical one no width: the

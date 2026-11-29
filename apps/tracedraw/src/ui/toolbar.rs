@@ -400,7 +400,7 @@ pub(crate) fn item_name(id: &str) -> Option<String> {
         "zoom_height" => "toolbar.zoom_to_height",
         _ => return None,
     };
-    Some(tr(key).trim_end_matches("...").to_string())
+    Some(tr(key).trim_end_matches("···").to_string())
 }
 
 /// The picture of a Zoom toolbar button, by its id.
@@ -2384,9 +2384,12 @@ fn object_properties(app: &mut App, ui: &mut Ui) {
     // The radius of the object's Gaussian Blur, when it has one (#4091).
     crate::blur_bar::blur_part(app, ui);
     // The nudge distances, at hand while objects are moved with the
-    // arrow keys (#2608).
-    vsep(ui);
-    crate::ui::propbar::nudge_part(app, ui);
+    // arrow keys (#2608): under "···" unless put on the bar (#4568).
+    if crate::ui::propbar::on_bar(app, crate::ui::propbar::MORE_NUDGE) {
+        vsep(ui);
+        crate::ui::propbar::nudge_part(app, ui);
+    }
+    crate::ui::propbar::more_button(app, ui);
 }
 
 /// The bitmap part of the Pick tool's property bar: the commands of the
@@ -5152,6 +5155,8 @@ mod tests {
         app.nudge_mm = 1.5;
         app.settings.super_nudge_mm = 7.25;
         app.settings.micro_nudge_mm = 0.125;
+        // On the object bar they wait under "···" until put on it (#4568).
+        crate::ui::propbar::set_on_bar(&mut app, crate::ui::propbar::MORE_NUDGE, true);
         let tips = [
             crate::ui::tips::keyed("toolbar.nudge_tip"),
             crate::ui::tips::keyed("toolbar.super_nudge_tip"),
