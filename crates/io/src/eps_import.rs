@@ -3595,7 +3595,7 @@ impl<'a> Interp<'a> {
                     if ay != 0.0 {
                         // Letters stepped up or down the page (a word set
                         // vertically, one letter under another, #4615).
-                        let (wx, wy) = self.text_advance(1);
+                        let (wx, wy) = self.text_advance(&text[..1.min(text.len())]);
                         let steps = vec![Vec2::new(wx + ax, wy + ay); text.len()];
                         self.show_glyphs(&text, &steps);
                     } else {
@@ -3668,7 +3668,7 @@ impl<'a> Interp<'a> {
                         if op == "xshow" && vals.len() >= text.len() {
                             if let Some(cur) = self.gs.current {
                                 let w: f64 = vals[..text.len()].iter().sum();
-                                let (ax, ay) = self.text_advance(text.len());
+                                let (ax, ay) = self.text_advance(&text);
                                 self.gs.current = Some(cur - Vec2::new(ax, ay) + Vec2::new(w, 0.0));
                             }
                         }
@@ -3694,13 +3694,13 @@ impl<'a> Interp<'a> {
             }
             "stringwidth" => {
                 let s = need!(self.pop());
-                let n = match &s {
-                    Obj::Str(b) => b.borrow().len(),
-                    _ => 0,
+                let bytes = match &s {
+                    Obj::Str(b) => b.borrow().clone(),
+                    _ => Vec::new(),
                 };
-                let (w, _) = self.text_advance(n);
-                self.push(Obj::Real(w));
-                self.push(Obj::Real(0.0));
+                let (wx, wy) = self.text_advance(&bytes);
+                self.push(Obj::Real(wx));
+                self.push(Obj::Real(wy));
             }
             other => self.warn(format!("operator {other} not implemented")),
         }
@@ -4637,16 +4637,27 @@ impl<'a> Interp<'a> {
 
     // ----- text -----
 
-    /// Advance for `n` characters in user space: 0.5 em each (no metrics).
-    fn text_advance(&self, n: usize) -> (f64, f64) {
+    /// Advance of `bytes` in user space: the font's own widths when it
+    /// carries them, else an estimate by the shape of each letter (wide
+    /// capitals, narrow i and l), so text centred or right-aligned with
+    /// `stringwidth` lands where it was meant to (#4615).
+    fn text_advance(&self, bytes: &[u8]) -> (f64, f64) {
         let Some(f) = &self.gs.font else {
             return (0.0, 0.0);
         };
         let em = f.matrix.as_coeffs();
-        let w = match &f.widths {
-            Some(_) => 500.0 * n as f64,
-            None => 500.0 * n as f64,
+        let mono = {
+            let fam = f.family.to_ascii_lowercase();
+            fam.contains("courier") || fam.contains("mono")
         };
+        let w: f64 = bytes
+            .iter()
+            .map(|b| match &f.widths {
+                Some(ws) if ws.contains_key(b) => ws[b],
+                _ if mono => 600.0,
+                _ => estimated_width(*b),
+            })
+            .sum();
         let v = Vec2::new(em[0] * w, em[1] * w);
         (v.x, v.y)
     }
@@ -4721,7 +4732,7 @@ impl<'a> Interp<'a> {
         self.emit(shape);
         // Advance the current point.
         let n = bytes.len();
-        let (mut ax, mut ay) = self.text_advance(n);
+        let (mut ax, mut ay) = self.text_advance(bytes);
         if let Some((cax, cay, wx, wy, ch)) = spacing {
             ax += cax * n as f64;
             ay += cay * n as f64;
@@ -4734,6 +4745,24 @@ impl<'a> Interp<'a> {
         if self.gs.path.elements().is_empty() {
             self.gs.path.move_to(d);
         }
+    }
+}
+
+/// Width of a letter in thousandths of an em for a font that carries no
+/// widths of its own: an estimate by its shape, close to common sans-serif
+/// faces (narrow i, l and punctuation, wide capitals, m and w).
+fn estimated_width(b: u8) -> f64 {
+    match b {
+        b' ' => 278.0,
+        b'i' | b'j' | b'l' | b'\'' | b'|' | b'.' | b',' | b':' | b';' | b'!' => 250.0,
+        b'f' | b't' | b'r' | b'I' | b'(' | b')' | b'[' | b']' | b'-' | b'/' => 333.0,
+        b'm' => 833.0,
+        b'w' => 722.0,
+        b'M' | b'W' => 833.0,
+        b'0'..=b'9' => 556.0,
+        b'A'..=b'Z' => 667.0,
+        b'a'..=b'z' => 556.0,
+        _ => 556.0,
     }
 }
 
@@ -5256,9 +5285,13 @@ mod tests {
             near(t[0].1, 50.0, 90.0) && near(t[1].1, 50.0, 76.0),
             "{t:?}"
         );
-        let t = texts("50 90 moveto -6 -14 (AB) ashow");
+        let t = texts("50 90 moveto -8.004 -14 (AB) ashow");
         assert_eq!(t.len(), 2);
         assert!(near(t[1].1, 50.0, 76.0), "{t:?}");
+        // Centred with stringwidth: wide capitals measure wide, so the
+        // word starts left of where narrow letters would.
+        let t = texts("/Helvetica findfont 10 scalefont setfont 50 50 moveto (WWW) dup stringwidth pop 2 div neg 0 rmoveto show");
+        assert!(t[0].1.x < 40.0 * PT_MM, "{t:?}");
         // Text along a line stays one string.
         let t = texts("10 10 moveto (Line) [6 6 6 6] xshow 10 30 moveto 1 0 (Wide) ashow");
         assert_eq!(
