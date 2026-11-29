@@ -1313,6 +1313,47 @@ pub fn tool_button(
     resp.rich_tip(tip)
 }
 
+thread_local! {
+    /// The property bar's hint of this frame, while its buttons show
+    /// their pictures only, and the one the status bar shows (#4567).
+    static BAR_HINT: std::cell::RefCell<(Option<String>, Option<String>)> =
+        const { std::cell::RefCell::new((None, None)) };
+}
+
+/// A grey sentence at the end of a bar saying how to use the tool. In a
+/// property bar showing its pictures only it goes to the status bar,
+/// after the tool's hint, instead of taking room on the bar (#4567).
+pub fn bar_hint(ui: &mut Ui, text: impl Into<String>) {
+    let text = text.into();
+    if crate::ui::btn_icons::icons_only() {
+        BAR_HINT.with(|h| h.borrow_mut().0 = Some(text));
+        return;
+    }
+    ui.label(
+        egui::RichText::new(text)
+            .color(crate::theme::Tokens::text_dim())
+            .size(11.0),
+    );
+}
+
+/// Start gathering the property bar's hint for the status bar.
+pub fn begin_bar_hint() {
+    BAR_HINT.with(|h| h.borrow_mut().0 = None);
+}
+
+/// The property bar has been drawn: its hint goes to the status bar.
+pub fn end_bar_hint() {
+    BAR_HINT.with(|h| {
+        let mut h = h.borrow_mut();
+        h.1 = h.0.take();
+    });
+}
+
+/// The property bar's hint the status bar shows, if the bar gave one.
+pub fn status_bar_hint() -> Option<String> {
+    BAR_HINT.with(|h| h.borrow().1.clone())
+}
+
 /// A thin separator between groups.
 pub fn sep(ui: &mut Ui) {
     // A wrapping bar may start its next row here instead (#4566).

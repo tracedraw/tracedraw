@@ -6,6 +6,7 @@ full, row-by-row status.
 
 ## Unreleased
 
+- Property bar: Window > Toolbars > Property Bar Icons Only shows the buttons' pictures without their names (the name under the pointer) and moves the bar's hints to the status bar (#4567).
 - Window > Workspace > Compact is no longer the same as Standard: it keeps the panels and hides the standard toolbar and the rulers, so the drawing gets more room (#4572).
 - Clearer command names: Text > Convert says what it does (Convert to Paragraph Text or Convert to Artistic Text, after the selected text); the node right-click menu says Add Node, Join Nodes, Break Curve and Delete Node as the main menu does; Image > Quick Trace, Image > Color Mode, Image > Embed Linked Image, Create Boundary, Text > Link Text Frames and Unlink Text Frames, Edit > Select Similar > Similar Appearance (#4570).
 - Property bar: when it is longer than the window it wraps on to a second and a third row instead of hiding its controls behind the « » arrows. Rows end between groups of controls, never inside one. Window > Toolbars > Wrap the Property Bar turns it off (#4566).

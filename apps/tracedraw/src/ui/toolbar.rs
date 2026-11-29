@@ -1802,11 +1802,7 @@ pub fn property_bar(app: &mut App, ui: &mut Ui) {
                         *v = (pct / 100.0).clamp(0.0, 1.0);
                     }
                 }
-                ui.label(
-                    egui::RichText::new(tr("hint.bar_eraser"))
-                        .color(Tokens::text_dim())
-                        .size(11.0),
-                );
+                crate::ui::propbar::bar_hint(ui, tr("hint.bar_eraser"));
             }
             Tool::Smooth
             | Tool::Smear
@@ -1819,11 +1815,7 @@ pub fn property_bar(app: &mut App, ui: &mut Ui) {
             Tool::Crop => crate::ui::crop_bar::crop_bar(app, ui),
             Tool::Knife => crate::ui::drawing_bars::knife_bar(app, ui),
             Tool::Join => {
-                ui.label(
-                    egui::RichText::new(tr("status_hint.join"))
-                        .color(Tokens::text_dim())
-                        .size(11.0),
-                );
+                crate::ui::propbar::bar_hint(ui, tr("status_hint.join"));
             }
             Tool::SegmentDelete => {
                 // How a drag picks the segments: a box, or a freehand
@@ -1957,21 +1949,13 @@ pub fn property_bar(app: &mut App, ui: &mut Ui) {
                         app.clear_anchors(id);
                     }
                 }
-                ui.label(
-                    egui::RichText::new(tr("status.anchor_hint"))
-                        .color(Tokens::text_dim())
-                        .size(11.0),
-                );
+                crate::ui::propbar::bar_hint(ui, tr("status.anchor_hint"));
             }
             Tool::DropShadow => shadow_bar(app, ui, &shapes),
             Tool::Transparency => {
                 transparency_part(app, ui);
                 if shapes.is_empty() {
-                    ui.label(
-                        egui::RichText::new(tr("transparency.hint"))
-                            .color(Tokens::text_dim())
-                            .size(11.0),
-                    );
+                    crate::ui::propbar::bar_hint(ui, tr("transparency.hint"));
                 }
             }
             Tool::FreeTransform => {
@@ -1994,11 +1978,7 @@ pub fn property_bar(app: &mut App, ui: &mut Ui) {
                 if !shapes.is_empty() {
                     object_properties(app, ui);
                 } else {
-                    ui.label(
-                        egui::RichText::new(tr("hint.bar_free_transform"))
-                            .color(Tokens::text_dim())
-                            .size(11.0),
-                    );
+                    crate::ui::propbar::bar_hint(ui, tr("hint.bar_free_transform"));
                 }
             }
             Tool::ColorEyedropper => {
@@ -2074,11 +2054,7 @@ pub fn property_bar(app: &mut App, ui: &mut Ui) {
                             .size(11.0),
                     );
                 } else {
-                    ui.label(
-                        egui::RichText::new(tr("hint.bar_eyedropper"))
-                            .color(Tokens::text_dim())
-                            .size(11.0),
-                    );
+                    crate::ui::propbar::bar_hint(ui, tr("hint.bar_eyedropper"));
                 }
             }
             Tool::AttributesEyedropper => {
@@ -2250,11 +2226,7 @@ pub fn property_bar(app: &mut App, ui: &mut Ui) {
                     });
                 }
                 if current.is_none() {
-                    ui.label(
-                        egui::RichText::new(tr("hint.bar_block_shadow"))
-                            .color(Tokens::text_dim())
-                            .size(11.0),
-                    );
+                    crate::ui::propbar::bar_hint(ui, tr("hint.bar_block_shadow"));
                 }
             }
             Tool::InnerShadow => inner_shadow_bar(app, ui),
@@ -2397,11 +2369,7 @@ fn curve_tool_properties(app: &mut App, ui: &mut Ui) {
         } else {
             tr("toolbar.curve_finish_hint")
         };
-        ui.label(
-            egui::RichText::new(hint)
-                .color(Tokens::text_dim())
-                .size(11.0),
-        );
+        crate::ui::propbar::bar_hint(ui, hint);
     }
 }
 
@@ -3453,11 +3421,7 @@ fn shape_tool_bar(app: &mut App, ui: &mut Ui) {
         crate::ui::propbar::sep(ui);
         crate::ui::propbar::char_width_position_part(app, ui);
         crate::ui::propbar::sep(ui);
-        ui.label(
-            egui::RichText::new(tr("toolbar.text_nodes_hint"))
-                .color(Tokens::text_dim())
-                .size(11.0),
-        );
+        crate::ui::propbar::bar_hint(ui, tr("toolbar.text_nodes_hint"));
         return;
     }
     let has_nodes = !app.node_selection.is_empty();
@@ -3715,11 +3679,7 @@ fn shape_tool_bar(app: &mut App, ui: &mut Ui) {
         {
             app.convert_to_curves();
         }
-        ui.label(
-            egui::RichText::new(tr("toolbar.convert_to_curves_hint"))
-                .color(Tokens::text_dim())
-                .size(11.0),
-        );
+        crate::ui::propbar::bar_hint(ui, tr("toolbar.convert_to_curves_hint"));
     }
 }
 
@@ -3938,11 +3898,7 @@ fn interactive_fill_bar(app: &mut App, ui: &mut Ui, shapes: &[tracedraw_core::do
                         }
                     }
                     None => {
-                        ui.label(
-                            egui::RichText::new(tr("toolbar.color_points_hint"))
-                                .color(Tokens::text_dim())
-                                .size(11.0),
-                        );
+                        crate::ui::propbar::bar_hint(ui, tr("toolbar.color_points_hint"));
                     }
                 }
             } else if let Some(i) = picked_node.filter(|i| *i < f.stops.len()) {
@@ -4077,11 +4033,7 @@ fn interactive_fill_bar(app: &mut App, ui: &mut Ui, shapes: &[tracedraw_core::do
     // The selection's fill, to drag onto another object (#2523).
     fill_drag_swatch(app, ui, base.as_ref().filter(|_| !shapes.is_empty()));
     vsep(ui);
-    ui.label(
-        egui::RichText::new(tr("toolbar.fill_hint"))
-            .color(Tokens::text_dim())
-            .size(11.0),
-    );
+    crate::ui::propbar::bar_hint(ui, tr("toolbar.fill_hint"));
 }
 
 /// The Interactive Fill bar's swatch of the selected object's fill:
@@ -4724,11 +4676,7 @@ fn inner_shadow_bar(app: &mut App, ui: &mut Ui) {
         app.remove_effects_of_kind(&effect);
     }
     if current.is_none() {
-        ui.label(
-            egui::RichText::new(tr("hint.bar_inner_shadow"))
-                .color(Tokens::text_dim())
-                .size(11.0),
-        );
+        crate::ui::propbar::bar_hint(ui, tr("hint.bar_inner_shadow"));
     }
 }
 

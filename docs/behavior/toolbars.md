@@ -447,6 +447,19 @@ the bar and work as there (the bar is drawn once). A bar that fits shows
 no buttons; the slide is worked out again when the window changes size
 (`ui::overflow::tests`).
 
+### Property bar icons only
+
+Window > Toolbars > Property Bar Icons Only (off at first; also in
+Options > Customization > Command Bars, under Other) makes the property
+bar's buttons that have a picture show it without their name; the name
+shows under the pointer (#4567). Buttons with no picture keep their
+name. The grey hint sentences that end some bars (the eraser, the
+eyedropper, the contour, extrude, distort and crop bars and others) go
+to the status bar, after the tool's hint, instead of taking room on the
+bar. Only the property bar changes; the other toolbars and the menus
+keep their names
+(`ui::bars::tests::icons_only_drops_the_names_and_moves_the_hint`).
+
 ### The property bar wraps
 
 The property bar docked at the top or the bottom does not slide: when

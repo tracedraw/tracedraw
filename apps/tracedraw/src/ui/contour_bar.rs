@@ -275,7 +275,7 @@ pub fn contour_bar(app: &mut App, ui: &mut Ui) {
     contour_actions(app, ui);
     if app.selection.is_empty() {
         sep(ui);
-        dim(ui, tr("toolbar.contour_hint"));
+        crate::ui::propbar::bar_hint(ui, tr("toolbar.contour_hint"));
     }
 }
 

@@ -5902,6 +5902,10 @@ fn window_menu(app: &mut App, ui: &mut Ui) {
         if check(ui, "bars.property_wrap", "", wrap) {
             app.settings.bars.property_scroll = wrap;
         }
+        let icons = app.settings.bars.property_icons;
+        if check(ui, "bars.property_icons", "", icons) {
+            app.settings.bars.property_icons = !icons;
+        }
         if item(ui, "bars.reset", "", true) {
             crate::ui::bars::reset(app);
         }

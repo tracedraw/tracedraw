@@ -4772,6 +4772,11 @@ fn command_bars_page(app: &mut App, ui: &mut Ui) {
             {
                 app.settings.bars.property_scroll = !wrap;
             }
+            ui.checkbox(&mut app.settings.bars.property_icons, tr("bars.property_icons"))
+                .rich_tip(crate::ui::tips::pair(
+                    "bars.property_icons",
+                    "bars.property_icons_tip",
+                ));
             ui.checkbox(
                 &mut app.settings.show_outline_flyout,
                 tr("options.show_outline_flyout"),

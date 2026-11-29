@@ -781,8 +781,37 @@ impl Ib {
     }
 }
 
+thread_local! {
+    /// The property bar is being drawn with its buttons' pictures only
+    /// (#4567).
+    static ICONS_ONLY: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Whether the buttons drawn now show their picture without their name.
+pub fn icons_only() -> bool {
+    ICONS_ONLY.with(|c| c.get())
+}
+
+/// Draw `add` with the buttons that have a picture showing it alone,
+/// their name in the tip, when `on` (Window > Toolbars > Property Bar
+/// Icons Only, #4567).
+pub fn with_icons_only<R>(on: bool, add: impl FnOnce() -> R) -> R {
+    let before = ICONS_ONLY.with(|c| c.replace(on));
+    let r = add();
+    ICONS_ONLY.with(|c| c.set(before));
+    r
+}
+
+/// Whether a button with `key` drops its name: in an icons-only bar, a
+/// button that has a picture to show instead.
+fn picture_alone(key: &str) -> bool {
+    icons_only() && has(key)
+}
+
 fn b_atoms(key: &str, side: f32, text: egui::WidgetText) -> egui::Atoms<'static> {
-    if has(key) {
+    if picture_alone(key) {
+        egui::Atoms::new(Atom::custom(icon_id(key), Vec2::splat(side)))
+    } else if has(key) {
         egui::Atoms::new((Atom::custom(icon_id(key), Vec2::splat(side)), text))
     } else {
         egui::Atoms::new(text)
@@ -792,6 +821,8 @@ fn b_atoms(key: &str, side: f32, text: egui::WidgetText) -> egui::Atoms<'static>
 impl Widget for Ib {
     fn ui(self, ui: &mut Ui) -> Response {
         let side = icon_side(ui) - if self.small { 2.0 } else { 0.0 };
+        let alone = picture_alone(&self.key);
+        let name = alone.then(|| self.text.text().to_string());
         let atoms = b_atoms(&self.key, side, self.text);
         let mut b = if self.selectable {
             egui::Button::selectable(self.selected, atoms)
@@ -811,7 +842,11 @@ impl Widget for Ib {
         if let Some(r) = out.rect(icon_id(&self.key)) {
             paint(ui, r, &self.key, out.response.enabled());
         }
-        out.response
+        match name {
+            // The name the button no longer shows, under the pointer.
+            Some(name) if !name.is_empty() => out.response.on_hover_text(name),
+            _ => out.response,
+        }
     }
 }
 
@@ -863,6 +898,7 @@ impl IconUi for Ui {
         add: impl FnOnce(&mut Ui) -> R,
     ) -> egui::InnerResponse<Option<R>> {
         let side = icon_side(self);
+        let alone = picture_alone(key);
         let atoms = b_atoms(key, side, tr(key).into());
         let (response, inner) = if egui::containers::menu::is_in_menu(self) {
             egui::containers::menu::SubMenuButton::new(atoms).ui(self, add)
@@ -881,6 +917,11 @@ impl IconUi for Ui {
             );
             paint(self, r, key, response.enabled());
         }
+        let response = if alone {
+            response.on_hover_text(tr(key))
+        } else {
+            response
+        };
         egui::InnerResponse::new(inner.map(|i| i.inner), response)
     }
 }

@@ -467,6 +467,11 @@ pub struct BarLayout {
     /// the « and » buttons (#4566).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub property_scroll: bool,
+    /// The property bar's buttons show their pictures without their
+    /// names (the name in the tip), and its hint sentences go to the
+    /// status bar (#4567). Off at first.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub property_icons: bool,
     /// The layout's version: preferences written at 1 had the palette at
     /// the right edge by default (see [`BarLayout::migrate`]).
     #[serde(default)]
@@ -527,6 +532,7 @@ impl Default for BarLayout {
             rows: Default::default(),
             locked: false,
             property_scroll: false,
+            property_icons: false,
             version: LAYOUT_VERSION,
             palette_beside: None,
             palette_between: false,
@@ -1675,11 +1681,11 @@ fn toolbar_body(app: &mut App, ui: &mut Ui, bar: Bar) -> f32 {
         Bar::Standard => overflow::row(ui, "standard", |ui| toolbar::standard_toolbar(app, ui)),
         Bar::Property if app.settings.bars.property_scroll => {
             set_property_rows(app, &ui.ctx().clone(), 1);
-            overflow::row(ui, "property", |ui| toolbar::property_bar(app, ui))
+            overflow::row(ui, "property", |ui| property_bar_body(app, ui))
         }
         Bar::Property => {
             let (len, rows) = overflow::wrapped_row(ui, "property", PROPERTY_MAX_ROWS, |ui| {
-                toolbar::property_bar(app, ui)
+                property_bar_body(app, ui)
             });
             set_property_rows(app, &ui.ctx().clone(), rows);
             len
@@ -1691,6 +1697,17 @@ fn toolbar_body(app: &mut App, ui: &mut Ui, bar: Bar) -> f32 {
         Bar::Custom(n) => overflow::row(ui, bar.id(), |ui| toolbar::custom_toolbar(app, ui, n)),
         Bar::Toolbox | Bar::Palette | Bar::Status => 0.0,
     }
+}
+
+/// The property bar's items, with the buttons' names or pictures only
+/// as chosen (#4567), its hint gathered for the status bar.
+pub fn property_bar_body(app: &mut App, ui: &mut Ui) {
+    let icons = app.settings.bars.property_icons;
+    crate::ui::propbar::begin_bar_hint();
+    crate::ui::btn_icons::with_icons_only(icons, || {
+        crate::ui::toolbar::property_bar(app, ui)
+    });
+    crate::ui::propbar::end_bar_hint();
 }
 
 /// The toolbars the user made docked at a side (#3723): each a column
@@ -2307,7 +2324,7 @@ fn floating_body(app: &mut App, ui: &mut Ui, bar: Bar, size: Vec2) {
                 .inner_margin(egui::Margin::symmetric(4, 8))
                 .show(ui, |ui| {
                     ui.set_height(37.0);
-                    crate::ui::toolbar::property_bar(app, ui);
+                    property_bar_body(app, ui);
                 });
         }
         Bar::Text | Bar::Zoom | Bar::Transform | Bar::TimeTracker | Bar::Custom(_) => {
@@ -2442,6 +2459,82 @@ mod tests {
         }
         assert!(property_rows() >= 2);
         assert!(right <= width + 0.5, "an item reaches {right}");
+    }
+
+    /// The texts drawn over the property bar's band in one frame.
+    fn bar_texts(app: &mut App, ctx: &egui::Context, width: f32) -> Vec<String> {
+        let input = egui::RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(width, 900.0))),
+            ..Default::default()
+        };
+        let mut out = ctx.run_ui(input, |ui| crate::ui::root(app, ui));
+        out.textures_delta.clear();
+        let band = app
+            .bar_rows
+            .iter()
+            .flat_map(|r| r.slots.iter())
+            .find(|(bar, _)| *bar == Bar::Property)
+            .map(|(_, rect)| *rect)
+            .unwrap_or(Rect::NOTHING);
+        out.shapes
+            .iter()
+            .filter_map(|c| match &c.shape {
+                egui::epaint::Shape::Text(t)
+                    if band.contains(t.pos + t.galley.rect.center().to_vec2()) =>
+                {
+                    Some(t.galley.text().to_string())
+                }
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// With Property Bar Icons Only, a button with a picture drops its
+    /// name from the bar and the bar's hint goes to the status bar; off,
+    /// both are on the bar (#4567).
+    #[test]
+    fn icons_only_drops_the_names_and_moves_the_hint() {
+        let ctx = crate::theme::ui_context();
+        let mut app = App::headless();
+        app.show_welcome = false;
+        app.set_tool(crate::tools::Tool::Eraser);
+        let hint = crate::i18n::tr("hint.bar_eraser");
+        let mut texts = Vec::new();
+        for _ in 0..3 {
+            texts = bar_texts(&mut app, &ctx, 1600.0);
+        }
+        assert!(texts.contains(&hint), "{texts:?}");
+
+        app.settings.bars.property_icons = true;
+        for _ in 0..3 {
+            texts = bar_texts(&mut app, &ctx, 1600.0);
+        }
+        assert!(!texts.contains(&hint), "{texts:?}");
+        assert_eq!(crate::ui::propbar::status_bar_hint(), Some(hint));
+
+        // A button with a picture shows no name; inside a menu it keeps it.
+        let key = "toolbar.area_fill_all";
+        assert!(crate::ui::btn_icons::has(key));
+        let mut named = |icons: bool| -> bool {
+            let mut found = false;
+            let input = egui::RawInput::default();
+            let mut out = ctx.run_ui(input, |ui| {
+                crate::ui::btn_icons::with_icons_only(icons, || {
+                    use crate::ui::btn_icons::IconUi;
+                    ui.ibutton(key);
+                });
+            });
+            out.textures_delta.clear();
+            for c in &out.shapes {
+                if let egui::epaint::Shape::Text(t) = &c.shape {
+                    found |= t.galley.text() == crate::i18n::tr(key);
+                }
+            }
+            found
+        };
+        assert!(named(false));
+        assert!(!named(true));
+        assert!(!crate::ui::btn_icons::icons_only());
     }
 
     /// Wrapping is the default, and choosing it again is not saved as a

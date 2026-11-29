@@ -536,7 +536,16 @@ pub fn status_bar(app: &mut App, ui: &mut Ui) {
     } else {
         let left = match app.settings.status_info {
             StatusInfo::ToolHints => {
-                let hint = tool_hint(app);
+                let mut hint = tool_hint(app);
+                // The property bar's hint, when its buttons show pictures
+                // only (#4567).
+                if let Some(bar) = crate::ui::propbar::status_bar_hint() {
+                    hint = if hint.is_empty() {
+                        bar
+                    } else {
+                        format!("{hint}    {bar}")
+                    };
+                }
                 if app.status.is_empty() {
                     hint
                 } else {
