@@ -84,6 +84,17 @@ V.urldownload = function (args, cache) {
   return 0;
 };
 
+// GetVolumeInformation(root, name, nameSize, serial, maxLength, flags,
+// fsName, fsNameSize) of a declared Windows API function (#4512): the
+// serial number goes into its fourth argument. The host
+// (`__host_volume_serial`) gives a number that stays the same on this
+// computer; a host without the hook gives 0. It returns 1 (done).
+V.volumeinfo = function (args) {
+  const serial = typeof G.__host_volume_serial === "function" ? V.clng(G.__host_volume_serial()) : 0;
+  if (args.length > 3) V.wb(args[3], serial);
+  return 1;
+};
+
 V.toVbError = function (e) {
   if (e instanceof VbError) return e;
   if (e === V.END) return e;
@@ -484,8 +495,12 @@ V.form = function (name) {
   }
   return formInstances[l];
 };
-V.unload = function (f) {
+V.unload = function (f, queried) {
   if (!(f instanceof VbForm)) V.raise(13);
+  // The Unload statement asks the form first, as VBA does (QueryClose
+  // with vbFormCode, #4512): its handler may cancel. The close box has
+  // asked already (`queried`).
+  if (!queried && typeof G.__host_form_queryclose === "function" && G.__host_form_queryclose(f)) return;
   if (typeof f.$userform_terminate === "function") f.$userform_terminate();
   if (typeof G.__host_form_unload === "function") G.__host_form_unload(f);
   for (const k of Object.keys(formInstances)) if (formInstances[k] === f) delete formInstances[k];
@@ -2454,7 +2469,14 @@ V.Fso = Fso;
 // build paths from, and Popup as a message box. Running programs is not
 // available.
 class WshShell {
-  SpecialFolders(name) { return hasFs() ? hostFs("special", V.cstr(name)) : ""; }
+  // With a name, that folder; without one, the collection of them,
+  // which macros then index by name (`Set DF = sh.SpecialFolders`,
+  // `DF("Desktop")`, #4512).
+  SpecialFolders(name) {
+    const one = (n) => (hasFs() ? hostFs("special", V.cstr(n)) : "");
+    if (miss(name)) return { Item(n) { return one(n); }, Count: 0 };
+    return one(name);
+  }
   ExpandEnvironmentStrings(s) {
     return V.cstr(s).replace(/%([^%]+)%/g, (m, n) => { const v = B.environ(n); return v === "" ? m : v; });
   }

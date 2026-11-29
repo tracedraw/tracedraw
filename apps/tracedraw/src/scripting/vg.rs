@@ -346,7 +346,8 @@ impl HostInner {
                 "layer": self.layer.map(|l| l.raw()),
                 "pages": self.doc.pages.iter().map(|p| p.id.raw()).collect::<Vec<_>>(),
                 "selection": self.selection.iter().map(|s| s.raw()).collect::<Vec<_>>(),
-                "changed": !self.commands.is_empty(),
+                // A new title alone is no change to save (#4512).
+                "changed": self.commands.iter().skip(self.clean_at).any(|c| !matches!(c, Command::SetTitle { .. })),
                 "dpi": self.doc.metadata.resolution_dpi,
                 "units": self.view.units,
                 "view": [self.view.center.0, self.view.center.1],
@@ -499,8 +500,10 @@ impl HostInner {
             }
             "vg_group" => {
                 let list = ids(a, "ids");
-                if list.len() < 2 {
-                    return Err("grouping needs two objects or more".into());
+                // One object makes a group of one, as macros expect when
+                // they group whatever a page holds (#4512).
+                if list.is_empty() {
+                    return Err("nothing to group".into());
                 }
                 json!({"id": self.group_shapes(&list)?.raw()})
             }
@@ -741,6 +744,20 @@ impl HostInner {
                 }
                 self.add(layer, s)?
             }
+            "vg_set_title" => {
+                // `Document.Name` set: the drawing's title (#4512).
+                let title = a.get("title").and_then(|t| t.as_str()).unwrap_or("").to_string();
+                self.run(Command::SetTitle { title })?;
+                json!({})
+            }
+            "vg_use_layer_page" => {
+                // Drawing or importing on a layer of another page makes
+                // that page the active one (#4512); a master layer leaves
+                // it alone.
+                let layer = LayerId(id_arg(a, "layer")?);
+                self.page = self.page_of_layer(layer);
+                json!({})
+            }
             "vg_page" if id_arg(a, "page")? == 0 => {
                 // The master page: the layers drawn on every page.
                 let size = self.doc.page(self.page).map(|p| p.size).unwrap_or_default();
@@ -926,10 +943,11 @@ impl HostInner {
                 if self.trust == super::Trust::Untrusted {
                     return Err("saving is not available here".into());
                 }
-                let path = a
-                    .get("path")
-                    .and_then(|p| p.as_str())
-                    .ok_or("missing path")?;
+                let path = &super::macro_path(
+                    a.get("path")
+                        .and_then(|p| p.as_str())
+                        .ok_or("missing path")?,
+                );
                 let p = std::path::Path::new(path);
                 let ext = p
                     .extension()
@@ -952,10 +970,11 @@ impl HostInner {
                 if self.trust == super::Trust::Untrusted {
                     return Err("export is not available here: no file access".into());
                 }
-                let path = a
-                    .get("path")
-                    .and_then(|p| p.as_str())
-                    .ok_or("missing path")?;
+                let path = &super::macro_path(
+                    a.get("path")
+                        .and_then(|p| p.as_str())
+                        .ok_or("missing path")?,
+                );
                 let p = std::path::Path::new(path);
                 let ext = a
                     .get("format")

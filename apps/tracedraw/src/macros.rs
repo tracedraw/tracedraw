@@ -925,6 +925,10 @@ impl App {
                     file,
                     folder,
                 } => self.macro_file_box(&filter, &title, mode, &file, &folder),
+                Request::DuplicateDocument => {
+                    let doc = self.doc().clone();
+                    self.open_document(doc, None);
+                }
             }
         }
         if !finished {
@@ -1419,6 +1423,106 @@ mod tests {
             "{out}"
         );
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// #4512: what a booklet imposition macro and a badge maker need:
+    /// the per-user data store, the volume serial number, whole-array
+    /// assignment, the master page, page navigation, drawing on another
+    /// page's layer, groups of one, object names through ObjectData,
+    /// queries on the layer, Autofit, a duplicated and renamed document,
+    /// and an import that fails at once when the file is missing.
+    #[test]
+    fn booklet_and_badge_macros_find_what_they_use() {
+        let code = "Private Declare Function GetVolumeInformation Lib \"kernel32\" Alias \"GetVolumeInformationA\" (ByVal a As String, ByVal b As String, ByVal c As Long, n As Long, m As Long, f As Long, ByVal g As String, ByVal h As Long) As Long\r\n\
+            Sub Go()\r\n\
+            Dim n As Long, parts() As String, r As Shape, s As Shape, p As Page, g As ShapeRange\r\n\
+            If Not GlobalUserData.Exists(\"Runs\", 1) Then GlobalUserData(\"Runs\", 1) = 3\r\n\
+            GlobalUserData(\"Runs\", 1) = GlobalUserData(\"Runs\", 1) + 1\r\n\
+            Debug.Print \"runs \" & GlobalUserData(\"Runs\", 1)\r\n\
+            Call GetVolumeInformation(\"C:\\\", \"\", 0, n, 0, 0, \"\", 0)\r\n\
+            Debug.Print \"serial \" & (n <> 0)\r\n\
+            parts() = Split(\"a,b,c\", \",\")\r\n\
+            Debug.Print \"parts \" & UBound(parts) & parts(2)\r\n\
+            Debug.Print \"folders \" & TypeName(CreateObject(\"WScript.Shell\").SpecialFolders())\r\n\
+            ActiveDocument.Unit = cdrMillimeter\r\n\
+            ActiveDocument.AddPages 1\r\n\
+            ActiveDocument.MasterPage.SetSize 300, 200\r\n\
+            Debug.Print \"sizes \" & Round(ActiveDocument.Pages(1).SizeWidth) & \" \" & Round(ActiveDocument.Pages(2).SizeWidth)\r\n\
+            Set p = ActiveDocument.Pages(1)\r\n\
+            Debug.Print \"next \" & p.Next.Index & \" \" & (p.Next.Next Is Nothing)\r\n\
+            Set r = ActiveDocument.Pages(2).ActiveLayer.CreateRectangle(10, 20, 40, 5)\r\n\
+            Debug.Print \"active \" & ActivePage.Index\r\n\
+            r.ObjectData(\"Name\").Value = \"card\"\r\n\
+            Debug.Print \"name \" & r.Name & \" \" & ActivePage.ActiveLayer.FindShape(\"card\").Name\r\n\
+            Set s = ActivePage.Shapes.All.Group\r\n\
+            Debug.Print \"group \" & s.Shapes.Count\r\n\
+            Debug.Print \"all \" & ActivePage.Shapes.All.All.Count\r\n\
+            Debug.Print \"query \" & ActivePage.Shapes.FindShapes(Query:=\"@com.Layer.Master = 'False'\").Count\r\n\
+            ActivePage.Autofit\r\n\
+            Debug.Print \"fit \" & Round(ActivePage.SizeWidth) & \" \" & Round(s.LeftX)\r\n\
+            On Error Resume Next\r\n\
+            ActiveLayer.ImportEx \"/no/such/picture.png\"\r\n\
+            Debug.Print \"import \" & (Err.Number <> 0)\r\n\
+            On Error GoTo 0\r\n\
+            ActiveDocument.Duplicate\r\n\
+            ActiveDocument.Name = \"Badges\"\r\n\
+            End Sub\r\n";
+        let mut app = app_with(project("Imposition", code, Vec::new()));
+        app.settings.macros_keep_going = false;
+        let tabs = app.docs.len();
+        app.run_macro(0, "Main", "Go");
+        drive(&mut app, crate::files::test_save::finish);
+        assert!(app.macros.error.is_none(), "{:?}", app.macros.error);
+        let out = &app.scripts_output;
+        for want in [
+            "serial True",
+            "parts 2c",
+            "folders Object",
+            "sizes 300 300",
+            "next 2 True",
+            "active 2",
+            "name card card",
+            "group 1",
+            "all 1",
+            "query 2",
+            "fit 30 0",
+            "import True",
+        ] {
+            assert!(out.iter().any(|l| l == want), "{want}: {out:?}");
+        }
+        assert!(out.iter().any(|l| l.starts_with("runs ")), "{out:?}");
+        assert_eq!(app.docs.len(), tabs + 1);
+        assert_eq!(app.doc().title, "Badges");
+    }
+
+    /// #4512: the Unload statement asks the form's QueryClose first, with
+    /// vbFormCode, and a handler that cancels keeps the form.
+    #[test]
+    fn unload_asks_the_forms_query_close() {
+        let f = vp::Form {
+            name: "Ask".into(),
+            caption: "Ask".into(),
+            width: 200.0,
+            height: 100.0,
+            enabled: true,
+            ..Default::default()
+        };
+        let mut p = project(
+            "Unload",
+            "Public Keep As Boolean\r\nSub Go()\r\nKeep = True\r\nLoad Ask\r\nUnload Ask\r\nKeep = False\r\nUnload Ask\r\nDebug.Print \"done\"\r\nEnd Sub\r\n",
+            vec![f],
+        );
+        p.modules[1].source = "Private Sub UserForm_QueryClose(Cancel As Integer, CloseMode As Integer)\r\n\
+            Debug.Print \"asked \" & CloseMode & \" \" & Keep\r\n\
+            Cancel = Keep\r\n\
+            End Sub\r\n"
+            .into();
+        let mut app = app_with(p);
+        app.run_macro(0, "Main", "Go");
+        drive(&mut app, |_| {});
+        assert!(app.macros.error.is_none(), "{:?}", app.macros.error);
+        let out: Vec<&String> = app.scripts_output.iter().filter(|l| l.starts_with("asked") || *l == "done").collect();
+        assert_eq!(out, vec!["asked 1 True", "asked 1 False", "done"], "{:?}", app.scripts_output);
     }
 
     #[test]
