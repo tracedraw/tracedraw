@@ -683,6 +683,70 @@ fn control_rect(form: &LiveForm, i: usize, origin: Pos2) -> Rect {
     Rect::from_min_size(at, size * PX)
 }
 
+/// The order controls paint in: each container, then what sits in it,
+/// siblings in the form's order, so a frame drawn later covers an earlier
+/// one together with all its controls (#4610).
+fn paint_order(form: &LiveForm) -> Vec<usize> {
+    fn walk(form: &LiveForm, parent: Option<usize>, out: &mut Vec<usize>, seen: &mut [bool]) {
+        for (i, c) in form.controls.iter().enumerate() {
+            if c.parent == parent && !seen[i] {
+                seen[i] = true;
+                out.push(i);
+                walk(form, Some(i), out, seen);
+            }
+        }
+    }
+    let mut out = Vec::with_capacity(form.controls.len());
+    let mut seen = vec![false; form.controls.len()];
+    walk(form, None, &mut out, &mut seen);
+    // A control whose container is missing still draws.
+    for (i, s) in seen.iter().enumerate() {
+        if !s {
+            out.push(i);
+        }
+    }
+    out
+}
+
+/// Whether a frame or multi-page among `later` (painted after control `i`,
+/// which they don't hold) covers the whole of it.
+fn covered(form: &LiveForm, later: &[usize], i: usize, rects: &[Rect]) -> bool {
+    later.iter().any(|&j| {
+        covers(form.controls[j].kind) && !is_inside(form, i, j) && rects[j].contains_rect(rects[i])
+    })
+}
+
+/// Containers that paint a solid face over what is under them.
+fn covers(kind: ControlKind) -> bool {
+    matches!(kind, ControlKind::Frame | ControlKind::MultiPage)
+}
+
+/// Whether control `i` sits, at any depth, in control `j`.
+fn is_inside(form: &LiveForm, i: usize, j: usize) -> bool {
+    let mut p = form.controls[i].parent;
+    while let Some(k) = p {
+        if k == j {
+            return true;
+        }
+        p = form.controls[k].parent;
+    }
+    false
+}
+
+/// The room container `j` (at `rect`) gives what sits in it.
+fn container_inner(form: &LiveForm, j: usize, rect: Rect) -> Rect {
+    match form.controls[j].kind {
+        ControlKind::Frame => Rect::from_min_max(
+            Pos2::new(rect.left() + PX, rect.top() + 7.0 * PX),
+            rect.max - Vec2::splat(PX),
+        ),
+        ControlKind::MultiPage => {
+            Rect::from_min_max(Pos2::new(rect.left(), rect.top() + 18.0 * PX), rect.max)
+        }
+        _ => rect,
+    }
+}
+
 fn font(c: &LiveControl) -> egui::FontId {
     if c.font.bold {
         crate::theme::bold(c.font.size * PX)
@@ -894,23 +958,22 @@ fn forms(app: &mut App, ctx: &Context) {
 
 fn draw_controls(ui: &mut Ui, form: &LiveForm, origin: Pos2, acts: &mut FormActions) {
     let id = form.id;
-    // Containers first so what sits inside draws over them.
-    let mut order: Vec<usize> = (0..form.controls.len()).collect();
-    let depth = |mut i: usize| {
-        let mut d = 0;
-        while let Some(p) = form.controls[i].parent {
-            d += 1;
-            i = p;
-        }
-        d
-    };
-    order.sort_by_key(|i| depth(*i));
-    for i in order {
-        if !form.shows(i) {
+    let order: Vec<usize> = paint_order(form)
+        .into_iter()
+        .filter(|i| form.shows(*i))
+        .collect();
+    let rects: Vec<Rect> = (0..form.controls.len())
+        .map(|i| control_rect(form, i, origin))
+        .collect();
+    for (k, &i) in order.iter().enumerate() {
+        let c = &form.controls[i];
+        let rect = rects[i];
+        // A frame or multi-page drawn later that covers the whole control
+        // hides it, as a form whose code moves one frame over another to
+        // switch between them (#4610).
+        if covered(form, &order[k + 1..], i, &rects) {
             continue;
         }
-        let c = &form.controls[i];
-        let rect = control_rect(form, i, origin);
         let name = c.name.as_str();
         let enabled = c.enabled;
         let focus_wanted = form
@@ -928,6 +991,13 @@ fn draw_controls(ui: &mut Ui, form: &LiveForm, origin: Pos2, acts: &mut FormActi
         );
         if !enabled {
             cui.disable();
+        }
+        // What sits in a frame or a page is cut at its edges.
+        let mut p = c.parent;
+        while let Some(j) = p {
+            let inner = container_inner(form, j, rects[j]);
+            cui.set_clip_rect(cui.clip_rect().intersect(inner));
+            p = form.controls[j].parent;
         }
         let resp: Option<egui::Response> =
             Some(&mut cui).and_then(|ui| -> Option<egui::Response> {
@@ -1014,13 +1084,12 @@ fn draw_controls(ui: &mut Ui, form: &LiveForm, origin: Pos2, acts: &mut FormActi
                         let r = rect.shrink2(Vec2::new(0.0, 0.0));
                         let top = r.top() + 6.0 * PX;
                         let frame = Rect::from_min_max(Pos2::new(r.left(), top), r.max);
-                        if let Some(b) = c.back {
-                            ui.painter().rect_filled(
-                                frame,
-                                0.0,
-                                color(Some(b), Color32::TRANSPARENT),
-                            );
-                        }
+                        // A frame is opaque: one moved over another hides it.
+                        ui.painter().rect_filled(
+                            frame,
+                            0.0,
+                            color(c.back.or(form.back), Color32::from_rgb(0xF0, 0xF0, 0xF0)),
+                        );
                         ui.painter().rect_stroke(
                             frame,
                             2.0,
@@ -2604,6 +2673,69 @@ mod tests {
             let tex = ctx.data(|d| d.get_temp::<egui::TextureHandle>(id));
             assert_eq!(tex.map(|t| t.size()), Some([16, 16]), "{name}");
         }
+    }
+
+    /// A form that moves one frame over another to switch between them
+    /// (#4610): each frame paints with its own controls, and the frame
+    /// moved on top hides the one under it.
+    #[test]
+    fn a_frame_moved_over_another_hides_it() {
+        use tracedraw_vba_project::{Control, Form};
+        let mut form = Form {
+            name: "F".into(),
+            width: 200.0,
+            height: 220.0,
+            enabled: true,
+            ..Form::default()
+        };
+        let mut push = |kind, name: &str, left, w, h, parent: Option<usize>| {
+            let mut c = Control::new(kind, name);
+            c.left = left;
+            c.top = 6.0;
+            c.width = w;
+            c.height = h;
+            match parent {
+                Some(p) => form.controls[p].children.push(c),
+                None => form.controls.push(c),
+            }
+        };
+        push(ControlKind::Frame, "Frame1", 6.0, 180.0, 200.0, None);
+        push(ControlKind::Frame, "Frame2", 200.0, 180.0, 200.0, None);
+        push(
+            ControlKind::CommandButton,
+            "Next",
+            10.0,
+            40.0,
+            20.0,
+            Some(0),
+        );
+        push(ControlKind::Label, "Photos", 10.0, 40.0, 20.0, Some(1));
+        let mut live = LiveForm::from_model(1, "F", Some(&form));
+        let names = |live: &LiveForm, order: &[usize]| -> Vec<String> {
+            order
+                .iter()
+                .map(|i| live.controls[*i].name.clone())
+                .collect()
+        };
+        let order = paint_order(&live);
+        assert_eq!(names(&live, &order), ["Frame1", "Next", "Frame2", "Photos"]);
+        let hidden = |live: &LiveForm| -> Vec<String> {
+            let rects: Vec<Rect> = (0..live.controls.len())
+                .map(|i| control_rect(live, i, Pos2::ZERO))
+                .collect();
+            let order = paint_order(live);
+            let mut out = Vec::new();
+            for (k, &i) in order.iter().enumerate() {
+                if covered(live, &order[k + 1..], i, &rects) {
+                    out.push(live.controls[i].name.clone());
+                }
+            }
+            out
+        };
+        assert!(hidden(&live).is_empty());
+        // The form's code: Frame2.Left = 6.
+        live.control_mut("Frame2").unwrap().left = 6.0;
+        assert_eq!(hidden(&live), ["Frame1", "Next"]);
     }
 
     /// A form takes the room of its size, however many controls it has
