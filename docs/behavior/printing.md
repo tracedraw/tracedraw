@@ -162,7 +162,7 @@ has one.
 - Color: Composite, with Grayscale under it, or Separations (one grey
   page per ink and sheet: C, M, Y, K, then the spot inks; black = full
   ink). Grayscale (#1657) prints every colour of the sheets as its grey,
-  its luminance `0.299 R + 0.587 G + 0.114 B` as Bitmaps > Mode >
+  its luminance `0.299 R + 0.587 G + 0.114 B` as Bitmaps > Color Mode >
   Grayscale gives it: fills, outlines, text, gradients, meshes, patterns,
   live effects, shadows, lens colours and the marks (registration colour
   stays), and every picture as its grey pixels (a CMYK picture's own
@@ -219,7 +219,7 @@ has one.
   its ink channels (a CMYK image of a `.cdr` file) prints each ink as it
   holds it, so cyan ink alone prints on the cyan plate alone and black
   ink alone on the black plate; any other picture (RGB, greyscale, or
-  made CMYK by Convert Colors or Image > Mode, whose pixels changed) has
+  made CMYK by Convert Colors or Image > Color Mode, whose pixels changed) has
   its pixels converted to CMYK with the drawing's colour management, the
   conversion vector colours take: RGB red prints magenta and yellow, a
   grey picture black ink alone (while neutral greys go to black). A spot

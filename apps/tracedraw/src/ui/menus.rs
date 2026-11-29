@@ -1788,6 +1788,19 @@ mod tests {
     }
 
     use super::*;
+
+    /// Text > Convert says what the selected text turns into (#4570), in
+    /// every language, and the two names differ.
+    #[test]
+    fn convert_text_names_what_the_text_becomes() {
+        assert_eq!(convert_text_label(true), "menu.text.convert_to_artistic");
+        assert_eq!(convert_text_label(false), "menu.text.convert_to_paragraph");
+        let to_artistic = crate::i18n::tr("menu.text.convert_to_artistic");
+        let to_paragraph = crate::i18n::tr("menu.text.convert_to_paragraph");
+        assert_ne!(to_artistic, "menu.text.convert_to_artistic");
+        assert_ne!(to_paragraph, "menu.text.convert_to_paragraph");
+        assert_ne!(to_artistic, to_paragraph);
+    }
     use egui::Context;
     use tracedraw_core::geometry::{Point, Rect};
     use tracedraw_core::ShapeKind;
@@ -5162,6 +5175,16 @@ fn bitmaps_menu(app: &mut App, ui: &mut Ui) {
     }
 }
 
+/// The name Text > Convert shows (#4570): what the selected text turns
+/// into.
+pub(crate) fn convert_text_label(is_paragraph: bool) -> &'static str {
+    if is_paragraph {
+        "menu.text.convert_to_artistic"
+    } else {
+        "menu.text.convert_to_paragraph"
+    }
+}
+
 fn text_menu(app: &mut App, ui: &mut Ui) {
     let is_text = app
         .selected_shapes()
@@ -5255,7 +5278,16 @@ fn text_menu(app: &mut App, ui: &mut Ui) {
         }
     });
     sep(ui);
-    if item(ui, "menu.text.convert", "", is_text) {
+    // Says what the text turns into (#4570): paragraph text becomes
+    // artistic text, artistic text becomes paragraph text.
+    if item_text(
+        ui,
+        &tr(convert_text_label(is_para)),
+        "",
+        is_text,
+        menu_icon("menu.text.convert"),
+        "menu.text.convert",
+    ) {
         app.toggle_text_kind();
     }
     let joinable = !app.joinable_text_lines().is_empty();

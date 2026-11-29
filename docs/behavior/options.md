@@ -230,7 +230,7 @@ once the last is in, everything the files brought is selected together
 Link imported pictures to their files (`import_link_pictures`, on): a
 picture File > Import brings in remembers its file, so Image > Update
 from Link reads it again and a change to the file is read again by
-itself. Off, the picture is embedded only, as after Image > Break Link,
+itself. Off, the picture is embedded only, as after Image > Embed Linked Image,
 and those two items stay pale for it. The drawing keeps the whole
 picture either way, so it shows and prints at its full resolution with
 no low resolution preview. The choice sits here because the Import

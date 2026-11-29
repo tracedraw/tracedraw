@@ -646,7 +646,8 @@ on its own line, which is why the lines are joined first.
   `cutting_a_frame_of_a_chain_keeps_its_text`,
   `deleting_a_group_holding_a_frame_of_a_chain_keeps_its_text`,
   `deleting_a_page_or_layer_holding_a_frame_of_a_chain_keeps_its_text`).
-- Text > Convert keeps the letters in place both ways: the new frame
+- Text > Convert (named Convert to Paragraph Text or Convert to
+  Artistic Text, after what the selected text turns into, #4570) keeps the letters in place both ways: the new frame
   (paragraph text) is the text's own box plus 2 mm, and the new text is
   moved so that its first letter sits where the old one's did, in the
   text's own space; a text with a transform of its own (moved, scaled or

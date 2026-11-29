@@ -479,7 +479,16 @@ fn object_menu_for(app: &mut App, ui: &mut Ui, close: &mut bool, source: Option<
             }
         }
         "menu.text.convert" => {
-            if is_text && ci(ui, close, "menu.text.convert", "", true) {
+            // Says what the text turns into (#4570).
+            let is_para = app
+                .selected_shapes()
+                .iter()
+                .any(|s| matches!(s.kind, ShapeKind::Text { frame: Some(_), .. }));
+            let label = tr(crate::ui::menus::convert_text_label(is_para));
+            if is_text
+                && crate::ui::menus::item_label_keyed(ui, "menu.text.convert", &label, "", true)
+            {
+                *close = true;
                 app.toggle_text_kind();
             }
         }
