@@ -453,7 +453,15 @@ class VbForm extends VbObject {
   }
   $show(modal) {
     if (typeof G.__host_form_show !== "function") V.unsupported("showing a form here");
-    G.__host_form_show(this, miss(modal) ? true : V.cbool(modal));
+    // No argument: the form's ShowModal, True unless the designer set it
+    // False (#4610).
+    let m = true;
+    if (!miss(modal)) m = V.cbool(modal);
+    else if (typeof G.__host_form_get === "function") {
+      const v = G.__host_form_get(this, "ShowModal");
+      if (v === false || v === 0) m = false;
+    }
+    G.__host_form_show(this, m);
   }
   $hide() {
     if (typeof G.__host_form_hide === "function") G.__host_form_hide(this);

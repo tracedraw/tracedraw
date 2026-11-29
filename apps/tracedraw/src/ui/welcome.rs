@@ -299,7 +299,10 @@ fn start_buttons(app: &mut App, ui: &mut Ui) {
 /// on its own except on a `phone`, whose whole page scrolls.
 fn recent_documents(app: &mut App, ui: &mut Ui, phone: bool) {
     ui.strong(tr("welcome.recent_documents"));
-    let recent = app.settings.recent_files.clone();
+    // As many as Options > General keeps (#4608); a lower number set
+    // there leaves out the oldest until the list is next written.
+    let kept = app.settings.recent_documents_kept();
+    let recent: Vec<_> = app.settings.recent_files.iter().take(kept).cloned().collect();
     if recent.is_empty() {
         ui.label(egui::RichText::new(tr("welcome.no_recent")).color(Tokens::text_dim()));
     }
@@ -952,6 +955,7 @@ mod tests {
             .map(|i| std::path::PathBuf::from(format!("/no/such/folder/drawing-{i}.tdraw")))
             .collect();
         app.settings.recent_files = paths.clone();
+        app.settings.recent_documents = paths.len();
         let ctx = crate::theme::ui_context();
         run(&ctx, &mut app, Vec::new());
         run(&ctx, &mut app, Vec::new());
@@ -1003,6 +1007,7 @@ mod tests {
             .map(|i| std::path::PathBuf::from(format!("/no/such/folder/drawing-{i}.tdraw")))
             .collect();
         app.settings.recent_files = paths.clone();
+        app.settings.recent_documents = paths.len();
         let ctx = crate::theme::ui_context();
         run(&ctx, &mut app, Vec::new());
         let new_at = run(&ctx, &mut app, Vec::new()).expect("the New Document button");

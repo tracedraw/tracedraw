@@ -328,6 +328,11 @@ pub struct Settings {
     pub similar_tolerance: u32,
     pub language: String,
     pub recent_files: Vec<PathBuf>,
+    /// Options > General: how many documents the recent list keeps, 1 to
+    /// `RECENT_DOCUMENTS_MAX` (#4608); the Welcome Screen shows them all,
+    /// File > Open Recent the first 10.
+    #[serde(default = "default_recent_documents")]
+    pub recent_documents: usize,
     pub workspace: String,
     /// Window > Workspace > Simple Interface: the menus and the toolbox
     /// leave out the specialist commands and tools (#4569, ui/simple.rs).
@@ -2697,6 +2702,14 @@ pub fn default_recent_font_count() -> usize {
     5
 }
 
+/// The documents the recent list keeps, by default (#4608).
+pub fn default_recent_documents() -> usize {
+    10
+}
+
+/// The most documents the recent list can be set to keep (#4608).
+pub const RECENT_DOCUMENTS_MAX: usize = 999;
+
 /// How the page's shadow and border look on the drawing window (#3078):
 /// only on screen, never printed or exported. A colour left unset follows
 /// the theme.
@@ -2762,6 +2775,7 @@ impl Default for Settings {
             similar_tolerance: 10,
             language: String::new(),
             recent_files: Vec::new(),
+            recent_documents: default_recent_documents(),
             workspace: "default".into(),
             simple_interface: false,
             search_recent: Vec::new(),
@@ -3254,7 +3268,8 @@ impl Settings {
         }
     }
 
-    /// Move or insert `path` at the front of the recent list (max 10).
+    /// Move or insert `path` at the front of the recent list, as long as
+    /// Options > General sets (10 by default, #4608).
     pub fn touch_recent(&mut self, path: &std::path::Path) {
         // Browser uploads and downloads have no path to reopen.
         if crate::files::WEB {
@@ -3262,7 +3277,12 @@ impl Settings {
         }
         self.recent_files.retain(|p| !same_document(p, path));
         self.recent_files.insert(0, path.to_path_buf());
-        self.recent_files.truncate(10);
+        self.recent_files.truncate(self.recent_documents_kept());
+    }
+
+    /// How many documents the recent list keeps (#4608).
+    pub fn recent_documents_kept(&self) -> usize {
+        self.recent_documents.clamp(1, RECENT_DOCUMENTS_MAX)
     }
 }
 
@@ -3976,6 +3996,21 @@ mod tests {
         s.touch_recent(std::path::Path::new("/f11.tdraw"));
         assert_eq!(s.recent_files.len(), 10);
         assert_eq!(s.recent_files[0], PathBuf::from("/f11.tdraw"));
+    }
+
+    /// Options > General sets how many documents the recent list keeps
+    /// (#4608); a settings file without it keeps 10.
+    #[test]
+    fn recent_list_keeps_as_many_as_set() {
+        let mut s = Settings::default();
+        s.recent_documents = 100;
+        for i in 0..120 {
+            s.touch_recent(std::path::Path::new(&format!("/f{i}.tdraw")));
+        }
+        assert_eq!(s.recent_files.len(), 100);
+        assert_eq!(s.recent_files[0], PathBuf::from("/f119.tdraw"));
+        let old: Settings = serde_json::from_str("{}").expect("settings");
+        assert_eq!(old.recent_documents, 10);
     }
 
     /// A settings file of an older version keeps its language, whatever

@@ -2086,6 +2086,59 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// #4610: a form whose designer sets ShowModal False opens with
+    /// `Show` and lets the macro go on and the drawing be used; its
+    /// buttons still work.
+    #[test]
+    fn a_form_designed_modeless_leaves_the_drawing_usable() {
+        let mut form = vp::Form {
+            name: "Box".into(),
+            width: 200.0,
+            height: 100.0,
+            enabled: true,
+            modeless: true,
+            ..Default::default()
+        };
+        form.controls = vec![vp::Control::new(vp::ControlKind::CommandButton, "cbOK")];
+        let mut p = project(
+            "Forms",
+            "Sub Go()\r\nBox.Show\r\nDebug.Print \"after\"\r\nEnd Sub\r\n",
+            vec![form],
+        );
+        p.modules[1].source = "Private Sub cbOK_Click()\r\n\
+            ActiveLayer.CreateEllipse2 1, 1, 0.5\r\n\
+            Unload Me\r\n\
+            End Sub\r\n"
+            .into();
+        let mut app = app_with(p);
+        app.run_macro(0, "Main", "Go");
+        let mut clicked = false;
+        drive(&mut app, |app| {
+            let Some(run) = &app.macros.run else { return };
+            let shown = run
+                .forms
+                .lock()
+                .unwrap()
+                .list
+                .iter()
+                .find(|f| f.visible)
+                .map(|f| (f.id, f.modal));
+            if let (false, Some((id, modal))) = (clicked, shown) {
+                if !app.scripts_output.iter().any(|l| l == "after") {
+                    return;
+                }
+                assert!(!modal, "shown modeless");
+                assert!(!app.macros.modal(), "the drawing stays usable");
+                app.macro_form_event(id, "cbOK", "Click", Vec::new());
+                clicked = true;
+            }
+        });
+        assert!(clicked, "the form was shown and the macro went on");
+        assert!(app.macros.error.is_none(), "{:?}", app.macros.error);
+        let n: usize = app.doc().all_layers().map(|l| l.shapes.len()).sum();
+        assert_eq!(n, 1);
+    }
+
     #[test]
     fn a_form_button_draws_and_reads_its_text_box() {
         let mut form = vp::Form {

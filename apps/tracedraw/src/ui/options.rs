@@ -1163,6 +1163,15 @@ fn general_page(app: &mut App, ui: &mut Ui) {
                 });
             });
         }
+        // How many documents the recent list keeps (#4608).
+        ui.horizontal(|ui| {
+            ui.label(tr("options.recent_documents"));
+            ui.add(
+                crate::ui::field::NumField::new(&mut app.settings.recent_documents)
+                    .range(1..=crate::settings::RECENT_DOCUMENTS_MAX),
+            )
+            .rich_tip_always(crate::ui::tips::keyed("options.recent_documents"));
+        });
         ui.checkbox(&mut app.settings.tracecut.show, tr("options.show_tracecut"))
             .rich_tip(crate::ui::tips::keyed("options.show_tracecut"));
         #[cfg(not(target_arch = "wasm32"))]
