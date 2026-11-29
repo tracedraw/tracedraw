@@ -244,6 +244,18 @@ struct Wrap {
     /// it slides on one row, as [`row`] does, until the window gives it
     /// more room or its items get fewer.
     slid_at: Option<f32>,
+    /// How long the sliding bar's items were on one row when it was first
+    /// drawn sliding: it tries its rows again only when they change, so
+    /// items that never fit do not flip it between sliding and wrapping
+    /// in every frame (#4618).
+    slid_content: Option<f32>,
+    /// The room, the groups' total length and their count the rows were
+    /// planned for: the plan stays while these hardly change and its rows
+    /// still hold their groups, so a group a few pixels longer or shorter
+    /// from one frame to the next (a field being edited, a value changing)
+    /// does not move groups between rows and make the band grow and shrink
+    /// (#4618).
+    planned: Option<(f32, f32, usize)>,
 }
 
 /// The bar being drawn wrapping: where it breaks, and the lengths of its
@@ -352,11 +364,30 @@ pub fn plan_rows(groups: &[f32], room: f32) -> (Vec<usize>, u8, f32) {
     (breaks, rows, longest.max(line))
 }
 
+/// The length of the longest row of `groups` broken after the groups
+/// `breaks` names.
+fn rows_longest(groups: &[f32], breaks: &[usize]) -> f32 {
+    let mut longest = 0.0f32;
+    let mut line = 0.0f32;
+    for (i, &g) in groups.iter().enumerate() {
+        line = if i == 0 || breaks.contains(&(i - 1)) {
+            longest = longest.max(line);
+            g
+        } else {
+            line + SEP_W + g
+        };
+    }
+    longest.max(line)
+}
+
 /// Whether a wrapping bar that slides since it lacked room at `slid_at`
 /// wraps again with `room`: the window got wider, or the bar's items
 /// (`content` long on one row) now fit `max_rows` rows with room to spare.
-pub fn wraps_again(slid_at: f32, room: f32, content: f32, max_rows: u8) -> bool {
-    room > slid_at + 1.0 || (content > 0.0 && content <= max_rows as f32 * room * 0.85)
+/// `was` is how long the items were when the bar started to slide; they
+/// are only tried on the rows again when they have changed since.
+pub fn wraps_again(slid_at: f32, room: f32, content: f32, max_rows: u8, was: Option<f32>) -> bool {
+    let changed = was.is_none_or(|w| (content - w).abs() > 2.0);
+    room > slid_at + 1.0 || (changed && content > 0.0 && content <= max_rows as f32 * room * 0.85)
 }
 
 /// Draw a horizontal bar with `add`, carrying the groups of items that
@@ -382,9 +413,11 @@ pub fn wrapped_row(
             .data(|d| d.get_temp::<State>(strip_id))
             .map(|st| st.content)
             .unwrap_or(0.0);
-        if wraps_again(at, room, content, max_rows) {
+        if wraps_again(at, room, content, max_rows, wrap.slid_content) {
             wrap = Wrap::default();
             ui.ctx().request_repaint();
+        } else if wrap.slid_content.is_none() && content > 0.0 {
+            wrap.slid_content = Some(content);
         }
     }
     if wrap.slid_at.is_some() {
@@ -415,19 +448,39 @@ pub fn wrapped_row(
         .with(|run| run.borrow_mut().take())
         .map(|run| run.groups)
         .unwrap_or_default();
+    let total: f32 = groups.iter().sum();
     let (breaks, rows, longest) = plan_rows(&groups, room);
-    let next = if rows > max_rows {
-        Wrap {
+    let next = match wrap.planned {
+        // Neither the room nor the items changed much, and the rows still
+        // hold their groups: they stay as they are.
+        Some((r, t, n))
+            if n == groups.len()
+                && (r - room).abs() < 0.5
+                && (t - total).abs() < 8.0
+                && rows_longest(&groups, &wrap.breaks) <= room =>
+        {
+            wrap.clone()
+        }
+        _ if rows > max_rows => Wrap {
             breaks: Vec::new(),
             rows: 1,
             slid_at: Some(room),
-        }
-    } else {
-        Wrap {
+            slid_content: None,
+            planned: None,
+        },
+        _ => Wrap {
             breaks,
             rows,
             slid_at: None,
-        }
+            slid_content: None,
+            planned: Some((room, total, groups.len())),
+        },
+    };
+    // The length along the longest row of the rows kept.
+    let longest = if next.slid_at.is_some() {
+        longest
+    } else {
+        rows_longest(&groups, &next.breaks)
     };
     if next != wrap {
         ui.ctx().request_repaint();
@@ -901,14 +954,74 @@ mod tests {
         assert_eq!((breaks, rows, longest), (vec![], 1, 0.0));
     }
 
+    /// The rows of a wrapping bar whose `widths` groups are drawn in a
+    /// window `room` wide, and the room the bar had.
+    fn wrapped_rows(ctx: &egui::Context, room: f32, widths: &[f32]) -> (u8, f32) {
+        let input = egui::RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(room, 200.0))),
+            ..Default::default()
+        };
+        let mut rows = (0, 0.0);
+        let mut out = ctx.run_ui(input, |ui| {
+            ui.spacing_mut().item_spacing.x = 0.0;
+            let had = ui.available_width();
+            let n = wrapped_row(ui, "jitter", 3, |ui| {
+                for (i, w) in widths.iter().enumerate() {
+                    if i > 0 {
+                        bar_separator(ui, SEP_W);
+                    }
+                    ui.allocate_exact_size(Vec2::new(*w, 20.0), egui::Sense::hover());
+                }
+                bar_end(ui);
+            })
+            .1;
+            rows = (n, had);
+        });
+        out.textures_delta.clear();
+        rows
+    }
+
+    /// A group a few pixels longer in one frame and shorter in the next
+    /// (a field being edited, a value changing) does not move groups
+    /// between rows in every frame: the band kept growing and shrinking,
+    /// the bar flickering (#4618).
+    #[test]
+    fn a_wrapped_bar_keeps_its_rows_while_a_group_jitters() {
+        let ctx = egui::Context::default();
+        let (_, room) = wrapped_rows(&ctx, 600.0, &[100.0]);
+        // The first two groups just fit one row, or just do not.
+        let fit = room - 290.0 - SEP_W;
+        let short = [290.0, fit - 2.0, 400.0];
+        let long = [290.0, fit + 2.0, 400.0];
+        for _ in 0..3 {
+            wrapped_rows(&ctx, 600.0, &short);
+        }
+        let mut seen = std::collections::BTreeSet::new();
+        for k in 0..12 {
+            seen.insert(wrapped_rows(&ctx, 600.0, if k % 2 == 0 { &long } else { &short }).0);
+        }
+        assert_eq!(seen.len(), 1, "rows {seen:?}");
+        // A real change still moves them.
+        let wide = [290.0, fit + 40.0, room - 100.0];
+        for _ in 0..3 {
+            wrapped_rows(&ctx, 600.0, &wide);
+        }
+        assert_eq!(wrapped_rows(&ctx, 600.0, &wide).0, 3);
+    }
+
     /// A bar that slides for want of rows wraps again once the window is
     /// wider or its items fit the rows with room to spare, not before.
     #[test]
     fn a_sliding_bar_wraps_again_with_more_room() {
-        assert!(!wraps_again(1000.0, 1000.0, 3400.0, 3));
-        assert!(wraps_again(1000.0, 1200.0, 3400.0, 3));
-        assert!(wraps_again(1000.0, 1000.0, 2000.0, 3));
-        assert!(!wraps_again(1000.0, 1000.0, 0.0, 3));
+        assert!(!wraps_again(1000.0, 1000.0, 3400.0, 3, None));
+        assert!(wraps_again(1000.0, 1200.0, 3400.0, 3, None));
+        assert!(wraps_again(1000.0, 1000.0, 2000.0, 3, None));
+        assert!(!wraps_again(1000.0, 1000.0, 0.0, 3, None));
+        // Items that fit the rows by length but not group by group: once
+        // tried they slide until they change (#4618).
+        assert!(!wraps_again(1000.0, 1000.0, 2000.0, 3, Some(2000.5)));
+        assert!(wraps_again(1000.0, 1000.0, 1800.0, 3, Some(2000.0)));
+        assert!(wraps_again(1000.0, 1200.0, 2000.0, 3, Some(2000.0)));
     }
 
     fn items() -> Vec<(f32, f32)> {

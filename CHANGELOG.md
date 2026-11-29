@@ -6,6 +6,7 @@ full, row-by-row status.
 
 ## Unreleased
 
+- The property bar no longer flickers or keeps changing height when it wraps on to more rows: its rows stay put while the window and its controls keep their size, and a bar too long for its rows slides on one row until its controls change instead of switching back and forth (#4618).
 - VBA macros: a form that switches between frames by moving one over another shows only the frame on top; the controls of every frame used to draw over each other, and what sits in a frame or page is now cut at its edges (#4610).
 - A CMYK export (JPEG, TIFF) keeps a transparency's fade: an object or picture faded out with the Transparency tool showed the background only in black and ended in a hard edge, because the fade was split into inks like a colour (#4611).
 - Options > General sets how many documents the recent list keeps (10 by default, up to 999); the Welcome Screen shows them all (#4608).
