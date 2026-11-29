@@ -167,6 +167,17 @@ pub fn source(key: &str) -> Option<Src> {
 fn exact(key: &str) -> Option<Src> {
     Some(match key {
         "guides.lock" => Src::Pic(Pic::Lock(true)),
+        "docker.mockup_use_selected" | "docker.mockup_area_from_selection" | "docker.mockup_src_object" => {
+            Src::Glyph(Glyph::SelectAll)
+        }
+        "docker.mockup_open_picture" | "docker.mockup_src_product" => Src::B(B::Picture),
+        "docker.mockup_src_file" => Src::B(B::Folder),
+        "docker.mockup_area_add" => Src::B(B::Plus),
+        "docker.mockup_area_remove" | "docker.mockup_template_delete" => Src::B(B::Minus),
+        "docker.mockup_area_reset" => Src::B(B::Reset),
+        "docker.mockup_template_save" => Src::Action(Action::Save),
+        "docker.mockup_template_import" => Src::Action(Action::Import),
+        "docker.mockup_template_export" => Src::Action(Action::Export),
         "guides.unlock" => Src::Pic(Pic::Lock(false)),
         "pixel.cancel" => Src::B(B::Cross),
         "harmony.analogous" => Src::B(B::Harmony(1)),
