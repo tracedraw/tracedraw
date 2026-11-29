@@ -2184,20 +2184,29 @@ fn properties(app: &mut App, ui: &mut Ui) {
             String::new()
         }
     ));
+    // Where it is, how big, and its area and length, on the panel's
+    // twelve-column grid so each value starts under the one above it
+    // (#4540).
     let b = app.selection_bounds().unwrap_or_default();
     let o = app.to_ruler(tracedraw_core::geometry::Point::new(b.x0, b.y0));
-    ui.label(
-        egui::RichText::new(format!(
-            "x {:.2}  y {:.2}  w {:.2}  h {:.2} {}",
-            app.units.world_from_mm(o.x),
-            app.units.world_from_mm(o.y),
-            app.units.world_from_mm(b.width()),
-            app.units.world_from_mm(b.height()),
-            app.units.short()
-        ))
-        .monospace()
-        .size(11.0),
-    );
+    let unit = app.units.short().to_string();
+    let num = |v: f64| {
+        egui::RichText::new(format!("{v:.2} {unit}"))
+            .monospace()
+            .size(11.0)
+    };
+    let w = |v: f64| app.units.world_from_mm(v);
+    for [(a, av), (b2, bv)] in [
+        [("x", w(o.x)), ("y", w(o.y))],
+        [("w", w(b.width())), ("h", w(b.height()))],
+    ] {
+        crate::ui::form_grid::row(ui, |r| {
+            r.label_text(1, a);
+            r.col(5, |ui| ui.label(num(av)));
+            r.label_text(1, b2);
+            r.col(5, |ui| ui.label(num(bv)));
+        });
+    }
     // One closed object: the area it covers, in the document's unit
     // squared (#2599).
     if let Some(area) = shapes
@@ -2206,17 +2215,17 @@ fn properties(app: &mut App, ui: &mut Ui) {
         .and_then(selection_area_mm2)
     {
         let k = app.units.world_from_mm(1.0);
-        ui.label(
-            egui::RichText::new(format!(
-                "{} {:.2} {}\u{b2}",
-                tr("docker.area"),
-                area * k * k,
-                app.units.short()
-            ))
-            .monospace()
-            .size(11.0),
-        )
-        .rich_tip(crate::ui::tips::keyed("docker.area"));
+        crate::ui::form_grid::row(ui, |r| {
+            r.label(4, "docker.area");
+            r.col(8, |ui| {
+                ui.label(
+                    egui::RichText::new(format!("{:.2} {}\u{b2}", area * k * k, unit))
+                        .monospace()
+                        .size(11.0),
+                )
+                .rich_tip(crate::ui::tips::keyed("docker.area"));
+            });
+        });
     }
     if let Some((length, closed)) = shapes
         .first()
@@ -2228,17 +2237,13 @@ fn properties(app: &mut App, ui: &mut Ui) {
         } else {
             "docker.length"
         };
-        ui.label(
-            egui::RichText::new(format!(
-                "{} {:.2} {}",
-                tr(key),
-                app.units.world_from_mm(length),
-                app.units.short()
-            ))
-            .monospace()
-            .size(11.0),
-        )
-        .rich_tip(crate::ui::tips::keyed(key));
+        crate::ui::form_grid::row(ui, |r| {
+            r.label(4, key);
+            r.col(8, |ui| {
+                ui.label(num(app.units.world_from_mm(length)))
+                    .rich_tip(crate::ui::tips::keyed(key));
+            });
+        });
     }
 
     ui.separator();

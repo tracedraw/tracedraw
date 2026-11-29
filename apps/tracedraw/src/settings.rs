@@ -333,6 +333,15 @@ pub struct Settings {
     /// leave out the specialist commands and tools (#4569, ui/simple.rs).
     #[serde(default)]
     pub simple_interface: bool,
+    /// Find Functions: the rows chosen last, newest first (#4574).
+    #[serde(default)]
+    pub search_recent: Vec<String>,
+    /// Find Functions: the rows starred, listed first (#4574).
+    #[serde(default)]
+    pub search_favorites: Vec<String>,
+    /// The Find Functions field at the end of the menu bar (#4574).
+    #[serde(default = "default_true")]
+    pub search_field: bool,
     pub show_welcome_on_start: bool,
     /// Help > Mark New Features, kept across starts and updates (#4325).
     pub mark_new_features: bool,
@@ -2755,6 +2764,9 @@ impl Default for Settings {
             recent_files: Vec::new(),
             workspace: "default".into(),
             simple_interface: false,
+            search_recent: Vec::new(),
+            search_favorites: Vec::new(),
+            search_field: true,
             show_welcome_on_start: true,
             mark_new_features: false,
             last_run_version: String::new(),

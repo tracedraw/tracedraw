@@ -25,7 +25,7 @@ Customization > Commands lists them and takes shortcuts of your own
 | Ctrl+A, Delete or Backspace | Select all (with a guideline selected: every guideline of the page, #1753), Delete |
 | Ctrl+Shift+I | Edit > Invert Selection (#2201; the browser version leaves the key to the browser, see `web.md`) |
 | Ctrl+F, Ctrl+J, Ctrl+W | Find and Replace panel, Options, Refresh window |
-| Ctrl+Shift+P | Help > Search Commands: find a menu command by typing part of its name and run it (see `command-search.md`) |
+| Ctrl+Shift+P | Help > Find Functions: find a menu command, tool, panel or setting by typing part of its name and run it (see `command-search.md`) |
 
 
 ### Repeat

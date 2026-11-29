@@ -48,6 +48,7 @@ pub mod dimension_bar;
 pub mod distort_bar;
 pub mod doc_properties;
 pub mod docker_form;
+pub mod form_grid;
 pub mod dockers;
 pub mod dockers2;
 pub mod drawing_bars;

@@ -6201,6 +6201,17 @@ impl App {
 
     /// The action Edit > Repeat repeats: the newest one whose undo step is
     /// still in effect.
+    /// What Edit > Repeat repeats, named as Edit > Undo names its steps
+    /// ("Repeat Fill", #4570); `None` when nothing can be repeated.
+    pub fn repeat_label(&self) -> Option<String> {
+        self.repeatables
+            .iter()
+            .rev()
+            .find(|(id, _)| self.engine.step_in_effect(*id))
+            .and_then(|(id, _)| self.engine.step_label(*id))
+            .map(str::to_string)
+    }
+
     pub fn last_repeatable(&self) -> Option<&Repeatable> {
         self.repeatables
             .iter()

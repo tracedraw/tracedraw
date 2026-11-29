@@ -1808,6 +1808,47 @@ mod tests {
     use tracedraw_core::geometry::{Point, Rect};
     use tracedraw_core::ShapeKind;
 
+    /// Edit > Repeat is named after what it repeats, as Undo is, and Text
+    /// > Bullets On/Off says Add Bullets or Remove Bullets for the
+    /// paragraphs picked (#4570).
+    #[test]
+    fn repeat_and_bullets_name_what_they_do() {
+        crate::i18n::set_language("en");
+        let mut app = App::headless();
+        app.settings.autocorrect.enabled = false;
+        let r = app
+            .new_shape(ShapeKind::Rect {
+                rect: Rect::new(10.0, 10.0, 60.0, 40.0),
+                radius: 0.0,
+                corners: None,
+            })
+            .expect("rect");
+        assert_eq!(app.repeat_label(), None, "nothing to repeat yet");
+        app.select(vec![r]);
+        app.apply_outline_color(Some(tracedraw_core::Color::rgb8(255, 0, 0)));
+        let label = app.repeat_label().expect("the outline colour repeats");
+        assert_eq!(Some(label.as_str()), app.engine.undo_label());
+        assert_eq!(app.bullets_shown(), None, "no paragraph text picked");
+        app.start_text(Point::new(20.0, 80.0), Some(tracedraw_core::Size::new(60.0, 30.0)));
+        app.text_insert("Bullets");
+        app.finish_text();
+        let para = app
+            .doc()
+            .all_layers()
+            .flat_map(|l| l.shapes.iter())
+            .find(|s| matches!(s.kind, ShapeKind::Text { frame: Some(_), .. }))
+            .map(|s| s.id)
+            .expect("paragraph text");
+        app.select(vec![para]);
+        assert_eq!(app.bullets_shown(), Some(false));
+        app.toggle_bullets();
+        assert_eq!(app.bullets_shown(), Some(true));
+        assert_ne!(
+            crate::i18n::tr("menu.text.bullets_add"),
+            crate::i18n::tr("menu.text.bullets_remove")
+        );
+    }
+
     /// A document with one of the object kinds the menus act on.
     fn mixed_app() -> App {
         let mut app = App::headless();
@@ -3162,6 +3203,9 @@ pub fn menu_bar(app: &mut App, ui: &mut Ui) {
                 more_title = Some(r.clone());
                 titles.push(r);
             }
+            // The Find Functions field at the bar's right end, when the
+            // titles leave room for it (#4574).
+            crate::ui::command_search::bar_field(app, ui);
             // Where the titles went and how many are under More, for the
             // layout checks.
             let shown: Vec<egui::Rect> = titles.iter().map(|r| r.rect).collect();
@@ -3500,11 +3544,18 @@ fn edit_menu(app: &mut App, ui: &mut Ui) {
     ) {
         app.redo();
     }
-    if item(
+    // Named after what it repeats, as Undo is (#4570).
+    let repeat = app
+        .repeat_label()
+        .map(|l| format!("{} {l}", tr("menu.edit.repeat")))
+        .unwrap_or_else(|| tr("menu.edit.repeat"));
+    if item_text(
         ui,
-        "menu.edit.repeat",
+        &repeat,
         "Ctrl+R",
         app.last_repeatable().is_some(),
+        menu_icon("menu.edit.repeat"),
+        "menu.edit.repeat",
     ) {
         app.repeat_last();
     }
@@ -5283,7 +5334,20 @@ fn text_menu(app: &mut App, ui: &mut Ui) {
         app.dialog = Dialog::TextBullets;
     }
     // Bullets on or off without the dialog (#3593).
-    if item(ui, "menu.text.toggle_bullets", "Ctrl+Shift+L", is_para) {
+    // Named after what it does to the paragraphs picked (#4570).
+    let bullets = match app.bullets_shown() {
+        Some(true) => tr("menu.text.bullets_remove"),
+        Some(false) => tr("menu.text.bullets_add"),
+        None => tr("menu.text.toggle_bullets"),
+    };
+    if item_text(
+        ui,
+        &bullets,
+        "Ctrl+Shift+L",
+        is_para,
+        menu_icon("menu.text.toggle_bullets"),
+        "menu.text.toggle_bullets",
+    ) {
         app.toggle_bullets();
     }
     // List levels (#3685).
@@ -5991,6 +6055,11 @@ fn window_menu(app: &mut App, ui: &mut Ui) {
         let icons = app.settings.bars.property_icons;
         if check(ui, "bars.property_icons", "", icons) {
             app.settings.bars.property_icons = !icons;
+        }
+        // The Find Functions field at the end of the menu bar (#4574).
+        let field = app.settings.search_field;
+        if check(ui, "command_search.show_field", "", field) {
+            app.settings.search_field = !field;
         }
         if item(ui, "bars.reset", "", true) {
             crate::ui::bars::reset(app);

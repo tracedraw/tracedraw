@@ -1314,8 +1314,10 @@ pub(crate) fn dim_labelled<R>(ui: &mut Ui, key: &str, add: impl FnOnce(&mut Ui) 
 /// how much widths vary and the ends (wide lines), spacing, angle, the
 /// oval (radial) or the side lines start from (parallel), and New Random.
 fn action_lines_bar(app: &mut App, ui: &mut Ui) {
-    use crate::action_lines::{Anchor, Taper};
+    use crate::action_lines::Anchor;
     use crate::ui::field::NumField;
+    use crate::ui::propbar::{on_bar, MORE_ACTION_VARIATION};
+    let variation_on_bar = on_bar(app, MORE_ACTION_VARIATION);
     let a = &mut app.action_lines;
     dim_labelled(ui, "toolbar.lines", |ui| {
         ui.add(NumField::new(&mut a.count).range(2..=500))
@@ -1334,20 +1336,10 @@ fn action_lines_bar(app: &mut App, ui: &mut Ui) {
     {
         a.radial = true;
     }
-    let pct = |ui: &mut Ui, v: &mut f64, max: f64| {
-        ui.add(
-            NumField::new(v)
-                .range(0.0..=max)
-                .fixed_decimals(0)
-                .suffix(" %")
-                .width(46.0),
-        )
-    };
-    dim_labelled(ui, "toolbar.action_length_var", |ui| {
-        pct(ui, &mut a.length_var, 100.0)
-    });
     if a.radial {
-        dim_labelled(ui, "toolbar.action_inner", |ui| pct(ui, &mut a.inner, 90.0));
+        dim_labelled(ui, "toolbar.action_inner", |ui| {
+            action_pct(ui, &mut a.inner, 90.0)
+        });
     }
     dim_labelled(ui, "toolbar.action_width", |ui| {
         ui.add(
@@ -1358,25 +1350,11 @@ fn action_lines_bar(app: &mut App, ui: &mut Ui) {
                 .width(54.0),
         )
     });
-    if a.filled() {
-        dim_labelled(ui, "toolbar.action_width_var", |ui| {
-            pct(ui, &mut a.width_var, 100.0)
-        });
-        dim_labelled(ui, "toolbar.action_taper", |ui| {
-            crate::ui::keynav::ComboBox::from_id_salt("action_taper")
-                .selected_text(tr(a.taper.key()))
-                .width(90.0)
-                .show_ui(ui, |ui| {
-                    for t in Taper::ALL {
-                        ui.selectable_value(&mut a.taper, t, tr(t.key()))
-                            .rich_tip(crate::ui::tips::keyed("toolbar.action_taper"));
-                    }
-                })
-        });
+    // The variations and the taper: under "···" unless put on the bar
+    // (#4568).
+    if variation_on_bar {
+        action_variation_part(ui, a);
     }
-    dim_labelled(ui, "toolbar.action_spacing_var", |ui| {
-        pct(ui, &mut a.spacing_var, 100.0)
-    });
     dim_labelled(ui, "toolbar.action_angle", |ui| {
         ui.add(
             NumField::new(&mut a.angle)
@@ -1409,6 +1387,54 @@ fn action_lines_bar(app: &mut App, ui: &mut Ui) {
     {
         a.seed = a.seed.wrapping_add(1);
     }
+    crate::ui::propbar::more_menu(
+        app,
+        ui,
+        "action_lines",
+        &[(MORE_ACTION_VARIATION, "toolbar.action_variation_group", true)],
+        |app, ui, _| {
+            ui.horizontal(|ui| action_variation_part(ui, &mut app.action_lines));
+        },
+    );
+}
+
+/// A percentage field of the Action Lines bar.
+fn action_pct(ui: &mut Ui, v: &mut f64, max: f64) -> egui::Response {
+    ui.add(
+        crate::ui::field::NumField::new(v)
+            .range(0.0..=max)
+            .fixed_decimals(0)
+            .suffix(" %")
+            .width(46.0),
+    )
+}
+
+/// The Action Lines bar's variations of length, width and spacing, and
+/// the taper of filled lines.
+fn action_variation_part(ui: &mut Ui, a: &mut crate::action_lines::ActionLines) {
+    use crate::action_lines::Taper;
+    dim_labelled(ui, "toolbar.action_length_var", |ui| {
+        action_pct(ui, &mut a.length_var, 100.0)
+    });
+    if a.filled() {
+        dim_labelled(ui, "toolbar.action_width_var", |ui| {
+            action_pct(ui, &mut a.width_var, 100.0)
+        });
+        dim_labelled(ui, "toolbar.action_taper", |ui| {
+            crate::ui::keynav::ComboBox::from_id_salt("action_taper")
+                .selected_text(tr(a.taper.key()))
+                .width(90.0)
+                .show_ui(ui, |ui| {
+                    for t in Taper::ALL {
+                        ui.selectable_value(&mut a.taper, t, tr(t.key()))
+                            .rich_tip(crate::ui::tips::keyed("toolbar.action_taper"));
+                    }
+                })
+        });
+    }
+    dim_labelled(ui, "toolbar.action_spacing_var", |ui| {
+        action_pct(ui, &mut a.spacing_var, 100.0)
+    });
 }
 
 /// The Brush Strokes tool's bar: the mode list (Preset, Brush, Sprayer,
@@ -3358,8 +3384,9 @@ pub(crate) fn text_align_list(app: &mut App, ui: &mut Ui) -> bool {
 }
 
 fn shape_tool_bar(app: &mut App, ui: &mut Ui) {
-    use crate::node_edit::NodeTransformMode;
-    use crate::ui::propbar::{pic_button, sep, Pic};
+    use crate::ui::propbar::{
+        on_bar, pic_button, sep, Pic, MORE_NODE_BULGE, MORE_NODE_REFLECT, MORE_NODE_TRANSFORM,
+    };
     use tracedraw_core::nodes::NodeType;
     // Rectangles, ellipses and polygons: the Shape tool edits them through
     // their own controls (corners, pie and arc, points), as with their tools.
@@ -3470,22 +3497,9 @@ fn shape_tool_bar(app: &mut App, ui: &mut Ui) {
     if button(ui, Pic::ToCurve, "toolbar.to_curve_tip", has_nodes, false) {
         app.selected_segments_to_curve();
     }
-    // Bulge: the chosen segments bow into arcs by a percentage, on any
-    // curve, as a rectangle's Edge Bulge bows its sides (#3335).
-    dim_labelled(ui, "toolbar.segment_bulge", |ui| {
-        ui.add(
-            crate::ui::field::NumField::new(&mut app.segment_bulge)
-                .range(-100.0..=100.0)
-                .suffix(" %"),
-        )
-    });
-    if ui
-        .add_enabled(has_nodes, crate::ui::btn_icons::Ib::new("toolbar.apply_bulge"))
-        .rich_tip(crate::ui::tips::keyed("toolbar.apply_bulge"))
-        .rich_disabled_tip(crate::ui::tips::keyed("toolbar.apply_bulge"))
-        .clicked()
-    {
-        app.bulge_selected_segments();
+    // Bulge (#3335): under "···" unless put on the bar (#4568).
+    if on_bar(app, MORE_NODE_BULGE) {
+        node_bulge_part(app, ui, has_nodes);
     }
     sep(ui);
     let current = app.current_node_type();
@@ -3534,51 +3548,12 @@ fn shape_tool_bar(app: &mut App, ui: &mut Ui) {
         app.close_selected_curves();
     }
     sep(ui);
-    for (mode, pic, tip) in [
-        (
-            NodeTransformMode::StretchScale,
-            Pic::StretchNodes,
-            "toolbar.stretch_nodes_tip",
-        ),
-        (
-            NodeTransformMode::RotateSkew,
-            Pic::RotateNodes,
-            "toolbar.rotate_nodes_tip",
-        ),
-    ] {
-        let on = app.node_transform == mode;
-        if button(ui, pic, tip, has_curve, on) {
-            app.node_transform = if on { NodeTransformMode::None } else { mode };
-        }
-    }
-    if button(
-        ui,
-        Pic::AlignNodes,
-        "toolbar.align_nodes_tip",
-        two_nodes,
-        false,
-    ) {
-        app.dialog = crate::ui::dialogs::Dialog::NodeAlign {
-            horizontal: true,
-            vertical: true,
-        };
+    if on_bar(app, MORE_NODE_TRANSFORM) {
+        node_transform_part(app, ui, has_curve, two_nodes);
     }
     sep(ui);
-    let (rh, rv) = app.reflect_nodes;
-    if button(ui, Pic::ReflectH, "toolbar.reflect_h_tip", has_curve, rh) {
-        app.reflect_nodes.0 = !rh;
-    }
-    if button(ui, Pic::ReflectV, "toolbar.reflect_v_tip", has_curve, rv) {
-        app.reflect_nodes.1 = !rv;
-    }
-    if button(
-        ui,
-        Pic::Elastic,
-        "toolbar.elastic_tip",
-        has_curve,
-        app.elastic_mode,
-    ) {
-        app.elastic_mode = !app.elastic_mode;
+    if on_bar(app, MORE_NODE_REFLECT) {
+        node_reflect_part(app, ui, has_curve);
     }
     sep(ui);
     if button(
@@ -3683,6 +3658,105 @@ fn shape_tool_bar(app: &mut App, ui: &mut Ui) {
             app.convert_to_curves();
         }
         crate::ui::propbar::bar_hint(ui, tr("toolbar.convert_to_curves_hint"));
+    }
+    crate::ui::propbar::more_menu(
+        app,
+        ui,
+        "shape_tool",
+        &[
+            (MORE_NODE_BULGE, "toolbar.segment_bulge", true),
+            (MORE_NODE_TRANSFORM, "toolbar.node_transform_group", true),
+            (MORE_NODE_REFLECT, "toolbar.node_reflect_group", true),
+        ],
+        |app, ui, id| {
+            ui.horizontal(|ui| match id {
+                MORE_NODE_BULGE => node_bulge_part(app, ui, has_nodes),
+                MORE_NODE_TRANSFORM => node_transform_part(app, ui, has_curve, two_nodes),
+                _ => node_reflect_part(app, ui, has_curve),
+            });
+        },
+    );
+}
+
+/// The Shape tool's bulge (#3335): the chosen segments bow into arcs by
+/// a percentage, on any curve, as a rectangle's Edge Bulge bows its sides.
+fn node_bulge_part(app: &mut App, ui: &mut Ui, has_nodes: bool) {
+    dim_labelled(ui, "toolbar.segment_bulge", |ui| {
+        ui.add(
+            crate::ui::field::NumField::new(&mut app.segment_bulge)
+                .range(-100.0..=100.0)
+                .suffix(" %"),
+        )
+    });
+    if ui
+        .add_enabled(has_nodes, crate::ui::btn_icons::Ib::new("toolbar.apply_bulge"))
+        .rich_tip(crate::ui::tips::keyed("toolbar.apply_bulge"))
+        .rich_disabled_tip(crate::ui::tips::keyed("toolbar.apply_bulge"))
+        .clicked()
+    {
+        app.bulge_selected_segments();
+    }
+}
+
+/// The Shape tool's Stretch and Scale, Rotate and Skew, and Align Nodes.
+fn node_transform_part(app: &mut App, ui: &mut Ui, has_curve: bool, two_nodes: bool) {
+    use crate::node_edit::NodeTransformMode;
+    use crate::ui::propbar::{pic_button, Pic};
+    let button = |ui: &mut Ui, pic: Pic, tip: &str, enabled: bool, pressed: bool| -> bool {
+        pic_button(ui, pic, &tr(tip), enabled, pressed).clicked()
+    };
+    for (mode, pic, tip) in [
+        (
+            NodeTransformMode::StretchScale,
+            Pic::StretchNodes,
+            "toolbar.stretch_nodes_tip",
+        ),
+        (
+            NodeTransformMode::RotateSkew,
+            Pic::RotateNodes,
+            "toolbar.rotate_nodes_tip",
+        ),
+    ] {
+        let on = app.node_transform == mode;
+        if button(ui, pic, tip, has_curve, on) {
+            app.node_transform = if on { NodeTransformMode::None } else { mode };
+        }
+    }
+    if button(
+        ui,
+        Pic::AlignNodes,
+        "toolbar.align_nodes_tip",
+        two_nodes,
+        false,
+    ) {
+        app.dialog = crate::ui::dialogs::Dialog::NodeAlign {
+            horizontal: true,
+            vertical: true,
+        };
+    }
+}
+
+/// The Shape tool's Reflect Horizontally and Vertically, and Elastic.
+fn node_reflect_part(app: &mut App, ui: &mut Ui, has_curve: bool) {
+    use crate::ui::propbar::{pic_button, Pic};
+    let button = |ui: &mut Ui, pic: Pic, tip: &str, enabled: bool, pressed: bool| -> bool {
+        pic_button(ui, pic, &tr(tip), enabled, pressed).clicked()
+    };
+    let (rh, rv) = app.reflect_nodes;
+    if button(ui, Pic::ReflectH, "toolbar.reflect_h_tip", has_curve, rh) {
+        app.reflect_nodes.0 = !rh;
+    }
+    if button(ui, Pic::ReflectV, "toolbar.reflect_v_tip", has_curve, rv) {
+        app.reflect_nodes.1 = !rv;
+    }
+    if button(
+        ui,
+        Pic::Elastic,
+        "toolbar.elastic_tip",
+        has_curve,
+        app.elastic_mode,
+    ) {
+        app.elastic_mode = !app.elastic_mode;
     }
 }
 
@@ -4686,8 +4760,73 @@ fn inner_shadow_bar(app: &mut App, ui: &mut Ui) {
 /// The Drop Shadow tool's property bar: presets, opacity, feathering and
 /// its direction and edges, merge mode, the flat offset or the
 /// perspective angle, stretch and fade, colour, Break Apart and Clear.
+/// The Drop Shadow bar's less used fields: the feather direction and
+/// edges and the merge mode. True when one changed.
+fn shadow_feather_part(ui: &mut Ui, sh: &mut tracedraw_core::Shadow) -> bool {
+    use tracedraw_core::shadow::{FeatherDirection, FeatherEdges};
+    let mut changed = false;
+    let dir_key = |d: FeatherDirection| match d {
+        FeatherDirection::Inside => "shadow.feather_inside",
+        FeatherDirection::Middle => "shadow.feather_middle",
+        FeatherDirection::Outside => "shadow.feather_outside",
+        FeatherDirection::Average => "shadow.feather_average",
+    };
+    crate::ui::keynav::ComboBox::from_id_salt("shadow_feather_dir")
+        .selected_text(tr(dir_key(sh.feather_direction)))
+        .width(80.0)
+        .show_ui(ui, |ui| {
+            for d in FeatherDirection::ALL {
+                if ui
+                    .selectable_label(sh.feather_direction == d, tr(dir_key(d)))
+                    .clicked()
+                {
+                    sh.feather_direction = d;
+                    changed = true;
+                }
+            }
+        })
+        .response
+        .rich_tip(tr("shadow.feather_direction"));
+    let edge_key = |e: FeatherEdges| match e {
+        FeatherEdges::Linear => "shadow.edges_linear",
+        FeatherEdges::Squared => "shadow.edges_squared",
+        FeatherEdges::InvertedSquared => "shadow.edges_inverted_squared",
+        FeatherEdges::Flat => "shadow.edges_flat",
+    };
+    crate::ui::keynav::ComboBox::from_id_salt("shadow_feather_edges")
+        .selected_text(tr(edge_key(sh.feather_edges)))
+        .width(96.0)
+        .show_ui(ui, |ui| {
+            for e in FeatherEdges::ALL {
+                if ui
+                    .selectable_label(sh.feather_edges == e, tr(edge_key(e)))
+                    .clicked()
+                {
+                    sh.feather_edges = e;
+                    changed = true;
+                }
+            }
+        })
+        .response
+        .rich_tip(tr("shadow.feather_edges"));
+    dim_labelled(ui, "transparency.merge_mode", |ui| {
+        crate::ui::keynav::ComboBox::from_id_salt("shadow_merge")
+            .selected_text(sh.merge.name())
+            .width(90.0)
+            .show_ui(ui, |ui| {
+                for m in tracedraw_core::live::MergeMode::ALL {
+                    if ui.selectable_label(sh.merge == m, m.name()).clicked() {
+                        sh.merge = m;
+                        changed = true;
+                    }
+                }
+            })
+    });
+    changed
+}
+
 fn shadow_bar(app: &mut App, ui: &mut Ui, shapes: &[tracedraw_core::Shape]) {
-    use tracedraw_core::shadow::{FeatherDirection, FeatherEdges, Perspective, ShadowEdge};
+    use tracedraw_core::shadow::{Perspective, ShadowEdge};
     let dim = |ui: &mut Ui, key: &str| {
         ui.label(
             egui::RichText::new(tr(key))
@@ -4796,63 +4935,12 @@ fn shadow_bar(app: &mut App, ui: &mut Ui, shapes: &[tracedraw_core::Shape]) {
         sh.blur = blur;
         changed = true;
     }
-    let dir_key = |d: FeatherDirection| match d {
-        FeatherDirection::Inside => "shadow.feather_inside",
-        FeatherDirection::Middle => "shadow.feather_middle",
-        FeatherDirection::Outside => "shadow.feather_outside",
-        FeatherDirection::Average => "shadow.feather_average",
-    };
-    crate::ui::keynav::ComboBox::from_id_salt("shadow_feather_dir")
-        .selected_text(tr(dir_key(sh.feather_direction)))
-        .width(80.0)
-        .show_ui(ui, |ui| {
-            for d in FeatherDirection::ALL {
-                if ui
-                    .selectable_label(sh.feather_direction == d, tr(dir_key(d)))
-                    .clicked()
-                {
-                    sh.feather_direction = d;
-                    changed = true;
-                }
-            }
-        })
-        .response
-        .rich_tip(tr("shadow.feather_direction"));
-    let edge_key = |e: FeatherEdges| match e {
-        FeatherEdges::Linear => "shadow.edges_linear",
-        FeatherEdges::Squared => "shadow.edges_squared",
-        FeatherEdges::InvertedSquared => "shadow.edges_inverted_squared",
-        FeatherEdges::Flat => "shadow.edges_flat",
-    };
-    crate::ui::keynav::ComboBox::from_id_salt("shadow_feather_edges")
-        .selected_text(tr(edge_key(sh.feather_edges)))
-        .width(96.0)
-        .show_ui(ui, |ui| {
-            for e in FeatherEdges::ALL {
-                if ui
-                    .selectable_label(sh.feather_edges == e, tr(edge_key(e)))
-                    .clicked()
-                {
-                    sh.feather_edges = e;
-                    changed = true;
-                }
-            }
-        })
-        .response
-        .rich_tip(tr("shadow.feather_edges"));
-    dim_labelled(ui, "transparency.merge_mode", |ui| {
-        crate::ui::keynav::ComboBox::from_id_salt("shadow_merge")
-            .selected_text(sh.merge.name())
-            .width(90.0)
-            .show_ui(ui, |ui| {
-                for m in tracedraw_core::live::MergeMode::ALL {
-                    if ui.selectable_label(sh.merge == m, m.name()).clicked() {
-                        sh.merge = m;
-                        changed = true;
-                    }
-                }
-            })
-    });
+    // Feather direction, edges and merge mode: under "···" unless put
+    // on the bar (#4568).
+    use crate::ui::propbar::{on_bar, MORE_SHADOW_FEATHER};
+    if on_bar(app, MORE_SHADOW_FEATHER) {
+        changed |= shadow_feather_part(ui, &mut sh);
+    }
     vsep(ui);
     match sh.perspective.as_mut() {
         None => {
@@ -4919,9 +5007,6 @@ fn shadow_bar(app: &mut App, ui: &mut Ui, shapes: &[tracedraw_core::Shape]) {
     if crate::ui::color_picker::color_button(ui, &mut sh.color) {
         changed = true;
     }
-    if changed {
-        app.shadow_bar_changed(sh, first.is_some());
-    }
     vsep(ui);
     if ui
         .add_enabled(
@@ -4942,6 +5027,18 @@ fn shadow_bar(app: &mut App, ui: &mut Ui, shapes: &[tracedraw_core::Shape]) {
         .clicked()
     {
         app.set_shadow(None, false);
+    }
+    crate::ui::propbar::more_menu(
+        app,
+        ui,
+        "shadow",
+        &[(MORE_SHADOW_FEATHER, "shadow.feather_group", true)],
+        |_, ui, _| {
+            ui.horizontal(|ui| changed |= shadow_feather_part(ui, &mut sh));
+        },
+    );
+    if changed {
+        app.shadow_bar_changed(sh, first.is_some());
     }
     if shapes.is_empty() {
         dim(ui, "toolbar.shadow_hint");

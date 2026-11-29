@@ -1911,12 +1911,20 @@ pub fn nudge_part(app: &mut App, ui: &mut Ui) {
     }
 }
 
-/// The groups of controls a property bar keeps under its "..." button
-/// until they are put on the bar (#4568), by id, with their name.
-pub const MORE_GROUPS: [(&str, &str); 2] = [
-    (MORE_NUDGE, "toolbar.nudge_tip"),
-    (MORE_SHAPING, "menu.object.shaping"),
-];
+/// The Drop Shadow bar's feather direction, edges and merge mode.
+pub const MORE_SHADOW_FEATHER: &str = "shadow_feather";
+/// The Dimension tools' prefix and suffix fields.
+pub const MORE_DIM_TEXT: &str = "dimension_text";
+/// The Dimension tools' drawing scale list.
+pub const MORE_DIM_SCALE: &str = "dimension_scale";
+/// The Shape tool's bulge field and button.
+pub const MORE_NODE_BULGE: &str = "node_bulge";
+/// The Shape tool's stretch, rotate and align node buttons.
+pub const MORE_NODE_TRANSFORM: &str = "node_transform";
+/// The Shape tool's reflect and elastic buttons.
+pub const MORE_NODE_REFLECT: &str = "node_reflect";
+/// The Action Lines tool's length, width and spacing variations and taper.
+pub const MORE_ACTION_VARIATION: &str = "action_variation";
 /// The nudge distances of the object bar.
 pub const MORE_NUDGE: &str = "nudge";
 /// The seven shaping buttons, one drop-down otherwise.
@@ -1949,23 +1957,68 @@ pub fn set_on_bar(app: &mut App, id: &str, on: bool) {
 /// kept off the bar (the nudge distances), and for each group a box that
 /// puts it on the bar.
 pub fn more_button(app: &mut App, ui: &mut Ui) {
+    more_menu(
+        app,
+        ui,
+        "object",
+        &[
+            (MORE_NUDGE, "toolbar.nudge_tip", true),
+            (MORE_SHAPING, "menu.object.shaping", false),
+        ],
+        |app, ui, id| {
+            if id == MORE_NUDGE {
+                ui.horizontal(|ui| nudge_part(app, ui));
+            }
+        },
+    );
+}
+
+/// A tool bar's More button ("···", #4568): under it, the less used
+/// groups of controls that are not on the bar, each under its name and
+/// drawn by `body` (the groups whose `bool` is false only change how they
+/// look on the bar and have nothing to draw here), then Show on the Bar
+/// with a box for each group, and Reset, which takes them all off again.
+/// `salt` keeps the popups of the bars apart.
+pub fn more_menu(
+    app: &mut App,
+    ui: &mut Ui,
+    salt: &str,
+    groups: &[(&str, &str, bool)],
+    mut body: impl FnMut(&mut App, &mut Ui, &str),
+) {
     let r = ui
         .add(egui::Button::new(egui::RichText::new("···").size(16.0)))
         .rich_tip(crate::ui::tips::pair("bars.more_controls", "bars.more_controls_tip"));
+    #[cfg(test)]
+    ui.ctx()
+        .data_mut(|d| d.insert_temp(egui::Id::new(("more_menu_button", salt)), r.rect));
     egui::Popup::menu(&r)
+        .id(egui::Id::new(("bar_more_menu", salt)))
         .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
         .show(|ui| {
             ui.set_min_width(220.0);
-            if !on_bar(app, MORE_NUDGE) {
-                ui.label(egui::RichText::new(tr("toolbar.nudge_tip")).strong());
-                ui.horizontal(|ui| nudge_part(app, ui));
-                ui.separator();
+            for &(id, key, has_body) in groups {
+                if has_body && !on_bar(app, id) {
+                    ui.label(egui::RichText::new(tr(key)).strong());
+                    body(app, ui, id);
+                    ui.separator();
+                }
             }
             ui.label(egui::RichText::new(tr("bars.show_on_bar")).strong());
-            for (id, key) in MORE_GROUPS {
+            for &(id, key, _) in groups {
                 let mut on = on_bar(app, id);
                 if ui.checkbox(&mut on, tr(key)).changed() {
                     set_on_bar(app, id, on);
+                }
+            }
+            let any = groups.iter().any(|(id, _, _)| on_bar(app, id));
+            if ui
+                .add_enabled(any, crate::ui::btn_icons::Ib::new("bars.more_reset"))
+                .rich_tip(tr("bars.more_reset_tip"))
+                .clicked()
+            {
+                for (id, _, _) in groups {
+                    set_on_bar(app, id, false);
                 }
             }
         });
@@ -4115,6 +4168,61 @@ mod tests {
         set_on_bar(&mut app, MORE_SHAPING, false);
         assert!(!app.settings.bar_items.contains_key(ON_BAR));
         assert_eq!(natural(&mut app), short);
+    }
+
+    /// The Drop Shadow, Shape, Action Lines and Dimension bars end with a
+    /// "···" button too (#4568); a group put on the bar makes it longer,
+    /// and Reset takes it off again.
+    #[test]
+    fn every_tool_bar_with_less_used_controls_has_more() {
+        use crate::tools::Tool;
+        let ctx = crate::theme::ui_context();
+        let mut app = App::headless();
+        app.show_welcome = false;
+        app.new_shape(tracedraw_core::document::ShapeKind::Rect {
+            rect: tracedraw_core::geometry::Rect::new(10.0, 10.0, 50.0, 40.0),
+            radius: 0.0,
+            corners: None,
+        });
+        app.select_all();
+        // A curve: the Shape tool's node bar (a rectangle has its own).
+        app.convert_to_curves();
+        let draw = |app: &mut App| -> f32 {
+            for _ in 0..3 {
+                let input = egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(2400.0, 900.0),
+                    )),
+                    ..Default::default()
+                };
+                let mut out = ctx.run_ui(input, |ui| crate::ui::root(app, ui));
+                out.textures_delta.clear();
+            }
+            let salt = crate::ui::bars::Bar::Property.salt();
+            ctx.data(|d| d.get_temp::<f32>(egui::Id::new(("bar_natural", salt))))
+                .expect("the property bar's length")
+        };
+        for (tool, salt, group) in [
+            (Tool::DropShadow, "shadow", MORE_SHADOW_FEATHER),
+            (Tool::Shape, "shape_tool", MORE_NODE_BULGE),
+            (Tool::ActionLines, "action_lines", MORE_ACTION_VARIATION),
+            (Tool::ParallelDimension, "dimension", MORE_DIM_TEXT),
+        ] {
+            app.set_tool(tool);
+            let id = egui::Id::new(("more_menu_button", salt));
+            ctx.data_mut(|d| d.remove::<egui::Rect>(id));
+            let short = draw(&mut app);
+            assert!(
+                ctx.data(|d| d.get_temp::<egui::Rect>(id)).is_some(),
+                "{tool:?} has ···"
+            );
+            set_on_bar(&mut app, group, true);
+            let long = draw(&mut app);
+            assert!(long > short + 20.0, "{tool:?}: {short} then {long}");
+            set_on_bar(&mut app, group, false);
+            assert_eq!(draw(&mut app), short, "{tool:?}");
+        }
     }
     use tracedraw_core::geometry::Rect as R;
 

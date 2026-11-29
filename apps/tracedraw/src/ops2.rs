@@ -4158,6 +4158,21 @@ impl App {
     /// a text with a bullet of its own gets it back, and one that never
     /// had one gets the default bullet. Nothing happens without paragraph
     /// text.
+    /// Whether the paragraphs Text > Bullets On/Off would change have
+    /// bullets now: its menu row says Remove Bullets or Add Bullets
+    /// (#4570). `None` with no paragraph text to change.
+    pub fn bullets_shown(&self) -> Option<bool> {
+        let first = match &self.text_edit {
+            Some(te) => self.doc().find_shape(te.shape).cloned(),
+            None => self.selected_shapes().into_iter().next(),
+        }
+        .filter(|s| matches!(s.kind, ShapeKind::Text { frame: Some(_), .. }))?;
+        Some(
+            self.paragraph_style_of(&first)
+                .is_some_and(|(_, p)| p.bullets),
+        )
+    }
+
     pub fn toggle_bullets(&mut self) {
         let targets: Vec<Shape> = match &self.text_edit {
             Some(te) => self

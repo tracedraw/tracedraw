@@ -473,6 +473,24 @@ puts them back as seven buttons. What is ticked is kept in
 `settings.bar_items["property_on_bar"]`
 (`ui::propbar::tests::less_used_controls_wait_under_more`).
 
+The Drop Shadow, Shape, Action Lines and Dimension bars end with the
+same "···" button (`ui::propbar::more_menu`, #4568). Each group not on
+the bar shows under its name in the popup, then Show on the Bar has a
+box for each group and Reset takes them all off the bar again:
+
+- Drop Shadow: the feather direction, the feather edges and the merge
+  mode (Feather and merge).
+- Shape tool (a curve picked): the bulge field and button, the
+  stretch, rotate and align node buttons (Transform nodes), and the
+  reflect and elastic buttons (Reflect and elastic).
+- Action Lines: the length, width and spacing variations and the taper
+  (Variation).
+- Dimension tools: the prefix and suffix (Prefix and suffix) and the
+  drawing scale. The Show units and Round ends boxes are in the bar's
+  Options menu with the other dimension options.
+
+(`ui::propbar::tests::every_tool_bar_with_less_used_controls_has_more`.)
+
 ### The property bar wraps
 
 The property bar docked at the top or the bottom does not slide: when

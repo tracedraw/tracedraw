@@ -32391,7 +32391,11 @@ fn a_right_click_on_the_menu_bar_opens_the_toolbars_menu() {
         .read_response(egui::Id::new("menu_bar_background"))
         .map(|r| r.rect)
         .expect("the menu bar");
-    let at = egui::pos2(bar.right() - 60.0, bar.center().y);
+    // Left of the Find Functions field at the bar's end (#4574).
+    let right = ctx
+        .data(|d| d.get_temp::<egui::Rect>(egui::Id::new("find_functions_field")))
+        .map_or(bar.right(), |r| r.left());
+    let at = egui::pos2(right - 60.0, bar.center().y);
     let shown = right_click_menu(&ctx, &mut app, at, false);
     assert!(shown.iter().all(|s| *s), "{shown:?}");
     click_menu_away(&ctx, &mut app);

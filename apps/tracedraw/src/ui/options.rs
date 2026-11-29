@@ -4787,6 +4787,14 @@ fn command_bars_page(app: &mut App, ui: &mut Ui) {
                     "bars.property_icons_tip",
                 ));
             ui.checkbox(
+                &mut app.settings.search_field,
+                tr("command_search.show_field"),
+            )
+            .rich_tip(crate::ui::tips::pair(
+                "command_search.show_field",
+                "command_search.field_tip",
+            ));
+            ui.checkbox(
                 &mut app.settings.show_outline_flyout,
                 tr("options.show_outline_flyout"),
             )

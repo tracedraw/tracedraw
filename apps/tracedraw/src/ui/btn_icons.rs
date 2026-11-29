@@ -393,7 +393,7 @@ fn exact(key: &str) -> Option<Src> {
         "docker.delete_layer" => Src::B(B::Layer),
         "docker.layer_to_master" | "docker.master_to_page" | "docker.move_to_page" => Src::B(B::MoveTo),
         "docker.go_to_page" => Src::Glyph(Glyph::PageGoto),
-        "docker.show_on" => Src::B(B::Eye),
+        "docker.show_on" | "command_search.hide_field" => Src::B(B::Eye),
         "docker.add_field" | "merge.insert_field" | "merge.update_field"
         | "merge.configure" => Src::B(B::Field),
         "merge.add_column" => Src::B(B::ColumnAdd),
