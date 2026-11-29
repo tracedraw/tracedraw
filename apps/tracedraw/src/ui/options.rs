@@ -4761,6 +4761,17 @@ fn command_bars_page(app: &mut App, ui: &mut Ui) {
             crate::ui::chrome::section(ui, &tr("options.other"));
             ui.checkbox(&mut app.settings.bars.locked, tr("bars.lock"))
                 .rich_tip(crate::ui::tips::pair("bars.lock", "bars.lock_tip"));
+            let mut wrap = !app.settings.bars.property_scroll;
+            if ui
+                .checkbox(&mut wrap, tr("bars.property_wrap"))
+                .rich_tip(crate::ui::tips::pair(
+                    "bars.property_wrap",
+                    "bars.property_wrap_tip",
+                ))
+                .changed()
+            {
+                app.settings.bars.property_scroll = !wrap;
+            }
             ui.checkbox(
                 &mut app.settings.show_outline_flyout,
                 tr("options.show_outline_flyout"),

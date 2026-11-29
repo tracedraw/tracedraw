@@ -188,7 +188,18 @@ impl Bar {
     /// The height of the toolbar's band in a row, its line included, at
     /// the button size in force (see [`Self::row_height_at`]).
     pub fn row_height(self) -> f32 {
-        self.row_height_at(crate::theme::bar_size())
+        let size = crate::theme::bar_size();
+        self.row_height_at(size) + self.extra_rows_height(size)
+    }
+
+    /// The room the property bar's second and third rows take while it
+    /// wraps (#4566); nothing for one row and for every other bar.
+    fn extra_rows_height(self, size: crate::settings::ButtonSize) -> f32 {
+        if self != Bar::Property {
+            return 0.0;
+        }
+        let extra = property_rows().saturating_sub(1) as f32;
+        extra * (self.inner_height_at(size) + crate::ui::overflow::ROW_GAP)
     }
 
     /// The height of the toolbar's band at button size `size`: the room
@@ -205,7 +216,8 @@ impl Bar {
     /// The room the toolbar's buttons take across its row at the button
     /// size in force.
     fn inner_height(self) -> f32 {
-        self.inner_height_at(crate::theme::bar_size())
+        let size = crate::theme::bar_size();
+        self.inner_height_at(size) + self.extra_rows_height(size)
     }
 
     /// The room the toolbar's buttons take across its row: the band less
@@ -381,6 +393,43 @@ pub fn toolbox_window_id() -> egui::Id {
 /// How near an edge a dropped bar docks there.
 pub const EDGE_ZONE: f32 = 56.0;
 
+/// The most rows the docked property bar wraps to (#4566); a bar longer
+/// than that slides on one row.
+pub const PROPERTY_MAX_ROWS: u8 = 3;
+
+thread_local! {
+    /// The rows the docked property bar took when it was last drawn: its
+    /// band is laid out before its items are, so it takes the rows of the
+    /// frame before (one, until the bar has been drawn wrapping).
+    static PROPERTY_ROWS: std::cell::Cell<u8> = const { std::cell::Cell::new(1) };
+}
+
+/// The rows the docked property bar takes now.
+pub fn property_rows() -> u8 {
+    PROPERTY_ROWS.with(|r| r.get()).clamp(1, PROPERTY_MAX_ROWS)
+}
+
+/// Keep the rows the property bar took; a change lays the bands out
+/// again in the next frame. The drawing stays where it is on the screen
+/// while the band grows or shrinks (picking an object that makes the
+/// bar longer does not move the drawing down): the canvas's new place
+/// is taken as where it was (see `App::anchor_view`).
+fn set_property_rows(app: &mut App, ctx: &egui::Context, rows: u8) {
+    let rows = rows.clamp(1, PROPERTY_MAX_ROWS);
+    let before = PROPERTY_ROWS.with(|r| r.replace(rows));
+    if before == rows {
+        return;
+    }
+    ctx.request_repaint();
+    if app.settings.bars.dock(Bar::Property) == Dock::Top {
+        let step =
+            Bar::Property.inner_height_at(crate::theme::bar_size()) + crate::ui::overflow::ROW_GAP;
+        if let Some(anchor) = app.view_anchor.as_mut() {
+            anchor.y += (rows as f32 - before.clamp(1, PROPERTY_MAX_ROWS) as f32) * step;
+        }
+    }
+}
+
 /// Where each bar is, and whether bars are locked.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -412,6 +461,12 @@ pub struct BarLayout {
     /// own, in the order of [`Bar::ROWS`]).
     pub rows: std::collections::BTreeMap<String, RowPlace>,
     pub locked: bool,
+    /// What the docked property bar does when it is longer than the
+    /// window: false (the default) carries the items that do not fit on
+    /// to a second and a third row; true keeps one row that slides with
+    /// the « and » buttons (#4566).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub property_scroll: bool,
     /// The layout's version: preferences written at 1 had the palette at
     /// the right edge by default (see [`BarLayout::migrate`]).
     #[serde(default)]
@@ -471,6 +526,7 @@ impl Default for BarLayout {
             floating_pos: Default::default(),
             rows: Default::default(),
             locked: false,
+            property_scroll: false,
             version: LAYOUT_VERSION,
             palette_beside: None,
             palette_between: false,
@@ -1617,7 +1673,17 @@ fn toolbar_body(app: &mut App, ui: &mut Ui, bar: Bar) -> f32 {
     use crate::ui::{overflow, time_tracker, toolbar};
     match bar {
         Bar::Standard => overflow::row(ui, "standard", |ui| toolbar::standard_toolbar(app, ui)),
-        Bar::Property => overflow::row(ui, "property", |ui| toolbar::property_bar(app, ui)),
+        Bar::Property if app.settings.bars.property_scroll => {
+            set_property_rows(app, &ui.ctx().clone(), 1);
+            overflow::row(ui, "property", |ui| toolbar::property_bar(app, ui))
+        }
+        Bar::Property => {
+            let (len, rows) = overflow::wrapped_row(ui, "property", PROPERTY_MAX_ROWS, |ui| {
+                toolbar::property_bar(app, ui)
+            });
+            set_property_rows(app, &ui.ctx().clone(), rows);
+            len
+        }
         Bar::Text => overflow::row(ui, "text", |ui| toolbar::text_toolbar(app, ui)),
         Bar::Zoom => overflow::row(ui, "zoom", |ui| toolbar::zoom_toolbar(app, ui)),
         Bar::Transform => overflow::row(ui, "transform", |ui| toolbar::transform_toolbar(app, ui)),
@@ -2235,6 +2301,8 @@ fn floating_body(app: &mut App, ui: &mut Ui, bar: Bar, size: Vec2) {
                 });
         }
         Bar::Property => {
+            // A floating property bar keeps one row.
+            set_property_rows(app, &ui.ctx().clone(), 1);
             egui::Frame::new()
                 .inner_margin(egui::Margin::symmetric(4, 8))
                 .show(ui, |ui| {
@@ -2258,6 +2326,135 @@ fn floating_body(app: &mut App, ui: &mut Ui, bar: Bar, size: Vec2) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The band of the docked property bar after a few frames of a window
+    /// `width` wide with a text selected, and the rows it took (#4566).
+    fn property_band(app: &mut App, width: f32) -> (Rect, u8) {
+        let ctx = crate::theme::ui_context();
+        for _ in 0..5 {
+            let input = egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(width, 900.0))),
+                ..Default::default()
+            };
+            let mut out = ctx.run_ui(input, |ui| crate::ui::root(app, ui));
+            out.textures_delta.clear();
+        }
+        let band = app
+            .bar_rows
+            .iter()
+            .flat_map(|r| r.slots.iter())
+            .find(|(bar, _)| *bar == Bar::Property)
+            .map(|(_, rect)| *rect)
+            .expect("the property bar is docked");
+        (band, property_rows())
+    }
+
+    fn app_with_text() -> App {
+        let mut app = App::headless();
+        app.show_welcome = false;
+        app.settings.autocorrect.enabled = false;
+        app.settings.bars.property_scroll = false;
+        app.start_text(tracedraw_core::geometry::Point::new(20.0, 80.0), None);
+        app.text_insert("Wrap");
+        app.finish_text();
+        app.select_all();
+        app
+    }
+
+    /// A text picked in a narrow window has a property bar longer than
+    /// the window: it wraps on to more rows and its band grows by them;
+    /// with Scroll chosen it keeps one row of the usual height, and with
+    /// a short bar (nothing picked) it takes one row again.
+    #[test]
+    fn the_property_bar_wraps_to_more_rows_when_it_does_not_fit() {
+        let mut app = app_with_text();
+        app.select(Vec::new());
+        let (short, rows) = property_band(&mut app, 1600.0);
+        assert_eq!(rows, 1);
+        let one = short.height();
+
+        app.select_all();
+        let (band, rows) = property_band(&mut app, 1400.0);
+        assert!(rows >= 2, "{rows} rows in 1400 px");
+        assert!(band.height() > one + 20.0, "{} high", band.height());
+
+        app.settings.bars.property_scroll = true;
+        let (band, rows) = property_band(&mut app, 1400.0);
+        assert_eq!(rows, 1);
+        assert!((band.height() - one).abs() < 0.5, "{} high", band.height());
+
+        app.settings.bars.property_scroll = false;
+        app.select(Vec::new());
+        let (band, rows) = property_band(&mut app, 1600.0);
+        assert_eq!(rows, 1);
+        assert!((band.height() - one).abs() < 0.5, "{} high", band.height());
+    }
+
+    /// Picking a text that makes the bar wrap leaves the drawing where it
+    /// was on the screen.
+    #[test]
+    fn the_drawing_stays_put_when_the_property_bar_wraps() {
+        let mut app = app_with_text();
+        app.select(Vec::new());
+        let (_, rows) = property_band(&mut app, 1400.0);
+        assert_eq!(rows, 1);
+        let p = tracedraw_core::geometry::Point::new(50.0, 50.0);
+        let before = app.view.to_screen(p);
+        app.select_all();
+        let (_, rows) = property_band(&mut app, 1400.0);
+        assert!(rows >= 2);
+        let after = app.view.to_screen(p);
+        assert!((after - before).length() < 0.5, "{before:?} -> {after:?}");
+    }
+
+    /// No item of a wrapped property bar lies past the window's right
+    /// edge: every group of the bar is on a row that holds it.
+    #[test]
+    fn a_wrapped_property_bar_keeps_its_items_in_the_window() {
+        let mut app = app_with_text();
+        let ctx = crate::theme::ui_context();
+        let width = 1400.0;
+        let mut right = 0.0f32;
+        for _ in 0..5 {
+            let input = egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(width, 900.0))),
+                ..Default::default()
+            };
+            let mut out = ctx.run_ui(input, |ui| crate::ui::root(&mut app, ui));
+            out.textures_delta.clear();
+            let band = app
+                .bar_rows
+                .iter()
+                .flat_map(|r| r.slots.iter())
+                .find(|(bar, _)| *bar == Bar::Property)
+                .map(|(_, rect)| *rect)
+                .expect("the property bar");
+            right = out
+                .shapes
+                .iter()
+                .filter(|c| c.clip_rect.intersects(band))
+                .map(|c| c.shape.visual_bounding_rect())
+                .filter(|r| {
+                    r.is_positive() && r.center().y > band.top() && r.center().y < band.bottom()
+                })
+                .map(|r| r.right())
+                .fold(0.0, f32::max);
+        }
+        assert!(property_rows() >= 2);
+        assert!(right <= width + 0.5, "an item reaches {right}");
+    }
+
+    /// Wrapping is the default, and choosing it again is not saved as a
+    /// change.
+    #[test]
+    fn the_property_bar_wraps_by_default() {
+        let layout = BarLayout::default();
+        assert!(!layout.property_scroll);
+        let json = serde_json::to_string(&layout).expect("layout");
+        assert!(!json.contains("property_scroll"));
+        let old: BarLayout = serde_json::from_str("{}").expect("old layout");
+        assert!(!old.property_scroll);
+    }
 
     /// Customize > Default Button Size and Toolbox Toolbar > Button Size
     /// list the five sizes Ctrl+wheel steps through, in the same order,

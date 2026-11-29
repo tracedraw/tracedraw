@@ -22,7 +22,7 @@ fn dim(ui: &mut Ui, key: &str) {
 
 fn vsep(ui: &mut Ui) {
     ui.add_space(4.0);
-    ui.separator();
+    crate::ui::overflow::bar_separator(ui, 6.0);
     ui.add_space(4.0);
 }
 

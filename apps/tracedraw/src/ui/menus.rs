@@ -5866,6 +5866,10 @@ fn window_menu(app: &mut App, ui: &mut Ui) {
         if check(ui, "bars.lock", "", locked) {
             app.settings.bars.locked = !locked;
         }
+        let wrap = !app.settings.bars.property_scroll;
+        if check(ui, "bars.property_wrap", "", wrap) {
+            app.settings.bars.property_scroll = wrap;
+        }
         if item(ui, "bars.reset", "", true) {
             crate::ui::bars::reset(app);
         }

@@ -11,7 +11,7 @@ use egui::{Ui, Vec2};
 use tracedraw_core::{document::ShapeKind, geometry::Rect, Fill};
 
 fn vsep(ui: &mut Ui) {
-    ui.add(egui::Separator::default().vertical().spacing(6.0));
+    crate::ui::overflow::bar_separator(ui, 6.0);
 }
 
 /// A toolbar's row: its items centred across the band the bar is given
@@ -19,10 +19,17 @@ fn vsep(ui: &mut Ui) {
 /// text, which left the buttons against the top of a taller band.
 pub(crate) fn bar_row<R>(ui: &mut Ui, add: impl FnOnce(&mut Ui) -> R) -> R {
     let h = ui.available_height().max(1.0);
+    // In a bar that wraps (the property bar, #4566) the items go on to
+    // the next row where the room ends.
+    let wraps = ui.layout().main_wrap;
     ui.allocate_ui_with_layout(
         Vec2::new(ui.available_width(), h),
-        egui::Layout::left_to_right(egui::Align::Center),
-        add,
+        egui::Layout::left_to_right(egui::Align::Center).with_main_wrap(wraps),
+        |ui| {
+            let r = add(ui);
+            crate::ui::overflow::bar_end(ui);
+            r
+        },
     )
     .inner
 }
@@ -2575,6 +2582,8 @@ fn text_properties(app: &mut App, ui: &mut Ui) {
     changed |= text_size_list(app, ui);
     // The axes of a variable font, beside its size (#870).
     crate::ui::text_docker::font_axes_button(app, ui, "propbar");
+    // A wrapping bar may start a row after the font (#4566).
+    crate::ui::overflow::bar_break(ui);
     for (on, label, key) in [
         (
             app.text_bold,

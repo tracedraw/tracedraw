@@ -447,6 +447,28 @@ the bar and work as there (the bar is drawn once). A bar that fits shows
 no buttons; the slide is worked out again when the window changes size
 (`ui::overflow::tests`).
 
+### The property bar wraps
+
+The property bar docked at the top or the bottom does not slide: when
+its controls are longer than the window, the groups that do not fit go
+on to a second row, and a third if needed (#4566). The band grows by
+the rows it takes and shrinks again when the window gets wider or the
+bar's controls get fewer. A row ends only between two groups (at a
+separator line, or between two items of the Text bar's "+" list), never
+in the middle of one, so a field stays beside its label and the X and Y
+boxes stay together. The rows are worked out from the groups' lengths
+in the frame before, so they never change while the pointer is over the
+bar. A bar that would need more than three rows slides on one row as
+the other bars do, and wraps again once three rows hold it.
+
+Window > Toolbars > Wrap the Property Bar (on at first; also in
+Options > Customization > Command Bars, under Other) turns this off:
+the property bar then stays on one row and slides as above. The
+floating property bar keeps one row
+(`ui::bars::tests::the_property_bar_wraps_to_more_rows_when_it_does_not_fit`,
+`ui::bars::tests::a_wrapped_property_bar_keeps_its_items_in_the_window`,
+`ui::overflow::tests::a_wrapping_bar_breaks_between_groups`).
+
 On a touch screen a finger dragged along a bar longer than its room
 slides the bar with the finger (#1997): once the finger has moved past a
 tap's distance (6 px), more along the bar than across it, the bar follows

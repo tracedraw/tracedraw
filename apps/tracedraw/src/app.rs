@@ -3445,6 +3445,12 @@ impl App {
         app.show_welcome = false;
         // Tests read PDFs without the question in between.
         app.settings.formats.pdf_ask_text = false;
+        // The window tests place their clicks for a property bar of one
+        // row; the tests of the wrapping bar turn it back on (#4566).
+        #[cfg(test)]
+        {
+            app.settings.bars.property_scroll = true;
+        }
         // Nor the fonts: automated opens are never stopped by a question.
         app.ask_missing_fonts = false;
         app

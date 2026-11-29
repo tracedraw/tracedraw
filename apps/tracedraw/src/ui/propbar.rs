@@ -1315,6 +1315,17 @@ pub fn tool_button(
 
 /// A thin separator between groups.
 pub fn sep(ui: &mut Ui) {
+    // A wrapping bar may start its next row here instead (#4566).
+    if crate::ui::overflow::bar_split(ui) {
+        crate::ui::overflow::bar_split_done(ui);
+        return;
+    }
+    sep_line(ui);
+    crate::ui::overflow::bar_split_done(ui);
+}
+
+/// The line of [`sep`].
+fn sep_line(ui: &mut Ui) {
     let (rect, _) = ui.allocate_exact_size(Vec2::new(9.0, BAR_H), Sense::hover());
     let x = rect.center().x.round() + 0.5;
     ui.painter().vline(
