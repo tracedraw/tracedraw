@@ -1653,6 +1653,7 @@ docker.summary = "Resumo" # mt
 docker.summary_center = "Centro de la elektaĵo:" # mt
 docker.summary_layer = "Tavolo:" # mt
 docker.summary_objects = "{n} elektitaj objektoj" # mt
+docker.summary_resolution = "Distingivo:" # mt
 docker.summary_rotation_center = "Rotacia centro:" # mt
 docker.summary_selection = "Elektaĵo:" # mt
 docker.summary_size = "Grandeco de la elektaĵo:" # mt

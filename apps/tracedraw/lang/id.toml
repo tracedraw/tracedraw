@@ -1553,6 +1553,7 @@ docker.summary = "Ringkasan"
 docker.summary_center = "Pusat pilihan:" # mt
 docker.summary_layer = "Lapisan:" # mt
 docker.summary_objects = "{n} objek dipilih" # mt
+docker.summary_resolution = "Resolusi:" # mt
 docker.summary_rotation_center = "Pusat rotasi:" # mt
 docker.summary_selection = "Pilihan:" # mt
 docker.summary_size = "Ukuran pilihan:" # mt

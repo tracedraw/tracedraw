@@ -1553,6 +1553,7 @@ docker.summary = "Podsumowanie"
 docker.summary_center = "Środek zaznaczenia:" # mt
 docker.summary_layer = "Warstwa:" # mt
 docker.summary_objects = "Zaznaczono obiektów: {n}" # mt
+docker.summary_resolution = "Rozdzielczość:" # mt
 docker.summary_rotation_center = "Środek obrotu:" # mt
 docker.summary_selection = "Zaznaczenie:" # mt
 docker.summary_size = "Wymiar zaznaczenia:" # mt

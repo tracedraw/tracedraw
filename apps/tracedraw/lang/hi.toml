@@ -1553,6 +1553,7 @@ docker.summary = "सारांश"
 docker.summary_center = "चयन का केंद्र:" # mt
 docker.summary_layer = "परत:" # mt
 docker.summary_objects = "{n} ऑब्जेक्ट चुने गए" # mt
+docker.summary_resolution = "रिज़ॉल्यूशन:" # mt
 docker.summary_rotation_center = "घुमाव का केंद्र:" # mt
 docker.summary_selection = "चयन:" # mt
 docker.summary_size = "चयन का आकार:" # mt

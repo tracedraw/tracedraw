@@ -1555,6 +1555,7 @@ docker.summary = "ສະຫຼຸບ"
 docker.summary_center = "ຈຸດກາງຂອງສິ່ງທີ່ເລືອກ:" # mt
 docker.summary_layer = "ຊັ້ນ:" # mt
 docker.summary_objects = "ເລືອກ {n} ວັດຖຸ" # mt
+docker.summary_resolution = "ຄວາມລະອຽດ:" # mt
 docker.summary_rotation_center = "ຈຸດກາງການໝຸນ:" # mt
 docker.summary_selection = "ສິ່ງທີ່ເລືອກ:" # mt
 docker.summary_size = "ຂະໜາດສິ່ງທີ່ເລືອກ:" # mt

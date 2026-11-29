@@ -1553,6 +1553,7 @@ docker.summary = "Özet"
 docker.summary_center = "Seçim merkezi:" # mt
 docker.summary_layer = "Katman:" # mt
 docker.summary_objects = "{n} nesne seçildi" # mt
+docker.summary_resolution = "Çözünürlük:" # mt
 docker.summary_rotation_center = "Döndürme merkezi:" # mt
 docker.summary_selection = "Seçim:" # mt
 docker.summary_size = "Seçim boyutu:" # mt

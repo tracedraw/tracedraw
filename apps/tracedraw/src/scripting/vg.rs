@@ -1358,6 +1358,94 @@ impl HostInner {
                 })?;
                 json!({})
             }
+            "vg_bitmap_trace" => {
+                // Bitmap.Trace(...).Finish (#4537): the bitmap traced with
+                // the preset the macro names and the values it set, the
+                // curves grouped over the bitmap as Trace Bitmap places
+                // them.
+                use crate::trace::{ColorMode, Preset, Remove};
+                let id = ShapeId(id_arg(a, "id")?);
+                let s = self.shape(id.raw())?;
+                let ShapeKind::Bitmap {
+                    rect,
+                    width_px,
+                    height_px,
+                    png,
+                    ..
+                } = &s.kind
+                else {
+                    return Err("not a bitmap".into());
+                };
+                let (rect, w, h) = (*rect, *width_px, *height_px);
+                let preset = match a.get("preset").and_then(|v| v.as_str()).unwrap_or("logo") {
+                    "line_art" => Preset::LineArt,
+                    "detailed_logo" => Preset::DetailedLogo,
+                    "clipart" => Preset::Clipart,
+                    "low_quality" => Preset::LowQualityImage,
+                    "high_quality" => Preset::HighQualityImage,
+                    "technical" => Preset::Technical,
+                    "line_drawing" => Preset::LineDrawing,
+                    _ => Preset::Logo,
+                };
+                let mut st = preset.settings();
+                if let Some(v) = a.get("detail").and_then(|v| v.as_f64()) {
+                    st.detail = v.clamp(0.0, 100.0);
+                }
+                if let Some(v) = a.get("smoothing").and_then(|v| v.as_f64()) {
+                    st.smoothing = v.clamp(0.0, 100.0);
+                }
+                if let Some(v) = a.get("corner_smoothness").and_then(|v| v.as_f64()) {
+                    st.corner_smoothness = v.clamp(0.0, 100.0);
+                }
+                if let Some(v) = a.get("colors").and_then(|v| v.as_u64()) {
+                    st.colors = (v as u32).clamp(2, 256);
+                }
+                match a.get("mode").and_then(|v| v.as_str()) {
+                    Some("bw") => st.mode = ColorMode::BlackWhite,
+                    Some("gray") => st.mode = ColorMode::Grayscale,
+                    Some("rgb") => st.mode = ColorMode::Rgb,
+                    _ => {}
+                }
+                if let Some(v) = a.get("remove_background").and_then(|v| v.as_bool()) {
+                    st.remove = if v { Remove::Background } else { Remove::None };
+                }
+                if let Some(v) = a.get("merge_adjacent").and_then(|v| v.as_bool()) {
+                    st.merge_adjacent = v;
+                }
+                if let Some(v) = a.get("remove_overlap").and_then(|v| v.as_bool()) {
+                    st.remove_overlap = v;
+                }
+                if let Some(v) = a.get("group_by_color").and_then(|v| v.as_bool()) {
+                    st.group_by_color = v;
+                }
+                let delete = a
+                    .get("delete_original")
+                    .and_then(|v| v.as_bool())
+                    .unwrap_or(false);
+                let img = crate::bitmap_fx::decode(png).ok_or("the bitmap cannot be read")?;
+                let traced = crate::trace::trace(&img, &st);
+                let stroke_px = crate::trace::last_stroke_width_px();
+                let children = crate::ops2::traced_shapes(&st, traced, w, h, rect, stroke_px, &mut || {
+                    self.new_id()
+                });
+                if children.is_empty() {
+                    return Ok(Some(json!({"id": null})));
+                }
+                let layer = self.layer_of(id)?;
+                let gid = self.new_id();
+                let mut group = Shape::new(gid, ShapeKind::Group { children });
+                group.transform = s.transform;
+                group.name = Some(crate::i18n::tr("trace.result_name"));
+                self.run(Command::AddShape {
+                    layer,
+                    shape: group,
+                })?;
+                if delete {
+                    self.run(Command::DeleteShapes { shapes: vec![id] })?;
+                    self.selection.retain(|x| *x != id);
+                }
+                json!({"id": gid.raw()})
+            }
             "vg_to_bitmap" => {
                 let list = ids(a, "ids");
                 let shapes: Vec<Shape> = list

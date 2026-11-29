@@ -1553,6 +1553,7 @@ docker.summary = "概要"
 docker.summary_center = "選択範囲の中心:" # mt
 docker.summary_layer = "レイヤー:" # mt
 docker.summary_objects = "{n} 個のオブジェクトを選択" # mt
+docker.summary_resolution = "解像度:" # mt
 docker.summary_rotation_center = "回転の中心:" # mt
 docker.summary_selection = "選択:" # mt
 docker.summary_size = "選択範囲のサイズ:" # mt

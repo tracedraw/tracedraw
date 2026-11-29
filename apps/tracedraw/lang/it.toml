@@ -1553,6 +1553,7 @@ docker.summary = "Riepilogo"
 docker.summary_center = "Centro della selezione:" # mt
 docker.summary_layer = "Livello:" # mt
 docker.summary_objects = "{n} oggetti selezionati" # mt
+docker.summary_resolution = "Risoluzione:" # mt
 docker.summary_rotation_center = "Centro di rotazione:" # mt
 docker.summary_selection = "Selezione:" # mt
 docker.summary_size = "Dimensione della selezione:" # mt

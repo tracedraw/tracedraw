@@ -1760,6 +1760,21 @@ mod tests {
     }
 
     #[test]
+    fn the_print_range_applied_stays_for_the_session() {
+        // #4531: Apply keeps the print range; the next Print dialog starts
+        // with it.
+        use crate::ui::dialogs::Dialog;
+        let mut app = crate::app::App::headless();
+        app.print_range_applied = Some((2, "2-3".into(), 1, 4));
+        app.print();
+        let Dialog::Print(st) = &app.dialog else {
+            panic!("print dialog");
+        };
+        assert_eq!((st.range, st.pages.as_str(), st.parity, st.copies), (2, "2-3", 1, 4));
+        assert!(st.all_pages);
+    }
+
+    #[test]
     fn the_dialogs_start_with_the_preferences_and_remember() {
         use crate::ui::dialogs::Dialog;
         let mut app = crate::app::App::headless();

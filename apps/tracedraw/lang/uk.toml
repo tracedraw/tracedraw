@@ -1376,6 +1376,7 @@ docker.summary = "Підсумок" # mt
 docker.summary_center = "Центр вибраних об'єктів:" # mt
 docker.summary_layer = "Шар:" # mt
 docker.summary_objects = "{n} objects selected" # review
+docker.summary_resolution = "Роздільність:" # mt
 docker.summary_rotation_center = "Центр обертання:" # mt
 docker.summary_selection = "Вибрані об'єкти:" # mt
 docker.summary_size = "Selection dimension:" # review

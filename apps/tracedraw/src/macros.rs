@@ -1376,6 +1376,52 @@ mod tests {
     }
 
     #[test]
+    fn the_trace_all_bitmaps_macro_runs() {
+        // #4537: the issue's macro, as written, stopped with error 438 at
+        // Bitmap.Trace; it now traces each bitmap and deletes it.
+        let code = "Attribute VB_Name = \"Module1\"\r\n\
+             Sub TraceAllBitmaps()\r\n\
+             \tDim s As Shape\r\n\
+             \tDim sr As ShapeRange\r\n\
+             \tDim tr As TraceSettings\r\n\
+             \tSet sr = ActivePage.FindShapes(Type:=cdrBitmapShape)\r\n\
+             \tFor Each s In sr\r\n\
+             \t\tSet tr = s.Bitmap.Trace(cdrTraceLogo)\r\n\
+             \t\ttr.Smoothing = 40\r\n\
+             \t\ttr.CornerSmoothness = 40\r\n\
+             \t\ttr.DetailLevelPercent = 75\r\n\
+             \t\ttr.RemoveBackground = True\r\n\
+             \t\ttr.DeleteOriginalObject = True\r\n\
+             \t\ttr.Finish\r\n\
+             \tNext s\r\n\
+             End Sub\r\n";
+        let mut app = app_with(project("Trace", code, Vec::new()));
+        let mut img = image::RgbaImage::from_pixel(40, 40, image::Rgba([255, 255, 255, 255]));
+        for y in 10..30 {
+            for x in 10..30 {
+                img.put_pixel(x, y, image::Rgba([0, 0, 0, 255]));
+            }
+        }
+        app.new_shape(tracedraw_core::ShapeKind::Bitmap {
+            rect: tracedraw_core::geometry::Rect::new(0.0, 0.0, 40.0, 40.0),
+            width_px: 40,
+            height_px: 40,
+            png: crate::bitmap_fx::encode(&img).expect("png").into(),
+            fx: None,
+        })
+        .expect("bitmap");
+        app.run_macro(0, "Main", "TraceAllBitmaps");
+        drive(&mut app, |_| {});
+        assert!(app.macros.error.is_none(), "{:?}", app.macros.error);
+        let kinds: Vec<_> = app
+            .doc()
+            .all_layers()
+            .flat_map(|l| l.shapes.iter().map(|s| matches!(s.kind, tracedraw_core::ShapeKind::Group { .. })))
+            .collect();
+        assert_eq!(kinds, vec![true], "the bitmap traced and deleted");
+    }
+
+    #[test]
     fn the_members_published_macros_use_work() {
         // #4315: the file box picks the list, texts are found and
         // replaced, ranges are centred and placed, and guidelines are

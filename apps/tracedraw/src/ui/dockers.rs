@@ -105,6 +105,26 @@ pub fn tab_strip(app: &mut App, ui: &mut Ui, place: DockerPlace) {
             })
             .collect();
         let compact = icons_only(&tabs, app.settings.docker_tabs_icons_only);
+        // The upper group of a split column taller than the room above the
+        // lower docker: its tabs show their pictures alone (the one in front
+        // keeps its name), so they stay above the line instead of running
+        // into the lower group (#4533).
+        let squeeze_upper = !lower_group.is_empty()
+            && match lower_top {
+                Some((f, y)) if f + 1 >= nr_now => {
+                    let room = y - ui.cursor().top() - 6.0;
+                    let need: f32 = tabs[..lower_from]
+                        .iter()
+                        .zip(&galleys)
+                        .map(|(t, g)| {
+                            let icon_h = if tab_icon(*t).is_some() { 24.0 } else { 0.0 };
+                            tab_height(icon_h, g.size().x, false)
+                        })
+                        .sum();
+                    need > room
+                }
+                _ => false,
+            };
         for (k, (tab, galley)) in tabs.into_iter().zip(galleys).enumerate() {
             if k == lower_from && !lower_group.is_empty() {
                 // The lower group of a split column (#4372): a line across
@@ -132,7 +152,8 @@ pub fn tab_strip(app: &mut App, ui: &mut Ui, place: DockerPlace) {
             // the pointer is over the tab.
             // Pictures alone: the panel in front still shows its name, so
             // the one open is read at a glance (#4121).
-            let named = !compact || active;
+            let pictured = compact || (squeeze_upper && k < lower_from && tab_icon(tab).is_some());
+            let named = !pictured || active;
             let h = tab_height(icon_h, w, !named);
             let (r, resp) =
                 ui.allocate_exact_size(egui::vec2(full.width(), h), egui::Sense::click_and_drag());
@@ -2625,6 +2646,10 @@ pub struct SummaryInfo {
     pub center: tracedraw_core::geometry::Point,
     /// The centre of rotation, in ruler coordinates (mm).
     pub rotation_center: tracedraw_core::geometry::Point,
+    /// One bitmap selected: its pixels across and down and its
+    /// resolution at the size it has on the page, dots per inch across
+    /// and down (#4573).
+    pub resolution: Option<(u32, u32, f64, f64)>,
 }
 
 /// The Summary section's figures for the selection; `None` with nothing
@@ -2650,6 +2675,22 @@ pub fn summary_info(app: &App) -> Option<SummaryInfo> {
         }
     }
     let rotation = app.rotation_center().unwrap_or(b.center());
+    let resolution = match shapes.as_slice() {
+        [s] => match &s.kind {
+            ShapeKind::Bitmap {
+                width_px,
+                height_px,
+                ..
+            } if b.width() > 0.0 && b.height() > 0.0 => Some((
+                *width_px,
+                *height_px,
+                *width_px as f64 / (b.width() / 25.4),
+                *height_px as f64 / (b.height() / 25.4),
+            )),
+            _ => None,
+        },
+        _ => None,
+    };
     Some(SummaryInfo {
         objects: shapes.len(),
         layers,
@@ -2657,6 +2698,7 @@ pub fn summary_info(app: &App) -> Option<SummaryInfo> {
         size: (b.width(), b.height()),
         center: app.to_ruler(b.center()),
         rotation_center: app.to_ruler(rotation),
+        resolution,
     })
 }
 
@@ -2693,6 +2735,7 @@ fn summary_section(app: &mut App, ui: &mut Ui, shapes: &[tracedraw_core::Shape])
             "docker.summary_size",
             "docker.summary_center",
             "docker.summary_rotation_center",
+            "docker.summary_resolution",
         ];
         classic::label_column(ui, &keys.map(tr))
     });
@@ -2748,6 +2791,20 @@ fn summary_section(app: &mut App, ui: &mut Ui, shapes: &[tracedraw_core::Shape])
             u.short()
         ),
     );
+    if let Some((w, h, dx, dy)) = info.resolution {
+        // The pixels and the dots per inch at the size on the page; one
+        // figure when both directions agree (#4573).
+        let dpi = if (dx - dy).abs() < 0.5 {
+            format!("{dx:.0} dpi")
+        } else {
+            format!("{dx:.0} x {dy:.0} dpi")
+        };
+        value(
+            ui,
+            "docker.summary_resolution",
+            format!("{w} x {h} px, {dpi}"),
+        );
+    }
     for s in shapes.iter() {
         ui.label(
             egui::RichText::new(format!(
@@ -6002,6 +6059,58 @@ pub(crate) mod tests {
                 assert!((r.height() - 54.0).abs() < 0.5, "{tab:?} {r:?}");
             }
         }
+    }
+
+    /// A split column whose upper tabs are taller than the room above the
+    /// lower docker: the upper tabs show their pictures alone (the one in
+    /// front keeps its name) and stay above the line (#4533).
+    #[test]
+    fn upper_tabs_of_a_split_column_shrink_to_stay_above_the_lower_docker() {
+        let ctx = crate::theme::ui_context();
+        let mut app = App::headless();
+        for tab in [
+            DockerTab::Properties,
+            DockerTab::Objects,
+            DockerTab::Transformations,
+            DockerTab::AlignDistribute,
+            DockerTab::Blend,
+            DockerTab::Hints,
+        ] {
+            if !app.open_dockers.contains(&tab) {
+                app.move_docker(tab, DockerPlace::Right, None);
+            }
+        }
+        app.stack_docker(DockerTab::Hints, DockerPlace::Right);
+        assert!(app.docker_in_lower(DockerPlace::Right, DockerTab::Hints));
+        let lower_y = 420.0;
+        let mut run = |app: &mut App| {
+            let nr = ctx.cumulative_frame_nr();
+            ctx.data_mut(|d| d.insert_temp(lower_top_id(DockerPlace::Right), (nr, lower_y)));
+            let input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(27.0, 2000.0),
+                )),
+                ..Default::default()
+            };
+            let mut out = ctx.run_ui(input, |ui| tab_strip(app, ui, DockerPlace::Right));
+            out.textures_delta.clear();
+            ctx.data(|d| d.get_temp::<StripLayout>(strip_id(DockerPlace::Right)))
+                .expect("laid out")
+        };
+        let l = run(&mut app);
+        let (_, front, _) = app.docker_column(DockerPlace::Right);
+        let upper: Vec<_> = l.tabs[..l.lower_from].to_vec();
+        assert!(!upper.is_empty());
+        for (tab, r) in &upper {
+            assert!(r.bottom() <= lower_y + 0.5, "{tab:?} {r:?} runs past the line");
+            if *tab != front {
+                assert!((r.height() - 54.0).abs() < 0.5, "{tab:?} {r:?}");
+            }
+        }
+        // The lower group's tab starts at the lower docker.
+        let (_, first_lower) = l.tabs[l.lower_from];
+        assert!(first_lower.top() >= lower_y - 0.5, "{first_lower:?}");
     }
 
     /// The pointer over a docker tab shows a close cross at its top; a

@@ -2126,7 +2126,10 @@ impl App {
             Shaping::BackMinusFront => ordered[0].clone(),
             _ => target.clone(),
         };
-        let open = |s: &Shape| matches!(s.kind, ShapeKind::Path { closed: false, .. });
+        // A curve marked open whose every part ends where it starts and
+        // that is filled is a closed area like any other: it welds, trims
+        // and is cut by its area (#4603).
+        let open = |s: &Shape| open_curve(s);
         // Weld of open curves alone: there is no area to unite, so the
         // curves are joined end to end where their ends meet (Object >
         // Join Curves, with its gap setting) into one object, instead of
@@ -3927,6 +3930,55 @@ mod curves_and_target_tests {
         assert!(app.doc().find_shape(b).is_none());
     }
 
+    /// #4603: a filled curve marked open whose every part ends where it
+    /// starts welds as the closed area it draws, in either order: before,
+    /// as the target it stayed open with the other's parts stuck on, and
+    /// as the source nothing happened.
+    #[test]
+    fn a_filled_curve_marked_open_but_ending_where_it_starts_welds() {
+        let square = |x: f64, y: f64| {
+            let mut p = tracedraw_core::BezPath::new();
+            p.move_to((x, y));
+            p.line_to((x + 40.0, y));
+            p.line_to((x + 40.0, y + 40.0));
+            p.line_to((x, y + 40.0));
+            p.line_to((x, y));
+            p
+        };
+        for open_last in [false, true] {
+            let mut app = App::headless();
+            let layer = app.active_layer().expect("layer");
+            let a = app.engine.new_shape_id();
+            let mut green = Shape::new(
+                a,
+                ShapeKind::Path {
+                    path: square(100.0, 100.0),
+                    closed: false,
+                },
+            );
+            green.fill = Fill::Solid(Color::rgb8(0, 160, 0));
+            app.run(tracedraw_core::Command::AddShape {
+                layer,
+                shape: green,
+            });
+            let b = app
+                .new_shape(ShapeKind::Rect {
+                    rect: Rect::new(120.0, 120.0, 160.0, 160.0),
+                    radius: 0.0,
+                    corners: None,
+                })
+                .expect("rect");
+            assert!(!crate::ops::open_curve(app.doc().find_shape(a).expect("a")));
+            app.select(if open_last { vec![b, a] } else { vec![a, b] });
+            app.shaping(Shaping::Weld);
+            let shapes: Vec<_> = app.doc().all_layers().flat_map(|l| l.shapes.clone()).collect();
+            assert_eq!(shapes.len(), 1, "open last {open_last}: {}", app.status);
+            let area = tracedraw_core::geometry::Shape::area(&shapes[0].page_path()).abs();
+            assert!((area - (3200.0 - 400.0)).abs() < 1.0, "open last {open_last}: {area}");
+            assert!(matches!(shapes[0].kind, ShapeKind::Path { closed: true, .. }));
+        }
+    }
+
     /// #1934: Weld of open curves alone joins the ends that meet or
     /// nearly meet into one path; curves whose ends meet nothing still
     /// become one object, a subpath each, as Combine makes them. Combine
@@ -4134,4 +4186,48 @@ fn is_dropped_picture(path: &std::path::Path) -> bool {
         let _ = path;
         false
     }
+}
+
+/// Whether shaping treats `s` as an open curve: a curve not closed, unless
+/// it is filled and each of its parts ends where it starts, which draws
+/// and fills as closed shapes (a curve from another file can be marked
+/// open that way, #4603).
+pub(crate) fn open_curve(s: &Shape) -> bool {
+    use tracedraw_core::geometry::PathEl;
+    let ShapeKind::Path {
+        closed: false,
+        path,
+    } = &s.kind
+    else {
+        return false;
+    };
+    if matches!(s.fill, tracedraw_core::Fill::None) {
+        return true;
+    }
+    let mut start = None;
+    let mut last = None;
+    let mut ends_meet = true;
+    let mut check = |start: Option<tracedraw_core::geometry::Point>,
+                     last: Option<tracedraw_core::geometry::Point>| {
+        if let (Some(a), Some(b)) = (start, last) {
+            if a.distance(b) > 1e-3 {
+                ends_meet = false;
+            }
+        }
+    };
+    for el in path.elements() {
+        match el {
+            PathEl::MoveTo(p) => {
+                check(start, last);
+                start = Some(*p);
+                last = Some(*p);
+            }
+            PathEl::LineTo(p) => last = Some(*p),
+            PathEl::QuadTo(_, p) => last = Some(*p),
+            PathEl::CurveTo(_, _, p) => last = Some(*p),
+            PathEl::ClosePath => last = start,
+        }
+    }
+    check(start, last);
+    !ends_meet
 }

@@ -6,6 +6,12 @@ full, row-by-row status.
 
 ## Unreleased
 
+- Weld, Trim and Intersect treat a filled curve whose parts each end where they start as the closed shape it draws, even when the curve is marked open (as some files bring it): welding it no longer leaves it open with the other object's edges stuck on, and welding onto it no longer does nothing (#4603).
+- EPS and PostScript import keeps straight horizontal and vertical lines drawn inside a clipping area; they were left out as if outside it (#4602).
+- A split docker column whose upper tabs do not fit above the lower panel shows those tabs as pictures (the panel in front keeps its name), so they no longer run into the lower group (#4533).
+- VBA macros can trace bitmaps: Bitmap.Trace with a trace type, the settings it returns (smoothing, corner smoothness, detail, colours, remove background, merge, overlap, group by colour, delete original) and Finish, which places the curves as Trace Bitmap does; this stopped with error 438 (#4537).
+- Print dialog: Apply keeps the print range (pages, odd or even, copies) for the rest of the session, so the next Print dialog starts with it (#4531).
+- Properties > Summary shows one selected bitmap's size in pixels and its resolution in dpi at the size it has on the page (#4573).
 - Shorter menus: Object > Align and Distribute keeps the align rows and puts the eight distribute rows in a Distribute submenu; the Welcome Screen is only under Help, and Object > Insert Object no longer repeats Edit > Paste and Paste Special (#4571).
 - Effects > Mockup is a full mockup tool: the background can be a ready product photo, any object of the drawing (a photo you placed, a product you drew, a group), a picture file or a saved template; print areas are dragged by their four corners on the panel's live preview (or taken from a selected outline), can wrap round a mug or bottle, arc and bulge, and there can be several of them (the front, the back, a sleeve), each with the whole design or one selected object; each area has its own fit (inside, fill, stretch), size, place and turn, merge mode (all of them), opacity, light (shadows and/or highlights), folds, grain and clipping to the print area or the product's outline; a selected mockup brings its settings back; setups save as templates to pick again or share as a file; Export saves JPG or PNG.
 - A large `.cdr` or `.cmx` opened from the Welcome Screen (or anywhere else) no longer keeps being read again with its two opening windows taking turns; a damaged one opened anyway after its notice no longer asks again (#4525).

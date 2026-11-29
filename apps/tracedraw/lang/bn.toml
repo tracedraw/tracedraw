@@ -1553,6 +1553,7 @@ docker.summary = "সারসংক্ষেপ"
 docker.summary_center = "নির্বাচনের কেন্দ্র:" # mt
 docker.summary_layer = "স্তর:" # mt
 docker.summary_objects = "{n}টি অবজেক্ট নির্বাচিত" # mt
+docker.summary_resolution = "রেজোলিউশন:" # mt
 docker.summary_rotation_center = "ঘূর্ণনের কেন্দ্র:" # mt
 docker.summary_selection = "নির্বাচন:" # mt
 docker.summary_size = "নির্বাচনের মাপ:" # mt

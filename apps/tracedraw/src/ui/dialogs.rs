@@ -7459,6 +7459,10 @@ fn print_dialog(app: &mut App, ctx: &Context, st: &mut PrintState, close: &mut b
                 {
                     app.settings.printing.remember(st);
                     app.settings.save();
+                    // The range is the session's: the next Print dialog
+                    // starts with it (#4531).
+                    app.print_range_applied =
+                        Some((st.range, st.pages.clone(), st.parity, st.copies));
                 }
                 if ui
                     .button(tr("dialog.cancel"))

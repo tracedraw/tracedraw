@@ -1553,6 +1553,7 @@ docker.summary = "Сводка"
 docker.summary_center = "Центр выделения:" # mt
 docker.summary_layer = "Слой:" # mt
 docker.summary_objects = "Выделено объектов: {n}" # mt
+docker.summary_resolution = "Разрешение:" # mt
 docker.summary_rotation_center = "Центр вращения:" # mt
 docker.summary_selection = "Выделение:" # mt
 docker.summary_size = "Размер выделения:" # mt

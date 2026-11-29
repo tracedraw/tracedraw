@@ -354,6 +354,7 @@ other libraries):
 | Text, Story, Words, Range, Size, Bold, Italic, Font, LineSpacing, Overflow, IsArtisticText | 100, 12, 3, 5, 9, 9, 9, 3, 8, 4, 3 | W (`LanguageID`: E) |
 | Bitmap, ResolutionX, ResolutionY, Mode, ConvertTo, Resample, ExternallyLinked, Resolution | 51, 12, 12, 7, 14, 5, 3, 4 | W |
 | ConvertToBitmapEx, ConvertToCurves | 6, 4 | W |
+| Bitmap.Trace, TraceSettings (Smoothing, CornerSmoothness, DetailLevelPercent, ColorMode, ColorCount, RemoveBackground, MergeAdjacentObjects, RemoveOverlap, GroupObjectsByColor, DeleteOriginalObject), Finish | issue #4537 | W: Finish traces the bitmap with the preset `cdrTrace*` names and the values set, as Image > Trace places it |
 | ClipFrame, ClipFrameParent | 44, 8 | W |
 | EnterEditMode, LeaveEditMode | 3, 3 | N |
 | Effects, DropShadow, Separate, Clear | 14, 6, 7, 14 | W (a separated shadow loses its blur) |

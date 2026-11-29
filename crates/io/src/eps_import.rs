@@ -1513,7 +1513,11 @@ impl<'a> Interp<'a> {
         if let Some(clip) = &self.gs.clip {
             let cb = clip.bounding_box();
             let sb = shape.bounds();
-            if cb.width() <= 0.0 || cb.height() <= 0.0 || sb.intersect(cb).area() <= 0.0 {
+            // Outside the clip altogether: nothing shows. A straight
+            // horizontal or vertical line has no area, so it is tested by
+            // its extent, not by the area it shares with the clip (#4602).
+            let apart = sb.x1 < cb.x0 || sb.x0 > cb.x1 || sb.y1 < cb.y0 || sb.y0 > cb.y1;
+            if cb.width() <= 0.0 || cb.height() <= 0.0 || apart {
                 return;
             }
             let inside = cb.x0 <= sb.x0 + 1e-6
@@ -5034,6 +5038,26 @@ mod tests {
         assert_eq!(imp.shapes.len(), 2, "{:?}", imp.warnings);
         assert_eq!(imp.shapes[0].fill_rule, FillRule::NonZero);
         assert_eq!(imp.shapes[1].fill_rule, FillRule::EvenOdd);
+    }
+
+    /// #4602: straight horizontal and vertical lines stroked inside a
+    /// clip have no area; they were dropped as outside the clip.
+    #[test]
+    fn straight_lines_inside_a_clip_are_kept() {
+        let imp = run(
+            "%!PS-Adobe-2.0 EPSF-1.2\n%%BoundingBox: 0 0 200 200\n\
+             /clwin { initclip /y2 exch def /x2 exch def /y1 exch def /x1 exch def newpath \
+             x1 y1 moveto x2 y1 lineto x2 y2 lineto x1 y2 lineto closepath clip } bind def\n\
+             /dls { newpath moveto rlineto gsave 0 0.8 0.4 setrgbcolor stroke grestore } bind def\n\
+             10 10 190 190 clwin\n\
+             12 0 50 50 dls\n0 27 80 40 dls\n30 30 100 100 dls\n0 20 300 300 dls\nshowpage\n",
+        );
+        // The horizontal, the vertical and the slanted line; the one
+        // outside the clip is left out.
+        assert_eq!(imp.shapes.len(), 3, "{:?}", imp.warnings);
+        for s in &imp.shapes {
+            assert!(s.stroke.is_some(), "{s:?}");
+        }
     }
 
     #[test]

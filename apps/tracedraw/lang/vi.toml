@@ -1645,6 +1645,7 @@ docker.summary = "Tóm tắt"
 docker.summary_center = "Trung tâm tuyển chọn:"
 docker.summary_layer = "Lớp:"
 docker.summary_objects = "{n} đối tượng được chọn"
+docker.summary_resolution = "Độ phân giải:" # mt
 docker.summary_rotation_center = "Trung tâm quay:"
 docker.summary_selection = "Lựa chọn:"
 docker.summary_size = "Kích thước lựa chọn:"

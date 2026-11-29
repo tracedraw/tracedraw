@@ -1553,6 +1553,7 @@ docker.summary = "Samenvatting"
 docker.summary_center = "Midden van de selectie:" # mt
 docker.summary_layer = "Laag:" # mt
 docker.summary_objects = "{n} objecten geselecteerd" # mt
+docker.summary_resolution = "Resolutie:" # mt
 docker.summary_rotation_center = "Draaipunt:" # mt
 docker.summary_selection = "Selectie:" # mt
 docker.summary_size = "Afmeting van de selectie:" # mt

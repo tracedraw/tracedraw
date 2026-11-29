@@ -1553,6 +1553,7 @@ docker.summary = "ملخص"
 docker.summary_center = "مركز التحديد:" # mt
 docker.summary_layer = "الطبقة:" # mt
 docker.summary_objects = "{n} كائنات محددة" # mt
+docker.summary_resolution = "الدقة:" # mt
 docker.summary_rotation_center = "مركز الدوران:" # mt
 docker.summary_selection = "التحديد:" # mt
 docker.summary_size = "أبعاد التحديد:" # mt

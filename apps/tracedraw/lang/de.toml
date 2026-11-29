@@ -1553,6 +1553,7 @@ docker.summary = "Zusammenfassung"
 docker.summary_center = "Mitte der Auswahl:" # mt
 docker.summary_layer = "Ebene:" # mt
 docker.summary_objects = "{n} Objekte ausgewählt" # mt
+docker.summary_resolution = "Auflösung:" # mt
 docker.summary_rotation_center = "Drehmittelpunkt:" # mt
 docker.summary_selection = "Auswahl:" # mt
 docker.summary_size = "Größe der Auswahl:" # mt

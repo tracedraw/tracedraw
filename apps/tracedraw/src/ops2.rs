@@ -3612,55 +3612,12 @@ impl App {
                 continue;
             };
             let transform = src.transform;
-            let mut children = Vec::new();
-            for t in traced {
-                let sid = self.engine.new_shape_id();
-                let path = crate::trace::to_rect(&t.path, w, h, rect);
-                let path_box = tracedraw_core::geometry::Shape::bounding_box(&path);
-                let mut s = Shape::new(
-                    sid,
-                    ShapeKind::Path {
-                        path,
-                        closed: t.closed,
-                    },
-                );
-                if t.closed {
-                    s.fill = match t.blend {
-                        Some(blend) => crate::trace::blend_fill(&blend, &path_box, w, h, rect),
-                        None => Fill::Solid(t.color),
-                    };
-                    s.stroke = None;
-                } else {
-                    s.fill = Fill::None;
-                    let mm = stroke_px * rect.width() / w.max(1) as f64;
-                    s.stroke = Some(tracedraw_core::Stroke::new(t.color, mm.max(0.1)));
-                }
-                children.push(s);
-            }
+            let engine = &mut self.engine;
+            let children = traced_shapes(settings, traced, w, h, rect, stroke_px, &mut || {
+                engine.new_shape_id()
+            });
             if children.is_empty() {
                 continue;
-            }
-            // Group by color: the curves of each colour in a group of their
-            // own, in the order the colours stack. With Merge adjacent
-            // every colour is one curve already: the box is greyed in the
-            // dialog and no groups are made.
-            if settings.group_by_color && !settings.merge_adjacent {
-                let mut by_color: Vec<(Color, Vec<Shape>)> = Vec::new();
-                for s in children.drain(..) {
-                    let c = match (&s.fill, &s.stroke) {
-                        (Fill::Solid(c), _) => *c,
-                        (_, Some(st)) => st.color,
-                        _ => Color::BLACK,
-                    };
-                    match by_color.iter_mut().find(|(k, _)| *k == c) {
-                        Some((_, v)) => v.push(s),
-                        None => by_color.push((c, vec![s])),
-                    }
-                }
-                for (_, shapes) in by_color {
-                    let gid = self.engine.new_shape_id();
-                    children.push(Shape::new(gid, ShapeKind::Group { children: shapes }));
-                }
             }
             let gid = self.engine.new_shape_id();
             let mut group = Shape::new(gid, ShapeKind::Group { children });
@@ -7075,6 +7032,69 @@ pub fn is_merge_group(s: &Shape) -> bool {
         && s.effects
             .iter()
             .any(|e| matches!(e, Effect::OffsetPath { merge: true, .. }))
+}
+
+/// The curves of one traced bitmap (`w` x `h` pixels shown in `rect`) as
+/// shapes for the group placed over it: closed curves filled, open ones
+/// stroked `stroke_px` wide, in groups by colour when the settings ask.
+/// Trace Bitmap and the macros' `Bitmap.Trace` (#4537) both use it.
+pub(crate) fn traced_shapes(
+    settings: &crate::trace::Settings,
+    traced: Vec<crate::trace::Traced>,
+    w: u32,
+    h: u32,
+    rect: Rect,
+    stroke_px: f64,
+    new_id: &mut dyn FnMut() -> ShapeId,
+) -> Vec<Shape> {
+    let mut children = Vec::new();
+    for t in traced {
+        let sid = new_id();
+        let path = crate::trace::to_rect(&t.path, w, h, rect);
+        let path_box = tracedraw_core::geometry::Shape::bounding_box(&path);
+        let mut s = Shape::new(
+            sid,
+            ShapeKind::Path {
+                path,
+                closed: t.closed,
+            },
+        );
+        if t.closed {
+            s.fill = match t.blend {
+                Some(blend) => crate::trace::blend_fill(&blend, &path_box, w, h, rect),
+                None => Fill::Solid(t.color),
+            };
+            s.stroke = None;
+        } else {
+            s.fill = Fill::None;
+            let mm = stroke_px * rect.width() / w.max(1) as f64;
+            s.stroke = Some(tracedraw_core::Stroke::new(t.color, mm.max(0.1)));
+        }
+        children.push(s);
+    }
+    // Group by color: the curves of each colour in a group of their
+    // own, in the order the colours stack. With Merge adjacent
+    // every colour is one curve already: the box is greyed in the
+    // dialog and no groups are made.
+    if settings.group_by_color && !settings.merge_adjacent {
+        let mut by_color: Vec<(Color, Vec<Shape>)> = Vec::new();
+        for s in children.drain(..) {
+            let c = match (&s.fill, &s.stroke) {
+                (Fill::Solid(c), _) => *c,
+                (_, Some(st)) => st.color,
+                _ => Color::BLACK,
+            };
+            match by_color.iter_mut().find(|(k, _)| *k == c) {
+                Some((_, v)) => v.push(s),
+                None => by_color.push((c, vec![s])),
+            }
+        }
+        for (_, shapes) in by_color {
+            let gid = new_id();
+            children.push(Shape::new(gid, ShapeKind::Group { children: shapes }));
+        }
+    }
+    children
 }
 
 #[cfg(test)]
@@ -11129,3 +11149,4 @@ mod text_dialog_tests {
         assert!(spans[0].background.is_some());
     }
 }
+

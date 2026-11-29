@@ -106,6 +106,10 @@ const __consts = {
   cdrWS2000: 2061, cdrWSD: 2061, cdrXY: 2062, cdrSAM: 2063, cdrXLS: 2064, cdrWKS: 2066,
   cdrQuattroPro: 2067, cdrDOC: 2068, cdrWord2000: 2068, cdrWS6: 2163, cdrWS4: 2164,
   cdrMIF: 2165, cdrWPM: 2166, cdrCGZ: 2315,
+  // cdrTraceType
+  cdrTraceLineArt: 0, cdrTraceLogo: 1, cdrTraceDetailedLogo: 2, cdrTraceClipart: 3,
+  cdrTraceLowQualityImage: 4, cdrTraceHighQualityImage: 5, cdrTraceTechnical: 6,
+  cdrTraceLineDrawing: 7,
   // cdrImageType
   cdrBlackAndWhiteImage: 0, cdr16ColorsImage: 1, cdrGrayscaleImage: 2,
   cdrPalettedImage: 3, cdrRGBColorImage: 4, cdrCMYKColorImage: 5, cdrDuotoneImage: 6,
@@ -1772,6 +1776,53 @@ class __Bitmap {
     __call('vg_bitmap_resample', { id: this.id, w: w, h: h, anti_alias: AntiAlias === undefined ? true : !!AntiAlias });
   }
   ApplyBitmapEffect() { return __no('Bitmap.ApplyBitmapEffect', 'use the Effects menu'); }
+  // Trace(TraceType, Smoothing, DetailLevel, ColorMode, ColorCount): the
+  // settings of a trace, which Finish runs (#4537).
+  Trace(TraceType, Smoothing, DetailLevel, ColorMode, ColorCount) {
+    return new TraceSettings(this.id, TraceType, Smoothing, DetailLevel, ColorMode, ColorCount);
+  }
+}
+const __tracePreset = { 0: 'line_art', 1: 'logo', 2: 'detailed_logo', 3: 'clipart', 4: 'low_quality',
+  5: 'high_quality', 6: 'technical', 7: 'line_drawing' };
+// The settings of Bitmap.Trace: what a macro sets is passed to the trace
+// when it calls Finish; what it leaves alone keeps the preset's value.
+class TraceSettings {
+  constructor(id, TraceType, Smoothing, DetailLevel, ColorMode, ColorCount) {
+    this.id = id;
+    this.TraceType = TraceType === undefined ? cdrTraceLogo : TraceType;
+    this.Smoothing = Smoothing;
+    this.DetailLevelPercent = DetailLevel;
+    this.CornerSmoothness = undefined;
+    this.ColorMode = ColorMode;
+    this.ColorCount = ColorCount;
+    this.RemoveBackground = undefined;
+    this.MergeAdjacentObjects = undefined;
+    this.RemoveOverlap = undefined;
+    this.GroupObjectsByColor = undefined;
+    this.DeleteOriginalObject = false;
+  }
+  get DetailLevel() { return this.DetailLevelPercent; }
+  set DetailLevel(v) { this.DetailLevelPercent = v; }
+  Finish() {
+    const a = { id: this.id, preset: __tracePreset[this.TraceType] || 'logo',
+      delete_original: !!this.DeleteOriginalObject };
+    const n = (k, v) => { if (v !== undefined && v !== null && v !== '') a[k] = Number(v); };
+    const b = (k, v) => { if (v !== undefined && v !== null) a[k] = !!v; };
+    n('smoothing', this.Smoothing);
+    n('detail', this.DetailLevelPercent);
+    n('corner_smoothness', this.CornerSmoothness);
+    if (this.ColorCount) a.colors = Math.round(Number(this.ColorCount));
+    if (this.ColorMode !== undefined && this.ColorMode !== null) {
+      const m = __imageMode[this.ColorMode];
+      if (m === 'bw' || m === 'gray' || m === 'rgb') a.mode = m;
+    }
+    b('remove_background', this.RemoveBackground);
+    b('merge_adjacent', this.MergeAdjacentObjects);
+    b('remove_overlap', this.RemoveOverlap);
+    b('group_by_color', this.GroupObjectsByColor);
+    const r = __call('vg_bitmap_trace', a);
+    return new ShapeRange(r.id ? [r.id] : []);
+  }
 }
 __def(Shape, 'Bitmap', function () { return this._info().kind === 'bitmap' ? new __Bitmap(this.id) : null; });
 

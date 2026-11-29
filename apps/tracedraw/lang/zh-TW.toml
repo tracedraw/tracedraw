@@ -1553,6 +1553,7 @@ docker.summary = "摘要"
 docker.summary_center = "選取範圍中心:" # mt
 docker.summary_layer = "圖層:" # mt
 docker.summary_objects = "已選取 {n} 個物件" # mt
+docker.summary_resolution = "解析度:" # mt
 docker.summary_rotation_center = "旋轉中心:" # mt
 docker.summary_selection = "選取:" # mt
 docker.summary_size = "選取範圍尺寸:" # mt

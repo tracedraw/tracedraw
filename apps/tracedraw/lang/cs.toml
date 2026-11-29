@@ -1553,6 +1553,7 @@ docker.summary = "Souhrn"
 docker.summary_center = "Střed výběru:" # mt
 docker.summary_layer = "Vrstva:" # mt
 docker.summary_objects = "Vybráno objektů: {n}" # mt
+docker.summary_resolution = "Rozlišení:" # mt
 docker.summary_rotation_center = "Střed otáčení:" # mt
 docker.summary_selection = "Výběr:" # mt
 docker.summary_size = "Rozměr výběru:" # mt

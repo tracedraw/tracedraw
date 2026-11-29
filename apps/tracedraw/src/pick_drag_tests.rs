@@ -28296,6 +28296,28 @@ fn the_summary_section_describes_the_selection() {
     assert!(crate::ui::dockers::summary_info(&app).is_none());
 }
 
+/// The Summary section gives one selected bitmap's pixels and its
+/// resolution at the size it has on the page (#4573).
+#[test]
+fn the_summary_section_gives_a_bitmaps_resolution() {
+    let (_, mut app, _) = setup();
+    let img = image::RgbaImage::from_pixel(300, 150, image::Rgba([10, 20, 30, 255]));
+    let id = app
+        .new_shape(ShapeKind::Bitmap {
+            rect: Rect::new(0.0, 0.0, 25.4, 12.7),
+            width_px: 300,
+            height_px: 150,
+            png: crate::bitmap_fx::encode(&img).expect("png").into(),
+            fx: None,
+        })
+        .expect("bitmap");
+    app.select(vec![id]);
+    let info = crate::ui::dockers::summary_info(&app).expect("a selection");
+    let (w, h, dx, dy) = info.resolution.expect("a bitmap's resolution");
+    assert_eq!((w, h), (300, 150));
+    assert!(close(dx, 300.0) && close(dy, 300.0), "{dx} {dy}");
+}
+
 /// The docker's Overprint fill and Overprint outline checkboxes (#1200):
 /// one sets every painted object of the selection, the state reads all,
 /// none or mixed.
