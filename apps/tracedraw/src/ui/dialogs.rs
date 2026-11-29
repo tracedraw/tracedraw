@@ -3219,7 +3219,11 @@ pub fn show(app: &mut App, ctx: &Context) {
                     app.dialog = Dialog::None;
                     app.open_damaged_anyway = true;
                     app.open_path(path);
-                    app.open_damaged_anyway = false;
+                    // A large file is read a frame later, after its
+                    // notice shows: the answer waits for it (#4525).
+                    if app.open_notice.is_none() {
+                        app.open_damaged_anyway = false;
+                    }
                     return;
                 }
                 Some(_) => close = true,

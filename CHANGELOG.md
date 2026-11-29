@@ -6,6 +6,7 @@ full, row-by-row status.
 
 ## Unreleased
 
+- A large `.cdr` or `.cmx` opened from the Welcome Screen (or anywhere else) no longer keeps being read again with its two opening windows taking turns; a damaged one opened anyway after its notice no longer asks again (#4525).
 - Object Data: Clear All Fields empties every field of the selected objects at once, their names too, in one undo step (#4497).
 - Object Data: each field can show its values as a number, a currency, a percentage or a date, with decimals, a thousands separator, a decimal comma and a symbol before or after (Field Format, next to the field); the format is kept with the drawing, and the data sheet and its totals use it (#4506).
 - Preflight: an issue found inside a group or a clip frame lists the objects it is about under it; picking one selects that object (#4514).

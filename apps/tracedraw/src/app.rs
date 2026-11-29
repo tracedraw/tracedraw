@@ -9938,8 +9938,12 @@ impl App {
         }
         // A large file of another format is read on the interface's
         // thread: the window says it is being opened first
-        // ([`App::poll_open_notice`]).
+        // ([`App::poll_open_notice`]). Not a drawing read already off the
+        // interface's thread: its notice dropped what was read, so the
+        // file was read again and again, the two windows taking turns
+        // (#4525).
         if ext != "tdraw"
+            && opened_read.is_none()
             && self.save_on_worker
             && self.open_noticed.as_ref() != Some(&path)
             && std::fs::metadata(&path)
@@ -16007,6 +16011,29 @@ mod tests {
         }
         // Not saved over: a print file is not a drawing.
         assert!(back.file.is_none());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_large_cdr_read_off_the_interface_thread_opens_once() {
+        // A large `.cdr` read on a worker came back to be opened; its
+        // notice then dropped the reading, so the file was read again,
+        // the two windows taking turns for ever (#4525).
+        let dir = std::env::temp_dir().join(format!("tracedraw-4525-{}", std::process::id()));
+        let _ = std::fs::create_dir_all(&dir);
+        let path = dir.join("ok1.cdr");
+        let f = std::fs::File::create(&path).expect("file");
+        f.set_len(crate::opening::BACKGROUND_FROM + 1).expect("size");
+        drop(f);
+        let mut app = App::headless();
+        app.save_on_worker = true;
+        app.opened_read = Some((path.clone(), Err("unreadable".into())));
+        app.open_path_with_password(path.clone(), "");
+        assert!(app.open_notice.is_none(), "read again after its notice");
+        assert!(app.opening.is_none());
+        // Not read yet: the notice shows first, as before.
+        app.open_path_with_password(path.clone(), "");
+        assert!(app.open_notice.is_some());
         let _ = std::fs::remove_dir_all(&dir);
     }
 
