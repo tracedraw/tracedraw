@@ -6,6 +6,7 @@ full, row-by-row status.
 
 ## Unreleased
 
+- Window > Workspace > Compact is no longer the same as Standard: it keeps the panels and hides the standard toolbar and the rulers, so the drawing gets more room (#4572).
 - Clearer command names: Text > Convert says what it does (Convert to Paragraph Text or Convert to Artistic Text, after the selected text); the node right-click menu says Add Node, Join Nodes, Break Curve and Delete Node as the main menu does; Image > Quick Trace, Image > Color Mode, Image > Embed Linked Image, Create Boundary, Text > Link Text Frames and Unlink Text Frames, Edit > Select Similar > Similar Appearance (#4570).
 - Property bar: when it is longer than the window it wraps on to a second and a third row instead of hiding its controls behind the « » arrows. Rows end between groups of controls, never inside one. Window > Toolbars > Wrap the Property Bar turns it off (#4566).
 - Windows: the 32-bit copy on 64-bit Windows no longer closes on large drawings with big pictures. Its next update installs the x86_64 build, which has all of the memory (the setup removes the old 32-bit copy installed for all users), its picture cache now fits its 4 GB of address space, a picture with no memory left to read is turned away with a message instead of closing the program, and the 32-bit setup's advice to use the x86_64 one is in every language of the setup (#4524).

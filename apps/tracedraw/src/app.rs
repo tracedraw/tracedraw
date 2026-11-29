@@ -6011,13 +6011,24 @@ impl App {
         // larger).
         self.settings.workspace = ws.id().into();
         match ws {
-            Workspace::Default | Workspace::Classic => {
+            Workspace::Default => {
                 self.show_standard_toolbar = true;
                 self.show_property_bar = true;
                 self.show_toolbox = true;
                 self.show_status_bar = true;
                 self.show_dockers = true;
                 self.show_rulers = true;
+            }
+            // Compact: the panels stay, the standard toolbar and the rulers
+            // go, so the drawing gets their room (#4572); Standard shows
+            // them all and Minimal hides the panels as well.
+            Workspace::Classic => {
+                self.show_standard_toolbar = false;
+                self.show_property_bar = true;
+                self.show_toolbox = true;
+                self.show_status_bar = true;
+                self.show_dockers = true;
+                self.show_rulers = false;
             }
             Workspace::Lite => {
                 self.show_standard_toolbar = true;
@@ -15237,6 +15248,36 @@ mod tests {
             app.autosave_settings(Some(&ctx));
         }
         eprintln!("a pointer-move frame now: {:?}", t.elapsed() / n);
+    }
+
+    /// Each built-in workspace that only shows or hides bars, panels and
+    /// rulers shows a set of its own: none is the same as another (#4572).
+    #[test]
+    fn every_workspace_looks_different() {
+        let mut app = App::headless();
+        let mut seen: Vec<(Workspace, [bool; 6])> = Vec::new();
+        for ws in [
+            Workspace::Default,
+            Workspace::Lite,
+            Workspace::Classic,
+            Workspace::Touch,
+        ] {
+            app.set_workspace(ws);
+            let shown = [
+                app.show_standard_toolbar,
+                app.show_property_bar,
+                app.show_toolbox,
+                app.show_status_bar,
+                app.show_dockers,
+                app.show_rulers,
+            ];
+            for (other, before) in &seen {
+                assert_ne!(*before, shown, "{ws:?} looks like {other:?}");
+            }
+            seen.push((ws, shown));
+        }
+        app.set_workspace(Workspace::Classic);
+        assert!(app.show_dockers && !app.show_standard_toolbar && !app.show_rulers);
     }
 
     #[test]

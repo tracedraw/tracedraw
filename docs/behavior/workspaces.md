@@ -6,6 +6,15 @@ interface's look. Window > Workspace picks a built-in one (Standard, Minimal,
 Compact, Drawing, Publishing, Touch); the user's own setup can be
 kept in a file and brought back.
 
+## Standard, Minimal and Compact
+
+Standard shows every bar, the panels and the rulers. Minimal keeps the
+bars and hides the panels and the rulers, for the biggest drawing
+window. Compact keeps the panels and hides the standard toolbar and the
+rulers; the property bar, the toolbox and the status bar stay (#4572,
+`app::tests::every_workspace_looks_different`). Each can be changed
+afterwards from Window > Toolbars and Window > Panels.
+
 ## Touch
 
 For touch screens: the interface (bars, buttons, panels, menus and text)
