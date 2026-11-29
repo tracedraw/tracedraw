@@ -4758,10 +4758,27 @@ pub fn paper_preset_menu(
 
 /// A QR code as one path: the outlines of its dark modules.
 pub(crate) fn qr_path(text: &str, size_mm: f64) -> Result<tracedraw_core::BezPath, String> {
+    qr_path_at(text, size_mm, 0)
+}
+
+/// [`qr_path`] at least at QR code version `min_version` (0 for the
+/// smallest that holds the text), as a merge makes every record's code
+/// (#4585).
+pub(crate) fn qr_path_at(
+    text: &str,
+    size_mm: f64,
+    min_version: u8,
+) -> Result<tracedraw_core::BezPath, String> {
     if text.trim().is_empty() {
         return Err(tr("dialog.qr_empty"));
     }
-    let g = crate::qr::modules(text, tracedraw_core::QrSymbol::Qr)?;
+    let g = crate::qr::code_modules(&tracedraw_core::QrCode {
+        symbol: tracedraw_core::QrSymbol::Qr,
+        kind: tracedraw_core::QrKind::Text,
+        fields: vec![text.to_string()],
+        min_version,
+        ..Default::default()
+    })?;
     let module = size_mm / g.cols.max(1) as f64;
     // The dark pixels as outlines with a node only where they turn, not
     // a square of four nodes for each pixel (#4398).

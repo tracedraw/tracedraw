@@ -129,6 +129,8 @@ full, row-by-row status.
 - The splash screen opens in front of the windows already open and stays there until another window is clicked (#4584).
 - Edit Text box: the text shows in its own fonts, as on the page, when they are installed (#4553).
 - A text fitted to a path mirrored by dragging a handle across (Ctrl, or Ctrl+Shift about the middle) stays on its path and readable, as with the Mirror buttons (#4588).
+- Data Merge: every record's QR code takes the same QR version (the one the longest record needs), so the first page's code has the same pattern and nodes as the others (#4585).
+- Rectangle corner style buttons: picked on square corners they also give the corners a size (a tenth of the shorter side), so the style shows at once (#4605).
 
 ## 0.53.0 (2026-11-26)
 

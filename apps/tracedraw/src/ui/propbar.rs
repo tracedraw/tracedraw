@@ -3512,7 +3512,19 @@ pub fn edit_corners(app: &mut App, edit: CornerEdit) {
         .iter()
         .filter_map(|s| {
             let t = app.seen_transform(s);
-            let seen = edit.apply(s.page_corners()?.as_seen(t), together);
+            let mut seen = edit.apply(s.page_corners()?.as_seen(t), together);
+            // A corner style picked on square corners would change nothing
+            // to see (#4605): the corners get a size too, a tenth of the
+            // shorter side as it measures on the page.
+            if matches!(edit, CornerEdit::Kind(_)) && seen.radii.iter().all(|r| *r <= 0.0) {
+                if let Some((rect, _)) = s.kind.rect_corners() {
+                    let (sx, sy) = tracedraw_core::document::axis_scale(s.transform);
+                    let side = (rect.width().abs() * sx).min(rect.height().abs() * sy);
+                    if side.is_finite() && side > 0.0 {
+                        seen.radii = [side * 0.1; 4];
+                    }
+                }
+            }
             let kind = s.with_page_corners(Corners::from_seen(seen, t))?;
             (kind != s.kind).then_some(Command::SetShapeKind { shape: s.id, kind })
         })
@@ -5433,6 +5445,26 @@ mod tests {
         app.create_box_shape(Point::new(10.0, 10.0), Point::new(50.0, 30.0));
         let s = app.selected_rc()[0].clone();
         assert!(matches!(s.kind, ShapeKind::Polygon { complex: None, .. }));
+    }
+
+    #[test]
+    fn a_corner_style_on_square_corners_gives_them_a_size() {
+        let mut app = App::headless();
+        app.rect_corners = Corners::uniform(0.0, CornerKind::Round);
+        app.tool = crate::tools::Tool::Rectangle;
+        app.create_box_shape(Point::new(10.0, 10.0), Point::new(50.0, 30.0));
+        edit_corners(&mut app, CornerEdit::Kind(CornerKind::Chamfer));
+        let s = app.selected_rc()[0].clone();
+        let (_, c) = s.kind.rect_corners().unwrap();
+        assert_eq!(c.kind, CornerKind::Chamfer);
+        assert!(c.radii.iter().all(|r| (r - 2.0).abs() < 1e-9), "{c:?}");
+        // Corners that already have a size keep it.
+        edit_corners(&mut app, CornerEdit::Size(0, 3.0));
+        edit_corners(&mut app, CornerEdit::Kind(CornerKind::Scallop));
+        let s = app.selected_rc()[0].clone();
+        let (_, c) = s.kind.rect_corners().unwrap();
+        assert_eq!(c.kind, CornerKind::Scallop);
+        assert!(c.radii.iter().all(|r| (r - 3.0).abs() < 1e-9), "{c:?}");
     }
 
     #[test]

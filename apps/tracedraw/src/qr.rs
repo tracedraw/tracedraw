@@ -25,28 +25,56 @@ pub struct Grid {
 
 /// The pixel grid of a code of the kind `symbol` holding `payload`.
 pub fn modules(payload: &str, symbol: QrSymbol) -> Result<Grid, String> {
-    modules_at(payload, symbol, false)
+    modules_at(payload, symbol, false, 0)
+}
+
+/// The version (1 to 40) of a QR code drawn as `g`.
+pub fn qr_version(g: &Grid) -> u8 {
+    (g.cols.saturating_sub(17) / 4).clamp(1, 40) as u8
 }
 
 /// The pixel grid of the code `qr` draws: with room kept for a logo, a
 /// QR code at the highest error correction, so it reads with its middle
 /// covered (#4511).
 pub fn code_modules(qr: &QrCode) -> Result<Grid, String> {
-    modules_at(&qr.payload(), qr.symbol, qr.logo_space > 0.0)
+    modules_at(&qr.payload(), qr.symbol, qr.logo_space > 0.0, qr.min_version)
 }
 
-fn modules_at(payload: &str, symbol: QrSymbol, high: bool) -> Result<Grid, String> {
+fn modules_at(
+    payload: &str,
+    symbol: QrSymbol,
+    high: bool,
+    min_version: u8,
+) -> Result<Grid, String> {
     if payload.trim().is_empty() {
         return Err(crate::i18n::tr("dialog.qr_empty"));
     }
     match symbol {
         QrSymbol::Qr => {
-            let code = if high {
-                qrcode::QrCode::with_error_correction_level(payload.as_bytes(), qrcode::EcLevel::H)
+            let ec = if high {
+                qrcode::EcLevel::H
             } else {
-                qrcode::QrCode::new(payload.as_bytes())
-            }
-            .map_err(|e| e.to_string())?;
+                qrcode::EcLevel::M
+            };
+            // At least the version asked for, larger only when the text
+            // needs more room (#4585).
+            let fixed = (min_version > 0)
+                .then(|| {
+                    (min_version.min(40)..=40).find_map(|v| {
+                        qrcode::QrCode::with_version(
+                            payload.as_bytes(),
+                            qrcode::Version::Normal(v as i16),
+                            ec,
+                        )
+                        .ok()
+                    })
+                })
+                .flatten();
+            let code = match fixed {
+                Some(code) => code,
+                None => qrcode::QrCode::with_error_correction_level(payload.as_bytes(), ec)
+                    .map_err(|e| e.to_string())?,
+            };
             let n = code.width();
             let mut dark = Vec::with_capacity(n * n);
             for y in 0..n {

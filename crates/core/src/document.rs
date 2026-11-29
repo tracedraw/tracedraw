@@ -3782,6 +3782,15 @@ pub struct QrCode {
     /// The text in the band of a [`QrFrame::Label`] frame.
     #[serde(skip_serializing_if = "String::is_empty")]
     pub frame_text: String,
+    /// The smallest QR code version (1 to 40) drawn, 0 for the smallest
+    /// that holds the text: a merge gives every record's code the same
+    /// size and pattern (#4585).
+    #[serde(skip_serializing_if = "is_zero_u8")]
+    pub min_version: u8,
+}
+
+fn is_zero_u8(v: &u8) -> bool {
+    *v == 0
 }
 
 fn is_zero_f64(v: &f64) -> bool {
@@ -3804,6 +3813,7 @@ impl Default for QrCode {
             logo: None,
             frame: QrFrame::None,
             frame_text: String::new(),
+            min_version: 0,
         }
     }
 }
