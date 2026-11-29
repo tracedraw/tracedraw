@@ -6,6 +6,7 @@ full, row-by-row status.
 
 ## Unreleased
 
+- Simple Interface (Window > Workspace and the Welcome Screen): the menus and the toolbox show the everyday commands and tools only; turning it off brings every one back, and shortcuts run them all either way (#4569).
 - Property bar: Window > Toolbars > Property Bar Icons Only shows the buttons' pictures without their names (the name under the pointer) and moves the bar's hints to the status bar (#4567).
 - Window > Workspace > Compact is no longer the same as Standard: it keeps the panels and hides the standard toolbar and the rulers, so the drawing gets more room (#4572).
 - Clearer command names: Text > Convert says what it does (Convert to Paragraph Text or Convert to Artistic Text, after the selected text); the node right-click menu says Add Node, Join Nodes, Break Curve and Delete Node as the main menu does; Image > Quick Trace, Image > Color Mode, Image > Embed Linked Image, Create Boundary, Text > Link Text Frames and Unlink Text Frames, Edit > Select Similar > Similar Appearance (#4570).

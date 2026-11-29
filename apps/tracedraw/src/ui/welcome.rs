@@ -686,6 +686,26 @@ fn workspace(app: &mut App, ui: &mut Ui) {
                     );
                 });
             }
+            // The everyday commands and tools only, or all of them (#4569).
+            ui.add_space(8.0);
+            ui.horizontal(|ui| {
+                let mut simple = app.settings.simple_interface;
+                if ui
+                    .checkbox(
+                        &mut simple,
+                        egui::RichText::new(tr("menu.window.simple_interface")).size(13.0),
+                    )
+                    .changed()
+                {
+                    app.settings.simple_interface = simple;
+                    app.save_settings();
+                }
+                ui.label(
+                    egui::RichText::new(tr("welcome.simple_interface_desc"))
+                        .color(Tokens::text_dim())
+                        .size(11.0),
+                );
+            });
             ui.add_space(12.0);
             ui.strong(tr("options.language"));
             let current = crate::i18n::language();

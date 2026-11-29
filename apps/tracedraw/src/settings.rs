@@ -329,6 +329,10 @@ pub struct Settings {
     pub language: String,
     pub recent_files: Vec<PathBuf>,
     pub workspace: String,
+    /// Window > Workspace > Simple Interface: the menus and the toolbox
+    /// leave out the specialist commands and tools (#4569, ui/simple.rs).
+    #[serde(default)]
+    pub simple_interface: bool,
     pub show_welcome_on_start: bool,
     /// Help > Mark New Features, kept across starts and updates (#4325).
     pub mark_new_features: bool,
@@ -2728,6 +2732,7 @@ impl Default for Settings {
             language: String::new(),
             recent_files: Vec::new(),
             workspace: "default".into(),
+            simple_interface: false,
             show_welcome_on_start: true,
             mark_new_features: false,
             last_run_version: String::new(),

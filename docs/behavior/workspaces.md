@@ -15,6 +15,24 @@ rulers; the property bar, the toolbox and the status bar stay (#4572,
 `app::tests::every_workspace_looks_different`). Each can be changed
 afterwards from Window > Toolbars and Window > Panels.
 
+## Simple interface
+
+Window > Workspace > Simple Interface (also on the Welcome Screen, beside
+the workspaces; off at first, kept in `settings.simple_interface`) shows
+the everyday commands and tools only (#4569). The menu bar leaves out
+the rows listed in `ui::simple::HIDDEN_MENU_ROWS`: GitHub, Print Merge
+and Preflight in File; Paste Special and Step and Repeat in Edit; the
+separations and the pixel and baseline grids in View; Symmetry, Symbol,
+Weave, the knockout groups and the live combining in Object; and other
+specialist rows in every menu. The toolbox leaves out the tools in
+`ui::simple::HIDDEN_TOOLS`, such as the smear, twirl, mesh fill and
+3-point tools; a flyout keeps its other tools. Nothing is removed:
+shortcuts, the command search, toolbars and scripts still run every
+command, and turning the switch off brings every row and tool back. It
+works with any workspace
+(`ui::simple::tests::the_simple_interface_leaves_out_rows_and_tools`,
+`ui::simple::tests::the_simple_lists_name_real_rows_and_tools`).
+
 ## Touch
 
 For touch screens: the interface (bars, buttons, panels, menus and text)

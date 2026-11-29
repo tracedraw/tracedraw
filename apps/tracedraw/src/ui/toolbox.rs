@@ -54,10 +54,12 @@ pub fn group_visible(app: &App, gi: usize) -> bool {
 
 /// Whether `tool` was left out of its flyout with the "+" menu.
 pub fn tool_hidden(app: &App, tool: Tool) -> bool {
-    app.settings
-        .toolbox_hidden_tools
-        .iter()
-        .any(|id| id == tool.id())
+    crate::ui::simple::hides_tool(app, tool.id())
+        || app
+            .settings
+            .toolbox_hidden_tools
+            .iter()
+            .any(|id| id == tool.id())
 }
 
 /// The tools group `gi`'s flyout lists, in order: those not left out

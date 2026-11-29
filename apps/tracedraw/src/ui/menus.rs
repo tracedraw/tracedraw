@@ -2953,6 +2953,8 @@ pub(crate) fn menu_bar_style(style: &mut egui::Style) {
 }
 
 pub fn menu_bar(app: &mut App, ui: &mut Ui) {
+    // The Simple interface leaves the specialist rows out (#4569).
+    let _simple = crate::ui::simple::menu_scope(app);
     set_highlight_new(app.highlight_whats_new);
     open_requested_properties(app);
     PICK_ROWS.with(|c| c.set(crate::ui::bar_items::customization_open(app)));
@@ -5876,6 +5878,13 @@ fn window_menu(app: &mut App, ui: &mut Ui) {
             if check(ui, key, "", app.workspace == ws) {
                 app.set_workspace(ws);
             }
+        }
+        sep(ui);
+        // The everyday commands and tools only, or all of them (#4569).
+        let simple = app.settings.simple_interface;
+        if check(ui, "menu.window.simple_interface", "", simple) {
+            app.settings.simple_interface = !simple;
+            app.save_settings();
         }
         sep(ui);
         // Every part, whatever the options chose.

@@ -121,6 +121,7 @@ pub mod screen_margins;
 pub mod select_same_docker;
 pub mod shaping_docker;
 pub mod shelf_docker;
+pub mod simple;
 pub mod sizes;
 pub mod slider;
 pub mod status;
