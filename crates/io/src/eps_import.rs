@@ -3366,11 +3366,13 @@ impl<'a> Interp<'a> {
                 }
                 let y = need!(self.pop_num());
                 let x = need!(self.pop_num());
+                let old = self.gs.ctm;
                 self.gs.ctm *= if op == "translate" {
                     Affine::translate((x, y))
                 } else {
                     Affine::scale_non_uniform(x, y)
                 };
+                self.keep_current_point(old);
             }
             "rotate" => {
                 if let Some(Obj::Array(m, _)) = self.stack.last().cloned() {
@@ -3382,11 +3384,15 @@ impl<'a> Interp<'a> {
                     }
                 }
                 let a = need!(self.pop_num());
+                let old = self.gs.ctm;
                 self.gs.ctm *= Affine::rotate(a.to_radians());
+                self.keep_current_point(old);
             }
             "concat" => {
                 let m = need!(self.pop_matrix());
+                let old = self.gs.ctm;
                 self.gs.ctm *= m;
+                self.keep_current_point(old);
             }
             "matrix" | "identmatrix" => {
                 if op == "identmatrix" {
@@ -3396,7 +3402,9 @@ impl<'a> Interp<'a> {
             }
             "currentmatrix" | "defaultmatrix" | "initmatrix" => {
                 if op == "initmatrix" {
+                    let old = self.gs.ctm;
                     self.gs.ctm = self.base;
+                    self.keep_current_point(old);
                     return Flow::Normal;
                 }
                 let m = need!(self.pop());
@@ -3413,7 +3421,9 @@ impl<'a> Interp<'a> {
             }
             "setmatrix" => {
                 let m = need!(self.pop_matrix());
+                let old = self.gs.ctm;
                 self.gs.ctm = m;
+                self.keep_current_point(old);
             }
             "invertmatrix" => {
                 let out = need!(self.pop());
@@ -3582,7 +3592,15 @@ impl<'a> Interp<'a> {
                 let ax = need!(self.pop_num());
                 if let Obj::Str(s) = s {
                     let text = s.borrow().clone();
-                    self.show_text(&text, Some((ax, ay, 0.0, 0.0, 0)));
+                    if ay != 0.0 {
+                        // Letters stepped up or down the page (a word set
+                        // vertically, one letter under another, #4615).
+                        let (wx, wy) = self.text_advance(1);
+                        let steps = vec![Vec2::new(wx + ax, wy + ay); text.len()];
+                        self.show_glyphs(&text, &steps);
+                    } else {
+                        self.show_text(&text, Some((ax, ay, 0.0, 0.0, 0)));
+                    }
                 }
             }
             "widthshow" => {
@@ -3616,11 +3634,45 @@ impl<'a> Interp<'a> {
                 }
             }
             "xshow" | "yshow" | "xyshow" => {
-                let _nums = self.pop();
+                let nums = need!(self.pop());
                 let s = need!(self.pop());
                 if let Obj::Str(s) = s {
                     let text = s.borrow().clone();
-                    self.show_text(&text, None);
+                    let vals: Vec<f64> = match &nums {
+                        Obj::Array(a, _) => a
+                            .borrow()
+                            .iter()
+                            .filter_map(|o| match o {
+                                Obj::Int(i) => Some(*i as f64),
+                                Obj::Real(r) => Some(*r),
+                                _ => None,
+                            })
+                            .collect(),
+                        _ => Vec::new(),
+                    };
+                    let steps: Vec<Vec2> = match op {
+                        "yshow" => vals.iter().map(|&y| Vec2::new(0.0, y)).collect(),
+                        "xyshow" => vals
+                            .chunks_exact(2)
+                            .map(|p| Vec2::new(p[0], p[1]))
+                            .collect(),
+                        _ => Vec::new(),
+                    };
+                    // Letters placed one under another (a word set vertically,
+                    // #4615) each keep their own place; text along a line
+                    // stays one string.
+                    if steps.len() >= text.len() && steps.iter().any(|v| v.y != 0.0) {
+                        self.show_glyphs(&text, &steps);
+                    } else {
+                        self.show_text(&text, None);
+                        if op == "xshow" && vals.len() >= text.len() {
+                            if let Some(cur) = self.gs.current {
+                                let w: f64 = vals[..text.len()].iter().sum();
+                                let (ax, ay) = self.text_advance(text.len());
+                                self.gs.current = Some(cur - Vec2::new(ax, ay) + Vec2::new(w, 0.0));
+                            }
+                        }
+                    }
                 }
             }
             "cshow" => {
@@ -4599,6 +4651,36 @@ impl<'a> Interp<'a> {
         (v.x, v.y)
     }
 
+    /// After the CTM changes the current point stays where it is on the
+    /// page, as PostScript keeps it in device space: text shown after
+    /// `x y moveto 90 rotate` starts at that point, not at the point
+    /// rotated about the origin (#4615).
+    fn keep_current_point(&mut self, old: Affine) {
+        let new = self.gs.ctm;
+        if new.determinant().abs() < 1e-12 || !new.determinant().is_finite() {
+            return;
+        }
+        let m = new.inverse() * old;
+        self.gs.current = self.gs.current.map(|p| m * p);
+        self.gs.start = self.gs.start.map(|p| m * p);
+    }
+
+    /// Shows each letter of `bytes` at its own place: the first at the
+    /// current point, each next one moved by its step (in user space).
+    fn show_glyphs(&mut self, bytes: &[u8], steps: &[Vec2]) {
+        let Some(mut cur) = self.gs.current else {
+            return;
+        };
+        for (i, b) in bytes.iter().enumerate() {
+            self.gs.current = Some(cur);
+            if *b != b' ' {
+                self.show_text(std::slice::from_ref(b), None);
+            }
+            cur += steps.get(i).copied().unwrap_or_default();
+        }
+        self.gs.current = Some(cur);
+    }
+
     fn show_text(&mut self, bytes: &[u8], spacing: Option<(f64, f64, f64, f64, i64)>) {
         let Some(font) = self.gs.font.clone() else {
             return;
@@ -5130,6 +5212,59 @@ mod tests {
             }
             other => panic!("{other:?}"),
         }
+    }
+
+    /// Words set vertically (#4615): text shown after `moveto` and a
+    /// rotation starts at the point moved to, and letters stacked one
+    /// under another by `yshow`, `xyshow` or `ashow` each keep their place.
+    #[test]
+    fn vertical_words_keep_their_place() {
+        let texts = |body: &str| -> Vec<(String, Point)> {
+            let ps = format!("%!PS\n%%BoundingBox: 0 0 100 100\n/Helvetica findfont 12 scalefont setfont\n{body}\nshowpage\n");
+            run(&ps)
+                .shapes
+                .iter()
+                .filter_map(|s| match &s.kind {
+                    ShapeKind::Text { spans, .. } => {
+                        Some((spans[0].text.clone(), s.transform * Point::ZERO))
+                    }
+                    _ => None,
+                })
+                .collect()
+        };
+        let near = |a: Point, x: f64, y: f64| {
+            (a.x - x * PT_MM).abs() < 1e-6 && (a.y - y * PT_MM).abs() < 1e-6
+        };
+        // The point moved to before the rotation, not that point rotated.
+        let t = texts("50 10 moveto gsave 90 rotate (Up) show grestore");
+        assert_eq!(t.len(), 1);
+        assert!(near(t[0].1, 50.0, 10.0), "{t:?}");
+        let t = texts("50 10 moveto gsave 20 0 translate 2 2 scale (Tr) show grestore");
+        assert!(near(t[0].1, 50.0, 10.0), "{t:?}");
+        // One letter under another, each at its own height.
+        let t = texts("50 90 moveto (ABC) [0 -14 0 -14 0 -14] xyshow");
+        assert_eq!(
+            t.iter().map(|x| x.0.as_str()).collect::<Vec<_>>(),
+            ["A", "B", "C"]
+        );
+        assert!(
+            near(t[0].1, 50.0, 90.0) && near(t[1].1, 50.0, 76.0) && near(t[2].1, 50.0, 62.0),
+            "{t:?}"
+        );
+        let t = texts("50 90 moveto (AB) [-14 -14] yshow");
+        assert!(
+            near(t[0].1, 50.0, 90.0) && near(t[1].1, 50.0, 76.0),
+            "{t:?}"
+        );
+        let t = texts("50 90 moveto -6 -14 (AB) ashow");
+        assert_eq!(t.len(), 2);
+        assert!(near(t[1].1, 50.0, 76.0), "{t:?}");
+        // Text along a line stays one string.
+        let t = texts("10 10 moveto (Line) [6 6 6 6] xshow 10 30 moveto 1 0 (Wide) ashow");
+        assert_eq!(
+            t.iter().map(|x| x.0.as_str()).collect::<Vec<_>>(),
+            ["Line", "Wide"]
+        );
     }
 
     #[test]
