@@ -32903,3 +32903,68 @@ fn copies_and_merge_shapes_add_objects_to_a_merge() {
     app.duplicate();
     assert!(app.doc().shape(app.selection[0]).is_ok());
 }
+
+/// #4541: a right press while a node is dragged with the Shape tool, then
+/// both buttons let go in either order, leaves no drag behind and the
+/// window answers clicks again.
+#[test]
+fn a_right_press_during_a_node_drag_ends_cleanly() {
+    for left_first in [true, false] {
+        let (ctx, mut app, id) = setup();
+        app.convert_to_curves();
+        app.select(vec![id]);
+        app.set_tool(Tool::Shape);
+        for _ in 0..2 {
+            frame(&ctx, &mut app, Vec::new(), Modifiers::NONE);
+        }
+        let n = Modifiers::NONE;
+        let node = app.view.to_screen(Point::new(60.0, 40.0));
+        let to = node + egui::vec2(60.0, 30.0);
+        frame(&ctx, &mut app, vec![Event::PointerMoved(node)], n);
+        frame(&ctx, &mut app, vec![button(node, true, PointerButton::Primary, n)], n);
+        let mid = node + egui::vec2(30.0, 15.0);
+        frame(&ctx, &mut app, vec![Event::PointerMoved(mid)], n);
+        frame(&ctx, &mut app, vec![button(mid, true, PointerButton::Secondary, n)], n);
+        frame(&ctx, &mut app, vec![Event::PointerMoved(to)], n);
+        let (a, b) = if left_first {
+            (PointerButton::Primary, PointerButton::Secondary)
+        } else {
+            (PointerButton::Secondary, PointerButton::Primary)
+        };
+        frame(&ctx, &mut app, vec![button(to, false, a, n)], n);
+        frame(&ctx, &mut app, vec![button(to, false, b, n)], n);
+        for _ in 0..3 {
+            frame(&ctx, &mut app, Vec::new(), n);
+        }
+        assert!(matches!(app.drag, Drag::None), "left first {left_first}: drag left on");
+        let busy = ctx.dragged_id().is_some() || ctx.is_being_dragged(egui::Id::NULL);
+        assert!(!busy, "left first {left_first}: egui still drags");
+        // A key still picks another tool.
+        frame(&ctx, &mut app, vec![key(egui::Key::F8, n)], n);
+        frame(&ctx, &mut app, Vec::new(), n);
+        assert!(!matches!(app.tool, Tool::Shape) || ctx.input(|i| !i.pointer.any_down()), "left first {left_first}");
+        assert!(ctx.input(|i| !i.pointer.any_down()), "left first {left_first}: a button still held");
+    }
+}
+
+/// #4550: with every stop removed the ruler shows the default grid; a
+/// click adds that one stop only, the removed ones do not come back.
+#[test]
+fn a_stop_added_after_removing_all_is_the_only_one() {
+    let (ctx, mut app, id) = editing_with_ruler(Vec::new());
+    let r = app.tab_ruler().expect("ruler");
+    assert!(r.defaults, "no stops of its own: the default grid");
+    assert!(r.stops.len() > 1);
+    click_at(&ctx, &mut app, r.on_strip(33.0), Modifiers::NONE);
+    let stops = tab_stops_of(&app, id);
+    assert_eq!(stops.len(), 1, "{stops:?}");
+    assert!((stops[0].pos - 33.0).abs() < 0.6, "{stops:?}");
+    // The right-click menu on the default grid adds one stop too.
+    app.set_tab_stops(id, Vec::new());
+    frame(&ctx, &mut app, Vec::new(), Modifiers::NONE);
+    let r = app.tab_ruler().expect("ruler");
+    let hit = r.hit(r.on_strip(47.0)).expect("on the strip");
+    app.tab_ruler_pick(hit, Some(tracedraw_core::TabKind::Right));
+    let stops = tab_stops_of(&app, id);
+    assert_eq!(stops.len(), 1, "{stops:?}");
+}

@@ -8752,6 +8752,49 @@ mod tests {
         assert_eq!(fitted(&app, t).path, before.path);
     }
 
+    /// A handle dragged across to mirror (Ctrl, or Ctrl+Shift about the
+    /// middle) mirrors a text fitted to a path as the Mirror buttons do:
+    /// its path mirrored, its letters still reading, in one step (#4588).
+    #[test]
+    fn mirroring_by_a_handle_drag_keeps_a_fitted_text_readable() {
+        tracedraw_text::install();
+        let setup = || {
+            let mut app = App::headless();
+            let e = app
+                .new_shape(ShapeKind::Ellipse {
+                    rect: tracedraw_core::geometry::Rect::new(40.0, 100.0, 140.0, 200.0),
+                    arc: None,
+                })
+                .expect("circle");
+            app.start_text(Point::new(60.0, 260.0), None);
+            app.text_insert("Abdullah");
+            app.finish_text();
+            let t = app.selection[0];
+            app.selection = vec![t, e];
+            app.begin_fit_text_to_path();
+            app.selection = vec![e, t];
+            (app, t)
+        };
+        for horizontal in [false, true] {
+            let (mut by_button, t) = setup();
+            by_button.mirror(horizontal);
+            let (mut by_drag, _) = setup();
+            let before = fitted(&by_drag, t);
+            let c = by_drag.selection_bounds().expect("bounds").center();
+            let (sx, sy) = if horizontal { (-1.0, 1.0) } else { (1.0, -1.0) };
+            let m = Affine::translate(c.to_vec2())
+                * Affine::scale_non_uniform(sx, sy)
+                * Affine::translate(-c.to_vec2());
+            by_drag.finish_transform(m);
+            assert_eq!(by_drag.engine.undo_label(), Some("Mirror"));
+            let after = fitted(&by_drag, t);
+            assert_eq!(after.mirrors(), before.mirrors(), "letters not flipped");
+            assert_eq!(after.path, fitted(&by_button, t).path);
+            let text = by_drag.doc().shape(t).expect("text").1.clone();
+            assert!(text.transform.determinant() > 0.0, "{:?}", text.transform);
+        }
+    }
+
     #[test]
     fn text_on_a_straight_line_stands_on_it_from_the_start() {
         tracedraw_text::install();

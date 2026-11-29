@@ -1412,6 +1412,43 @@ mod tests {
         let _ = std::fs::remove_file(&link);
     }
 
+    #[test]
+    fn a_picture_cropped_in_the_other_program_keeps_its_pixel_size() {
+        // #4552: the cropped picture was stretched over the old frame.
+        let mut app = App::headless();
+        let d = dir("crop-4552");
+        let wide = d.join("wide.png");
+        image::RgbaImage::from_pixel(40, 20, image::Rgba([200, 0, 0, 255]))
+            .save(&wide)
+            .expect("png");
+        let png = std::fs::read(&wide).expect("read");
+        let id = app
+            .new_shape(ShapeKind::Bitmap {
+                rect: tracedraw_core::geometry::Rect::new(0.0, 0.0, 80.0, 40.0),
+                width_px: 40,
+                height_px: 20,
+                png: png.into(),
+                fx: None,
+            })
+            .expect("bitmap");
+        app.run(Command::SetObjectData {
+            shape: id,
+            data: vec![("bitmap.link".into(), wide.display().to_string())],
+        });
+        // Cropped to a square of 20 x 20 pixels and saved.
+        image::RgbaImage::from_pixel(20, 20, image::Rgba([200, 0, 0, 255]))
+            .save(&wide)
+            .expect("png");
+        assert!(app.reload_linked_bitmap(id));
+        let ShapeKind::Bitmap { rect, width_px, .. } = app.doc().find_shape(id).expect("pic").kind.clone() else {
+            panic!("bitmap");
+        };
+        assert_eq!(width_px, 20);
+        assert!((rect.width() - 40.0).abs() < 1e-6 && (rect.height() - 40.0).abs() < 1e-6, "{rect:?}");
+        assert!((rect.center().x - 40.0).abs() < 1e-6, "same centre: {rect:?}");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
     fn dir(name: &str) -> std::path::PathBuf {
         let d = std::env::temp_dir().join(format!("tracedraw-1834-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&d);

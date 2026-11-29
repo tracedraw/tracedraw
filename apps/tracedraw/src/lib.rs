@@ -600,6 +600,8 @@ pub fn run() -> eframe::Result<()> {
             .with_title("TraceDraw")
             .with_app_id(splash::APP_ID)
             .with_icon(splash::window_icon())
+            // In front of the windows already open (#4584).
+            .with_window_level(egui::WindowLevel::AlwaysOnTop)
     } else {
         splash::main_window_builder(&settings, plain)
     };

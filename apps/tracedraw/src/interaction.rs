@@ -1329,12 +1329,23 @@ impl App {
         // Editing a symmetry group: its members are taken, not the group.
         let members = self.symmetry_members_on_page();
         let mut candidates: Vec<tracedraw_core::Shape> = Vec::new();
+        // A group in focus (entered with a double click): the box takes
+        // the objects inside it, not the whole group (#4600).
+        let focused = if members.is_none() {
+            self.focus_group_members_on_page()
+        } else {
+            None
+        };
+        if let Some(inside) = &focused {
+            candidates.extend(inside.iter().cloned());
+        }
         for s in self
             .page_layers()
             .into_iter()
             .filter(|l| l.visible && !l.locked && self.layer_in_reach(l.id))
             .flat_map(|l| &l.shapes)
             .filter(|s| s.visible && !s.locked && !self.outside_clip_edit(s.id))
+            .filter(|_| focused.is_none())
         {
             match &members {
                 Some((g, inside)) if s.id == *g => candidates.extend(inside.iter().cloned()),
@@ -1704,9 +1715,20 @@ impl App {
     /// The end of a move, scale, rotation or skew: on the selection, or on
     /// copies of it (which become the selection) after a right click
     /// during the drag.
-    fn finish_transform(&mut self, t: Affine) {
+    pub(crate) fn finish_transform(&mut self, t: Affine) {
         if std::mem::take(&mut self.drag_copy) {
             self.copy_selection_by(t);
+            return;
+        }
+        // A handle dragged across mirrors (with Ctrl, Ctrl+Shift about the
+        // middle): texts fitted to a path mirror as with the Mirror
+        // buttons, staying on their path and readable (#4588).
+        let c = t.as_coeffs();
+        if t.determinant() < 0.0
+            && c[1].abs() < 1e-9
+            && c[2].abs() < 1e-9
+            && self.mirror_with_fitted_texts(t, c[0] < 0.0)
+        {
             return;
         }
         self.transform_selection(t);
@@ -1855,6 +1877,57 @@ impl App {
             self.marquee_moved_from = None;
             self.end_drag();
         }
+    }
+
+    /// Whether a node, segment or handle is being dragged and the right
+    /// button went down during it (#4541). egui takes the right press for
+    /// the start of a new click or drag, so the drag never heard the left
+    /// release when the right button went up first: the node stayed on the
+    /// pointer and the window answered no click until it was closed.
+    fn node_drag_with_right(&mut self, response: &Response) -> bool {
+        let node_drag = matches!(
+            self.drag,
+            Drag::NodeMove { .. }
+                | Drag::KindNode { .. }
+                | Drag::SegmentBend { .. }
+                | Drag::PolygonEdge { .. }
+                | Drag::Handle { .. }
+        );
+        if !node_drag {
+            self.right_in_node_drag = false;
+            return false;
+        }
+        if response.ctx.input(|i| i.pointer.button_pressed(PointerButton::Secondary)) {
+            self.right_in_node_drag = true;
+        }
+        self.right_in_node_drag
+    }
+
+    /// The drag of [`App::node_drag_with_right`]: it follows the pointer
+    /// while the left button is held, whatever the right one does, and
+    /// ends when the left button goes up.
+    fn node_drag_held_input(
+        &mut self,
+        response: &Response,
+        hover: Option<egui::Pos2>,
+        mods: Modifiers,
+    ) {
+        let held = response.ctx.input(|i| i.pointer.primary_down());
+        let at = hover.or(if held { self.pointer_screen } else { None });
+        if held {
+            if let Some(s) = at {
+                let p = self.view.to_page(s);
+                self.pointer_page = Some(p);
+                if matches!(self.drag, Drag::NodeMove { .. }) {
+                    self.node_move_to(p, mods);
+                } else {
+                    self.pick_drag_to(p, mods);
+                }
+            }
+            return;
+        }
+        self.right_in_node_drag = false;
+        self.end_drag();
     }
 
     /// Whether the drag running scrolls the view when the pointer nears
@@ -2069,6 +2142,10 @@ impl App {
                 return;
             }
             self.pixel_edit_input(response, pointer, mods);
+            return;
+        }
+        if self.node_drag_with_right(response) {
+            self.node_drag_held_input(response, hover, mods);
             return;
         }
         if self.selecting() {

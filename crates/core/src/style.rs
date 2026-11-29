@@ -1034,6 +1034,24 @@ pub fn sample_stop(stops: &[Stop], t: f64) -> Stop {
 }
 
 pub fn lerp_color(a: Color, b: Color, t: f32) -> Color {
+    let f = |x: f32, y: f32| x + (y - x) * t;
+    // Two CMYK (or two grey) ends keep their model, so the steps of a
+    // blend between them stay CMYK (#4576).
+    match (a, b) {
+        (
+            Color::Cmyk { c: c1, m: m1, y: y1, k: k1 },
+            Color::Cmyk { c: c2, m: m2, y: y2, k: k2 },
+        ) => {
+            return Color::Cmyk {
+                c: f(c1, c2),
+                m: f(m1, m2),
+                y: f(y1, y2),
+                k: f(k1, k2),
+            }
+        }
+        (Color::Gray { v: v1 }, Color::Gray { v: v2 }) => return Color::Gray { v: f(v1, v2) },
+        _ => {}
+    }
     let [r1, g1, b1] = a.to_rgb8();
     let [r2, g2, b2] = b.to_rgb8();
     let l = |x: u8, y: u8| {
@@ -1042,6 +1060,24 @@ pub fn lerp_color(a: Color, b: Color, t: f32) -> Color {
             .clamp(0.0, 255.0) as u8
     };
     Color::rgb8(l(r1, r2), l(g1, g2), l(b1, b2))
+}
+
+#[cfg(test)]
+mod lerp_color_model_tests {
+    use super::*;
+
+    #[test]
+    fn a_blend_between_two_cmyk_colours_stays_cmyk() {
+        let a = Color::Cmyk { c: 0.0, m: 0.0, y: 1.0, k: 0.0 };
+        let b = Color::Cmyk { c: 0.0, m: 0.0, y: 1.0, k: 1.0 };
+        match lerp_color(a, b, 0.3) {
+            Color::Cmyk { c, m, y, k } => {
+                assert_eq!((c, m, y), (0.0, 0.0, 1.0));
+                assert!((k - 0.3).abs() < 1e-6);
+            }
+            other => panic!("expected CMYK, got {other:?}"),
+        }
+    }
 }
 
 /// Built-in two-colour pattern tiles (the two-colour pattern fill).

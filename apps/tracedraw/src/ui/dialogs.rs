@@ -12082,10 +12082,20 @@ fn edit_text_box(
         d.insert_temp(marks_id, marks);
     });
     let shown = spans.clone();
+    // The text in its own fonts, as on the page (#4553).
+    let mut faces = crate::theme::DocumentFonts::new();
+    for sp in &shown {
+        let k = (sp.font_family.clone(), sp.bold, sp.italic);
+        if !faces.contains_key(&k) {
+            if let Some(f) = crate::theme::document_font(ui.ctx(), &k.0, k.1, k.2) {
+                faces.insert(k, f);
+            }
+        }
+    }
     let mut layouter = |ui: &Ui, buf: &dyn egui::TextBuffer, wrap: f32| {
         let mut sp = shown.clone();
         crate::ops2::retext_keeping_styles(&mut sp, buf.as_str());
-        let mut job = edit_text_job_zoomed(&sp, ink, zoom, marks);
+        let mut job = edit_text_job_zoomed(&sp, ink, zoom, marks, &faces);
         job.wrap.max_width = wrap;
         ui.fonts_mut(|f| f.layout_job(job))
     };
@@ -12173,8 +12183,9 @@ fn edit_text_job_zoomed(
     ink: Option<tracedraw_core::Color>,
     zoom: f32,
     marks: bool,
+    faces: &crate::theme::DocumentFonts,
 ) -> egui::text::LayoutJob {
-    let mut job = edit_text_job(spans, ink);
+    let mut job = edit_text_job(spans, ink, faces);
     if (zoom - 1.0).abs() > 1e-3 {
         for s in &mut job.sections {
             s.format.font_id.size *= zoom;
@@ -12278,6 +12289,7 @@ fn span_color(
 fn edit_text_job(
     spans: &[tracedraw_core::TextSpan],
     ink: Option<tracedraw_core::Color>,
+    faces: &crate::theme::DocumentFonts,
 ) -> egui::text::LayoutJob {
     use tracedraw_core::LineStyle;
     let largest = spans.iter().map(|s| s.size_pt).fold(0.0_f64, f64::max);
@@ -12285,17 +12297,21 @@ fn edit_text_job(
     let mut job = egui::text::LayoutJob::default();
     for span in spans {
         let px = (span.size_pt * scale).clamp(9.0, 28.0) as f32;
-        let font = if span.bold {
-            crate::theme::bold(px)
-        } else {
-            egui::FontId::proportional(px)
+        // The span's own font when it is installed (#4553); the
+        // interface font otherwise.
+        let own = faces.get(&(span.font_family.clone(), span.bold, span.italic));
+        let font = match own {
+            Some((family, _)) => egui::FontId::new(px, family.clone()),
+            None if span.bold => crate::theme::bold(px),
+            None => egui::FontId::proportional(px),
         };
+        let slant = span.italic && !own.is_some_and(|(_, own_italic)| *own_italic);
         let color = span_color(span, ink);
         let line = egui::Stroke::new(1.0, color);
         let format = egui::TextFormat {
             font_id: font,
             color,
-            italics: span.italic,
+            italics: slant,
             underline: if span.underline != LineStyle::None {
                 line
             } else {
@@ -12590,6 +12606,44 @@ mod edit_text_tests {
         assert_eq!(got, vec![("helLO ", true), ("WOrld", false)]);
     }
 
+    /// The Edit Text box draws the text in its own font when that font
+    /// is installed (#4553): the face is added to the interface's fonts,
+    /// and from the next frame the box's characters use it; a font that
+    /// is not installed keeps the interface font.
+    #[test]
+    fn the_edit_text_box_shows_the_texts_own_font() {
+        let quicksand = include_bytes!("../../../../crates/text/testdata/Quicksand-VF.ttf");
+        let _ = tracedraw_text::fonts().add_fonts(vec![quicksand.to_vec()]);
+        let ctx = egui::Context::default();
+        let mut got = None;
+        for _ in 0..3 {
+            let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
+                got = crate::theme::document_font(ui.ctx(), "Quicksand", false, false);
+            });
+            out.textures_delta.clear();
+        }
+        let (family, own_italic) = got.expect("the face is in the interface's fonts");
+        assert!(!own_italic);
+        let mut faces = crate::theme::DocumentFonts::new();
+        faces.insert(("Quicksand".into(), false, false), (family.clone(), false));
+        let mut other = TextSpan::new(" b", "No Such Font 4553", 12.0);
+        other.italic = true;
+        let spans = vec![TextSpan::new("a", "Quicksand", 12.0), other];
+        let job = edit_text_job_zoomed(&spans, None, 1.0, false, &faces);
+        assert_eq!(job.sections[0].format.font_id.family, family);
+        assert_eq!(
+            job.sections[1].format.font_id.family,
+            egui::FontFamily::Proportional
+        );
+        assert!(job.sections[1].format.italics, "a slant for a font not installed");
+        let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
+            assert!(crate::theme::document_font(ui.ctx(), "No Such Font 4553", false, false).is_none());
+            // Laid out without a missing family.
+            ui.fonts_mut(|f| f.layout_job(job.clone()));
+        });
+        out.textures_delta.clear();
+    }
+
     /// The zoom scales the box's characters only; the marks draw spaces
     /// and tabs one character for one, so the cursor keeps its place
     /// (#3270).
@@ -12599,14 +12653,14 @@ mod edit_text_tests {
             TextSpan::new("a b", "Sans", 10.0),
             TextSpan::new("\tc", "Sans", 20.0),
         ];
-        let plain = edit_text_job_zoomed(&spans, None, 1.0, false);
-        let big = edit_text_job_zoomed(&spans, None, 2.0, false);
+        let plain = edit_text_job_zoomed(&spans, None, 1.0, false, &Default::default());
+        let big = edit_text_job_zoomed(&spans, None, 2.0, false, &Default::default());
         let size = |j: &egui::text::LayoutJob| -> Vec<f32> {
             j.sections.iter().map(|s| s.format.font_id.size).collect()
         };
         let doubled: Vec<f32> = size(&plain).iter().map(|s| s * 2.0).collect();
         assert_eq!(size(&big), doubled);
-        let marked = edit_text_job_zoomed(&spans, None, 1.0, true);
+        let marked = edit_text_job_zoomed(&spans, None, 1.0, true, &Default::default());
         assert_eq!(marked.text, "a\u{00B7}b\u{2192}c");
         assert_eq!(marked.text.chars().count(), plain.text.chars().count());
         for s in &marked.sections {

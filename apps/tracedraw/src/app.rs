@@ -1775,6 +1775,9 @@ pub struct App {
     /// Where the pointer was (page) when a selection box was last moved
     /// with the right button held during its drag (#2050).
     pub marquee_moved_from: Option<Point>,
+    /// The right button went down while a node or handle was dragged
+    /// (#4541): the drag then runs until the left button goes up.
+    pub right_in_node_drag: bool,
     /// An indent marker of the tab ruler being dragged (#1993).
     pub indent_drag: Option<crate::tab_ruler::IndentDrag>,
     /// The right click that opened the context menu was on the tab ruler:
@@ -3741,6 +3744,7 @@ impl App {
             tab_drag: None,
             indent_drag: None,
             marquee_moved_from: None,
+            right_in_node_drag: false,
             tab_ruler_menu: None,
             clip_frame_edit: None,
             symbol_edit: None,
@@ -9519,12 +9523,20 @@ impl App {
                 * Affine::scale_non_uniform(1.0, -1.0)
                 * Affine::translate((0.0, -c.y))
         };
-        // Texts fitted to a path mirror their path, not their letters, so
-        // they still read (#3255); the rest mirrors as usual, one step.
+        if !self.mirror_with_fitted_texts(t, horizontal) {
+            self.transform_selection(t);
+        }
+    }
+
+    /// Mirror the selection by `t` (a reflection, left to right when
+    /// `horizontal`) when it holds texts fitted to a path: those mirror
+    /// their path, not their letters, so they still read (#3255), also
+    /// when a handle is dragged across to mirror (#4588); the rest mirrors
+    /// as usual, one step. False, doing nothing, without such texts.
+    pub(crate) fn mirror_with_fitted_texts(&mut self, t: Affine, horizontal: bool) -> bool {
         let (cmds, texts) = self.mirror_fitted_texts(t, horizontal);
         if texts.is_empty() {
-            self.transform_selection(t);
-            return;
+            return false;
         }
         let all = self.selection.clone();
         let mark = self.engine.begin_group();
@@ -9542,6 +9554,7 @@ impl App {
         }
         self.engine.end_group(mark, "Mirror");
         self.selection = all;
+        true
     }
 
     pub fn undo(&mut self) {

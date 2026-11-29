@@ -2026,10 +2026,27 @@ impl App {
         let Some(s) = self.doc().find_shape(id).cloned() else {
             return false;
         };
-        let ShapeKind::Bitmap { rect, .. } = s.kind else {
+        let ShapeKind::Bitmap {
+            rect,
+            width_px: old_w,
+            height_px: old_h,
+            ..
+        } = s.kind
+        else {
             return false;
         };
         let (w, h) = picture.rgba.dimensions();
+        // A picture cropped or resized in the other program keeps the size
+        // of its pixels about the same centre, instead of being stretched
+        // over the old frame (#4552).
+        let rect = if (w, h) != (old_w, old_h) && old_w > 0 && old_h > 0 {
+            let c = rect.center();
+            let nw = rect.width() * f64::from(w) / f64::from(old_w);
+            let nh = rect.height() * f64::from(h) / f64::from(old_h);
+            tracedraw_core::geometry::Rect::new(c.x - nw / 2.0, c.y - nh / 2.0, c.x + nw / 2.0, c.y + nh / 2.0)
+        } else {
+            rect
+        };
         let Some((png, inks)) = picture.into_png() else {
             return false;
         };
