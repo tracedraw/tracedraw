@@ -2900,12 +2900,15 @@ pub fn map_colors(
     // the rest) and of the drop shadow go too: they were left as they
     // were, so a contour or a shadow printed in colour on every plate of
     // the separations and kept its spot ink with Convert spot colours to
-    // CMYK.
+    // CMYK. A transparency's mask is not a colour but how opaque the
+    // object is, so it stays: mapped, its black end printed as no ink on
+    // the cyan, magenta and yellow plates and the faded picture lost its
+    // fade in a CMYK export (#4611).
     for e in s.effects.iter_mut() {
-        if let tracedraw_core::live::Effect::Blend { end, .. } = e {
-            map_colors(end, f);
-        } else {
-            map_colors_within(e, f);
+        match e {
+            tracedraw_core::live::Effect::Blend { end, .. } => map_colors(end, f),
+            tracedraw_core::live::Effect::Transparency { .. } => {}
+            _ => map_colors_within(e, f),
         }
     }
     if let Some(sh) = &mut s.shadow {
@@ -4049,6 +4052,51 @@ mod tests {
         let err = page_file(&doc, 0, "jpg", &st, None).expect_err("too wide for JPEG");
         assert!(err.contains("PNG or TIFF"), "{err}");
         assert!(t.elapsed() < std::time::Duration::from_secs(5));
+    }
+
+    /// A transparency fading an object out keeps its fade in a CMYK
+    /// export: its mask is how opaque the object is, not a colour to
+    /// split into inks, so the background's inks show where it fades (#4611).
+    #[test]
+    fn a_faded_object_keeps_its_fade_in_a_cmyk_export() {
+        use tracedraw_core::{Color, Document, Fill, Rect, Shape, ShapeId, Size};
+        let mut doc = Document::new("t", Size::new(100.0, 20.0));
+        let mut bg = Shape::new(
+            ShapeId(1),
+            ShapeKind::Rect {
+                rect: Rect::new(0.0, 0.0, 100.0, 20.0),
+                radius: 0.0,
+                corners: None,
+            },
+        );
+        bg.stroke = None;
+        bg.fill = Fill::Solid(Color::Cmyk { c: 1.0, m: 0.0, y: 0.0, k: 0.0 });
+        let mut top = Shape::new(
+            ShapeId(2),
+            ShapeKind::Rect {
+                rect: Rect::new(0.0, 0.0, 100.0, 20.0),
+                radius: 0.0,
+                corners: None,
+            },
+        );
+        top.stroke = None;
+        top.fill = Fill::Solid(Color::Cmyk { c: 0.0, m: 1.0, y: 0.0, k: 0.0 });
+        // Opaque on the left, gone on the right.
+        top.effects.push(tracedraw_core::live::Effect::Transparency {
+            mask: Fill::linear(Color::WHITE, Color::BLACK, 0.0),
+            merge: tracedraw_core::live::MergeMode::Normal,
+            target: 0,
+        });
+        doc.pages[0].layers[0].shapes = vec![bg, top];
+        let (w, h, ink) = cmyk_pixels(&doc, doc.pages[0].id, 25.4, true).expect("CMYK page");
+        let at = |x: u32| {
+            let i = ((h / 2) * w + x) as usize * 4;
+            [ink[i], ink[i + 1]]
+        };
+        let [c, m] = at(w - 3);
+        assert!(c > 230 && m < 25, "faded end shows the background: {c} {m}");
+        let [c, m] = at(2);
+        assert!(m > 230 && c < 25, "opaque end shows the object: {c} {m}");
     }
 
     #[test]

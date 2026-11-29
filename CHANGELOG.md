@@ -6,6 +6,7 @@ full, row-by-row status.
 
 ## Unreleased
 
+- A CMYK export (JPEG, TIFF) keeps a transparency's fade: an object or picture faded out with the Transparency tool showed the background only in black and ended in a hard edge, because the fade was split into inks like a colour (#4611).
 - Options > General sets how many documents the recent list keeps (10 by default, up to 999); the Welcome Screen shows them all (#4608).
 - TraceCut: the list of tools on the left scrolls when the window is too short to show it all, so the tools at its end can be reached (#4609).
 - VBA macros: a form whose designer sets ShowModal to False opens with Show as a modeless window, so the drawing can be used while it stays open (#4610).
