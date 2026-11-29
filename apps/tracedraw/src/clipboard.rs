@@ -2083,6 +2083,7 @@ impl App {
                     if !self.linked_mtimes.is_empty()
                         || !self.object_files.is_empty()
                         || !self.table_files.is_empty()
+                        || !self.embedded_out.is_empty()
                     {
                         ctx.request_repaint_after(gap - since);
                     }
@@ -2096,6 +2097,8 @@ impl App {
         self.watch_object_files();
         // A table's workbook saved in the spreadsheet program (#4145).
         self.watch_table_files();
+        // An embedded file saved in its program (#4491).
+        self.watch_embedded_files();
         let linked: Vec<(ShapeId, String)> = self
             .doc()
             .all_layers()
@@ -2123,7 +2126,10 @@ impl App {
             }
         }
         if let Some(ctx) = ctx {
-            if !self.linked_mtimes.is_empty() || !self.object_files.is_empty() {
+            if !self.linked_mtimes.is_empty()
+                || !self.object_files.is_empty()
+                || !self.embedded_out.is_empty()
+            {
                 ctx.request_repaint_after(gap);
             }
         }

@@ -25,12 +25,28 @@ pub struct Grid {
 
 /// The pixel grid of a code of the kind `symbol` holding `payload`.
 pub fn modules(payload: &str, symbol: QrSymbol) -> Result<Grid, String> {
+    modules_at(payload, symbol, false)
+}
+
+/// The pixel grid of the code `qr` draws: with room kept for a logo, a
+/// QR code at the highest error correction, so it reads with its middle
+/// covered (#4511).
+pub fn code_modules(qr: &QrCode) -> Result<Grid, String> {
+    modules_at(&qr.payload(), qr.symbol, qr.logo_space > 0.0)
+}
+
+fn modules_at(payload: &str, symbol: QrSymbol, high: bool) -> Result<Grid, String> {
     if payload.trim().is_empty() {
         return Err(crate::i18n::tr("dialog.qr_empty"));
     }
     match symbol {
         QrSymbol::Qr => {
-            let code = qrcode::QrCode::new(payload.as_bytes()).map_err(|e| e.to_string())?;
+            let code = if high {
+                qrcode::QrCode::with_error_correction_level(payload.as_bytes(), qrcode::EcLevel::H)
+            } else {
+                qrcode::QrCode::new(payload.as_bytes())
+            }
+            .map_err(|e| e.to_string())?;
             let n = code.width();
             let mut dark = Vec::with_capacity(n * n);
             for y in 0..n {
@@ -80,6 +96,155 @@ pub fn modules(payload: &str, symbol: QrSymbol) -> Result<Grid, String> {
             Ok(Grid { cols, rows, dark })
         }
     }
+}
+
+/// The height of the band under a code with a [`QrFrame::Label`] frame,
+/// mm: three pixels and a half (#4511).
+pub fn label_band_mm(qr: &QrCode) -> f64 {
+    if qr.frame == tracedraw_core::QrFrame::Label {
+        qr.pixel_mm.max(0.01) * 3.5
+    } else {
+        0.0
+    }
+}
+
+/// The places of the code's pixels kept clear for a logo (#4511): a
+/// square in the middle, `logo_space` of the width wide.
+pub fn logo_cells(g: &Grid, qr: &QrCode) -> Vec<bool> {
+    let mut clear = vec![false; g.cols * g.rows];
+    let share = qr.logo_space.clamp(0.0, 0.3);
+    if share <= 0.0 {
+        return clear;
+    }
+    let side = ((g.cols.min(g.rows) as f64) * share).round().max(1.0) as usize;
+    let (x0, y0) = ((g.cols - side.min(g.cols)) / 2, (g.rows - side.min(g.rows)) / 2);
+    for y in y0..(y0 + side).min(g.rows) {
+        for x in x0..(x0 + side).min(g.cols) {
+            clear[y * g.cols + x] = true;
+        }
+    }
+    clear
+}
+
+/// The corners (top-left pixel) of the finder patterns, the 7 by 7
+/// squares a scanner looks for: a QR code's three (#4511).
+fn finders(g: &Grid, symbol: QrSymbol) -> Vec<(usize, usize)> {
+    if symbol != QrSymbol::Qr || g.cols < 21 {
+        return Vec::new();
+    }
+    vec![(0, 0), (g.cols - 7, 0), (0, g.rows - 7)]
+}
+
+/// The dark pixels drawn in the code's styles (#4511): each pixel as a
+/// rounded square, a dot or a diamond, the corner squares as squares,
+/// rounded squares or circles, the logo's room left clear. Square
+/// pixels keep the merged outlines of [`grid_outline`].
+pub fn styled_pixels_path(g: &Grid, qr: &QrCode, pixel: f64, top_left: Point) -> BezPath {
+    use tracedraw_core::geometry::{Circle, RoundedRect, Shape as _};
+    use tracedraw_core::{QrEyeStyle, QrModuleStyle};
+    let inset = QUIET as f64 * pixel;
+    let origin = Point::new(top_left.x + inset, top_left.y - inset);
+    let mut dark = g.dark.clone();
+    for (i, c) in logo_cells(g, qr).into_iter().enumerate() {
+        if c {
+            dark[i] = false;
+        }
+    }
+    let eyes = if qr.eye_style == QrEyeStyle::Square {
+        Vec::new()
+    } else {
+        finders(g, qr.symbol)
+    };
+    for &(ex, ey) in &eyes {
+        for y in ey..ey + 7 {
+            for x in ex..ex + 7 {
+                dark[y * g.cols + x] = false;
+            }
+        }
+    }
+    // The box of pixels (x, y) to (x + w, y + h), page space.
+    let cell = |x: f64, y: f64, w: f64, h: f64| {
+        Rect::new(
+            origin.x + x * pixel,
+            origin.y - (y + h) * pixel,
+            origin.x + (x + w) * pixel,
+            origin.y - y * pixel,
+        )
+    };
+    let mut path = if qr.module_style == QrModuleStyle::Square {
+        grid_outline(g.cols, g.rows, &dark, pixel, origin)
+    } else {
+        let mut p = BezPath::new();
+        for y in 0..g.rows {
+            for x in 0..g.cols {
+                if !dark[y * g.cols + x] {
+                    continue;
+                }
+                let r = cell(x as f64, y as f64, 1.0, 1.0);
+                let one = match qr.module_style {
+                    QrModuleStyle::Rounded => RoundedRect::from_rect(r, pixel * 0.35).to_path(0.01),
+                    QrModuleStyle::Dots => Circle::new(r.center(), pixel * 0.45).to_path(0.01),
+                    _ => {
+                        let c = r.center();
+                        let h = pixel * 0.55;
+                        let mut d = BezPath::new();
+                        d.move_to((c.x, c.y + h));
+                        d.line_to((c.x + h, c.y));
+                        d.line_to((c.x, c.y - h));
+                        d.line_to((c.x - h, c.y));
+                        d.close_path();
+                        d
+                    }
+                };
+                p.extend(one.elements().iter().copied());
+            }
+        }
+        p
+    };
+    // A ring and its middle: the outer box, the hole turned the other
+    // way, the core.
+    for &(ex, ey) in &eyes {
+        let (x, y) = (ex as f64, ey as f64);
+        let (outer, hole, core) = (
+            cell(x, y, 7.0, 7.0),
+            cell(x + 1.0, y + 1.0, 5.0, 5.0),
+            cell(x + 2.0, y + 2.0, 3.0, 3.0),
+        );
+        let parts = match qr.eye_style {
+            QrEyeStyle::Circle => [
+                Circle::new(outer.center(), 3.5 * pixel).to_path(0.01),
+                Circle::new(hole.center(), 2.5 * pixel).to_path(0.01).reverse_subpaths(),
+                Circle::new(core.center(), 1.5 * pixel).to_path(0.01),
+            ],
+            _ => [
+                RoundedRect::from_rect(outer, 2.0 * pixel).to_path(0.01),
+                RoundedRect::from_rect(hole, 1.4 * pixel).to_path(0.01).reverse_subpaths(),
+                RoundedRect::from_rect(core, 0.9 * pixel).to_path(0.01),
+            ],
+        };
+        for part in parts {
+            path.extend(part.elements().iter().copied());
+        }
+    }
+    path
+}
+
+/// A picture file's bytes as a logo for a code (#4511): read in any
+/// format the app opens, kept as PNG. `None` when it cannot be read.
+pub fn logo_from_bytes(bytes: &[u8]) -> Option<tracedraw_core::QrLogo> {
+    let img = image::load_from_memory(bytes).ok()?.to_rgba8();
+    let (w, h) = img.dimensions();
+    if w == 0 || h == 0 {
+        return None;
+    }
+    let mut png = Vec::new();
+    img.write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)
+        .ok()?;
+    Some(tracedraw_core::QrLogo {
+        png: png.into(),
+        width_px: w,
+        height_px: h,
+    })
 }
 
 /// The size of the whole object (code and quiet zone) in millimetres.
@@ -212,9 +377,12 @@ pub(crate) fn code_children(
     top_left: Point,
     new_id: &mut dyn FnMut() -> tracedraw_core::ShapeId,
 ) -> Result<Vec<Shape>, String> {
-    let g = modules(&qr.payload(), qr.symbol)?;
+    let g = code_modules(qr)?;
     let pixel = qr.pixel_mm.max(0.01);
     let (w, h) = size_mm(&g, qr);
+    let styled = qr.module_style != tracedraw_core::QrModuleStyle::Square
+        || qr.eye_style != tracedraw_core::QrEyeStyle::Square
+        || qr.logo_space > 0.0;
     let mut back = Shape::new(
         new_id(),
         ShapeKind::Rect {
@@ -226,17 +394,104 @@ pub(crate) fn code_children(
     back.fill = qr.light.clone();
     back.stroke = None;
     back.name = Some(crate::i18n::tr("qr.background"));
-    let mut pixels = Shape::new(
-        new_id(),
-        ShapeKind::Path {
-            path: pixels_path(&g, pixel, top_left),
-            closed: true,
-        },
-    );
+    let path = if styled {
+        styled_pixels_path(&g, qr, pixel, top_left)
+    } else {
+        pixels_path(&g, pixel, top_left)
+    };
+    let mut pixels = Shape::new(new_id(), ShapeKind::Path { path, closed: true });
     pixels.fill = qr.dark.clone();
     pixels.stroke = qr.outline.clone();
     pixels.name = Some(crate::i18n::tr("qr.pixels"));
-    Ok(vec![back, pixels])
+    let mut out = vec![back, pixels];
+    // The logo in its room (#4511).
+    if let Some(logo) = qr.logo.as_ref().filter(|_| qr.logo_space > 0.0) {
+        let clear = logo_cells(&g, qr);
+        let side = clear.iter().filter(|c| **c).count() as f64;
+        let side = side.sqrt() * pixel;
+        let c = Point::new(top_left.x + w / 2.0, top_left.y - h / 2.0);
+        // Fitted inside the room, keeping its proportions, a pixel clear
+        // of the code all round.
+        let room = (side - pixel).max(pixel);
+        let (lw, lh) = (logo.width_px.max(1) as f64, logo.height_px.max(1) as f64);
+        let k = room / lw.max(lh);
+        let (bw, bh) = (lw * k, lh * k);
+        let mut pic = Shape::new(
+            new_id(),
+            ShapeKind::Bitmap {
+                rect: Rect::new(c.x - bw / 2.0, c.y - bh / 2.0, c.x + bw / 2.0, c.y + bh / 2.0),
+                width_px: logo.width_px,
+                height_px: logo.height_px,
+                png: logo.png.clone(),
+                fx: None,
+            },
+        );
+        pic.fill = Fill::None;
+        pic.stroke = None;
+        pic.name = Some(crate::i18n::tr("qr.logo"));
+        out.push(pic);
+    }
+    // A frame round the code, and the band with its text (#4511).
+    if qr.frame != tracedraw_core::QrFrame::None {
+        let band = label_band_mm(qr);
+        let outer = Rect::new(top_left.x, top_left.y - h - band, top_left.x + w, top_left.y);
+        let line = pixel * 0.6;
+        let inner = outer.inset(-line);
+        let mut ring = BezPath::new();
+        let rect_path = |r: Rect, ccw: bool| {
+            let mut p = BezPath::new();
+            let pts = if ccw {
+                [(r.x0, r.y0), (r.x1, r.y0), (r.x1, r.y1), (r.x0, r.y1)]
+            } else {
+                [(r.x0, r.y0), (r.x0, r.y1), (r.x1, r.y1), (r.x1, r.y0)]
+            };
+            p.move_to(pts[0]);
+            for q in &pts[1..] {
+                p.line_to(*q);
+            }
+            p.close_path();
+            p
+        };
+        ring.extend(rect_path(outer, true).elements().iter().copied());
+        ring.extend(rect_path(inner, false).elements().iter().copied());
+        if band > 0.0 {
+            // The band: from the frame's bottom up to the code's quiet
+            // zone.
+            let b = Rect::new(inner.x0, inner.y0, inner.x1, top_left.y - h);
+            ring.extend(rect_path(b, true).elements().iter().copied());
+        }
+        let mut frame = Shape::new(new_id(), ShapeKind::Path { path: ring, closed: true });
+        frame.fill = qr.dark.clone();
+        frame.stroke = None;
+        frame.name = Some(crate::i18n::tr("qr.frame"));
+        out.push(frame);
+        if band > 0.0 {
+            let text = if qr.frame_text.trim().is_empty() {
+                crate::i18n::tr("qr.frame_text_default")
+            } else {
+                qr.frame_text.clone()
+            };
+            let size_pt = (band * 0.55) / 25.4 * 72.0;
+            let mut span = tracedraw_core::document::TextSpan::new(&text, "Inter", size_pt);
+            span.bold = true;
+            let mut label = Shape::new(
+                new_id(),
+                ShapeKind::Text {
+                    spans: vec![span],
+                    origin: Point::new(top_left.x + w / 2.0, top_left.y - h - band * 0.72),
+                    frame: None,
+                    align: tracedraw_core::document::TextAlign::Center,
+                    para: Default::default(),
+                    on_path: None,
+                },
+            );
+            label.fill = qr.light.clone();
+            label.stroke = None;
+            label.name = Some(crate::i18n::tr("qr.frame_text"));
+            out.push(label);
+        }
+    }
+    Ok(out)
 }
 
 /// Where a QR code object's top-left corner is: its background's.
@@ -740,5 +995,63 @@ mod tests {
         let json = serde_json::to_string(&qr).expect("json");
         let back: QrCode = serde_json::from_str(&json).expect("back");
         assert_eq!(back.symbol, QrSymbol::Rmqr);
+    }
+
+    /// #4511: the pixels drawn as dots with round corner squares, a
+    /// logo's room left clear with the logo in it, and a frame with a
+    /// band of text under the code.
+    #[test]
+    fn a_styled_code_draws_its_pixels_logo_and_frame() {
+        use super::*;
+        use tracedraw_core::geometry::Shape as _;
+        use tracedraw_core::{QrEyeStyle, QrFrame, QrModuleStyle};
+        let plain = QrCode::default();
+        let g = code_modules(&plain).expect("a code");
+        let mut n = 0u64;
+        let kids = |q: &QrCode, n: &mut u64| {
+            code_children(q, Point::new(0.0, 100.0), &mut || {
+                *n += 1;
+                ShapeId(*n)
+            })
+            .expect("made")
+        };
+        assert_eq!(kids(&plain, &mut n).len(), 2);
+        let png = tiny_skia::Pixmap::new(4, 2)
+            .and_then(|mut p| {
+                p.fill(tiny_skia::Color::from_rgba8(0, 128, 255, 255));
+                p.encode_png().ok()
+            })
+            .unwrap_or_default();
+        let logo = logo_from_bytes(&png).expect("a logo");
+        assert_eq!((logo.width_px, logo.height_px), (4, 2));
+        let styled = QrCode {
+            module_style: QrModuleStyle::Dots,
+            eye_style: QrEyeStyle::Circle,
+            logo_space: 0.2,
+            logo: Some(logo),
+            frame: QrFrame::Label,
+            frame_text: "SCAN ME".into(),
+            ..plain.clone()
+        };
+        let made = kids(&styled, &mut n);
+        let names: Vec<String> = made.iter().filter_map(|s| s.name.clone()).collect();
+        assert!(names.contains(&crate::i18n::tr("qr.logo")), "{names:?}");
+        assert!(names.contains(&crate::i18n::tr("qr.frame")), "{names:?}");
+        assert!(made.iter().any(|s| matches!(&s.kind, ShapeKind::Text { spans, .. } if spans[0].text == "SCAN ME")));
+        // The logo's room: no pixel's dot in the middle of the code.
+        let ShapeKind::Path { path, .. } = &made[1].kind else {
+            panic!("pixels");
+        };
+        let pixel = styled.pixel_mm;
+        let (w, h) = size_mm(&code_modules(&styled).unwrap(), &styled);
+        let mid = Point::new(w / 2.0, 100.0 - h / 2.0);
+        assert!(path.winding(mid) == 0, "the middle stays clear");
+        // Dots: many more pieces than the merged square pixels.
+        let square = pixels_path(&g, pixel, Point::new(0.0, 100.0));
+        assert!(path.elements().len() > square.elements().len());
+        // The room is cleared only when asked; the code takes the highest
+        // error correction then, so it has at least as many pixels.
+        assert!(logo_cells(&g, &plain).iter().all(|c| !c));
+        assert!(code_modules(&styled).unwrap().cols >= g.cols);
     }
 }

@@ -2013,6 +2013,9 @@ pub struct App {
     /// Tables' workbooks open in the spreadsheet program (#4145): saved
     /// there, they give their tables the cells again.
     pub table_files: Vec<crate::table_external::TableFile>,
+    /// Embedded files out for editing (#4491), watched with the linked
+    /// pictures.
+    pub embedded_out: Vec<crate::embed_file::EmbeddedOut>,
     /// Session recovery: this session's marker in the auto-backup folder
     /// (made on the first frame; in a browser once its storage is read).
     pub session: Option<crate::recovery::Session>,
@@ -2771,6 +2774,8 @@ pub enum DockerTab {
     SelectSame,
     Scripts,
     Palettes,
+    /// Fills kept for later (#4508).
+    FillGallery,
     Lens,
     Blend,
     Contour,
@@ -2831,7 +2836,7 @@ impl DockerTab {
         DockerTab::PixelHistogram,
     ];
 
-    pub const ALL: [DockerTab; 52] = [
+    pub const ALL: [DockerTab; 53] = [
         DockerTab::Properties,
         DockerTab::Objects,
         DockerTab::Hints,
@@ -2844,6 +2849,7 @@ impl DockerTab {
         DockerTab::Glyphs,
         DockerTab::Color,
         DockerTab::ColorStyles,
+        DockerTab::FillGallery,
         DockerTab::ObjectStyles,
         DockerTab::FindReplace,
         DockerTab::SelectSame,
@@ -2928,6 +2934,7 @@ impl DockerTab {
             DockerTab::Color,
             DockerTab::Palettes,
             DockerTab::ColorStyles,
+            DockerTab::FillGallery,
         ],
         &[DockerTab::Shelf, DockerTab::Links],
         &[
@@ -2977,6 +2984,7 @@ impl DockerTab {
             DockerTab::SelectSame => "docker.select_same",
             DockerTab::Scripts => "docker.scripts",
             DockerTab::Palettes => "docker.palettes",
+            DockerTab::FillGallery => "docker.fill_gallery",
             DockerTab::Lens => "docker.lens",
             DockerTab::Blend => "docker.blend",
             DockerTab::Contour => "docker.contour",
@@ -3825,6 +3833,7 @@ impl App {
             linked_checked: None,
             object_files: Vec::new(),
             table_files: Vec::new(),
+            embedded_out: Vec::new(),
             session: None,
             recovery_offer: Vec::new(),
             highlight_whats_new: false,

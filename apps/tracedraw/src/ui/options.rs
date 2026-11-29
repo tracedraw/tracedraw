@@ -1943,6 +1943,15 @@ fn clip_frame_page(app: &mut App, ui: &mut Ui) {
             "options.empty_frame_lines",
             "options.empty_frame_lines_tip",
         ));
+    // Shaping a picture makes a new picture, not a clip frame (#4493).
+    ui.checkbox(
+        &mut app.settings.shaping_frees_pictures,
+        tr("options.shaping_frees_pictures"),
+    )
+    .rich_tip(crate::ui::tips::pair(
+        "options.shaping_frees_pictures",
+        "options.shaping_frees_pictures_tip",
+    ));
 }
 
 fn snapping_page(app: &mut App, ui: &mut Ui) {
@@ -4945,6 +4954,15 @@ fn pick_page(app: &mut App, ui: &mut Ui) {
         tr("options.marquee_touching"),
     )
     .rich_tip(tr("options.marquee_touching_tip"));
+    // Leftwards takes what it touches, rightwards what is inside (#4505).
+    ui.checkbox(
+        &mut app.settings.marquee_by_direction,
+        tr("options.marquee_by_direction"),
+    )
+    .rich_tip(crate::ui::tips::pair(
+        "options.marquee_by_direction",
+        "options.marquee_by_direction_tip",
+    ));
     ui.add_space(6.0);
     ui.label(tr("options.ctrl_shift_keys"));
     ui.indent("pick_keys", |ui| {
@@ -6636,6 +6654,17 @@ fn bleed_page(app: &mut App, ui: &mut Ui) {
         .rich_tip(crate::ui::tips::pair(
             "options.show_bleed",
             "options.show_bleed_tip",
+        ));
+    // Over the drawing instead of under it (#4527).
+    ui.checkbox(&mut app.settings.bleed_above, tr("menu.view.bleed_above"))
+        .rich_tip(crate::ui::tips::pair(
+            "menu.view.bleed_above",
+            "options.lines_above_tip",
+        ));
+    ui.checkbox(&mut app.settings.page_border_above, tr("menu.view.page_border_above"))
+        .rich_tip(crate::ui::tips::pair(
+            "menu.view.page_border_above",
+            "options.lines_above_tip",
         ));
 }
 

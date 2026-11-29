@@ -2417,7 +2417,13 @@ impl App {
                 },
             );
             shape.opacity = attrs.opacity;
-            shape
+            // Options asks for a new picture of the result's shape
+            // instead of a clip frame (#4493).
+            if self.settings.shaping_frees_pictures {
+                App::free_framed_picture(&shape).unwrap_or(shape)
+            } else {
+                shape
+            }
         } else if let Some((own, held)) = clip {
             let path = if pieces.is_empty() {
                 result

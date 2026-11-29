@@ -408,7 +408,12 @@ fn exact(key: &str) -> Option<Src> {
         "guides.move_to" => Src::B(B::MoveTo),
         "guides.modify" => Src::B(B::Pencil),
         "guides.duplicate" => Src::Glyph(Glyph::Duplicate),
-        "guides.clear" => Src::B(B::Clear),
+        "guides.clear" | "docker.data_clear_all" => Src::B(B::Clear),
+        "docker.data_format" => Src::B(B::Field),
+        "fill_gallery.add" => Src::B(B::Plus),
+        "qr.logo_pick" => Src::B(B::Picture),
+        "qr.logo_remove" => Src::B(B::Clear),
+        "fill_gallery.remove" => Src::B(B::Minus),
         "grid_cut.object_size" | "tracecut.tray_take_size" | "sizes.copy" => {
             Src::Pic(Pic::SizeBox)
         }

@@ -687,6 +687,9 @@ pub struct PrintState {
     pub creep: f64,
     /// Space between the two pages of a booklet spread, mm (#947).
     pub booklet_gap: f64,
+    /// The booklet bound at the top, a spread's pages one above the
+    /// other (#4515).
+    pub booklet_top: bool,
     /// What the preflight found when the dialog opened.
     pub preflight: Option<Vec<crate::preflight::Issue>>,
     /// The dialog's tab: 0 General, 1 Color, 2 Composite, 3 Layout,
@@ -888,6 +891,7 @@ impl PrintState {
                 3 => 16,
                 _ => 2,
             },
+            top_bound: self.booklet_top,
         }
     }
 
@@ -1065,6 +1069,7 @@ impl Default for PrintState {
             booklet_up: 0,
             creep: 0.0,
             booklet_gap: 0.0,
+            booklet_top: false,
             preflight: None,
             tab: 0,
             destination: 0,
@@ -3889,6 +3894,9 @@ pub fn show(app: &mut App, ctx: &Context) {
                 // The size of the object clicked (#3825).
                 ui.checkbox(&mut c.width, tr("dialog.copy_width"));
                 ui.checkbox(&mut c.height, tr("dialog.copy_height"));
+                // The drop shadow and the effects (#4492).
+                ui.checkbox(&mut c.effects, tr("dialog.copy_effects"))
+                    .rich_tip(tr("dialog.copy_effects_tip"));
                 ui.add_space(6.0);
                 if ok_cancel(ui, &mut close) {
                     app.start_copy_properties(*c);
@@ -7218,6 +7226,17 @@ fn booklet_rows(ui: &mut Ui, st: &mut PrintState) {
         })
         .response
         .rich_tip(crate::ui::tips::keyed("print.booklet_up"));
+    ui.end_row();
+    // Where the booklet is bound: at the side, or at the top for a
+    // landscape booklet (#4515).
+    ui.label(tr("print.booklet_bound"))
+        .rich_tip(crate::ui::tips::keyed("print.booklet_bound"));
+    ui.horizontal(|ui| {
+        ui.radio_value(&mut st.booklet_top, false, tr("print.booklet_bound_side"))
+            .rich_tip(crate::ui::tips::keyed("print.booklet_bound"));
+        ui.radio_value(&mut st.booklet_top, true, tr("print.booklet_bound_top"))
+            .rich_tip(crate::ui::tips::keyed("print.booklet_bound"));
+    });
     ui.end_row();
     if st.booklet_binding == 1 && st.booklet_up == 0 {
         ui.label(tr("print.signature_sheets"))

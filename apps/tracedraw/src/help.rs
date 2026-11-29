@@ -250,6 +250,7 @@ pub fn docker_topic(t: DockerTab) -> &'static str {
         | DockerTab::PixelHistogram
         | DockerTab::PixelHints => "bitmaps/resample-and-straighten#other",
         DockerTab::Palettes => "color/palettes",
+        DockerTab::FillGallery => "color/palettes#palettes-docker",
         DockerTab::Lens => "effects/lens",
         DockerTab::Blend => "effects/blend",
         DockerTab::Contour => "effects/contour",

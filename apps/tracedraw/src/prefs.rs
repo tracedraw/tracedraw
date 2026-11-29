@@ -389,6 +389,9 @@ pub struct LayoutPreset {
     pub booklet_up: usize,
     pub creep: f64,
     pub booklet_gap: f64,
+    /// The booklet bound at the top (#4515).
+    #[serde(default)]
+    pub booklet_top: bool,
     pub bleed: bool,
     pub bleed_limit: f64,
     pub crop_marks: bool,
@@ -623,6 +626,7 @@ impl LayoutPreset {
             booklet_up: st.booklet_up,
             creep: st.creep,
             booklet_gap: st.booklet_gap,
+            booklet_top: st.booklet_top,
             bleed: st.bleed,
             bleed_limit: st.bleed_limit,
             crop_marks: st.crop_marks,
@@ -687,6 +691,7 @@ impl LayoutPreset {
         st.booklet_up = self.booklet_up.min(3);
         st.creep = num(self.creep, 0.0, 20.0, 0.0);
         st.booklet_gap = num(self.booklet_gap, 0.0, 100.0, 0.0);
+        st.booklet_top = self.booklet_top;
         st.bleed = self.bleed;
         st.bleed_limit = num(self.bleed_limit, 0.0, 50.0, d.bleed_limit);
         st.crop_marks = self.crop_marks;

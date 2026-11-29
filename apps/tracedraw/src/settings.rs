@@ -655,6 +655,14 @@ pub struct Settings {
     pub selection_bar_mouse: bool,
     #[serde(default = "default_true")]
     pub preview_page_border: bool,
+    /// View > Page: the page border drawn over the drawing instead of
+    /// under it (#4527). Off at first.
+    #[serde(default)]
+    pub page_border_above: bool,
+    /// View > Page: the bleed line drawn over the drawing (#4527). Off at
+    /// first.
+    #[serde(default)]
+    pub bleed_above: bool,
     /// Options > Display > Full-screen preview: the colour round the page
     /// in the full-screen preview (F9), white at first (#3930).
     #[serde(default = "default_preview_background")]
@@ -739,6 +747,20 @@ pub struct Settings {
     /// touches (off by default; Alt does it either way round).
     #[serde(default)]
     pub marquee_touching: bool,
+    /// Options > Tools > Pick: a marquee dragged leftwards takes the
+    /// objects it touches, one dragged rightwards only those wholly
+    /// inside (#4505). Off by default; Alt turns it round.
+    #[serde(default)]
+    pub marquee_by_direction: bool,
+    /// Options > Tools > Shaping: Intersect, Trim and the others on a
+    /// picture make a new picture of the result's shape, the pixels
+    /// outside it cut away or see-through, instead of a clip frame
+    /// holding the picture (#4493). Off by default.
+    #[serde(default)]
+    pub shaping_frees_pictures: bool,
+    /// Window > Panels > Fill Gallery: the fills kept for later (#4508).
+    #[serde(default)]
+    pub fill_gallery: Vec<crate::ui::fill_gallery::GalleryFill>,
     /// Options > Tools > Pick, Ctrl and Shift keys: off (Traditional,
     /// the default) Ctrl constrains and Shift works from the centre; on
     /// (Windows standard) Shift constrains and Ctrl held when a move is
@@ -2788,6 +2810,8 @@ impl Default for Settings {
             touch_selection_bar: true,
             selection_bar_mouse: false,
             preview_page_border: true,
+            page_border_above: false,
+            bleed_above: false,
             preview_background: default_preview_background(),
             preview_fit_page: false,
             preview_background_custom: false,
@@ -2810,6 +2834,9 @@ impl Default for Settings {
             follow_text_size: true,
             follow_high_contrast: true,
             marquee_touching: false,
+            marquee_by_direction: false,
+            shaping_frees_pictures: false,
+            fill_gallery: Vec::new(),
             pick_windows_keys: false,
             eraser_reduce_nodes: false,
             ellipse_clockwise: false,

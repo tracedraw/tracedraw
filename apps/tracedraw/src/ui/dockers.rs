@@ -1070,6 +1070,31 @@ pub(crate) fn tab_icon(tab: DockerTab) -> Option<TabIcon> {
         DockerTab::ObjectStyles => Some(|p, r| glyph_pic(p, r, Glyph::CopyProperties)),
         DockerTab::FindReplace => Some(|p, r| glyph_pic(p, r, Glyph::Find)),
         DockerTab::Scripts => Some(|p, r| glyph_pic(p, r, Glyph::Script)),
+        // A gradient swatch over a plain one (#4508).
+        DockerTab::FillGallery => Some(|p, r| {
+            let c = r.center();
+            let back = egui::Rect::from_center_size(c + egui::vec2(-2.5, -2.5), egui::vec2(10.0, 10.0));
+            p.rect_filled(back, 1.0, egui::Color32::from_rgb(0x1F, 0x6F, 0xD0));
+            let front = egui::Rect::from_center_size(c + egui::vec2(2.5, 2.5), egui::vec2(10.0, 10.0));
+            let mut mesh = egui::Mesh::default();
+            let (a, b) = (
+                egui::Color32::from_rgb(0xE8, 0xA3, 0x17),
+                egui::Color32::from_rgb(0xD0, 0x2B, 0x2B),
+            );
+            mesh.colored_vertex(front.left_top(), a);
+            mesh.colored_vertex(front.right_top(), b);
+            mesh.colored_vertex(front.right_bottom(), b);
+            mesh.colored_vertex(front.left_bottom(), a);
+            mesh.add_triangle(0, 1, 2);
+            mesh.add_triangle(0, 2, 3);
+            p.add(mesh);
+            p.rect_stroke(
+                front,
+                0.0,
+                egui::Stroke::new(1.0, egui::Color32::WHITE),
+                egui::StrokeKind::Outside,
+            );
+        }),
         DockerTab::Palettes => Some(|p, r| {
             // Four swatches in a square.
             let c = r.center();
@@ -2936,6 +2961,140 @@ fn qr_section(
             changed = true;
         }
     });
+    // The look of the code (#4511): its pixels, its corner squares, a
+    // logo in its middle and a frame.
+    {
+        use tracedraw_core::{QrEyeStyle, QrFrame, QrModuleStyle};
+        egui::Grid::new(("qr_style", id.raw()))
+            .num_columns(2)
+            .spacing([6.0, 4.0])
+            .show(ui, |ui| {
+                ui.label(tr("qr.module_style"));
+                crate::ui::keynav::ComboBox::from_id_salt(("qr_module_style", id.raw()))
+                    .selected_text(tr(next.module_style.key()))
+                    .show_ui(ui, |ui| {
+                        for m in QrModuleStyle::ALL {
+                            if ui.selectable_label(next.module_style == m, tr(m.key())).clicked()
+                                && m != next.module_style
+                            {
+                                next.module_style = m;
+                                changed = true;
+                            }
+                        }
+                    });
+                ui.end_row();
+                if next.symbol == tracedraw_core::QrSymbol::Qr {
+                    ui.label(tr("qr.eye_style"));
+                    crate::ui::keynav::ComboBox::from_id_salt(("qr_eye_style", id.raw()))
+                        .selected_text(tr(next.eye_style.key()))
+                        .show_ui(ui, |ui| {
+                            for e in QrEyeStyle::ALL {
+                                if ui.selectable_label(next.eye_style == e, tr(e.key())).clicked()
+                                    && e != next.eye_style
+                                {
+                                    next.eye_style = e;
+                                    changed = true;
+                                }
+                            }
+                        });
+                    ui.end_row();
+                    ui.label(tr("qr.logo_space"))
+                        .rich_tip(tr("qr.logo_space_tip"));
+                    let mut pct = next.logo_space * 100.0;
+                    if ui
+                        .add(
+                            crate::ui::field::NumField::new(&mut pct)
+                                .range(0.0..=30.0)
+                                .speed(0.5)
+                                .max_decimals(0)
+                                .suffix(" %"),
+                        )
+                        .rich_tip(tr("qr.logo_space_tip"))
+                        .changed()
+                    {
+                        next.logo_space = (pct / 100.0).clamp(0.0, 0.3);
+                        changed = true;
+                    }
+                    ui.end_row();
+                }
+                ui.label(tr("qr.frame"));
+                crate::ui::keynav::ComboBox::from_id_salt(("qr_frame", id.raw()))
+                    .selected_text(tr(next.frame.key()))
+                    .show_ui(ui, |ui| {
+                        for f in QrFrame::ALL {
+                            if ui.selectable_label(next.frame == f, tr(f.key())).clicked()
+                                && f != next.frame
+                            {
+                                next.frame = f;
+                                changed = true;
+                            }
+                        }
+                    });
+                ui.end_row();
+                if next.frame == QrFrame::Label {
+                    ui.label(tr("qr.frame_text"));
+                    let edit_id = egui::Id::new(("qr_frame_text", id.raw()));
+                    let mut text: String = ui
+                        .data(|d| d.get_temp::<String>(edit_id))
+                        .unwrap_or_else(|| next.frame_text.clone());
+                    let resp = ui.add(
+                        egui::TextEdit::singleline(&mut text)
+                            .hint_text(tr("qr.frame_text_default"))
+                            .desired_width(120.0),
+                    );
+                    if resp.has_focus() {
+                        ui.data_mut(|d| d.insert_temp(edit_id, text.clone()));
+                    } else {
+                        ui.data_mut(|d| d.remove::<String>(edit_id));
+                        if text != next.frame_text {
+                            next.frame_text = text;
+                            changed = true;
+                        }
+                    }
+                    ui.end_row();
+                }
+            });
+        if next.symbol == tracedraw_core::QrSymbol::Qr {
+            ui.horizontal(|ui| {
+                if ui
+                    .ibutton("qr.logo_pick")
+                    .rich_tip(crate::ui::tips::keyed("qr.logo_pick"))
+                    .clicked()
+                {
+                    let base = next.clone();
+                    crate::files::Dialog::new()
+                        .add_filter(tr("qr.logo_files"), &["png", "jpg", "jpeg", "bmp", "gif", "webp"])
+                        .pick_file(app, move |app, path| {
+                            let logo = crate::files::read(&path)
+                                .ok()
+                                .and_then(|b| crate::qr::logo_from_bytes(&b));
+                            match logo {
+                                Some(logo) => {
+                                    let mut q = base;
+                                    q.logo = Some(logo);
+                                    if q.logo_space <= 0.0 {
+                                        q.logo_space = 0.2;
+                                    }
+                                    if let Err(e) = app.set_qr_code(id, q) {
+                                        app.status = e;
+                                    }
+                                }
+                                None => app.status = tr("qr.logo_bad"),
+                            }
+                        });
+                }
+                if next.logo.is_some()
+                    && ui
+                        .ibutton("qr.logo_remove")
+                        .rich_tip(crate::ui::tips::keyed("qr.logo_remove"))
+                        .clicked()
+                {
+                    next.logo = None;
+                    changed = true;
+                }
+            });
+        }
+    }
     if ui
         .add_sized(
             [ui.available_width() - 8.0, 24.0],

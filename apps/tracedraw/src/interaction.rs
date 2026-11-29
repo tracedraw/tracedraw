@@ -3002,6 +3002,12 @@ impl App {
                 }
             }
             if let Some(id) = self.hit_test(p) {
+                // An embedded file's object: the file opens in its
+                // program (#4491).
+                let top = self.doc().top_level_of(id).unwrap_or(id);
+                if self.clip_frame_edit.is_none() && self.open_embedded(top) {
+                    return;
+                }
                 // An object with a symmetry (or inside one): editing the
                 // symmetry, as in the reference program.
                 if self.symmetry_edit.is_none() {
@@ -3274,7 +3280,7 @@ impl App {
                     q = *start + Vec2::new(side * d.x.signum(), side * d.y.signum());
                 }
                 *current = q;
-                *touching = mods.alt != self.settings.marquee_touching;
+                *touching = mods.alt != marquee_touches(&self.settings, *start, q);
             }
             Drag::Lasso {
                 points, touching, ..
@@ -6926,4 +6932,16 @@ pub(crate) fn snap_hold_update(seen: Option<f64>, i: &egui::InputState) -> Optio
         }
     }
     seen.filter(|t| i.time - t <= SNAP_HOLD_SILENCE && i.key_down(Key::Q))
+}
+
+/// Does a marquee from `start` to `current` take the objects it only
+/// touches (before Alt turns it round)? Options' Marquee selects touched
+/// objects, or with the direction option (#4505) dragged leftwards yes,
+/// rightwards no.
+pub fn marquee_touches(settings: &crate::settings::Settings, start: Point, current: Point) -> bool {
+    if settings.marquee_by_direction {
+        current.x < start.x
+    } else {
+        settings.marquee_touching
+    }
 }

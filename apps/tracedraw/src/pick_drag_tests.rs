@@ -2853,6 +2853,30 @@ fn the_touching_option_swaps_what_alt_does() {
     assert!(app.selection.is_empty());
 }
 
+/// #4505: with the direction option a marquee dragged leftwards takes
+/// what it touches, the same marquee dragged rightwards only what lies
+/// wholly inside.
+#[test]
+fn the_direction_option_touches_leftwards_and_encloses_rightwards() {
+    let (ctx, mut app, [_a, _b, c], group) = grouped();
+    app.settings.marquee_by_direction = true;
+    // Both ends on bare paper: the box crosses a corner of the group and
+    // of the third rectangle.
+    let left = app.view.to_screen(Point::new(90.0, 112.0));
+    let right = app.view.to_screen(Point::new(128.0, 158.0));
+    drag(&ctx, &mut app, left, right, Modifiers::NONE, Vec::new());
+    assert!(app.selection.is_empty(), "rightwards: nothing wholly inside");
+    drag(&ctx, &mut app, right, left, Modifiers::NONE, Vec::new());
+    let mut sel = app.selection.clone();
+    sel.sort_by_key(|s| s.raw());
+    let mut want = vec![group, c];
+    want.sort_by_key(|s| s.raw());
+    assert_eq!(sel, want, "leftwards: what it touches");
+    app.select(Vec::new());
+    drag(&ctx, &mut app, right, left, Modifiers::ALT, Vec::new());
+    assert!(app.selection.is_empty(), "Alt turns it round");
+}
+
 /// An Alt frame drawn round a small object that lies on a larger filled
 /// one, or hidden behind it, takes the small object alone: the large one
 /// the frame merely lies in is left out (#1503). It was selected too.
@@ -11527,6 +11551,7 @@ fn ctrl_shift_a_copies_the_ticked_properties_from_the_object_clicked() {
         text: false,
         width: false,
         height: false,
+        effects: false,
     };
     app.copy_properties_from(src);
     let got = app
@@ -11564,6 +11589,7 @@ fn copy_properties_from_copies_the_size() {
         text: false,
         width,
         height,
+        effects: false,
     };
     app.copy_properties_choice = only(true, false);
     app.copy_properties_from(src);

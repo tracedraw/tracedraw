@@ -140,6 +140,10 @@ pub struct Booklet {
     /// Pages on each side of a sheet: 2 (one fold), 4, 8 or 16 (a large
     /// sheet folded into a signature of 8, 16 or 32 pages, #3380, #4279).
     pub up: u32,
+    /// Bound at the top instead of the side (#4515): the pages of a
+    /// spread one above the other, the fold across the sheet, as a
+    /// landscape booklet or a wall calendar folds.
+    pub top_bound: bool,
 }
 
 impl Default for Booklet {
@@ -150,6 +154,7 @@ impl Default for Booklet {
             creep: 0.0,
             gap: 0.0,
             up: 2,
+            top_bound: false,
         }
     }
 }
@@ -697,8 +702,68 @@ pub fn swap_places(order: &mut Vec<usize>, a: usize, b: usize) {
     *order = o;
 }
 
-/// Plan the sheets for pages of `sizes`.
+/// Plan the sheets for pages of `sizes`. A booklet bound at the top
+/// (#4515) is the side-bound booklet of its pages turned a quarter turn,
+/// the sheets then turned back: the pages stand upright, a spread's pages
+/// one above the other with the fold between them.
 pub fn plan(sizes: &[Size], o: &Options) -> Vec<SheetPlan> {
+    if o.layout != Layout::Booklet || !o.booklet.top_bound {
+        return plan_side_bound(sizes, o);
+    }
+    let mut turned = o.clone();
+    turned.booklet.top_bound = false;
+    turned.page_rotation = if o.page_rotation.is_finite() {
+        o.page_rotation + 90.0
+    } else {
+        90.0
+    };
+    turned.sheet = o.sheet.map(|s| Size::new(s.height, s.width));
+    // The paper margins (left, right, top, bottom) as they lie on the
+    // sheet before it is turned back clockwise.
+    let [l, r, t, b] = o.paper_margins;
+    turned.paper_margins = [b, t, l, r];
+    plan_side_bound(sizes, &turned)
+        .into_iter()
+        .map(|p| {
+            // A quarter turn clockwise, the sheet's box kept at the origin.
+            let w = p.size.width;
+            let back = Affine::new([0.0, -1.0, 1.0, 0.0, 0.0, w]);
+            SheetPlan {
+                size: Size::new(p.size.height, p.size.width),
+                cells: p
+                    .cells
+                    .into_iter()
+                    .map(|c| Cell {
+                        page: c.page,
+                        transform: back * c.transform,
+                        trim: turned_rect(back, c.trim),
+                    })
+                    .collect(),
+            }
+        })
+        .collect()
+}
+
+/// The box round `r` mapped by `m`.
+fn turned_rect(m: Affine, r: Rect) -> Rect {
+    let pts = [
+        m * Point::new(r.x0, r.y0),
+        m * Point::new(r.x1, r.y0),
+        m * Point::new(r.x1, r.y1),
+        m * Point::new(r.x0, r.y1),
+    ];
+    let (mut x0, mut y0, mut x1, mut y1) = (f64::MAX, f64::MAX, f64::MIN, f64::MIN);
+    for p in pts {
+        x0 = x0.min(p.x);
+        y0 = y0.min(p.y);
+        x1 = x1.max(p.x);
+        y1 = y1.max(p.y);
+    }
+    Rect::new(x0, y0, x1, y1)
+}
+
+/// [`plan`] for every layout but a booklet bound at the top.
+fn plan_side_bound(sizes: &[Size], o: &Options) -> Vec<SheetPlan> {
     if sizes.is_empty() {
         return Vec::new();
     }
@@ -2116,6 +2181,7 @@ mod tests {
                 signature_sheets: 0,
                 binding: Binding::PerfectBound,
                 up: 3,
+                top_bound: false,
             },
             ..o
         };
@@ -3011,5 +3077,46 @@ mod tests {
         )));
         assert_eq!(tile_name(25, 0), "Z1");
         assert_eq!(tile_name(26, 9), "AA10");
+    }
+
+    /// #4515: a booklet bound at the top puts a spread's pages one above
+    /// the other, upright, on a portrait sheet: four landscape A5 pages
+    /// on A4, the last page above the first on the outer side.
+    #[test]
+    fn a_top_bound_booklet_stacks_its_pages() {
+        let page = Size::new(210.0, 148.5);
+        let o = Options {
+            layout: Layout::Booklet,
+            sheet: Some(Size::new(210.0, 297.0)),
+            booklet: Booklet {
+                top_bound: true,
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let sheets = plan(&[page; 4], &o);
+        assert_eq!(sheets.len(), 2);
+        let outer = &sheets[0];
+        assert!((outer.size.width - 210.0).abs() < 1e-9 && (outer.size.height - 297.0).abs() < 1e-9);
+        let trim = |p: usize| outer.cells.iter().find(|c| c.page == Some(p)).expect("placed").trim;
+        let (last, first) = (trim(3), trim(0));
+        for t in [last, first] {
+            assert!((t.width() - 210.0).abs() < 1e-6 && (t.height() - 148.5).abs() < 1e-6, "{t:?}");
+        }
+        assert!(last.y0 >= first.y1 - 1e-6, "the last page above the first: {last:?} {first:?}");
+        // Upright: the page's bottom left corner at the trim's bottom left.
+        let c = outer.cells.iter().find(|c| c.page == Some(0)).unwrap();
+        let p = c.transform * Point::new(0.0, 0.0);
+        assert!((p.x - first.x0).abs() < 1e-6 && (p.y - first.y0).abs() < 1e-6, "{p:?} {first:?}");
+        // Bound at the side, as before: side by side.
+        let side = Options {
+            booklet: Booklet::default(),
+            sheet: Some(Size::new(297.0, 210.0)),
+            ..o.clone()
+        };
+        let s = &plan(&[Size::new(148.5, 210.0); 4], &side)[0];
+        let a = s.cells.iter().find(|c| c.page == Some(3)).unwrap().trim;
+        let b = s.cells.iter().find(|c| c.page == Some(0)).unwrap().trim;
+        assert!(a.x1 <= b.x0 + 1e-6);
     }
 }

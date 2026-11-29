@@ -1604,10 +1604,13 @@ pub(crate) mod replay {
 
     /// Items that would block on a native file chooser, start another
     /// program (an editor or the web browser) or close the window.
-    const SKIP: [&str; 22] = [
+    const SKIP: [&str; 25] = [
         "menu.tools.plugin_install",
         "menu.object.insert_object_add",
         "menu.object.insert_object_file",
+        "menu.object.insert_object_embed",
+        "menu.object.embedded_open",
+        "menu.object.embedded_save_as",
         "menu.file.send_to_mail",
         "menu.tools.macros_load",
         "menu.help.updates",
@@ -3484,6 +3487,11 @@ fn edit_menu(app: &mut App, ui: &mut Ui) {
     if item(ui, "menu.edit.copy_properties_from", "Ctrl+Shift+A", has) {
         app.open_copy_properties();
     }
+    // Copy Fill From (#4492): as the Interactive Fill bar's button, and a
+    // menu command can take a shortcut of the user's.
+    if item(ui, "menu.edit.copy_fill_from", "", has) {
+        app.start_copy_fill();
+    }
     if item(ui, "menu.edit.copy_visible_area", "", app.drawing_shown()) {
         app.copy_visible_area();
     }
@@ -3696,11 +3704,18 @@ fn view_menu(app: &mut App, ui: &mut Ui) {
         if check(ui, "menu.view.page_border", "", app.show_page_border) {
             app.show_page_border = !app.show_page_border;
         }
+        // Over the drawing instead of under it (#4527).
+        if check(ui, "menu.view.page_border_above", "", app.settings.page_border_above) {
+            app.settings.page_border_above = !app.settings.page_border_above;
+        }
         if check(ui, "menu.view.page_shadow", "", app.show_page_shadow) {
             app.show_page_shadow = !app.show_page_shadow;
         }
         if check(ui, "menu.view.bleed", "", app.show_bleed) {
             app.show_bleed = !app.show_bleed;
+        }
+        if check(ui, "menu.view.bleed_above", "", app.settings.bleed_above) {
+            app.settings.bleed_above = !app.settings.bleed_above;
         }
         if check(ui, "menu.view.printable_area", "", app.show_printable_area) {
             app.show_printable_area = !app.show_printable_area;
@@ -4104,6 +4119,22 @@ fn object_menu(app: &mut App, ui: &mut Ui) {
             }
             if item(ui, "menu.object.insert_object_file", "", true) {
                 app.import();
+            }
+            if crate::insert_object::OFFERED {
+                if item(ui, "menu.object.insert_object_embed", "", true) {
+                    app.embed_file();
+                }
+                let embedded = app.selected_embedded();
+                if item(ui, "menu.object.embedded_open", "", embedded.is_some()) {
+                    if let Some(id) = embedded {
+                        app.open_embedded(id);
+                    }
+                }
+                if item(ui, "menu.object.embedded_save_as", "", embedded.is_some()) {
+                    if let Some(id) = embedded {
+                        app.save_embedded_as(id);
+                    }
+                }
             }
             if crate::insert_object::OFFERED {
                 sep(ui);

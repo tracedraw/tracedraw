@@ -179,7 +179,7 @@ pub fn for_key(key: &str) -> Option<Glyph> {
         "docker.select_same" => SelectAll,
         "menu.edit.find_and_replace" => Find,
         "menu.edit.step_and_repeat" => StepRepeat,
-        "menu.edit.copy_properties_from" => CopyProperties,
+        "menu.edit.copy_properties_from" | "menu.edit.copy_fill_from" => CopyProperties,
         "menu.edit.paste_special" | "menu.edit.paste_in_view" | "menu.edit.paste_at_pointer" => {
             PasteSpecial
         }

@@ -207,6 +207,10 @@ pub struct CopyProperties {
     /// stretched about its centre to them (#3825); off at first.
     pub width: bool,
     pub height: bool,
+    /// The drop shadow and the effects (contour, extrusion, bevel, lens,
+    /// distortion and the others but a blend), each carried to the
+    /// target's box (#4492); off at first.
+    pub effects: bool,
 }
 
 impl Default for CopyProperties {
@@ -218,6 +222,7 @@ impl Default for CopyProperties {
             text: true,
             width: false,
             height: false,
+            effects: false,
         }
     }
 }
@@ -225,7 +230,13 @@ impl Default for CopyProperties {
 impl CopyProperties {
     /// Something is ticked.
     pub fn any(self) -> bool {
-        self.outline_pen || self.outline_color || self.fill || self.text || self.width || self.height
+        self.outline_pen
+            || self.outline_color
+            || self.fill
+            || self.text
+            || self.width
+            || self.height
+            || self.effects
     }
 }
 
@@ -2501,6 +2512,39 @@ impl App {
                             }
                         }
                     }
+                }
+            }
+        }
+        // The drop shadow and the effects (#4492): the targets' own go,
+        // the source's take their place, carried to each target's box.
+        // A blend joins two objects of its own and is left alone.
+        if c.effects {
+            use crate::copy_effect::carried;
+            use tracedraw_core::live::Effect;
+            let is_blend = |e: &Effect| matches!(e, Effect::Blend { .. });
+            let from: Vec<(Effect, bool)> = src
+                .effect_stack()
+                .into_iter()
+                .filter(|(e, _)| !is_blend(e))
+                .collect();
+            for t in &targets {
+                if t.shadow != src.shadow {
+                    cmds.push(Command::SetShadow {
+                        shapes: vec![t.id],
+                        shadow: src.shadow,
+                    });
+                }
+                let own = t.effect_stack();
+                let mut stack: Vec<(Effect, bool)> =
+                    own.iter().filter(|(e, _)| is_blend(e)).cloned().collect();
+                stack.extend(from.iter().map(|(e, on)| (carried(e, src, t), *on)));
+                if stack != own {
+                    let (effects, parked) = Shape::split_stack(stack);
+                    cmds.push(Command::SetEffectStack {
+                        shape: t.id,
+                        effects,
+                        parked,
+                    });
                 }
             }
         }

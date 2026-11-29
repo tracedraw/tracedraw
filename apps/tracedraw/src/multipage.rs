@@ -1139,13 +1139,19 @@ pub fn draw_other_pages(
                 );
             }
         }
-        let name = doc
-            .pages
-            .get(index)
-            .map(|p| p.name.clone())
-            .filter(|n| !n.is_empty())
-            .unwrap_or_else(|| crate::i18n::trf("doc.page_n", &[("n", &(index + 1).to_string())]));
-        let color = if id == app.page {
+        // With facing pages one name under each spread, not one a page
+        // (#4527).
+        let Some(label) = page_label(doc, index) else {
+            continue;
+        };
+        let current = if facing {
+            doc.spread_at(index)
+                .pages()
+                .any(|i| doc.pages.get(i).is_some_and(|p| p.id == app.page))
+        } else {
+            id == app.page
+        };
+        let color = if current {
             crate::theme::Tokens::text()
         } else {
             crate::theme::Tokens::text_dim()
@@ -1153,16 +1159,58 @@ pub fn draw_other_pages(
         painter.text(
             paper.left_bottom() + egui::vec2(0.0, 6.0),
             egui::Align2::LEFT_TOP,
-            format!("{}: {name}", index + 1),
+            label,
             egui::FontId::proportional(12.0),
             color,
         );
     }
 }
 
+/// The name shown under page `index`: its number and name; with facing
+/// pages, under the first page of a spread, the numbers and names of
+/// both its pages ("2-3: Page 2 / Page 3"), and none under the second
+/// (#4527).
+pub fn page_label(doc: &tracedraw_core::Document, index: usize) -> Option<String> {
+    let name = |i: usize| {
+        doc.pages
+            .get(i)
+            .map(|p| p.name.clone())
+            .filter(|n| !n.is_empty())
+            .unwrap_or_else(|| crate::i18n::trf("doc.page_n", &[("n", &(i + 1).to_string())]))
+    };
+    let pages: Vec<usize> = if doc.facing().is_some() {
+        doc.spread_at(index).pages().filter(|i| *i < doc.pages.len()).collect()
+    } else {
+        vec![index]
+    };
+    match pages.as_slice() {
+        [a, b] if *a == index => Some(format!("{}-{}: {} / {}", a + 1, b + 1, name(*a), name(*b))),
+        [_, _] => None,
+        _ => Some(format!("{}: {}", index + 1, name(index))),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// #4527: with facing pages a spread shows one name, both pages'
+    /// numbers and names, under its first page.
+    #[test]
+    fn a_spread_shows_one_page_name() {
+        let mut app = App::headless();
+        for _ in 0..3 {
+            app.add_page();
+        }
+        let doc = app.doc().clone();
+        assert_eq!(page_label(&doc, 1).as_deref(), Some("2: Page 2"));
+        app.set_facing_pages(true, tracedraw_core::spreads::PageSide::Right);
+        let doc = app.doc().clone();
+        assert_eq!(page_label(&doc, 0).as_deref(), Some("1: Page 1"));
+        assert_eq!(page_label(&doc, 1).as_deref(), Some("2-3: Page 2 / Page 3"));
+        assert_eq!(page_label(&doc, 2), None);
+        assert_eq!(page_label(&doc, 3).as_deref(), Some("4: Page 4"));
+    }
 
     /// #3434: going to another page keeps the zoom (the page centred at
     /// it the first time), going back shows a page as it was left, and

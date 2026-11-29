@@ -3665,6 +3665,85 @@ impl QrSymbol {
     pub const ALL: [QrSymbol; 3] = [QrSymbol::Qr, QrSymbol::DataMatrix, QrSymbol::Rmqr];
 }
 
+/// How a code's pixels are drawn (#4511).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum QrModuleStyle {
+    #[default]
+    Square,
+    Rounded,
+    Dots,
+    Diamond,
+}
+
+impl QrModuleStyle {
+    pub const ALL: [QrModuleStyle; 4] = [
+        QrModuleStyle::Square,
+        QrModuleStyle::Rounded,
+        QrModuleStyle::Dots,
+        QrModuleStyle::Diamond,
+    ];
+    pub fn key(self) -> &'static str {
+        match self {
+            QrModuleStyle::Square => "qr.style_square",
+            QrModuleStyle::Rounded => "qr.style_rounded",
+            QrModuleStyle::Dots => "qr.style_dots",
+            QrModuleStyle::Diamond => "qr.style_diamond",
+        }
+    }
+}
+
+/// How the three corner squares of a QR code (its finder patterns) are
+/// drawn (#4511).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum QrEyeStyle {
+    #[default]
+    Square,
+    Rounded,
+    Circle,
+}
+
+impl QrEyeStyle {
+    pub const ALL: [QrEyeStyle; 3] = [QrEyeStyle::Square, QrEyeStyle::Rounded, QrEyeStyle::Circle];
+    pub fn key(self) -> &'static str {
+        match self {
+            QrEyeStyle::Square => "qr.style_square",
+            QrEyeStyle::Rounded => "qr.style_rounded",
+            QrEyeStyle::Circle => "qr.style_circle",
+        }
+    }
+}
+
+/// A frame round a code (#4511).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum QrFrame {
+    #[default]
+    None,
+    /// A border round the code and its quiet zone.
+    Border,
+    /// A border with a band under the code holding a line of text, such
+    /// as "SCAN ME".
+    Label,
+}
+
+impl QrFrame {
+    pub const ALL: [QrFrame; 3] = [QrFrame::None, QrFrame::Border, QrFrame::Label];
+    pub fn key(self) -> &'static str {
+        match self {
+            QrFrame::None => "qr.frame_none",
+            QrFrame::Border => "qr.frame_border",
+            QrFrame::Label => "qr.frame_label",
+        }
+    }
+}
+
+/// A picture in the middle of a code, such as a logo (#4511).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct QrLogo {
+    pub png: crate::SharedBytes,
+    pub width_px: u32,
+    pub height_px: u32,
+}
+
 /// A QR code object's settings (see [`Shape::qr`]).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -3683,6 +3762,30 @@ pub struct QrCode {
     pub light: Fill,
     /// The outline of the dark pixels.
     pub outline: Option<Stroke>,
+    /// How the pixels are drawn (#4511).
+    #[serde(skip_serializing_if = "is_default")]
+    pub module_style: QrModuleStyle,
+    /// How the corner squares of a QR code are drawn (#4511).
+    #[serde(skip_serializing_if = "is_default")]
+    pub eye_style: QrEyeStyle,
+    /// The share of the code's width kept clear in its middle for a logo,
+    /// 0 to 0.3; with room kept the code takes the highest error
+    /// correction so it still reads (#4511).
+    #[serde(skip_serializing_if = "is_zero_f64")]
+    pub logo_space: f64,
+    /// The picture shown in that room.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub logo: Option<QrLogo>,
+    /// A frame round the code (#4511).
+    #[serde(skip_serializing_if = "is_default")]
+    pub frame: QrFrame,
+    /// The text in the band of a [`QrFrame::Label`] frame.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub frame_text: String,
+}
+
+fn is_zero_f64(v: &f64) -> bool {
+    *v == 0.0
 }
 
 impl Default for QrCode {
@@ -3695,6 +3798,12 @@ impl Default for QrCode {
             dark: Fill::Solid(crate::Color::BLACK),
             light: Fill::Solid(crate::Color::WHITE),
             outline: None,
+            module_style: QrModuleStyle::Square,
+            eye_style: QrEyeStyle::Square,
+            logo_space: 0.0,
+            logo: None,
+            frame: QrFrame::None,
+            frame_text: String::new(),
         }
     }
 }
@@ -6279,6 +6388,24 @@ pub struct Metadata {
     /// of the file while unset.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub margins: Option<PageMargins>,
+    /// How Object Data shows the values of its fields, by field name
+    /// (#4506). Left out of the file while empty.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub data_formats: Vec<crate::data_format::DataFieldFormat>,
+    /// Files kept inside the drawing (Insert Object > Embed File, #4491),
+    /// each shown by an object of its own and opened with the system's
+    /// program for its kind. Left out of the file while empty.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub embedded_files: Vec<EmbeddedFile>,
+}
+
+/// A file kept inside the drawing (#4491): its name, its bytes and the
+/// object that shows it.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct EmbeddedFile {
+    pub shape: ShapeId,
+    pub name: String,
+    pub data: crate::SharedBytes,
 }
 
 /// Page margins, mm (#1660). With facing pages the inside margin lies at
@@ -6390,6 +6517,19 @@ pub const DEFAULT_PAGE_SPACING: f64 = 30.0;
 pub const MAX_PAGE_SPACING: f64 = 1000.0;
 
 impl Metadata {
+    /// The file kept inside the drawing that object `shape` shows (#4491).
+    pub fn embedded_file(&self, shape: ShapeId) -> Option<&EmbeddedFile> {
+        self.embedded_files.iter().find(|f| f.shape == shape)
+    }
+
+    /// The format Object Data shows field `field` with, when it has one
+    /// other than as typed (#4506).
+    pub fn data_format(&self, field: &str) -> Option<&crate::data_format::DataFieldFormat> {
+        self.data_formats
+            .iter()
+            .find(|f| f.field == field && f.kind != crate::data_format::DataKind::Text)
+    }
+
     /// The space between the pages of the Multipage View, mm: the
     /// drawing's own, kept between 0 and [`MAX_PAGE_SPACING`], else the
     /// default (also for a value that is not a number).

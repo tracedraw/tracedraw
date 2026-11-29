@@ -746,6 +746,57 @@ fn draw_page_margins(app: &App, painter: &Painter) {
     }
 }
 
+/// The page border and the bleed line: those drawn under the drawing
+/// (`above` false), or those Options asks over it (`above` true, #4527).
+fn paint_border_and_bleed(app: &App, painter: &Painter, paper: ERect, shown: Rect, above: bool) {
+    if app.show_page_border && app.settings.page_border_above == above {
+        painter.rect_stroke(
+            paper,
+            0.0,
+            page_border_stroke(app),
+            epaint::StrokeKind::Outside,
+        );
+        // Over the drawing, the other pages shown (a spread, the
+        // Multipage View) get theirs again too: the drawing across the
+        // spine covered them.
+        if above && app.shows_other_pages() {
+            for (id, r) in app.shown_pages() {
+                if id == app.page {
+                    continue;
+                }
+                let r = app.view.rect_to_screen(r);
+                painter.rect_stroke(
+                    ERect::from_min_max(r.min.round(), r.max.round()),
+                    0.0,
+                    page_border_stroke(app),
+                    epaint::StrokeKind::Outside,
+                );
+            }
+        }
+    }
+    if app.show_bleed && app.settings.bleed_above == above {
+        let b = app.doc().metadata.bleed.max(0.0);
+        if b > 0.0 {
+            // Around the whole spread with facing pages, not at the
+            // spine (#1660).
+            let around = if app.doc().facing().is_some() {
+                app.shown_spread_rect(app.page)
+                    .map(|r| r.union(shown))
+                    .unwrap_or(shown)
+            } else {
+                shown
+            };
+            let r = app.view.rect_to_screen(around.inflate(b, b));
+            painter.rect_stroke(
+                r,
+                0.0,
+                EStroke::new(1.0, Tokens::page_border()),
+                epaint::StrokeKind::Outside,
+            );
+        }
+    }
+}
+
 /// The window's background, the page with its shadow and border, bleed
 /// and printable area, the grids, and the objects rendered (`preview`
 /// moves the selection while it is dragged).
@@ -968,35 +1019,7 @@ fn draw_page(app: &App, painter: &Painter, rect: ERect, preview: Option<Affine>)
             crate::multipage::draw_other_papers(app, painter, rect);
         }
         painter.rect_filled(paper, 0.0, Tokens::PAGE);
-        if app.show_page_border {
-            painter.rect_stroke(
-                paper,
-                0.0,
-                page_border_stroke(app),
-                epaint::StrokeKind::Outside,
-            );
-        }
-        if app.show_bleed {
-            let b = app.doc().metadata.bleed.max(0.0);
-            if b > 0.0 {
-                // Around the whole spread with facing pages, not at the
-                // spine (#1660).
-                let around = if app.doc().facing().is_some() {
-                    app.shown_spread_rect(app.page)
-                        .map(|r| r.union(shown))
-                        .unwrap_or(shown)
-                } else {
-                    shown
-                };
-                let r = view.rect_to_screen(around.inflate(b, b));
-                painter.rect_stroke(
-                    r,
-                    0.0,
-                    EStroke::new(1.0, Tokens::page_border()),
-                    epaint::StrokeKind::Outside,
-                );
-            }
-        }
+        paint_border_and_bleed(app, painter, paper, shown, false);
         if app.show_printable_area {
             // Printable area: the page minus the printer's hard margins, as
             // the system reports them, else a typical 5 mm (#1924).
@@ -1067,6 +1090,9 @@ fn draw_page(app: &App, painter: &Painter, rect: ERect, preview: Option<Affine>)
     crate::effect_drag_preview::paint(app, painter, revision, shown_rev);
 
     if !clean_sheet {
+        // The page border and the bleed over the drawing, when Options
+        // asks (#4527).
+        paint_border_and_bleed(app, painter, paper, shown, true);
         draw_page_margins(app, painter);
         if app.mask_outside_page {
             mask_outside_pages(app, painter, rect, paper);

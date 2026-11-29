@@ -6,6 +6,18 @@ full, row-by-row status.
 
 ## Unreleased
 
+- Object Data: Clear All Fields empties every field of the selected objects at once, their names too, in one undo step (#4497).
+- Object Data: each field can show its values as a number, a currency, a percentage or a date, with decimals, a thousands separator, a decimal comma and a symbol before or after (Field Format, next to the field); the format is kept with the drawing, and the data sheet and its totals use it (#4506).
+- Preflight: an issue found inside a group or a clip frame lists the objects it is about under it; picking one selects that object (#4514).
+- Copy Properties From has an Effects and drop shadow box (off by default) that copies the drop shadow and the effects too, and the Edit menu has Copy Fill From... (#4492).
+- View > Page: Page Border Above Drawing and Bleed Above Drawing show the page border and the bleed line over the drawing instead of under it (also in Options) (#4527).
+- Facing pages: the page name under a spread names both pages once, such as "2-3: Page 2 / Page 3" (#4527).
+- Options: with Marquee direction picks how it selects (off by default), a selection box drawn leftwards selects the objects it touches and one drawn rightwards the objects it encloses (#4505).
+- Options > Clip frames: with Shaping a picture makes a new picture (off by default), Intersect, Trim and the other shaping commands on a picture give a new picture cut to the result's shape instead of a clip frame (#4493).
+- Booklet printing can bind the pages at the top (landscape) as well as at the side (#4515).
+- Fill Gallery panel: keeps fills (solid, gradient, pattern and the others) to use again; a click fills the selection and a right click gives its outline that fill (#4508).
+- QR codes: the pixels can be square, rounded, dots or diamonds and the eyes square, rounded or circles; room for a logo in the middle (the code then uses the highest error correction), a logo picture, and a frame with a label (#4511).
+- Object > Insert > Insert Object > Embed File... keeps any file inside the drawing, shown by a box with its name; a double click opens it with the system's program for its kind, saving it there puts it back into the drawing, and Save Embedded File As... writes it out (#4491).
 - Property bar: the nudge distances moved under a "···" button at the end of the object bar and the seven shaping buttons became one drop-down, so the bar is shorter; "···" > Show on the Bar puts either back (#4568).
 - Simple Interface (Window > Workspace and the Welcome Screen): the menus and the toolbox show the everyday commands and tools only; turning it off brings every one back, and shortcuts run them all either way (#4569).
 - Property bar: Window > Toolbars > Property Bar Icons Only shows the buttons' pictures without their names (the name under the pointer) and moves the bar's hints to the status bar (#4567).
