@@ -1961,6 +1961,54 @@ mod tests {
         }
     }
 
+    /// #4571: Align and Distribute keeps its align rows and puts the eight
+    /// distribute rows in a submenu of their own; the Welcome Screen is
+    /// only under Help, and Insert Object does not repeat Edit > Paste and
+    /// Paste Special.
+    #[test]
+    fn shorter_menus_list_each_command_once() {
+        let ctx = crate::theme::ui_context();
+        let mut app = App::headless();
+        let mut entries = Vec::new();
+        run_frame(&ctx, |ui| entries = commands(&mut app, ui.ctx()));
+        let path = |key: &str| {
+            entries
+                .iter()
+                .find(|e| e.key == key)
+                .map(|e| e.path.clone())
+                .unwrap_or_else(|| panic!("{key} listed"))
+        };
+        let align = ["menu.object", "menu.object.align_distribute"];
+        assert_eq!(path("menu.object.align_left"), align);
+        assert_eq!(path("menu.object.center_to_page"), align);
+        assert_eq!(path("menu.object.arrange_in_grid"), align);
+        for key in [
+            "menu.object.distribute_left",
+            "menu.object.distribute_spacing_h",
+            "menu.object.distribute_bottom",
+        ] {
+            assert_eq!(
+                path(key),
+                [
+                    "menu.object",
+                    "menu.object.align_distribute",
+                    "menu.object.distribute"
+                ]
+            );
+        }
+        let rows_in = |sub: &str| entries.iter().filter(|e| e.path.last().map(|p| p.as_str()) == Some(sub)).count();
+        assert!(rows_in("menu.object.align_distribute") <= 13);
+        assert_eq!(path("menu.help.welcome_screen"), ["menu.help"]);
+        for gone in [
+            "menu.window.welcome_screen",
+            "menu.object.insert_object_paste",
+            "menu.object.insert_object_paste_special",
+        ] {
+            assert!(entries.iter().all(|e| e.key != gone), "{gone}");
+        }
+        assert_eq!(path("menu.edit.paste_special"), ["menu.edit"]);
+    }
+
     /// #4132 #3752 #3954: No Frame, Center to Page Horizontally and
     /// Vertically and Convert to Guidelines are commands of the Object
     /// menu (so each can take a shortcut) and run by their keys.
@@ -4111,12 +4159,6 @@ fn object_menu(app: &mut App, ui: &mut Ui) {
                     sep(ui);
                 }
             }
-            if item(ui, "menu.object.insert_object_paste", "", true) {
-                app.paste_any();
-            }
-            if item(ui, "menu.object.insert_object_paste_special", "", true) {
-                app.dialog = Dialog::PasteSpecial(Default::default());
-            }
             if item(ui, "menu.object.insert_object_file", "", true) {
                 app.import();
             }
@@ -4484,41 +4526,45 @@ fn object_menu(app: &mut App, ui: &mut Ui) {
             }
         }
         sep(ui);
-        let three = app.selection.len() >= 3;
-        for (key, shortcut, d) in [
-            ("menu.object.distribute_left", "Shift+L", Distribute::Left),
-            (
-                "menu.object.distribute_centers_h",
-                "Shift+E",
-                Distribute::CentersH,
-            ),
-            (
-                "menu.object.distribute_spacing_h",
-                "Shift+P",
-                Distribute::SpacingH,
-            ),
-            ("menu.object.distribute_right", "Shift+R", Distribute::Right),
-            ("menu.object.distribute_top", "Shift+T", Distribute::Top),
-            (
-                "menu.object.distribute_centers_v",
-                "Shift+C",
-                Distribute::CentersV,
-            ),
-            (
-                "menu.object.distribute_spacing_v",
-                "Shift+A",
-                Distribute::SpacingV,
-            ),
-            (
-                "menu.object.distribute_bottom",
-                "Shift+B",
-                Distribute::Bottom,
-            ),
-        ] {
-            if item(ui, key, shortcut, three) {
-                app.distribute(d);
+        // The eight Distribute rows wait in a submenu of their own, so
+        // the align rows people use most are not lost among them (#4571).
+        sub(ui, "menu.object.distribute", |ui| {
+            let three = app.selection.len() >= 3;
+            for (key, shortcut, d) in [
+                ("menu.object.distribute_left", "Shift+L", Distribute::Left),
+                (
+                    "menu.object.distribute_centers_h",
+                    "Shift+E",
+                    Distribute::CentersH,
+                ),
+                (
+                    "menu.object.distribute_spacing_h",
+                    "Shift+P",
+                    Distribute::SpacingH,
+                ),
+                ("menu.object.distribute_right", "Shift+R", Distribute::Right),
+                ("menu.object.distribute_top", "Shift+T", Distribute::Top),
+                (
+                    "menu.object.distribute_centers_v",
+                    "Shift+C",
+                    Distribute::CentersV,
+                ),
+                (
+                    "menu.object.distribute_spacing_v",
+                    "Shift+A",
+                    Distribute::SpacingV,
+                ),
+                (
+                    "menu.object.distribute_bottom",
+                    "Shift+B",
+                    Distribute::Bottom,
+                ),
+            ] {
+                if item(ui, key, shortcut, three) {
+                    app.distribute(d);
+                }
             }
-        }
+        });
         if item(ui, "menu.object.arrange_in_grid", "", app.selection.len() >= 2) {
             let n = app.selection.len();
             app.dialog = Dialog::ArrangeGrid {
@@ -6033,9 +6079,8 @@ fn window_menu(app: &mut App, ui: &mut Ui) {
         }
     });
     sep(ui);
-    if radio(ui, "menu.window.welcome_screen", "", app.show_welcome) {
-        app.show_welcome = true;
-    }
+    // Help > Welcome Screen brings the Welcome Screen back; it is not
+    // listed here a second time (#4571).
     // One entry per open drawing; a dot marks the one in front.
     for i in 0..app.docs.len() {
         let title = app.document_tab_title(i);

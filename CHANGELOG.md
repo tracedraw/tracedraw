@@ -6,6 +6,7 @@ full, row-by-row status.
 
 ## Unreleased
 
+- Shorter menus: Object > Align and Distribute keeps the align rows and puts the eight distribute rows in a Distribute submenu; the Welcome Screen is only under Help, and Object > Insert Object no longer repeats Edit > Paste and Paste Special (#4571).
 - Effects > Mockup is a full mockup tool: the background can be a ready product photo, any object of the drawing (a photo you placed, a product you drew, a group), a picture file or a saved template; print areas are dragged by their four corners on the panel's live preview (or taken from a selected outline), can wrap round a mug or bottle, arc and bulge, and there can be several of them (the front, the back, a sleeve), each with the whole design or one selected object; each area has its own fit (inside, fill, stretch), size, place and turn, merge mode (all of them), opacity, light (shadows and/or highlights), folds, grain and clipping to the print area or the product's outline; a selected mockup brings its settings back; setups save as templates to pick again or share as a file; Export saves JPG or PNG.
 - A large `.cdr` or `.cmx` opened from the Welcome Screen (or anywhere else) no longer keeps being read again with its two opening windows taking turns; a damaged one opened anyway after its notice no longer asks again (#4525).
 - Object Data: Clear All Fields empties every field of the selected objects at once, their names too, in one undo step (#4497).
