@@ -680,6 +680,45 @@ impl App {
         out
     }
 
+    /// With the Shape Builder's Alt (a `scope`), the lines that cut its
+    /// parts (guidelines with Use Guidelines on, the grid, the page edge)
+    /// end segments too, as far as `reach` (page space) (#4677).
+    fn guide_cutters(&self, scope: Option<&Vec<ShapeId>>, reach: Rect) -> Vec<Cutter> {
+        use tracedraw_core::document::GuideLine;
+        if scope.is_none() {
+            return Vec::new();
+        }
+        let r = reach.inflate(1.0, 1.0);
+        let mut out = Vec::new();
+        for line in self.builder_lines() {
+            let (a, b) = match line {
+                GuideLine::Horizontal { y } if y >= r.y0 && y <= r.y1 => {
+                    (Point::new(r.x0, y), Point::new(r.x1, y))
+                }
+                GuideLine::Vertical { x } if x >= r.x0 && x <= r.x1 => {
+                    (Point::new(x, r.y0), Point::new(x, r.y1))
+                }
+                GuideLine::Angled { .. } => {
+                    let a = match line {
+                        GuideLine::Angled { angle, .. } => angle.to_radians(),
+                        _ => 0.0,
+                    };
+                    let d = tracedraw_core::geometry::Vec2::new(a.cos(), a.sin());
+                    let c = r.center();
+                    let foot = c - line.distance(c) * tracedraw_core::geometry::Vec2::new(-d.y, d.x);
+                    let len = r.width().hypot(r.height());
+                    (foot - d * len, foot + d * len)
+                }
+                _ => continue,
+            };
+            let mut path = BezPath::new();
+            path.move_to(a);
+            path.line_to(b);
+            out.extend(cutters_of(&path));
+        }
+        out
+    }
+
     /// The outlines of the objects other than `id` that can cross
     /// `reach` (page space): only those whose box meets it, so a click or
     /// a drag on a crowded page flattens the neighbours, not every object.
@@ -823,7 +862,8 @@ impl App {
         }
         let (s, subs, k, u, _) = found?;
         let reach = s.page_path().bounding_box();
-        let cutters = Self::cutters_near(&outlines_of(&all), s.id, reach);
+        let mut cutters = Self::cutters_near(&outlines_of(&all), s.id, reach);
+        cutters.extend(self.guide_cutters(scope, reach));
         let bounds = crossings(&subs, k, &cutters);
         let st = around(&subs[k], &bounds, u);
         Some((s, subs, k, st))
@@ -918,7 +958,8 @@ impl App {
             if !reached.contains(&true) {
                 continue;
             }
-            let cutters = Self::cutters_near(&outlines, s.id, b);
+            let mut cutters = Self::cutters_near(&outlines, s.id, b);
+            cutters.extend(self.guide_cutters(scope, b));
             let mut cut = vec![Vec::new(); subs.len()];
             for (k, sub) in subs.iter().enumerate() {
                 if !reached[k] {
@@ -965,7 +1006,8 @@ impl App {
             if !reached.contains(&true) {
                 continue;
             }
-            let cutters = Self::cutters_near(&outlines, s.id, b);
+            let mut cutters = Self::cutters_near(&outlines, s.id, b);
+            cutters.extend(self.guide_cutters(self.builder.segment_scope.as_ref(), b));
             let mut cut = vec![Vec::new(); subs.len()];
             for (k, sub) in subs.iter().enumerate() {
                 if !reached[k] {
