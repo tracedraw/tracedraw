@@ -518,7 +518,20 @@ pub fn options_dialog(app: &mut App, ctx: &Context, close: &mut bool) {
                 body.min + egui::vec2(14.0 + list_width + 12.0, top),
                 egui::vec2(content_width - list_width - 12.0, page_height),
             );
-            page_list(app, ui, list, set);
+            // A search over every setting of every page sits above the
+            // page list; while it holds text the list shows what it found
+            // (#4565).
+            let search = egui::Rect::from_min_size(list.min, egui::vec2(list_width, SEARCH_H));
+            let list = egui::Rect::from_min_max(
+                list.min + egui::vec2(0.0, SEARCH_H + 5.0),
+                list.max,
+            );
+            let query = search_field(ui, search);
+            if query.is_empty() {
+                page_list(app, ui, list, set);
+            } else {
+                search_results(app, ui, list, &query);
+            }
             ui.scope_builder(egui::UiBuilder::new().max_rect(page), |ui| {
                 chrome::panel()
                     .inner_margin(egui::Margin {
@@ -695,6 +708,129 @@ pub(crate) fn tab_rect_id(set: OptionsSet) -> egui::Id {
 }
 
 /// The page list: one row per page, the current one highlighted.
+/// The height of the search field above the page list.
+const SEARCH_H: f32 = 24.0;
+
+fn search_text_id() -> egui::Id {
+    egui::Id::new("options_search_text")
+}
+
+fn search_index_id() -> egui::Id {
+    egui::Id::new("options_search_index")
+}
+
+/// The search field above the page list; returns what is typed, trimmed
+/// and in small letters.
+fn search_field(ui: &mut Ui, rect: egui::Rect) -> String {
+    let mut text: String = ui
+        .ctx()
+        .data(|d| d.get_temp(search_text_id()))
+        .unwrap_or_default();
+    let resp = ui
+        .put(
+            rect,
+            egui::TextEdit::singleline(&mut text).hint_text(tr("options.search_settings")),
+        )
+        .rich_tip(crate::ui::tips::keyed("options.search_settings"));
+    #[cfg(test)]
+    remember_dialog_control(ui, "search", &resp);
+    let _ = resp;
+    let query = text.trim().to_lowercase();
+    ui.ctx().data_mut(|d| {
+        if query.is_empty() {
+            // The index is made again the next time, in the language
+            // and with the pages of then.
+            d.remove::<std::sync::Arc<Vec<SettingEntry>>>(search_index_id());
+        }
+        d.insert_temp(search_text_id(), text);
+    });
+    query
+}
+
+/// The settings whose label has `query` in it, in the place of the page
+/// list: a click opens the setting's page with the setting framed.
+fn search_results(app: &mut App, ui: &mut Ui, rect: egui::Rect, query: &str) {
+    let painter = ui.painter();
+    painter.rect_filled(rect, 0.0, crate::theme::Tokens::field());
+    painter.rect_stroke(
+        rect,
+        0.0,
+        egui::Stroke::new(1.0, crate::theme::Tokens::border()),
+        egui::StrokeKind::Inside,
+    );
+    let cached: Option<std::sync::Arc<Vec<SettingEntry>>> =
+        ui.ctx().data(|d| d.get_temp(search_index_id()));
+    let index = match cached {
+        Some(i) => i,
+        None => {
+            let ctx = ui.ctx().clone();
+            let i = std::sync::Arc::new(settings_index(app, &ctx));
+            ui.ctx()
+                .data_mut(|d| d.insert_temp(search_index_id(), i.clone()));
+            i
+        }
+    };
+    let found: Vec<&SettingEntry> = index
+        .iter()
+        .filter(|e| tr(&e.key).to_lowercase().contains(query))
+        .collect();
+    let inner = rect.shrink(5.0);
+    let mut picked: Option<SettingEntry> = None;
+    ui.scope_builder(egui::UiBuilder::new().max_rect(inner), |ui| {
+        if found.is_empty() {
+            ui.label(
+                egui::RichText::new(tr("options.search_none"))
+                    .color(Tokens::text_dim())
+                    .size(12.0),
+            );
+            return;
+        }
+        egui::ScrollArea::vertical()
+            .id_salt("options_search_results")
+            .auto_shrink([false, false])
+            .show(ui, |ui| {
+                ui.spacing_mut().item_spacing.y = 1.0;
+                for (i, e) in found.iter().enumerate() {
+                    let label = tr(&e.key);
+                    let label = label.trim().trim_end_matches(':').to_string();
+                    let place = setting_place(e.page);
+                    let (row, resp) = ui.allocate_exact_size(
+                        egui::vec2(ui.available_width(), 22.0),
+                        egui::Sense::click(),
+                    );
+                    let resp = resp.rich_tip_with(|| format!("{label}\n{place}"));
+                    if resp.hovered() {
+                        ui.painter()
+                            .rect_filled(row, 0.0, crate::theme::Tokens::hovered_row());
+                    }
+                    let galley = ui.painter().layout_no_wrap(
+                        label.clone(),
+                        egui::FontId::proportional(13.0),
+                        Tokens::text(),
+                    );
+                    ui.painter().with_clip_rect(row).galley(
+                        egui::pos2(row.left() + 5.0, row.center().y - galley.size().y / 2.0),
+                        galley,
+                        Tokens::text(),
+                    );
+                    #[cfg(test)]
+                    if i == 0 {
+                        remember_dialog_control(ui, "search_first", &resp);
+                    }
+                    let _ = i;
+                    if resp.clicked() {
+                        picked = Some((*e).clone());
+                    }
+                }
+            });
+    });
+    if let Some(e) = picked {
+        open_at_setting(app, e.page, e.tab, &e.key);
+        ui.ctx()
+            .data_mut(|d| d.insert_temp(search_text_id(), String::new()));
+    }
+}
+
 fn page_list(app: &mut App, ui: &mut Ui, rect: egui::Rect, set: OptionsSet) {
     let painter = ui.painter();
     painter.rect_filled(rect, 0.0, crate::theme::Tokens::field());
@@ -1442,30 +1578,8 @@ fn display_page(app: &mut App, ui: &mut Ui) {
     });
     ui.separator();
     grid("display_wheel").show(ui, |ui| {
-        row_label(ui, &tr("options.wheel_default_action"));
-        let mut zoom = app.settings.wheel_zooms;
-        let tip = crate::ui::tips::pair(
-            "options.wheel_default_action",
-            "options.wheel_default_action_tip",
-        );
-        crate::ui::tips::tip_over(ui, tip, |ui| {
-            combo(
-                ui,
-                "wheel",
-                &mut zoom,
-                &[true, false],
-                |v| {
-                    tr(if v {
-                        "options.wheel_zoom"
-                    } else {
-                        "options.wheel_scroll"
-                    })
-                },
-                120.0,
-            );
-        });
-        app.settings.wheel_zooms = zoom;
-        ui.end_row();
+        // The wheel's action is set once, in Tools > Zoom/Pan, with the
+        // options that depend on it.
         row_label(ui, &tr("options.open_view"));
         let mut view = app.settings.open_view;
         let tip = crate::ui::tips::pair("options.open_view", "options.open_view_tip");
@@ -8193,5 +8307,74 @@ mod tests {
             current_keys(&app, &rect).is_empty(),
             "the built-in stays deleted"
         );
+    }
+
+    /// The search above the page list: text in it lists the settings of
+    /// every page with that text in their name, and a click on one opens
+    /// its page with the setting framed. The mouse wheel's action is one
+    /// setting, on one page (#4565).
+    #[test]
+    fn the_search_lists_settings_of_every_page() {
+        let ctx = crate::theme::ui_context();
+        let mut app = App::headless();
+        app.options_page = OptionsPage::General;
+        let frame = |app: &mut App, events: Vec<egui::Event>| {
+            let input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(1600.0, 1000.0),
+                )),
+                events,
+                ..Default::default()
+            };
+            let mut out = ctx.run_ui(input, |ui| {
+                let mut close = false;
+                options_dialog(app, ui.ctx(), &mut close);
+            });
+            out.textures_delta.clear();
+        };
+        let control = |key: &str| -> Option<(egui::Rect, egui::Rect)> {
+            ctx.data(|d| d.get_temp(egui::Id::new(("options_dialog_test_control", key))))
+        };
+        frame(&mut app, vec![]);
+        assert!(control("search").is_some(), "the search field is drawn");
+        assert!(control("search_first").is_none(), "nothing found before typing");
+        let wheel = tr("options.wheel_action").to_lowercase();
+        ctx.data_mut(|d| d.insert_temp(search_text_id(), wheel.clone()));
+        frame(&mut app, vec![]);
+        frame(&mut app, vec![]);
+        let (row, _) = control("search_first").expect("a setting found");
+        let index = settings_index(&mut app, &ctx);
+        let found: Vec<_> = index
+            .iter()
+            .filter(|e| tr(&e.key).to_lowercase().contains(&wheel))
+            .collect();
+        assert_eq!(found.len(), 1, "one wheel action setting: {found:?}");
+        assert_eq!(found[0].page, OptionsPage::ZoomPan);
+        // A click on the row opens the setting's page and empties the field.
+        let at = row.center();
+        frame(&mut app, vec![egui::Event::PointerMoved(at)]);
+        frame(
+            &mut app,
+            vec![egui::Event::PointerButton {
+                pos: at,
+                button: egui::PointerButton::Primary,
+                pressed: true,
+                modifiers: Default::default(),
+            }],
+        );
+        frame(
+            &mut app,
+            vec![egui::Event::PointerButton {
+                pos: at,
+                button: egui::PointerButton::Primary,
+                pressed: false,
+                modifiers: Default::default(),
+            }],
+        );
+        assert_eq!(app.options_page, OptionsPage::ZoomPan);
+        assert!(app.options_highlight.is_some());
+        let left: String = ctx.data(|d| d.get_temp(search_text_id())).unwrap_or_default();
+        assert!(left.is_empty(), "the field is emptied: {left:?}");
     }
 }

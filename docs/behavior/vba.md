@@ -267,7 +267,7 @@ Creatable with `New`.
   its `StaticID`, so a macro tells it from the rings.
 - **`Outline.ConvertToObject`:** a filled curve of the outline's shape
   and colour right above the object, which loses its outline (the same
-  geometry as Object > Convert Outline to Object).
+  geometry as Object > Convert > Convert Outline to Object).
 - **`CopyToLayer(Layer)`** on a shape, range or selection: copies on that
   layer, in the same place on the page.
 

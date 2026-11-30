@@ -2,8 +2,12 @@
 
 The Properties docker shows the selected objects' settings in sections,
 each with a header bar that opens and closes it: Outline, Fill,
-Transparency, the kind's own section (Rectangle corners, QR code,
-Character for text), FX and Summary. Closed sections are remembered.
+Transparency, the kind's own section (Rectangle corners, QR code), FX
+and Summary. A text's Character section (with Paragraph in it) comes
+first, before Outline, so the font and size are in view without
+scrolling (#4658,
+`ui::dockers::narrow_panel_tests::a_texts_character_section_comes_first`).
+Closed sections are remembered.
 `mixed-selection.md` says how values that differ between the selected
 objects are shown; `outline-pen.md`, `gradient-fill.md`,
 `vector-pattern-fill.md` and `transparency.md` have the sections'

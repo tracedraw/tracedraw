@@ -12676,8 +12676,9 @@ fn mask_outside_page_covers_the_desktop_and_keeps_objects_editable() {
     };
     let view = menu_item(&ctx, &mut app, "View");
     click_at(&ctx, &mut app, view, Modifiers::NONE);
-    // Right below Pixels, before Full-Screen Preview.
-    let pixels = menu_item(&ctx, &mut app, "Pixels");
+    // Right below the view qualities (their submenu since #4565), before
+    // Full-Screen Preview.
+    let pixels = menu_item(&ctx, &mut app, "View Quality");
     let item = menu_item(&ctx, &mut app, "Mask Outside Page");
     let full = menu_item(&ctx, &mut app, "Full-screen Preview");
     assert!(
@@ -25773,6 +25774,18 @@ fn the_menu_converts_to_curves_like_ctrl_q() {
             .map(|(_, p)| *p)
             .expect("the Object menu in the menu bar");
         click(&mut app, object);
+        // The conversions sit in the Convert submenu (#4565): it opens
+        // while the pointer rests on its row.
+        let (_, texts) = painted(&ctx, &mut app);
+        let convert = texts
+            .iter()
+            .find(|(t, _)| t.trim() == "Convert")
+            .map(|(_, p)| *p)
+            .unwrap_or_else(|| panic!("case {case}: Convert in the open menu"));
+        frame(&ctx, &mut app, vec![Event::PointerMoved(convert)], Modifiers::NONE);
+        for _ in 0..20 {
+            frame(&ctx, &mut app, Vec::new(), Modifiers::NONE);
+        }
         let (_, texts) = painted(&ctx, &mut app);
         let item = texts
             .iter()

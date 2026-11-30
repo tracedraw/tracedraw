@@ -166,14 +166,14 @@ tinta no submenu e continue editando; o desenho em si não muda.
 
 Algumas impressoras e formatos de arquivo antigos não sabem misturar objetos
 transparentes com o que está embaixo deles.
-[[menu.object > menu.object.flatten_transparency]] transforma os objetos
+[[menu.object > menu.object.transparency_group > menu.object.flatten_transparency]] transforma os objetos
 selecionados em um único bitmap opaco de como eles aparecem sobre o que está
 embaixo, a 300 dpi e com o formato deles, no mesmo lugar da pilha. Os objetos
 de baixo continuam como estão. Um único Desfazer volta tudo.
 
 ## Outras formas de imprimir {#other}
 
-- [[menu.file > menu.file.send_to]] salva um PDF na sua área de trabalho ou
+- [[menu.file > menu.file.export_group > menu.file.send_to]] salva um PDF na sua área de trabalho ou
   pasta de documentos, ou o anexa a um e-mail.
 - [[menu.file.publish_to_pdf]] grava um PDF com controle total das
   configurações; veja [Publicar em PDF](../file-formats/publish-pdf.md).

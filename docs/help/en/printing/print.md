@@ -159,14 +159,14 @@ from the submenu and keep editing; the drawing itself does not change.
 ## Flattening transparency {#flatten-transparency}
 
 Some printers and older file formats cannot mix see-through objects with
-what lies beneath them. [[menu.object > menu.object.flatten_transparency]]
+what lies beneath them. [[menu.object > menu.object.transparency_group > menu.object.flatten_transparency]]
 turns the selected objects into one opaque bitmap of how they look over
 what is under them, at 300 dpi and shaped like them, in their place in the
 stack. The objects beneath stay as they are. One undo step takes it back.
 
 ## Other ways to print {#other}
 
-- [[menu.file > menu.file.send_to]] saves a PDF to your desktop or documents
+- [[menu.file > menu.file.export_group > menu.file.send_to]] saves a PDF to your desktop or documents
   folder, or attaches it to an email.
 - [[menu.file.publish_to_pdf]] writes a PDF with full control of its
   settings; see [Publishing to PDF](../file-formats/publish-pdf.md).

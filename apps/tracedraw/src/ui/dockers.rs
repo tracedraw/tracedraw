@@ -2261,6 +2261,15 @@ fn properties(app: &mut App, ui: &mut Ui) {
     if first.qr.is_some() {
         sections.push(("qr", "qr.section", SectionIcon::Qr));
     }
+    // So do a text's font and paragraph: they are what is changed most,
+    // and under the other sections they sat below the window (#4658).
+    if matches!(first.kind, ShapeKind::Text { .. }) {
+        sections.push((
+            "character",
+            "docker.character",
+            SectionIcon::Tool(crate::tools::Tool::Text),
+        ));
+    }
     sections.extend([
         (
             "outline",
@@ -2290,13 +2299,6 @@ fn properties(app: &mut App, ui: &mut Ui) {
     sections.push(("effects", "docker.fx", SectionIcon::Effects));
     // A drop shadow has its row in FX, with its eye and Edit; the
     // section of its own that showed it a second time is gone (#4676).
-    if matches!(first.kind, ShapeKind::Text { .. }) {
-        sections.push((
-            "character",
-            "docker.character",
-            SectionIcon::Tool(crate::tools::Tool::Text),
-        ));
-    }
     sections.push(("summary", "docker.summary", SectionIcon::Summary));
     // The classic layout shows one section, picked by its tab.
     let classic = app.settings.properties_classic;
@@ -8549,5 +8551,42 @@ mod narrow_panel_tests {
         app.picture_mosaic.reset();
         assert!(app.picture_mosaic.library.is_some());
         assert_eq!(app.picture_mosaic.columns, crate::picture_mosaic::PictureMosaicSettings::default().columns);
+    }
+
+    /// A text's Character section is the first of the Properties docker,
+    /// before Outline and Fill, so the font is in view without scrolling
+    /// (#4658).
+    #[test]
+    fn a_texts_character_section_comes_first() {
+        use tracedraw_core::geometry::Point;
+        let ctx = crate::theme::ui_context();
+        let mut app = App::headless();
+        app.show_welcome = false;
+        app.show_dockers = true;
+        app.docker_tab = DockerTab::Properties;
+        app.settings.properties_closed.clear();
+        app.start_text(Point::new(10.0, 20.0), None);
+        app.text_insert("First");
+        app.finish_text();
+        let input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(1400.0, 900.0),
+            )),
+            ..Default::default()
+        };
+        let mut out = ctx.run_ui(input, |ui| properties(&mut app, ui));
+        out.textures_delta.clear();
+        let button = |id: &str| -> egui::Rect {
+            ctx.data(|d| d.get_temp(section_button_id(id)))
+                .unwrap_or_else(|| panic!("the {id} button"))
+        };
+        let character = button("character");
+        for other in ["outline", "fill", "transparency", "effects", "summary"] {
+            assert!(
+                character.left() < button(other).left(),
+                "Character before {other}"
+            );
+        }
     }
 }

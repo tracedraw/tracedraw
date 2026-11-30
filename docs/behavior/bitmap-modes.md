@@ -87,7 +87,7 @@ conversion presets.
 
 ## Convert to Bitmap
 
-Image > Convert to Bitmap (also Object > Convert to Bitmap) turns the
+Image > Convert to Bitmap (also Object > Convert > Convert to Bitmap) turns the
 selection into one bitmap in one undo step:
 
 - Resolution: a list (72, 96, 150, 200, 300, 400, 600 dpi) and a value

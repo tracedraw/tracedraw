@@ -119,9 +119,9 @@ deeper, rounder edge.
   **Convert to Curves** (Ctrl+Q) bakes the merge into one curve in the
   same paint.
 - [[menu.effects.picker]] shows a list of effects to apply to the selection.
-- [[menu.object > menu.object.clear_effect]] removes the effect of the
+- [[menu.object > menu.object.effect_group > menu.object.clear_effect]] removes the effect of the
   selection.
-- [[menu.object > menu.object.copy_effect]] copies an effect from another
+- [[menu.object > menu.object.effect_group > menu.object.copy_effect]] copies an effect from another
   object, and [[menu.object.clone_effect]] makes a clone that follows it; see
   [Copying and cloning effects](copy-and-clone.md).
 
