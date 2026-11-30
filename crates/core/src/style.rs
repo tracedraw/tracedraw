@@ -4498,9 +4498,11 @@ fn head_outline(kind: &Arrowhead, size: f64, w: f64) -> Option<crate::geometry::
             p = Affine::scale(size) * outline.clone();
         }
         Arrowhead::Arrow => {
+            // A plain solid triangle with a flat back, like its picture in
+            // the list: three nodes, no notch, so the line under it never
+            // shows a gap where it meets the back (#4175).
             p.move_to((0.0, 0.0));
             p.line_to((-size, size * 0.4));
-            p.line_to((-size * 0.7, 0.0));
             p.line_to((-size, -size * 0.4));
             p.close_path();
         }
@@ -4564,7 +4566,7 @@ pub fn head_size_for_width(width: f64) -> (f64, f64) {
 /// enough to hide the line's end, in the head's own frame (`size` the
 /// preset head size, `w` the width of its thin parts): the line is cut
 /// there so neither its end nor its cap shows past or beside the head
-/// (#2981). An arrow hides it up to its notch, round, square and diamond
+/// (#2981). An arrow hides it well inside its triangle, round, square and diamond
 /// heads up to their middle, a bar up to its middle, an open arrow up to
 /// the inside of its point. Custom heads keep the whole line.
 fn head_cover(kind: &Arrowhead, size: f64, w: f64) -> f64 {
@@ -4818,9 +4820,34 @@ mod arrowhead_tests {
 
     /// #2981: the line is cut back under each head as far as the head
     /// hides it, so neither its end nor its cap shows at the tip: an
-    /// arrow up to its notch, a circle up to its middle. Custom heads,
+    /// arrow well inside its triangle, a circle up to its middle. Custom heads,
     /// heads turned back along the line, closed paths and lines no longer
     /// than their heads keep the whole line.
+    /// #4175: the filled arrow is a plain triangle with a flat back
+    /// (three nodes, no notch), and the line it sits on ends inside it.
+    #[test]
+    fn the_filled_arrow_is_a_plain_triangle() {
+        use crate::geometry::PathEl;
+        let (size, w) = head_size_for_width(1.0);
+        let head = head_outline(&Arrowhead::Arrow, size, w).expect("a head");
+        let pts: Vec<_> = head
+            .elements()
+            .iter()
+            .filter_map(|e| match e {
+                PathEl::MoveTo(p) | PathEl::LineTo(p) => Some(*p),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(pts.len(), 3, "{pts:?}");
+        let back: Vec<_> = pts.iter().filter(|p| (p.x + size).abs() < 1e-9).collect();
+        assert_eq!(back.len(), 2, "flat back: {pts:?}");
+        // The line is cut where the triangle is wider than the line and
+        // its round cap, and short of the back.
+        let cover = head_cover(&Arrowhead::Arrow, size, w);
+        assert!(cover < size);
+        assert!(0.4 * (cover - w * 0.5) >= w * 0.5);
+    }
+
     #[test]
     fn the_line_ends_under_its_arrowheads() {
         use crate::geometry::ParamCurveArclen as _;
@@ -4934,7 +4961,7 @@ mod arrowhead_tests {
                 _ => None,
             })
             .collect();
-        let back = pts[1].midpoint(pts[3]);
+        let back = pts[1].midpoint(pts[2]);
         let r = back.to_vec2().hypot();
         // (A chord as long as the head, not its arc: a hundredth of a
         // millimetre out; along the tangent it was most of a millimetre.)

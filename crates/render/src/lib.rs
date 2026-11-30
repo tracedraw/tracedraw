@@ -4734,9 +4734,11 @@ impl Renderer<'_> {
         // hairline) rather than faded until it disappears, as previews of
         // such files show it.
         let width_px = if hair || true_px < 1.0 { 0.0 } else { true_px };
-        // A dashed hairline keeps its dashes, a pixel per unit of the
-        // pattern at least, as a thin outline's do. It was drawn solid, so
-        // dashed seams of a `.cdr` drawing opened as plain lines (#2463).
+        // A dashed hairline keeps its dashes, as a thin outline's do. It
+        // was drawn solid, so dashed seams of a `.cdr` drawing opened as
+        // plain lines (#2463). Its pattern goes by the hairline's width,
+        // however few pixels that is: held to a pixel per unit, a pattern
+        // of 30 and 20 came out three to ten times too long (#4159).
         let dash = if stroke.dash.is_empty() {
             None
         } else {
@@ -4744,19 +4746,8 @@ impl Renderer<'_> {
                 (Stroke::HAIRLINE * object_scale * self.zoom) as f32
             } else {
                 true_px
-            }
-            .max(1.0);
-            let arr: Vec<f32> = stroke
-                .dash
-                .iter()
-                .map(|d| (*d as f32 * unit).max(0.01))
-                .collect();
-            let arr = if arr.len() % 2 == 1 {
-                [arr.clone(), arr].concat()
-            } else {
-                arr
             };
-            StrokeDash::new(arr, 0.0)
+            dash_pattern(&stroke.dash, unit)
         };
         let sk = SkStroke {
             // An outline wider than the reach covers the picture all the
@@ -4777,6 +4768,27 @@ impl Renderer<'_> {
         };
         (paint, sk)
     }
+}
+
+/// The dash pattern `dash` (entries in outline widths) at `unit` pixels
+/// per width. A pattern whose whole repeat is under a pixel and a half
+/// would be a grey line of dust and costs a stroke piece per pixel, so it
+/// is drawn solid; `None` too when the pattern has no length.
+fn dash_pattern(dash: &[f64], unit: f32) -> Option<StrokeDash> {
+    if !unit.is_finite() || unit <= 0.0 {
+        return None;
+    }
+    let mut arr: Vec<f32> = dash
+        .iter()
+        .map(|d| (*d as f32 * unit).max(0.01))
+        .collect();
+    if arr.len() % 2 == 1 {
+        arr = [arr.clone(), arr].concat();
+    }
+    if arr.iter().sum::<f32>() < 1.5 {
+        return None;
+    }
+    StrokeDash::new(arr, 0.0)
 }
 
 /// The silhouette of a picture on `layer`: its alpha as the coverage, in
@@ -4929,22 +4941,14 @@ fn paint_shown(
         let dash = if stroke.dash.is_empty() {
             None
         } else {
-            // A dashed hairline keeps its dashes, as on the page (#2463).
+            // A dashed hairline keeps its dashes, as on the page (#2463),
+            // at the hairline's width (#4159).
             let unit = if hair {
                 (Stroke::HAIRLINE * object_scale * px_per_mm) as f32
             } else {
                 true_px
-            }
-            .max(1.0);
-            let mut arr: Vec<f32> = stroke
-                .dash
-                .iter()
-                .map(|d| (*d as f32 * unit).max(0.01))
-                .collect();
-            if arr.len() % 2 == 1 {
-                arr = [arr.clone(), arr].concat();
-            }
-            StrokeDash::new(arr, 0.0)
+            };
+            dash_pattern(&stroke.dash, unit)
         };
         let line = SkStroke {
             width: true_px.clamp(1.0, MAX_REACH as f32),
@@ -12694,12 +12698,12 @@ mod tests {
         s.stroke = Some(st);
         doc.layer_mut(layer).unwrap().shapes.push(s);
         let page = doc.pages[0].id;
-        // 4 pixels a millimetre: the hairline is one pixel wide and a unit
-        // of the pattern one pixel.
-        let img = render_page_image(&doc, page, 101.6).unwrap();
-        let row: Vec<u8> = (30..170)
+        // 13.1 pixels a millimetre: a unit of the pattern, the hairline's
+        // width, is one pixel.
+        let img = render_page_image(&doc, page, 25.4 / Stroke::HAIRLINE).unwrap();
+        let row: Vec<u8> = (100..240)
             .map(|x| {
-                (99..102)
+                (326..331)
                     .map(|y| img.pixel(x, y).unwrap().red())
                     .min()
                     .unwrap()
@@ -12711,6 +12715,58 @@ mod tests {
             dark > 30 && white > 30,
             "{dark} dark, {white} white: {row:?}"
         );
+    }
+
+    /// #4159: a dashed hairline's pattern goes by the hairline's width
+    /// however few pixels it is: 30 and 20 at 4 pixels a millimetre are a
+    /// dash of 9 pixels and a gap of 6, not 30 and 20 pixels (held to a
+    /// pixel a unit). A pattern under a pixel and a half is drawn solid.
+    #[test]
+    fn a_dashed_hairline_keeps_its_pattern_length() {
+        let runs_at = |dash: Vec<f64>, dpi: f64| {
+            let mut doc = Document::new("t", tracedraw_core::geometry::Size::new(50.0, 50.0));
+            let layer = doc.pages[0].layers[0].id;
+            let id = doc.ids_mut().shape();
+            let mut s = Shape::new(
+                id,
+                ShapeKind::Path {
+                    path: {
+                        let mut p = BezPath::new();
+                        p.move_to((5.0, 25.0));
+                        p.line_to((45.0, 25.0));
+                        p
+                    },
+                    closed: false,
+                },
+            );
+            let mut st = Stroke::new(Color::BLACK, Stroke::HAIRLINE);
+            st.dash = dash;
+            s.stroke = Some(st);
+            doc.layer_mut(layer).unwrap().shapes.push(s);
+            let page = doc.pages[0].id;
+            let img = render_page_image(&doc, page, dpi).unwrap();
+            let k = dpi / 25.4;
+            let y = (25.0 * k) as u32;
+            let row: Vec<bool> = ((6.0 * k) as u32..(44.0 * k) as u32)
+                .map(|x| {
+                    (y - 2..=y + 2)
+                        .map(|y| img.pixel(x, y).unwrap().red())
+                        .min()
+                        .unwrap()
+                        < 200
+                })
+                .collect();
+            let starts = row.windows(2).filter(|w| !w[0] && w[1]).count();
+            let inked = row.iter().filter(|d| **d).count();
+            (starts, inked, row.len())
+        };
+        // 152 pixels of line, a repeat of 50 hairline widths = 15.2 px.
+        let (starts, _, _) = runs_at(vec![30.0, 20.0], 101.6);
+        assert!((8..=11).contains(&starts), "{starts} dashes");
+        // Zoomed far out the pattern is dust: drawn solid, every pixel.
+        let (starts, inked, len) = runs_at(vec![3.0, 2.0], 25.4);
+        assert_eq!(starts, 0);
+        assert!(inked + 2 >= len, "{inked} of {len}");
     }
 
     /// #3404: round dots, dashes of no length that round caps draw: a

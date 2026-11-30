@@ -1246,8 +1246,19 @@ impl Command {
                     any(doc, *id)?;
                 }
                 for id in shapes {
-                    // A group passes the fill on to everything in it.
-                    for_group_deep(any_mut(doc, *id)?, &mut |s| s.fill = fill.clone());
+                    // A group passes the fill on to everything in it. A
+                    // text takes it on every character: characters with
+                    // their own colour (from a file, or coloured before)
+                    // kept it and the text looked unchanged while its
+                    // fill said the new colour (#4131).
+                    for_group_deep(any_mut(doc, *id)?, &mut |s| {
+                        s.fill = fill.clone();
+                        if let ShapeKind::Text { spans, .. } = &mut s.kind {
+                            for sp in spans {
+                                sp.fill = None;
+                            }
+                        }
+                    });
                 }
             }
             Command::SetStroke { shapes, stroke } => {
@@ -4082,6 +4093,44 @@ mod tests {
             assert_eq!(s.fill, red);
             assert!(s.stroke.is_none());
         }
+    }
+
+    /// #4131: a fill given to a whole text reaches every character, also
+    /// the ones that had a colour of their own.
+    #[test]
+    fn a_fill_given_to_a_text_colours_every_character() {
+        let mut doc = Document::default();
+        let layer = doc.pages[0].layers[0].id;
+        let id = doc.ids_mut().shape();
+        use crate::document::TextSpan;
+        use crate::geometry::Point;
+        let mut black = TextSpan::new("6\n13", "Arial", 24.0);
+        black.fill = Some(Fill::Solid(Color::BLACK));
+        let shape = Shape::new(
+            id,
+            ShapeKind::Text {
+                spans: vec![black, TextSpan::new("20", "Arial", 24.0)],
+                origin: Point::new(1.0, 1.0),
+                frame: None,
+                align: Default::default(),
+                para: Default::default(),
+                on_path: None,
+            },
+        );
+        Command::AddShape { layer, shape }.apply(&mut doc).unwrap();
+        let red = Fill::Solid(Color::rgb8(255, 0, 0));
+        Command::SetFill {
+            shapes: vec![id],
+            fill: red.clone(),
+        }
+        .apply(&mut doc)
+        .unwrap();
+        let s = doc.find_shape(id).unwrap();
+        assert_eq!(s.fill, red);
+        let ShapeKind::Text { spans, .. } = &s.kind else {
+            panic!("text")
+        };
+        assert!(spans.iter().all(|sp| sp.fill.is_none()), "{spans:?}");
     }
 
     #[test]
