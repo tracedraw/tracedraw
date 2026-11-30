@@ -313,7 +313,10 @@ impl Bar {
                 crate::ui::palette_bars::floating_window_size(app, crate::ui::palette::Row::Main)
             }
             Bar::Standard => vec2(940.0, 36.0 + TITLE_H + 4.0),
-            Bar::Property => vec2(1100.0, 53.0 + TITLE_H + 4.0),
+            Bar::Property => vec2(
+                app.settings.bars.property_float_width.unwrap_or(1100.0),
+                53.0 + TITLE_H + 4.0,
+            ),
             Bar::Status => vec2(900.0, 40.0),
             Bar::Text => vec2(760.0, 36.0 + TITLE_H + 4.0),
             Bar::Zoom => vec2(420.0, 36.0 + TITLE_H + 4.0),
@@ -472,6 +475,11 @@ pub struct BarLayout {
     /// status bar (#4567). Off at first.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub property_icons: bool,
+    /// The width the floating property bar was resized to by dragging its
+    /// right edge; its items wrap on to as many rows as they need there.
+    /// None: as wide as the window allows.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub property_float_width: Option<f32>,
     /// The layout's version: preferences written at 1 had the palette at
     /// the right edge by default (see [`BarLayout::migrate`]).
     #[serde(default)]
@@ -533,6 +541,7 @@ impl Default for BarLayout {
             locked: false,
             property_scroll: false,
             property_icons: false,
+            property_float_width: None,
             version: LAYOUT_VERSION,
             palette_beside: None,
             palette_between: false,
@@ -914,12 +923,19 @@ pub fn target_dock(bar: Bar, screen: Rect, menu_h: f32, p: Pos2) -> Dock {
 
 /// Paint a grip of dots in `r`, along its longer side.
 fn paint_grip(ui: &Ui, r: Rect) {
+    paint_grip_up_to(ui, r, 8);
+}
+
+/// [`paint_grip`] with up to `most` pairs of dots: the grip of a toolbar
+/// docked along the top or the bottom runs down its whole height, the
+/// property bar's down all its rows when it wraps.
+fn paint_grip_up_to(ui: &Ui, r: Rect, most: i32) {
     let p = ui.painter();
     let color = crate::theme::Tokens::text_dim();
     let vertical = r.height() >= r.width();
     let n = ((if vertical { r.height() } else { r.width() } - 6.0) / 4.0)
         .floor()
-        .clamp(1.0, 8.0) as i32;
+        .clamp(1.0, most.max(1) as f32) as i32;
     let c = r.center();
     for i in 0..n {
         let t = (i as f32 - (n - 1) as f32 / 2.0) * 4.0;
@@ -943,7 +959,8 @@ pub fn grip(app: &mut App, ui: &mut Ui, bar: Bar, horizontal: bool) {
     };
     let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
     if !app.settings.bars.locked {
-        paint_grip(ui, rect.shrink2(vec2(0.0, 3.0)));
+        let most = if horizontal { 64 } else { 8 };
+        paint_grip_up_to(ui, rect.shrink2(vec2(0.0, 3.0)), most);
     }
     grip_zone(app, ui, bar, rect, 0);
 }
@@ -1679,7 +1696,7 @@ fn toolbar_body(app: &mut App, ui: &mut Ui, bar: Bar) -> f32 {
     use crate::ui::{overflow, time_tracker, toolbar};
     match bar {
         Bar::Standard => overflow::row(ui, "standard", |ui| toolbar::standard_toolbar(app, ui)),
-        Bar::Property if app.settings.bars.property_scroll => {
+        Bar::Property if app.settings.bars.property_scroll || small_window(ui.ctx()) => {
             set_property_rows(app, &ui.ctx().clone(), 1);
             overflow::row(ui, "property", |ui| property_bar_body(app, ui))
         }
@@ -1907,6 +1924,61 @@ pub fn share_row(room: f32, want: &[f32]) -> Vec<f32> {
     out
 }
 
+/// Whether the window is too small for a property bar on several rows (a
+/// window made small, a phone or a small tablet): the docked property bar
+/// then keeps one row that slides, as with Wrap the Property Bar off, so
+/// the drawing keeps its room. Several rows are for larger windows.
+pub fn small_window(ctx: &egui::Context) -> bool {
+    let r = ctx.content_rect();
+    r.width() < 1024.0 || r.height() < 600.0
+}
+
+/// The most rows a floating property bar wraps to before it slides.
+const FLOATING_PROPERTY_MAX_ROWS: u8 = 6;
+
+/// The narrowest a floating property bar can be made.
+const FLOATING_PROPERTY_MIN_W: f32 = 320.0;
+
+/// The width of the floating property bar: the one it was resized to, or
+/// else as wide as the window (less a margin), never wider than it.
+pub fn floating_property_width(app: &App, ctx: &egui::Context) -> f32 {
+    let most = (ctx.content_rect().width() - 24.0).max(FLOATING_PROPERTY_MIN_W);
+    app.settings
+        .bars
+        .property_float_width
+        .unwrap_or(most)
+        .clamp(FLOATING_PROPERTY_MIN_W, most)
+}
+
+/// Dragging the floating property bar's right edge (`rect` is its body)
+/// makes it narrower or wider; its items then wrap on to more or fewer
+/// rows. A double click on the edge gives it the window's width again.
+fn resize_floating_property(app: &mut App, ui: &mut Ui, rect: Rect, width: f32) {
+    let edge = Rect::from_min_max(
+        pos2(rect.right() - 4.0, rect.top()),
+        pos2(rect.right() + 4.0, rect.bottom()),
+    );
+    let resp = ui.interact(
+        edge,
+        egui::Id::new("floating_property_resize"),
+        egui::Sense::click_and_drag(),
+    );
+    if resp.hovered() || resp.dragged() {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeHorizontal);
+    }
+    if resp.dragged() {
+        let dx = resp.drag_delta().x;
+        if dx != 0.0 {
+            app.settings.bars.property_float_width =
+                Some((width + dx).max(FLOATING_PROPERTY_MIN_W));
+            ui.ctx().request_repaint();
+        }
+    }
+    if resp.double_clicked() {
+        app.settings.bars.property_float_width = None;
+    }
+}
+
 /// The shortest part of a row a toolbar gets while there is room.
 pub const MIN_SLOT: f32 = 90.0;
 
@@ -1919,7 +1991,10 @@ pub fn floating_bars(app: &mut App, ctx: &egui::Context) {
             continue;
         }
         let screen = ctx.content_rect();
-        let size = bar.floating_size(app);
+        let mut size = bar.floating_size(app);
+        if bar == Bar::Property {
+            size.x = floating_property_width(app, ctx);
+        }
         let mut pos = app.settings.bars.pos(bar);
         // Keep the title on the screen.
         pos.x = pos
@@ -2320,14 +2395,32 @@ fn floating_body(app: &mut App, ui: &mut Ui, bar: Bar, size: Vec2) {
                 });
         }
         Bar::Property => {
-            // A floating property bar keeps one row.
+            // The docked band's rows do not count for a floating bar.
             set_property_rows(app, &ui.ctx().clone(), 1);
-            egui::Frame::new()
+            let width = floating_property_width(app, ui.ctx());
+            let row_h = Bar::Property.inner_height_at(crate::theme::bar_size());
+            let inner = egui::Frame::new()
                 .inner_margin(egui::Margin::symmetric(4, 8))
                 .show(ui, |ui| {
-                    ui.set_height(37.0);
-                    property_bar_body(app, ui);
-                });
+                    ui.set_width(width - 8.0);
+                    ui.set_max_width(width - 8.0);
+                    ui.set_min_height(row_h);
+                    if app.settings.bars.property_scroll {
+                        crate::ui::overflow::row(ui, "property_floating", |ui| {
+                            property_bar_body(app, ui)
+                        });
+                    } else {
+                        crate::ui::overflow::wrapped_row(
+                            ui,
+                            "property_floating",
+                            FLOATING_PROPERTY_MAX_ROWS,
+                            row_h,
+                            |ui| property_bar_body(app, ui),
+                        );
+                    }
+                })
+                .response;
+            resize_floating_property(app, ui, inner.rect, width);
         }
         Bar::Text | Bar::Zoom | Bar::Transform | Bar::TimeTracker | Bar::Custom(_) => {
             egui::Frame::new()
@@ -2513,6 +2606,74 @@ mod tests {
             );
             assert!(right <= width + 0.5, "{tool:?}: an item reaches x {right}");
         }
+    }
+
+    /// In a small window (a phone, a window made small) the property bar
+    /// keeps one row that slides, even with Wrap the Property Bar on.
+    #[test]
+    fn a_small_window_keeps_the_property_bar_on_one_row() {
+        use crate::tools::Tool;
+        let mut app = App::headless();
+        app.show_welcome = false;
+        app.settings.bars.property_scroll = false;
+        app.set_tool(Tool::Text);
+        let (_, rows) = property_band(&mut app, 900.0);
+        assert_eq!(rows, 1);
+        let (_, rows) = property_band(&mut app, 1346.0);
+        assert!(rows >= 2, "{rows} rows in a larger window");
+    }
+
+    /// A floating property bar made narrower by dragging its right edge
+    /// keeps its items inside that width, on more rows (#4649).
+    #[test]
+    fn a_floating_property_bar_resized_narrower_wraps_its_items() {
+        use crate::tools::Tool;
+        let mut app = App::headless();
+        app.show_welcome = false;
+        app.settings.bars.property_scroll = false;
+        app.settings.bars.property = Dock::Floating;
+        app.settings.bars.property_pos = [40.0, 200.0];
+        app.set_tool(Tool::Text);
+        let ctx = crate::theme::ui_context();
+        let mut heights = Vec::new();
+        let layer = egui::Id::new(("floating_bar", Bar::Property.salt()));
+        for width in [1300.0f32, 700.0] {
+            app.settings.bars.property_float_width = Some(width);
+            let mut area = Rect::NOTHING;
+            let mut right = 0.0f32;
+            for _ in 0..5 {
+                let input = egui::RawInput {
+                    screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1400.0, 900.0))),
+                    ..Default::default()
+                };
+                let mut out = ctx.run_ui(input, |ui| crate::ui::root(&mut app, ui));
+                out.textures_delta.clear();
+                area = ctx
+                    .memory(|m| m.area_rect(layer))
+                    .expect("the floating property bar");
+                right = out
+                    .shapes
+                    .iter()
+                    .filter(|c| area.expand(2.0).contains_rect(c.clip_rect))
+                    .filter(|c| matches!(c.shape, egui::Shape::Text(_)))
+                    .map(|c| c.shape.visual_bounding_rect())
+                    .filter(|r| r.is_positive() && area.contains(r.center()))
+                    .map(|r| r.right())
+                    .fold(0.0, f32::max);
+            }
+            assert!(
+                area.width() <= width + 4.0,
+                "{} wide for {width}",
+                area.width()
+            );
+            assert!(
+                right <= area.right() + 0.5,
+                "an item reaches {right} past {}",
+                area.right()
+            );
+            heights.push(area.height());
+        }
+        assert!(heights[1] > heights[0] + 20.0, "heights {heights:?}");
     }
 
     /// The texts drawn over the property bar's band in one frame.

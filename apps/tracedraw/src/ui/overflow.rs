@@ -492,7 +492,9 @@ pub fn wrapped_row(
     let rows = next.rows.max(1);
     ui.data_mut(|d| d.insert_temp(id, next));
     let used = child.min_rect();
-    ui.advance_cursor_after_rect(used.intersect(full));
+    // All the rows' height: in a window that hugs its contents (the
+    // floating bar) the room below was only the rows of the frame before.
+    ui.advance_cursor_after_rect(used.with_max_x(used.max.x.min(full.max.x)));
     (longest.min(room), rows)
 }
 
@@ -860,7 +862,11 @@ fn strip(
         if can_back {
             let back_resp = ui.put(
                 back_rect,
-                egui::Button::new(back).frame(false).sense(Sense::click()),
+                // Along a toolbar the « and » look like buttons, framed,
+                // so they read as something to click.
+                egui::Button::new(back)
+                    .frame(horizontal)
+                    .sense(Sense::click()),
             );
             if !horizontal {
                 arrow(ui, &back_resp, true);
@@ -873,7 +879,7 @@ fn strip(
             let forward_resp = ui.put(
                 forward_rect,
                 egui::Button::new(forward)
-                    .frame(false)
+                    .frame(horizontal)
                     .sense(Sense::click()),
             );
             if !horizontal {

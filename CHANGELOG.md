@@ -10,6 +10,7 @@ full, row-by-row status.
 - PDF export: Compress pictures and Target file size get a Page choice (A4, A5, A6, Same as Document or a custom size), so the PDF can be made smaller and set to another page size in one step; each page is scaled to fit and centred, never stretched (#4617).
 - The 32-bit Windows build compiles again: the Explorer preview pane handed the window a value of the wrong width on 32-bit Windows, so 0.54.0 shipped without its 32-bit setup and portable zip.
 - The property bar's second row shows again when the bar wraps: its first row was laid out as tall as the whole band, which left a wide empty space around it and pushed the second row below the band, out of sight, so tools with many options (Pen, Rectangle, Ellipse, Text) had controls cut off (#4629, #4630, #4638, #4649).
+- The property bar on several rows is for larger windows: in a window narrower than 1024 or lower than 600 points (a window made small, a phone) it keeps one row that slides, even with Window > Toolbars > Wrap the Property Bar on; turning that off keeps one sliding row in every window. The « and » at the ends of a sliding toolbar look like buttons, the grip at the start of a docked toolbar runs down all its rows, and a floating property bar can be made narrower or wider by dragging its right edge, its controls wrapping on to as many rows as they need (a double click on the edge gives it the window's width again) (#4649).
 
 ## 0.54.0 (2026-11-30)
 
