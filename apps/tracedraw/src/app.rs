@@ -1619,9 +1619,12 @@ pub struct App {
     /// and the selection they were gathered for (see
     /// [`App::selected_rc`]).
     pub selected_cache: std::cell::RefCell<Option<SelectedCache>>,
+    /// Where the page's paragraph text frames and empty clip frames
+    /// are, for the frames and marks drawn over the canvas, kept while
+    /// the drawing and page stay the same.
+    pub(crate) canvas_markers: std::cell::RefCell<crate::canvas::CanvasMarkers>,
     /// Mesh guides flattened at the current zoom, reused while panning
     /// and between frames; only changed edges need new subdivision.
-    pub(crate) canvas_markers: std::cell::RefCell<crate::canvas::CanvasMarkers>,
     pub mesh_grid_cache: std::cell::RefCell<crate::canvas::MeshGridCache>,
     /// The selection's outlines flattened for Mask Outside Page, with the
     /// gathered selection and the zoom they were made for (see

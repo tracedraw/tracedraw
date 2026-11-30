@@ -1681,10 +1681,6 @@ fn band_rects(at: Rect, h: u32, rows: &[(u32, u32)]) -> Vec<Rect> {
         .collect()
 }
 
-/// The pixels of a `w` by `h` picture rendered with `vt` that the page
-/// rectangle `region` (page mm) covers, widened to whole pixels: their
-/// place in the picture, their size, and the view that renders exactly
-/// them. `None` when the region lies off the picture.
 /// `rect` grown outward to whole device pixels at `ppp` device pixels per
 /// point: the picture still covers the whole canvas, and its size and
 /// place stay on the pixel grid from one zoom step to the next.
@@ -1704,6 +1700,10 @@ fn whole_device_pixels(rect: Rect, ppp: f32) -> Rect {
     )
 }
 
+/// The pixels of a `w` by `h` picture rendered with `vt` that the page
+/// rectangle `region` (page mm) covers, widened to whole pixels: their
+/// place in the picture, their size, and the view that renders exactly
+/// them. `None` when the region lies off the picture.
 fn sub_view(
     vt: ViewTransform,
     w: u32,
