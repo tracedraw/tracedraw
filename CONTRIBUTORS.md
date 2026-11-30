@@ -26,6 +26,7 @@ contributor's own GitHub identity.
 | [@fegrifo](https://github.com/fegrifo) | Perimeter and curve length in the Properties panel (#3034); the colour panel's hex field; bullets in text (#2987) |
 | [@LeoSantosRS](https://github.com/LeoSantosRS) | Vertical alignment after Convert to Paragraph (#2645) |
 | [@ratmanz0000](https://github.com/ratmanz0000) | Symbols (Find the same, Replace, instances with their own transparency and shadow), faster drawing, zoom and text editing (#3475, #3559, #3899-#3904) |
+| [@vegegoku](https://github.com/vegegoku) | File and folder dialogs that no longer block the window (#3941); dimensions in an opened .cdr keep their anchors (#4429) |
 
 ## Other pull requests
 

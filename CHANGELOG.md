@@ -6,6 +6,8 @@ full, row-by-row status.
 
 ## Unreleased
 
+- Thanks to @ratmanz0000: My Shapes and shelf names may be 255 characters long (#3984); the page picture sits on whole device pixels, so the page edges no longer shimmer while zooming (#4023); fewer scans of the page for connectors, text frames and empty clip frame marks (#4601); zooming in steps reuses the page's measured geometry and drops a stale picture strip instead of showing it at the wrong size (#4547).
+- Thanks to @vegegoku: dimensions in an opened .cdr keep their anchors on the right objects, or stay where they are, instead of following an unrelated object that took the old number (#4429).
 - PDF import: text and shapes filled with a tiling pattern (a gradient picture, as some online design tools save gradient text) keep the pattern at its own size and place; the pattern was drawn outside its tile, or scaled with the text, and the gradient was lost (#4632).
 - Status bar: a selected bitmap shows its resolution on the page (dpi) after its pixel size and colour mode (#4639).
 - File > Save as Template, and Browse in New from Template, open in the My Templates folder, so a saved template shows in My Templates; it opened in the last folder used, where My Templates never looked (#4625).
