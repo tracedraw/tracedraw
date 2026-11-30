@@ -4619,6 +4619,7 @@ dependencies = [
  "cbc 0.1.2",
  "cfb",
  "encoding_rs",
+ "fax",
  "flate2",
  "getrandom 0.3.4",
  "getrandom 0.4.3",

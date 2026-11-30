@@ -4530,8 +4530,23 @@ impl<'a> Ctx<'a> {
         // A record with a style string of its own, as the drawing's
         // objects have, is an object the file counts, not the record of a
         // blend between its neighbours: drawn as one, it floods the
-        // picture (a version 25 file, #980).
-        if l.args.iter().any(|a| a.ty == ARG_STYLE_STRING) {
+        // picture (a version 25 file, #980; that record also carries the
+        // running object number of argument 100, as objects do). An empty
+        // style string ("{}") alone says nothing: the blend record of a
+        // version 19 file holds one and no object number, and the blend
+        // was left out, only its two ends drawn (#4316).
+        let counted = l.args.iter().any(|a| a.ty == ARG_LEGACY_TRANSFORM);
+        let styled = l.args.iter().any(|a| {
+            a.ty == ARG_STYLE_STRING
+                && self.read_object_style_string(d, *a).is_none_or(|t| {
+                    let t: String = t
+                        .chars()
+                        .filter(|c| *c != '\0' && !c.is_whitespace())
+                        .collect();
+                    !(t.is_empty() || t == "{}")
+                })
+        });
+        if counted || styled {
             return None;
         }
         let arg = l.args.iter().find(|a| a.ty == ARG_BLEND_STEPS)?;
@@ -4771,6 +4786,12 @@ impl<'a> Ctx<'a> {
                     record_merge = self.read_transparency_merge(d, *arg);
                     if let Some(l) = self.read_lens(d, *arg) {
                         lens = Some(l);
+                    } else if self.is_lens_record(d, *arg) {
+                        // A lens of a kind not read: the object is drawn
+                        // as it is, opaque. Read as a transparency, its
+                        // bytes made a grey logo under a lens fully
+                        // transparent, and it was missing (#4693).
+                        record_transparency = None;
                     } else if let Some((o, m)) = self.read_transparency_v11(d, *arg) {
                         opacity = o;
                         v11_mask = m;
@@ -6017,6 +6038,26 @@ impl<'a> Ctx<'a> {
     /// beneath the object as its complement). Other types are reported and
     /// read as before, as a transparency.
     fn read_lens(&mut self, d: &'a [u8], arg: Arg) -> Option<tracedraw_core::live::Lens> {
+        let body = self.lens_body(d, arg)?;
+        match body.get(5).copied()? {
+            3 => Some(tracedraw_core::live::Lens::Invert),
+            other => {
+                self.report.warn(format!(
+                    "lens type {other} not read; drawn without its lens"
+                ));
+                None
+            }
+        }
+    }
+
+    /// Whether the transparency argument holds a lens (of any type).
+    fn is_lens_record(&self, d: &'a [u8], arg: Arg) -> bool {
+        self.lens_body(d, arg).is_some_and(|b| b.len() > 5)
+    }
+
+    /// The body of a lens record (tag 0x514, length, body starting with
+    /// 1) in a version 13+ transparency argument.
+    fn lens_body(&self, d: &'a [u8], arg: Arg) -> Option<&'a [u8]> {
         if self.v < 13 {
             return None;
         }
@@ -6030,15 +6071,7 @@ impl<'a> Ctx<'a> {
         if body.first() != Some(&1) {
             return None;
         }
-        match body.get(5).copied()? {
-            3 => Some(tracedraw_core::live::Lens::Invert),
-            other => {
-                self.report.warn(format!(
-                    "lens type {other} not read; drawn without its lens"
-                ));
-                None
-            }
-        }
+        Some(body)
     }
 
     /// The 120-byte transparency record of a version 11 file (#896): u32
@@ -6752,7 +6785,8 @@ fn bitmap_header(d: &[u8], v: u16) -> Option<BitmapHeader> {
 
 /// A `bmp ` chunk's picture as (image id, picture), a note on why it is
 /// left out, or `None` for a chunk too short to tell. Rows are padded to 4
-/// bytes and stored bottom-up; 32 and 24 bits are BGR(x), colour model 3
+/// bytes and stored bottom-up; 64 and 48 bits are BGR(x) of 16 bits a
+/// channel (#4440), 32 and 24 bits are BGR(x), colour model 3
 /// with 32 bits is CMYK (bytes C, M, Y, K with 0 for no ink, converted
 /// through `lut`), 8 and 1 bits index the palette.
 fn decode_bitmap(
@@ -6809,7 +6843,7 @@ fn decode_bitmap(
             pixels.len()
         )));
     }
-    if !matches!(bpp, 32 | 24 | 8 | 1) {
+    if !matches!(bpp, 64 | 48 | 32 | 24 | 8 | 1) {
         return Some(Err(format!(
             "bitmap {image_id}: {bpp} bits per pixel not supported"
         )));
@@ -6873,6 +6907,11 @@ fn decode_bitmap(
                         }
                         cmyk_pixel(ink, lut)
                     }
+                    // 16 bits a channel, little-endian B, G, R (and an
+                    // unused fourth channel at 64 bits): the high byte
+                    // of each (#4440).
+                    64 => [src[x * 8 + 5], src[x * 8 + 3], src[x * 8 + 1], 255],
+                    48 => [src[x * 6 + 5], src[x * 6 + 3], src[x * 6 + 1], 255],
                     32 => [src[x * 4 + 2], src[x * 4 + 1], src[x * 4], 255],
                     24 => [src[x * 3 + 2], src[x * 3 + 1], src[x * 3], 255],
                     8 => {
@@ -8936,6 +8975,9 @@ fn paragraph_spacing(style: &text::RunStyle, base: &ParagraphStyle) -> Paragraph
     if let Some(tabs) = &style.tabs {
         p.tabs = tracedraw_core::normalized_tabs(tabs);
     }
+    if let Some(h) = style.hyphenate {
+        p.hyphenate = h;
+    }
     // Character and word spacing count in widths of the font's space
     // character, as the paragraph's spacing does (#2586; they were read
     // as a quarter of the em, which made text too wide).
@@ -9144,6 +9186,26 @@ pub(crate) mod tests {
         st.indent_pt = Some((0.0, 3.0 * MM_PT, 0.0));
         let p = paragraph_spacing(&st, &ParagraphStyle::default());
         assert!((p.first_line_indent - 3.0).abs() < 1e-9, "{p:?}");
+    }
+
+    /// A paragraph's automatic hyphenation (`autoHyphenate` of the style
+    /// string's paragraph) was not read, so hyphenated text opened with
+    /// hyphenation off (#4685).
+    #[test]
+    fn hyphenation_comes_from_the_style_string() {
+        let on = text::parse_style_string(r#"{"paragraph":{"autoHyphenate":"1","justify":"1"}}"#);
+        assert!(paragraph_spacing(&on, &ParagraphStyle::default()).hyphenate);
+        let off = text::parse_style_string(r#"{"paragraph":{"autoHyphenate":"0"}}"#);
+        let base = ParagraphStyle {
+            hyphenate: true,
+            ..Default::default()
+        };
+        assert!(!paragraph_spacing(&off, &base).hyphenate);
+        let unset = text::parse_style_string(r#"{"paragraph":{"justify":"1"}}"#);
+        assert!(paragraph_spacing(&unset, &base).hyphenate);
+        // A paragraph's own string over its object's keeps the object's
+        // setting when it gives none.
+        assert_eq!(unset.over(&on).hyphenate, Some(true));
     }
 
     #[test]
@@ -11785,6 +11847,31 @@ pub(crate) mod tests {
         }
     }
 
+    /// A picture of 16 bits a channel (48 bits a pixel, little-endian
+    /// B, G, R) was left out with "48 bits per pixel not supported", so a
+    /// large photo of the drawing was missing (#4440).
+    #[test]
+    fn a_bitmap_of_sixteen_bits_a_channel_is_read() {
+        let mut bmp = u32s(&[69]);
+        bmp.extend_from_slice(&[0; 50]);
+        bmp.extend_from_slice(&u32s(&[12, 0, 2, 1, 0, 48, 0, 12]));
+        bmp.extend_from_slice(&[0; 32]);
+        // Red (189, 14, 21) then blue, each channel as value * 257.
+        bmp.extend_from_slice(&[0x15, 0x15, 0x0e, 0x0e, 0xbd, 0xbd]);
+        bmp.extend_from_slice(&[0xff, 0xff, 0, 0, 0, 0]);
+        match decode_bitmap(&bmp, 27, None, 1.0) {
+            Some(Ok((id, def))) => {
+                assert_eq!(id, 69);
+                assert_eq!((def.width_px, def.height_px), (2, 1));
+                let raw = raw_rows(&def.png);
+                assert_eq!(&raw[1..5], &[189, 14, 21, 255]);
+                assert_eq!(&raw[5..9], &[0, 0, 255, 255]);
+            }
+            Some(Err(note)) => panic!("{note}"),
+            None => panic!("not read"),
+        }
+    }
+
     /// Objects naming one bitmap record share one copy of its picture.
     #[test]
     fn objects_naming_one_bitmap_share_its_picture() {
@@ -12889,11 +12976,23 @@ pub(crate) mod tests {
     #[test]
     fn a_counted_linked_group_record_makes_no_blend() {
         let style = (ARG_STYLE_STRING, [u32s(&[1, 2]), b"{}".to_vec()].concat());
-        let (steps, rep) = read_blends_with(25, &[150], &[style]);
+        let number = (ARG_LEGACY_TRANSFORM, u32s(&[8]));
+        let (steps, rep) = read_blends_with(25, &[150], &[style.clone(), number]);
         assert!(steps.is_empty(), "{steps:?}");
         assert!(rep.warnings.is_empty(), "{:?}", rep.warnings);
+        let filled = (
+            ARG_STYLE_STRING,
+            [u32s(&[1, 11]), br#"{"fill":{}}"#.to_vec()].concat(),
+        );
+        let (steps, _) = read_blends_with(25, &[150], &[filled]);
+        assert!(steps.is_empty(), "{steps:?}");
         let (steps, _) = read_blends_with(25, &[150], &[]);
         assert_eq!(steps, [150]);
+        // An empty style string and no object number, as the blend record
+        // of a version 19 file holds them, is a blend (#4316).
+        let (steps, rep) = read_blends_with(19, &[37], &[style]);
+        assert_eq!(steps, [37]);
+        assert!(rep.warnings.is_empty(), "{:?}", rep.warnings);
     }
 
     /// The blends of one file take at most `FILE_BLEND_STEPS` steps
@@ -15783,6 +15882,17 @@ pub(crate) mod tests {
         let (doc, rep) = rect_with_transparency_record(&lens);
         assert!(first_shape(&doc).effects.is_empty());
         assert!(rep.warnings.iter().any(|w| w.contains("lens type 7")));
+        assert_eq!(first_shape(&doc).opacity, 1.0);
+
+        // Type 0 as a version 27 logo holds it (#4693): a 1000 after the
+        // type that, read as a transparency, made the logo vanish; the
+        // object is drawn opaque.
+        let mut logo = vec![1u8, 1, 0, 0, 0, 0, 0, 0xe8, 3, 1, 12, 0, 0, 0, 3, 0, 5];
+        logo.resize(126, 0);
+        let (doc, rep) = rect_with_transparency_record(&logo);
+        assert_eq!(rep.shapes, 1, "{:?}", rep.warnings);
+        assert!(first_shape(&doc).effects.is_empty());
+        assert_eq!(first_shape(&doc).opacity, 1.0);
 
         // A record of another kind keeps its transparency in thousandths.
         let mut t = vec![0u8; 6];

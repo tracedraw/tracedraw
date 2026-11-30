@@ -271,6 +271,9 @@ pub(crate) struct RunStyle {
     /// version 16, the `tabs` member of a style string's paragraph from
     /// 16), mm from the frame's left edge.
     pub tabs: Option<Vec<tracedraw_core::TabStop>>,
+    /// Version 16+ style strings: automatic hyphenation of the
+    /// paragraph (`autoHyphenate`, "1" on, "0" off; #4685).
+    pub hyphenate: Option<bool>,
     /// Version 16+ style strings: the space before and after a paragraph
     /// as factors of the character height (`beforeParaSpacing` 1.0 is no
     /// extra space, `afterParaSpacing` 0.0 none), and the unit they and
@@ -482,6 +485,7 @@ impl RunStyle {
             word_spacing: self.word_spacing.or(base.word_spacing),
             indent_pt: self.indent_pt.or(base.indent_pt),
             tabs: self.tabs.clone().or_else(|| base.tabs.clone()),
+            hyphenate: self.hyphenate.or(base.hyphenate),
             para_before: self.para_before.or(base.para_before),
             para_after: self.para_after.or(base.para_after),
             spacing_method: self.spacing_method.or(base.spacing_method),
@@ -2403,6 +2407,12 @@ fn apply_paragraph_object(s: &mut RunStyle, items: &[(String, Json)]) {
             continue;
         }
         if lk.starts_with("tableader") {
+            continue;
+        }
+        if lk == "autohyphenate" {
+            if let Some(n) = v.num() {
+                s.hyphenate = Some(n != 0.0);
+            }
             continue;
         }
         if lk == "beforeparaspacing" || lk == "afterparaspacing" {

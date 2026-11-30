@@ -2895,6 +2895,75 @@ impl<'a> Importer<'a> {
         Some((tracedraw_render_png(w, h, &rgba), w, h))
     }
 
+    /// The samples of a fax-compressed (CCITTFaxDecode) picture, one bit
+    /// a pixel, rows padded to whole bytes, as the filter gives them: 0
+    /// black and 1 white unless `BlackIs1` says otherwise. Group 4 (`K`
+    /// below 0) and one-dimensional Group 3 (`K` 0) are read. Before, the
+    /// filter was not read at all and such a picture (a scanned black and
+    /// white page) was missing (#4644). Filters before it are undone first.
+    fn ccitt_samples(&self, stream: &Stream, filters: &[Vec<u8>], w: u32, h: u32) -> Option<Vec<u8>> {
+        let d = &stream.dict;
+        let data = if filters.len() > 1 {
+            let mut tmp = stream.clone();
+            tmp.dict.set(
+                "Filter",
+                Object::Array(
+                    filters[..filters.len() - 1]
+                        .iter()
+                        .map(|f| Object::Name(f.clone()))
+                        .collect(),
+                ),
+            );
+            tmp.dict.remove(b"DecodeParms");
+            tmp.decompressed_content().ok()?
+        } else {
+            stream.content.clone()
+        };
+        // The parameters of the last filter.
+        let parms = match self.get(d, b"DecodeParms") {
+            Some(Object::Dictionary(p)) => Some(p),
+            Some(Object::Array(a)) => a.last().and_then(|o| self.deref(o).as_dict().ok()),
+            _ => None,
+        };
+        let param = |key: &[u8]| parms.and_then(|p| self.get(p, key));
+        let k = param(b"K").and_then(Self::num).unwrap_or(0.0);
+        let black_is_1 = matches!(param(b"BlackIs1"), Some(Object::Boolean(true)));
+        let width = u16::try_from(w).ok()?;
+        let height = u16::try_from(h).ok()?;
+        let row = (w as usize).div_ceil(8);
+        let mut out: Vec<u8> = Vec::new();
+        out.try_reserve_exact(row.checked_mul(h as usize)?).ok()?;
+        let mut lines = 0usize;
+        let mut put = |line: &[u16]| {
+            if lines >= h as usize {
+                return;
+            }
+            lines += 1;
+            let start = out.len();
+            out.resize(start + row, 0);
+            for (x, c) in fax::decoder::pels(line, width).enumerate() {
+                let white = c == fax::Color::White;
+                if white != black_is_1 {
+                    out[start + x / 8] |= 0x80 >> (x % 8);
+                }
+            }
+        };
+        let read = if k < 0.0 {
+            fax::decoder::decode_g4(data.iter().copied(), width, Some(height), &mut put)
+        } else if k == 0.0 {
+            fax::decoder::decode_g3(data.iter().copied(), &mut put)
+        } else {
+            None
+        };
+        // A picture cut short keeps the lines read, the rest white.
+        if read.is_none() && lines == 0 {
+            return None;
+        }
+        let white = if black_is_1 { 0 } else { 0xff };
+        out.resize(row * h as usize, white);
+        Some(out)
+    }
+
     /// An image XObject's RGBA pixels and size, as [`Self::decode_image`]
     /// gives them before they are put into a PNG.
     fn decode_pixels(&mut self, stream: &Stream) -> Option<(Vec<u8>, u32, u32)> {
@@ -3079,11 +3148,21 @@ impl<'a> Importer<'a> {
                             self.warn(format!("image of {w} x {h} pixels too large; skipped"));
                             return None;
                         }
-                        match stream.decompressed_content() {
-                            Ok(d) => d,
-                            Err(e) => {
-                                self.warn(format!("image data not decoded: {e}"));
-                                return None;
+                        if matches!(last, b"CCITTFaxDecode" | b"CCF") {
+                            match self.ccitt_samples(stream, &filters, w, h) {
+                                Some(d) => d,
+                                None => {
+                                    self.warn("fax-compressed (CCITT) image not decoded; skipped");
+                                    return None;
+                                }
+                            }
+                        } else {
+                            match stream.decompressed_content() {
+                                Ok(d) => d,
+                                Err(e) => {
+                                    self.warn(format!("image data not decoded: {e}"));
+                                    return None;
+                                }
                             }
                         }
                     };
@@ -7463,6 +7542,45 @@ mod tests {
         }
         .to_rgb8();
         assert_eq!([px[1].red(), px[1].green(), px[1].blue()], gold);
+    }
+
+    /// A fax-compressed (CCITT Group 4) black and white picture, as a
+    /// scanned page is stored, was not read and went missing (#4644). The
+    /// picture: 8 x 2, the first row white then black, the second black.
+    #[test]
+    fn fax_compressed_pictures_are_read() {
+        let g4: &[u8] = &[0x36, 0xc9, 0xa8, 0xa0, 0x02, 0x00, 0x20];
+        let read = |parms: &str| {
+            let mut image = format!(
+                "<< /Type /XObject /Subtype /Image /Width 8 /Height 2 /ColorSpace /DeviceGray /BitsPerComponent 1 /Filter /CCITTFaxDecode /DecodeParms << /K -1 /Columns 8 /Rows 2 {parms} >> /Length {} >>\nstream\n",
+                g4.len()
+            )
+            .into_bytes();
+            image.extend_from_slice(g4);
+            image.extend_from_slice(b"\nendstream");
+            let bytes = pdf_bin(&[
+                b"<< /Type /Catalog /Pages 2 0 R >>".to_vec(),
+                b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_vec(),
+                b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 100 100] /Contents 4 0 R /Resources << /XObject << /Im1 5 0 R >> >> >>".to_vec(),
+                stream("", "q 80 0 0 20 10 10 cm /Im1 Do Q").into_bytes(),
+                image,
+            ]);
+            let mut ids = IdSource::default();
+            let imp = parse(&bytes, &mut ids).expect("parse");
+            let ShapeKind::Bitmap { png, .. } = &imp.pages[0].shapes[0].kind else {
+                panic!("{:?} {:?}", imp.pages[0].shapes.first().map(|s| &s.kind), imp.warnings);
+            };
+            let pm = tiny_skia::Pixmap::decode_png(png).expect("png");
+            pm.pixels().iter().map(|p| p.red()).collect::<Vec<_>>()
+        };
+        let px = read("");
+        assert_eq!(px.len(), 16);
+        assert_eq!(&px[..8], &[255, 255, 255, 255, 0, 0, 0, 0]);
+        assert!(px[8..].iter().all(|v| *v == 0), "{px:?}");
+        // BlackIs1 turns the samples over.
+        let px = read("/BlackIs1 true");
+        assert_eq!(&px[..8], &[0, 0, 0, 0, 255, 255, 255, 255]);
+        assert!(px[8..].iter().all(|v| *v == 255), "{px:?}");
     }
 
     /// A one-page PDF drawing the CMYK JPEG `jpeg` (8 x 8 pixels) with
