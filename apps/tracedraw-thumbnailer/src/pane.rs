@@ -503,7 +503,7 @@ extern "system" fn window_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPA
         WM_NCCREATE => {
             let cs = lparam.0 as *const CREATESTRUCTW;
             if let Some(cs) = unsafe { cs.as_ref() } {
-                unsafe { SetWindowLongPtrW(hwnd, GWLP_USERDATA, cs.lpCreateParams as isize) };
+                unsafe { SetWindowLongPtrW(hwnd, GWLP_USERDATA, cs.lpCreateParams as _) };
                 TAKEN.with(|t| t.set(true));
             }
         }

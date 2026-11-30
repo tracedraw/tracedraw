@@ -4,6 +4,10 @@ Versions follow the tags of this repository; every push to `main` also
 publishes a nightly build. [`docs/features.md`](docs/features.md) has the
 full, row-by-row status.
 
+## Unreleased
+
+- The 32-bit Windows build compiles again: the Explorer preview pane handed the window a value of the wrong width on 32-bit Windows, so 0.54.0 shipped without its 32-bit setup and portable zip.
+
 ## 0.54.0 (2026-11-30)
 
 - The property bar no longer flickers or keeps changing height when it wraps on to more rows: its rows stay put while the window and its controls keep their size, and a bar too long for its rows slides on one row until its controls change instead of switching back and forth (#4618).
