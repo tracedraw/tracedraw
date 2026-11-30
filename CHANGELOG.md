@@ -6,6 +6,10 @@ full, row-by-row status.
 
 ## Unreleased
 
+- Windows: File > Save As no longer freezes the program: the dialog lists the drive letters without reading each drive (an offline network drive or a card reader with no card held it for minutes), Windows no longer shows its own "no disk" box behind the window, and the dialog does not wait for the system fonts while they are still being read (#4706).
+- Shift+F3 while typing with some characters selected changes the case of those characters only, as Text > Change Case does, instead of the whole text (#4705).
+- Full-screen preview (F9): zooming with the wheel or the plus and minus keys draws the drawing again at the new zoom, so it stays on the page instead of drifting from it (#4707).
+- Objects panel: a collapsed layer stays collapsed when an object inside it is picked (a Ctrl+click in a group); its row shows that it holds the selection (#4673).
 - Pick tool: a press on the edge of the selected object, or a few pixels off it, moves the selection instead of dragging away the object behind it (#4167).
 - Weld: a curve drawn with the Pen whose areas were filled with Area Fill, welded with those areas, gives the whole shape as one closed object; pieces of the line no longer stay across it (#4207).
 - Facing pages and the Multipage View: a click on the other page no longer makes the pages flicker; each page keeps the picture already drawn until it is drawn again (#4527).

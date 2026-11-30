@@ -694,30 +694,16 @@ fn scroll_target(app: &App, ui: &Ui) -> Option<ShapeId> {
 
 /// A newly picked object inside groups or clip frames (a Ctrl+click on
 /// the page, Preflight's Locate object) shows in the list: the groups and
-/// frames holding it open, and its layer too (#4400).
+/// frames holding it open (#4400). A layer collapsed in the list stays
+/// collapsed, as it was set; its row marks that it holds the selection
+/// (#4135, #4673).
 pub fn reveal_selection(app: &mut App) {
     let doc = app.doc();
     let mut open = Vec::new();
-    let mut layers = Vec::new();
     for id in &app.selection {
-        let up = doc.ancestors(*id);
-        let Some(top) = up.first().copied() else {
-            continue;
-        };
-        if let Some(l) = doc
-            .pages
-            .iter()
-            .flat_map(|p| &p.layers)
-            .find(|l| l.shapes.iter().any(|s| s.id == top))
-        {
-            layers.push(l.id);
-        }
-        open.extend(up);
+        open.extend(doc.ancestors(*id));
     }
     app.objects_open_groups.extend(open);
-    for l in layers {
-        app.objects_collapsed.remove(&l);
-    }
 }
 
 /// The tree: the pages and their layers (all of them, or the current
@@ -6150,7 +6136,7 @@ pub(crate) mod tests {
     }
 
     /// #4400: an object picked inside a group in a clip frame opens
-    /// both in the list, and its collapsed layer.
+    /// both in the list; its collapsed layer stays collapsed (#4673).
     #[test]
     fn a_nested_pick_opens_its_groups_in_the_list() {
         let mut app = App::headless();
@@ -6172,7 +6158,10 @@ pub(crate) mod tests {
         app.select(vec![a]);
         reveal_selection(&mut app);
         assert!(app.objects_open_groups.contains(&group));
-        assert!(!app.objects_collapsed.contains(&layer));
+        assert!(
+            app.objects_collapsed.contains(&layer),
+            "a collapsed layer stays collapsed (#4673)"
+        );
         // A top-level pick opens nothing.
         app.objects_open_groups.clear();
         app.select(vec![group]);

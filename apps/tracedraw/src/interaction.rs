@@ -5482,15 +5482,11 @@ impl App {
         // still zoom (#1699).
         if self.text_edit.is_some() && !dialog_open {
             // Shift+F3 while typing: Text > Change Case for the text being
-            // edited, which the editing ends and selects first (#2059).
+            // edited, which the editing ends and selects first (#2059);
+            // characters selected in it stay selected and only they change,
+            // as from the Text menu (#4705).
             if ctx.input_mut(|i| i.consume_key(Modifiers::SHIFT, Key::F3)) {
-                let shape = self.text_edit.as_ref().map(|t| t.shape);
-                self.finish_text();
-                if let Some(shape) = shape {
-                    self.select(vec![shape]);
-                }
-                self.dialog =
-                    crate::ui::dialogs::Dialog::ChangeCase(crate::ops2::CaseMode::Sentence);
+                crate::ui::context::open_change_case(self);
                 return;
             }
             self.text_view_keys(ctx);

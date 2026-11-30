@@ -463,6 +463,23 @@ fn roomy_thread_stacks() {
     }
 }
 
+/// Windows answers a look at an empty card reader or disc drive with a
+/// "no disk" box of its own that can sit behind the window and leave
+/// TraceDraw waiting on it (#4706); the look just fails instead.
+#[cfg(windows)]
+fn quiet_drive_errors() {
+    use windows_sys::Win32::System::Diagnostics::Debug::{
+        SetErrorMode, SEM_FAILCRITICALERRORS, SEM_NOOPENFILEERRORBOX,
+    };
+    // SAFETY: SetErrorMode only sets this process's error mode flags.
+    unsafe {
+        SetErrorMode(SEM_FAILCRITICALERRORS | SEM_NOOPENFILEERRORBOX);
+    }
+}
+
+#[cfg(not(any(windows, target_arch = "wasm32", target_os = "android")))]
+fn quiet_drive_errors() {}
+
 /// The desktop program: the window, with the command line's files and
 /// options (see `docs/behavior/about-and-startup.md`).
 #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
@@ -485,6 +502,7 @@ pub fn run() -> eframe::Result<()> {
     // The log in a file too and panics reported: the Windows build has no
     // console to show them (#570).
     startup_log::init();
+    quiet_drive_errors();
     updates::clean_leftovers();
     tracedraw_text::install();
     tracedraw_io::emf::install();

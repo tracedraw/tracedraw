@@ -16496,6 +16496,41 @@ fn shift_f3_while_typing_opens_change_case_for_the_edited_text() {
     );
 }
 
+/// Shift+F3 with a word of the typed text selected keeps the editing and
+/// the selection, so Change Case changes only that word, as the Text menu
+/// does (#4705).
+#[test]
+fn shift_f3_with_typed_characters_selected_changes_only_them() {
+    use crate::ui::dialogs::Dialog;
+    let (ctx, mut app, _rect) = setup();
+    tracedraw_text::install();
+    app.start_text(Point::new(20.0, 100.0), None);
+    app.text_insert("hello world");
+    let id = app.text_edit.as_ref().expect("editing").shape;
+    if let Some(te) = app.text_edit.as_mut() {
+        te.anchor = 6;
+        te.caret = 11;
+    }
+    frame(
+        &ctx,
+        &mut app,
+        vec![key(egui::Key::F3, Modifiers::SHIFT)],
+        Modifiers::SHIFT,
+    );
+    assert!(app.text_edit.is_some(), "the editing goes on");
+    assert!(
+        matches!(app.dialog, Dialog::ChangeCase(_)),
+        "{:?}",
+        app.dialog
+    );
+    app.change_case(crate::ops2::CaseMode::Upper);
+    let text = match &app.doc().find_shape(id).expect("text").kind {
+        ShapeKind::Text { spans, .. } => tracedraw_core::spans_text(spans),
+        _ => String::new(),
+    };
+    assert_eq!(text, "hello WORLD");
+}
+
 /// The right-click menu's Change Case, while typing, ends the editing,
 /// selects the text and opens Text > Change Case for it (#3826).
 #[test]

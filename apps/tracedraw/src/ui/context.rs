@@ -134,7 +134,15 @@ pub(crate) fn menu_items(app: &mut App, ui: &mut Ui, close: &mut bool) {
 /// Opens Text > Change Case for the text under the right click: a text
 /// being typed ends its editing and is selected first (#3826, #2059).
 pub(crate) fn open_change_case(app: &mut App) {
-    if let Some(shape) = app.text_edit.as_ref().map(|t| t.shape) {
+    // Characters selected in the text being typed stay selected and the
+    // editing goes on, so only they change, as from the Text menu (#4705).
+    let typed_selection = app.text_edit.as_ref().is_some_and(|t| t.has_selection());
+    if let Some(shape) = app
+        .text_edit
+        .as_ref()
+        .filter(|_| !typed_selection)
+        .map(|t| t.shape)
+    {
         app.finish_text();
         app.select(vec![shape]);
     }

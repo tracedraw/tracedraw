@@ -168,7 +168,15 @@ impl SaveAsState {
         let cdr = file.is_some_and(|f| crate::app::is_cdr_path(f))
             || app.cdr_version.is_some()
             || (file.is_none() && app.settings.formats.save_new_as_cdr);
-        let cdr_faces = crate::app::cdr_font_faces(doc);
+        // The font sizes need the system fonts: while they are still
+        // being read (minutes on some machines), the dialog opens at once
+        // without them rather than waiting (#4706).
+        let fonts_ready = tracedraw_text::fonts_loaded();
+        let cdr_faces = if fonts_ready {
+            crate::app::cdr_font_faces(doc)
+        } else {
+            Vec::new()
+        };
         let mut st = SaveAsState {
             dir_text: dir.display().to_string(),
             dir: dir.clone(),
@@ -196,11 +204,15 @@ impl SaveAsState {
             fonts_size: tracedraw_cdr::write::embedded_size(&cdr_faces),
             embed_fonts: app.cdr_embed_fonts,
             fonts_left_out: tracedraw_cdr::write::left_out(&cdr_faces),
-            tdraw_fonts_size: tracedraw_text::fonts()
-                .fonts_to_embed(doc)
-                .iter()
-                .map(|f| f.data.len() as u64)
-                .sum(),
+            tdraw_fonts_size: if fonts_ready {
+                tracedraw_text::fonts()
+                    .fonts_to_embed(doc)
+                    .iter()
+                    .map(|f| f.data.len() as u64)
+                    .sum()
+            } else {
+                0
+            },
             tdraw_embed_fonts: app.tdraw_embed_fonts,
             package: false,
             package_pdf: false,

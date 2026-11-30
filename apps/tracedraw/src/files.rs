@@ -1160,11 +1160,11 @@ pub fn places() -> Vec<(Place, PathBuf)> {
         }
     }
     if cfg!(windows) {
-        for letter in b'C'..=b'Z' {
-            let root = PathBuf::from(format!("{}:\\", letter as char));
-            if root.is_dir() {
-                out.push((Place::Root, root));
-            }
+        // The drive letters Windows has, without touching the drives: a
+        // mapped network drive that is offline or a card reader with no
+        // card can keep the dialog from opening for minutes (#4706).
+        for root in windows_drive_roots() {
+            out.push((Place::Root, root));
         }
     } else {
         out.push((Place::Root, PathBuf::from("/")));
@@ -1175,6 +1175,28 @@ pub fn places() -> Vec<(Place, PathBuf)> {
         }
     }
     out
+}
+
+/// The drive roots (`C:\\` to `Z:\\`) Windows lists as present, read from
+/// its drive table rather than from the drives themselves (#4706).
+#[cfg(windows)]
+fn windows_drive_roots() -> Vec<PathBuf> {
+    // SAFETY: GetLogicalDrives takes no arguments and only reads a mask.
+    let mask = unsafe { windows_sys::Win32::Storage::FileSystem::GetLogicalDrives() };
+    drive_roots_in(mask)
+}
+
+#[cfg(not(windows))]
+fn windows_drive_roots() -> Vec<PathBuf> {
+    Vec::new()
+}
+
+/// The roots of the drives `mask` has (bit 0 for `A:`), from `C:` on.
+pub(crate) fn drive_roots_in(mask: u32) -> Vec<PathBuf> {
+    (b'C'..=b'Z')
+        .filter(|l| mask & (1 << (l - b'A')) != 0)
+        .map(|l| PathBuf::from(format!("{}:\\", l as char)))
+        .collect()
 }
 
 /// The cloud storage folders the desktop programs of OneDrive, Dropbox,
@@ -3295,6 +3317,18 @@ mod tests {
         assert_eq!(read(&p).unwrap(), vec![1, 2, 3]);
         assert!(read(dir.join("missing")).is_err());
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Save As lists the drive letters from the drive table (#4706).
+    #[test]
+    fn drive_letters_come_from_the_drive_table_without_reading_the_drives() {
+        // A, B, C, E and Z present: the floppy letters stay out.
+        let mask = 0b11 | (1 << 2) | (1 << 4) | (1 << 25);
+        let roots: Vec<String> = drive_roots_in(mask)
+            .iter()
+            .map(|p| p.display().to_string())
+            .collect();
+        assert_eq!(roots, ["C:\\", "E:\\", "Z:\\"]);
     }
 
     /// The Save Drawing dialog lists the mounted drives (#1391): those
