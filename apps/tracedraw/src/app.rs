@@ -6174,10 +6174,17 @@ impl App {
     }
 
     pub fn save_as_template(&mut self) {
-        crate::files::Dialog::new()
+        let mut dialog = crate::files::Dialog::new()
             .add_filter(crate::i18n::tr("file.template"), &["tdt"])
-            .set_file_name("Template1.tdt")
-            .save_file(self, |app, path| app.save_template_to(path));
+            .set_file_name("Template1.tdt");
+        // The save starts in the folder My Templates lists, so a template
+        // saved with the name and folder offered shows there; it started
+        // in the last folder used, and a template saved there was never
+        // listed (#4625).
+        if let Some(dir) = crate::ui::template_dialog::templates_folder() {
+            dialog = dialog.set_directory(dir);
+        }
+        dialog.save_file(self, |app, path| app.save_template_to(path));
     }
 
     fn save_template_to(&mut self, path: PathBuf) {

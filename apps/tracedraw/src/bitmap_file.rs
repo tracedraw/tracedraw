@@ -106,7 +106,7 @@ pub fn is_lab(s: &Shape) -> bool {
 
 /// The picture's resolution in dots per inch, from its pixel width and
 /// its width on the page.
-fn dpi(s: &Shape) -> f64 {
+pub(crate) fn dpi(s: &Shape) -> f64 {
     let ShapeKind::Bitmap { rect, width_px, .. } = &s.kind else {
         return 0.0;
     };
