@@ -240,6 +240,29 @@ impl CopyProperties {
     }
 }
 
+/// The height a paragraph frame `width` wide needs to hold `spans`: from
+/// the frame's top to the bottom of its last line, measured in a frame
+/// too tall to overflow, lines from the top.
+fn text_flow_height(
+    spans: &[tracedraw_core::document::TextSpan],
+    width: f64,
+    align: tracedraw_core::document::TextAlign,
+    para: &tracedraw_core::document::ParagraphStyle,
+) -> Option<f64> {
+    let mut para = para.clone();
+    para.vertical_align = tracedraw_core::document::VerticalAlign::Top;
+    let req = tracedraw_core::document::text_outline::TextRequest {
+        spans,
+        frame: Some(Size::new(width, 1.0e5)),
+        align,
+        para: &para,
+        on_path: None,
+    };
+    let layout = tracedraw_text::fonts().layout(&req);
+    let h = -layout.bounds.y0;
+    (h.is_finite() && h > 0.0 && !layout.overflow && layout.glyphs > 0).then_some(h + 0.01)
+}
+
 impl App {
     /// The bounds of everything drawn on the current page (its layers'
     /// objects, effects included), page mm.
@@ -3844,10 +3867,17 @@ impl App {
                             para.leading_pct / 100.0 * size_pt * MM_PER_PT
                         }
                     };
-                    Some(Size::new(
-                        local.width().max(10.0) + 2.0,
-                        local.height().max(line_mm).max(5.0) + 2.0,
-                    ))
+                    let width = local.width().max(10.0) + 2.0;
+                    // As tall as the lines laid out in it: from the top of
+                    // the first line to the bottom of the last (its
+                    // descent), no empty band under the text; the glyph
+                    // box plus a line of room left one.
+                    let fitted = (!para.vertical && on_path.is_none())
+                        .then(|| text_flow_height(&spans, width, align, &para))
+                        .flatten();
+                    let height =
+                        fitted.unwrap_or_else(|| local.height().max(line_mm).max(5.0) + 2.0);
+                    Some(Size::new(width, height))
                 }
             };
             // A first guess from the box, then the first letter's place.

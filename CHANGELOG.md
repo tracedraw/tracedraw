@@ -4,6 +4,10 @@ Versions follow the tags of this repository; every push to `main` also
 publishes a nightly build. [`docs/features.md`](docs/features.md) has the
 full, row-by-row status.
 
+## Unreleased
+
+- Text > Convert to paragraph text gives the new frame the height of its lines, from the top of the first line to the bottom of the last; it used to add a line's height and 2 mm, leaving an empty band under the text.
+
 ## 0.54.1 (2026-11-30)
 
 - Thanks to @ratmanz0000: My Shapes and shelf names may be 255 characters long (#3984); the page picture sits on whole device pixels, so the page edges no longer shimmer while zooming (#4023); fewer scans of the page for connectors, text frames and empty clip frame marks (#4601); zooming in steps reuses the page's measured geometry and drops a stale picture strip instead of showing it at the wrong size (#4547).

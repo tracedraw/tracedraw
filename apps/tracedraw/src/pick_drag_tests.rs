@@ -10518,6 +10518,38 @@ fn converting_text_keeps_its_letters_in_place() {
     assert!((back - before).hypot() < 0.01, "{back:?} for {before:?}");
 }
 
+/// Artistic text converted to paragraph text gets a frame as tall as its
+/// line: from the top of the line to its descent, with no empty band under
+/// the letters, and the text still fits it.
+#[test]
+fn a_converted_frame_hugs_its_text() {
+    tracedraw_text::install();
+    let (_ctx, mut app, _rect) = setup();
+    for (text, size) in [("Teste", 72.0), ("Teste\nsegunda linha", 24.0)] {
+        app.select(Vec::new());
+        app.text_size_pt = size;
+        app.start_text(Point::new(80.0, 80.0), None);
+        app.text_insert(text);
+        app.finish_text();
+        let id = app.selection[0];
+        let letters = bounds(&app, id);
+        app.toggle_text_kind();
+        let s = app.doc().find_shape(id).expect("text").clone();
+        let ShapeKind::Text { frame: Some(_), .. } = s.kind else {
+            panic!("{:?}", s.kind);
+        };
+        let b = bounds(&app, id);
+        let size_mm = size * 25.4 / 72.0;
+        let (above, below) = (letters.y0 - b.y0, b.y1 - letters.y1);
+        assert!(above >= -0.01 && below >= -0.01, "{letters:?} in {b:?}");
+        assert!(
+            below < 0.25 * size_mm && above < 0.25 * size_mm,
+            "no empty band: {above} above, {below} below, {letters:?} in {b:?}"
+        );
+        assert!(!app.text_overflows(&s), "the text fits its frame");
+    }
+}
+
 /// Artistic text converted to a paragraph frame (Text > Convert) grows
 /// down with its bottom handle: the flow tab sat under that handle and
 /// took the press, so the next click linked the text to another object
