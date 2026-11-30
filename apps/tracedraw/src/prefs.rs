@@ -252,6 +252,9 @@ pub struct FormatPrefs {
     pub pdf_target_mb: f64,
     /// The target size in kilobytes (#4452).
     pub pdf_target_kb: bool,
+    /// The PDF page size while compressing, and the custom one (#4617).
+    pub pdf_page: usize,
+    pub pdf_page_mm: (f64, f64),
     /// The unit of the bitmap size fields (#617).
     pub export_size_unit: usize,
     /// Bitmaps: the scale of the artwork (1 = as drawn, #617).
@@ -320,6 +323,8 @@ impl Default for FormatPrefs {
             pdf_target: st.pdf_target,
             pdf_target_mb: st.pdf_target_mb,
             pdf_target_kb: st.pdf_target_kb,
+            pdf_page: st.pdf_page,
+            pdf_page_mm: st.pdf_page_mm,
             export_size_unit: st.size_unit,
             export_scale: st.scale,
             export_color_mode: st.color_mode,
@@ -1059,6 +1064,19 @@ impl FormatPrefs {
                 d.pdf_target_mb
             },
             pdf_target_kb: self.pdf_target_kb,
+            pdf_page: if self.pdf_page < crate::export::PDF_PAGE_SIZES.len() {
+                self.pdf_page
+            } else {
+                0
+            },
+            pdf_page_mm: {
+                let ok = |v: f64| v.is_finite() && (10.0..=5000.0).contains(&v);
+                if ok(self.pdf_page_mm.0) && ok(self.pdf_page_mm.1) {
+                    self.pdf_page_mm
+                } else {
+                    d.pdf_page_mm
+                }
+            },
             remember: self.remember_last,
             size_unit: if self.export_size_unit < EXPORT_SIZE_UNITS.len() {
                 self.export_size_unit
@@ -1097,6 +1115,8 @@ impl FormatPrefs {
         self.pdf_target = st.pdf_target;
         self.pdf_target_mb = st.pdf_target_mb;
         self.pdf_target_kb = st.pdf_target_kb;
+        self.pdf_page = st.pdf_page;
+        self.pdf_page_mm = st.pdf_page_mm;
         self.export_size_unit = st.size_unit;
         self.export_scale = st.scale;
         self.export_color_mode = st.color_mode;

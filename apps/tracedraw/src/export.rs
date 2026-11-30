@@ -341,6 +341,91 @@ fn pdf_target(ext: &str, st: &ExportState) -> Option<usize> {
     b.target_bytes()
 }
 
+/// The page sizes the Export dialog's PDF compression can fit the pages
+/// to (#4617), in millimetres, portrait: the first keeps the document's
+/// own, the last is the custom size.
+pub const PDF_PAGE_SIZES: [(&str, f64, f64); 5] = [
+    ("", 0.0, 0.0),
+    ("A4", 210.0, 297.0),
+    ("A5", 148.0, 210.0),
+    ("A6", 105.0, 148.0),
+    ("", 0.0, 0.0),
+];
+
+/// The custom size in [`PDF_PAGE_SIZES`].
+pub const PDF_PAGE_CUSTOM: usize = PDF_PAGE_SIZES.len() - 1;
+
+/// The page size the PDF's pages are fitted to (#4617): only while
+/// Compress pictures or Target file size is on, and not for "Same as
+/// document".
+pub fn pdf_page_size(ext: &str, st: &ExportState) -> Option<Size> {
+    if ext != "pdf" || !(st.pdf_compress || st.pdf_target) {
+        return None;
+    }
+    let (w, h) = match st.pdf_page {
+        0 => return None,
+        PDF_PAGE_CUSTOM => st.pdf_page_mm,
+        i => {
+            let (_, w, h) = PDF_PAGE_SIZES.get(i)?;
+            (*w, *h)
+        }
+    };
+    (w.is_finite() && h.is_finite() && w >= 1.0 && h >= 1.0).then(|| Size::new(w, h))
+}
+
+/// `doc` with every page set to `size`, turned to the page's own
+/// orientation (a landscape page gets the landscape size), and its
+/// objects scaled to fit and centred, never stretched (#4617). The master
+/// layers go with the pages when they all move alike; else each page gets
+/// its own copy of the master layers it shows.
+pub fn pages_resized(doc: &Document, size: Size) -> Document {
+    let mut out = doc.clone();
+    let turned = |p: Size| {
+        let landscape = p.width > p.height;
+        if landscape == (size.width > size.height) {
+            size
+        } else {
+            Size::new(size.height, size.width)
+        }
+    };
+    let moves: Vec<(Size, Affine)> = out
+        .pages
+        .iter()
+        .map(|p| {
+            let to = turned(p.size);
+            (to, crate::ui::pdf_import_dialog::fit_on_page(p.size, to))
+        })
+        .collect();
+    let alike = moves.windows(2).all(|w| w[0] == w[1]);
+    if !alike && !out.master.is_empty() {
+        let masters = std::mem::take(&mut out.master);
+        for (i, page) in out.pages.iter_mut().enumerate() {
+            let shown = |front: bool| {
+                masters
+                    .iter()
+                    .filter(move |l| l.applies_to(i) && l.in_front == front)
+                    .cloned()
+            };
+            let mut layers: Vec<_> = shown(false).collect();
+            layers.append(&mut page.layers);
+            layers.extend(shown(true));
+            page.layers = layers;
+        }
+    }
+    for (page, (to, t)) in out.pages.iter_mut().zip(&moves) {
+        page.size = *to;
+        for s in page.layers.iter_mut().flat_map(|l| l.shapes.iter_mut()) {
+            s.transform_by(*t);
+        }
+    }
+    if let Some((_, t)) = moves.first() {
+        for s in out.master.iter_mut().flat_map(|l| l.shapes.iter_mut()) {
+            s.transform_by(*t);
+        }
+    }
+    out
+}
+
 /// [`document_file`] with what it takes from the program given: the
 /// title, and the output profile and condition of a PDF/X file.
 fn document_file_with(
@@ -352,7 +437,8 @@ fn document_file_with(
     output_condition: String,
 ) -> Result<Vec<u8>, String> {
     let output = tracedraw_io::for_output(doc);
-    let doc = output.as_ref();
+    let resized = pdf_page_size(ext, st).map(|size| pages_resized(output.as_ref(), size));
+    let doc = resized.as_ref().unwrap_or(output.as_ref());
     Ok(match ext {
         "pdf" | "ai" => {
             use tracedraw_io::pdf::PdfOptions;
@@ -7046,6 +7132,70 @@ mod tests {
         };
         assert!((width(&a6ish(true)) - 50.0).abs() < 1e-6);
         assert!(width(&a6ish(false)) < 30.0);
+    }
+
+    #[test]
+    fn a_compressed_pdf_takes_the_page_size_chosen() {
+        let mut app = App::headless();
+        let page = app.page_size();
+        let id = app
+            .new_shape(ShapeKind::Rect {
+                rect: Rect::new(0.0, 0.0, page.width, page.height),
+                radius: 0.0,
+                corners: None,
+            })
+            .expect("rect");
+        let mut st = ExportState::default();
+        // A6, only while compressing.
+        st.pdf_page = 3;
+        assert_eq!(pdf_page_size("pdf", &st), None);
+        st.pdf_compress = true;
+        let a6 = pdf_page_size("pdf", &st).expect("A6");
+        assert_eq!((a6.width, a6.height), (105.0, 148.0));
+        assert_eq!(pdf_page_size("png", &st), None);
+        st.pdf_page = 0;
+        assert_eq!(pdf_page_size("pdf", &st), None, "same as document");
+        st.pdf_page = PDF_PAGE_CUSTOM;
+        st.pdf_page_mm = (100.0, 50.0);
+        let custom = pdf_page_size("pdf", &st).expect("custom");
+        assert_eq!((custom.width, custom.height), (100.0, 50.0));
+
+        // A portrait page on A6: scaled to fit, centred, not stretched.
+        let doc = pages_resized(app.doc(), a6);
+        let p = &doc.pages[0];
+        let landscape = page.width > page.height;
+        let want = if landscape {
+            (148.0, 105.0)
+        } else {
+            (105.0, 148.0)
+        };
+        assert_eq!((p.size.width, p.size.height), want);
+        let b = p
+            .layers
+            .iter()
+            .flat_map(|l| &l.shapes)
+            .find(|s| s.id == id)
+            .map(|s| s.bounds())
+            .expect("rect");
+        let k = (want.0 / page.width).min(want.1 / page.height);
+        assert!((b.width() - page.width * k).abs() < 1e-6, "{b:?}");
+        assert!((b.height() - page.height * k).abs() < 1e-6, "{b:?}");
+        assert!((b.center().x - want.0 / 2.0).abs() < 1e-6, "centred {b:?}");
+        assert!((b.center().y - want.1 / 2.0).abs() < 1e-6, "centred {b:?}");
+        // The file itself has the A6 page (in points).
+        st.pdf_page = 3;
+        let pdf = document_file_with(app.doc(), "pdf", &st, "", None, String::new()).unwrap();
+        let text = String::from_utf8_lossy(&pdf);
+        let pts = |mm: f64| mm / 25.4 * 72.0;
+        let media = text.find("/MediaBox").map(|i| text[i..i + 60].to_string());
+        let media = media.expect("MediaBox");
+        let nums: Vec<f64> = media
+            .split(|c: char| !(c.is_ascii_digit() || c == '.' || c == '-'))
+            .filter_map(|t| t.parse().ok())
+            .collect();
+        assert!(nums.len() >= 4, "{media}");
+        assert!((nums[2] - pts(want.0)).abs() < 0.1, "{media}");
+        assert!((nums[3] - pts(want.1)).abs() < 0.1, "{media}");
     }
 
     #[test]

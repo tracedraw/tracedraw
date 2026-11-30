@@ -84,6 +84,11 @@ pub struct ExportState {
     pub pdf_target_mb: f64,
     /// The target size shown in kilobytes (#4452).
     pub pdf_target_kb: bool,
+    /// PDF: the page size the pages are fitted to while compressing
+    /// (#4617), an index in [`crate::export::PDF_PAGE_SIZES`] (0 keeps
+    /// the document's), with `pdf_page_mm` for a custom size.
+    pub pdf_page: usize,
+    pub pdf_page_mm: (f64, f64),
     pub output_condition: String,
     /// An installed script filter chosen instead of `format`, by name.
     pub script: Option<String>,
@@ -168,6 +173,8 @@ impl Default for ExportState {
             pdf_target: false,
             pdf_target_mb: 5.0,
             pdf_target_kb: false,
+            pdf_page: 0,
+            pdf_page_mm: (210.0, 297.0),
             // Empty: the drawing's CMYK profile (#3829).
             output_condition: String::new(),
             script: None,
@@ -5312,6 +5319,9 @@ fn pdf_estimate_key(preview_key: u64, st: &ExportState) -> u64 {
     st.pdf_quality.hash(&mut h);
     st.pdf_target.hash(&mut h);
     st.pdf_target_mb.to_bits().hash(&mut h);
+    crate::export::pdf_page_size("pdf", st)
+        .map(|s| (s.width.to_bits(), s.height.to_bits()))
+        .hash(&mut h);
     st.bleed_mm.to_bits().hash(&mut h);
     st.pdf_standard.hash(&mut h);
     h.finish()
@@ -6398,6 +6408,39 @@ fn pdf_compression_rows(ui: &mut Ui, st: &mut ExportState) {
                 &mut st.pdf_target_mb,
                 &mut st.pdf_target_kb,
             );
+        });
+    });
+    // The page size the pages are fitted to (#4617): with Compress
+    // pictures or Target file size only.
+    let tip = crate::ui::tips::keyed("dialog.pdf_page");
+    ui.add_enabled_ui(st.pdf_compress || st.pdf_target, |ui| {
+        ui.horizontal(|ui| {
+            ui.label(tr("dialog.pdf_page")).rich_tip(tip.clone());
+            let name = |i: usize| match i {
+                0 => tr("dialog.pdf_page_same"),
+                i if i == crate::export::PDF_PAGE_CUSTOM => tr("dialog.pdf_page_custom"),
+                i => crate::export::PDF_PAGE_SIZES[i].0.to_string(),
+            };
+            egui::ComboBox::from_id_salt("export_pdf_page")
+                .selected_text(name(st.pdf_page))
+                .show_ui(ui, |ui| {
+                    for i in 0..crate::export::PDF_PAGE_SIZES.len() {
+                        ui.selectable_value(&mut st.pdf_page, i, name(i));
+                    }
+                })
+                .response
+                .rich_tip(tip.clone());
+            if st.pdf_page == crate::export::PDF_PAGE_CUSTOM {
+                for v in [&mut st.pdf_page_mm.0, &mut st.pdf_page_mm.1] {
+                    ui.add(
+                        crate::ui::field::NumField::new(v)
+                            .range(10.0..=5000.0)
+                            .speed(1.0)
+                            .suffix(" mm"),
+                    )
+                    .rich_tip(tip.clone());
+                }
+            }
         });
     });
 }
