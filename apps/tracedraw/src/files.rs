@@ -406,6 +406,24 @@ pub fn read(path: impl AsRef<Path>) -> std::io::Result<Vec<u8>> {
     std::fs::read(path)
 }
 
+/// The first `n` bytes of a file (fewer when it is shorter; empty when
+/// it cannot be read), to tell what it holds without reading it all.
+pub fn head(path: impl AsRef<Path>, n: usize) -> Vec<u8> {
+    let path = path.as_ref();
+    #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+    if !WEB {
+        use std::io::Read;
+        let mut out = Vec::new();
+        if let Ok(f) = std::fs::File::open(path) {
+            let _ = f.take(n as u64).read_to_end(&mut out);
+        }
+        return out;
+    }
+    let mut out = read(path).unwrap_or_default();
+    out.truncate(n);
+    out
+}
+
 /// Read a whole file as UTF-8 text.
 pub fn read_to_string(path: impl AsRef<Path>) -> std::io::Result<String> {
     let bytes = read(path)?;

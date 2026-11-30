@@ -847,8 +847,14 @@ struct FontInfo {
     default_width: f64,
     type3_matrix: Option<Affine>,
     /// The embedded font program's outlines, read when text is imported
-    /// as curves.
+    /// as curves or when the file does not say what its glyphs stand for.
     glyphs: Option<crate::pdf_glyphs::GlyphSource>,
+    /// The file does not say which characters the glyphs are: a two-byte
+    /// font with no ToUnicode map, or a symbolic TrueType font with
+    /// neither a map nor an encoding. Its text is drawn as curves from
+    /// the embedded program; as text it came in empty or as wrong
+    /// letters, and Hebrew text of such a file was missing (#4645).
+    unmapped: bool,
 }
 
 impl FontInfo {
@@ -3981,7 +3987,19 @@ impl<'a> Importer<'a> {
                 default_width *= s;
             }
         }
-        let glyphs = if self.curves && type3_matrix.is_none() {
+        let symbolic = descriptor.as_ref().is_some_and(|d| {
+            let flags = self.get(d, b"Flags").and_then(Self::num).unwrap_or(0.0) as i64;
+            flags & (1 << 2) != 0 && self.get(d, b"FontFile2").is_some()
+        });
+        // Only the identity encodings give the glyph of a code directly.
+        let identity = matches!(
+            self.get(fd, b"Encoding").and_then(|o| o.as_name().ok()),
+            Some(b"Identity-H" | b"Identity-V")
+        );
+        let unmapped = to_unicode.as_ref().is_none_or(|m| m.is_empty())
+            && ((two_byte && identity)
+                || (subtype == b"TrueType" && symbolic && self.get(fd, b"Encoding").is_none()));
+        let glyphs = if (self.curves || unmapped) && type3_matrix.is_none() {
             self.glyph_source(fd, &desc_font, descriptor.as_ref(), two_byte, one_byte)
         } else {
             None
@@ -3998,6 +4016,7 @@ impl<'a> Importer<'a> {
             default_width,
             type3_matrix,
             glyphs,
+            unmapped,
         }
     }
 
@@ -4496,7 +4515,7 @@ impl<'a> Importer<'a> {
         let invisible = gs.render_mode == 3 || gs.render_mode == 7;
         // Text as curves: each glyph's outline from the embedded font, in
         // place, as one filled object per string.
-        if let Some(glyphs) = font.glyphs.as_ref().filter(|_| self.curves) {
+        if let Some(glyphs) = font.glyphs.as_ref().filter(|_| self.curves || font.unmapped) {
             if let Some(r) = run.take() {
                 self.flush_run(r);
             }
@@ -8814,6 +8833,28 @@ mod tests {
             })
             .collect();
         assert_eq!(texts, ["युक्ति", "मुश्किल", "स्कूल", "विश्वास", "उपयुक्त"]);
+    }
+
+    /// A two-byte font whose file says nothing of what its glyphs stand
+    /// for (no ToUnicode map, an identity encoding) came in as empty text,
+    /// and Hebrew text of such a PDF was missing (#4645): its glyphs are
+    /// drawn as curves from the embedded font, in place.
+    #[test]
+    fn glyphs_without_characters_come_in_as_curves() {
+        let bytes = glyph_pdf(&[&[1, 13, 14]], &[]);
+        let mut ids = IdSource::default();
+        let imp = parse(&bytes, &mut ids).expect("parse");
+        let shapes = &imp.pages[0].shapes;
+        assert_eq!(shapes.len(), 1, "{shapes:?}");
+        let ShapeKind::Path { path, .. } = &shapes[0].kind else {
+            panic!("{:?}", shapes[0].kind);
+        };
+        assert!(path.elements().len() > 3);
+        assert_eq!(shapes[0].fill, Fill::Solid(Color::BLACK));
+        // With a map the glyphs stay text.
+        let bytes = glyph_pdf(&[&[1, 13, 14]], &[(1, "\u{0915}"), (13, "\u{0932}"), (14, "\u{092E}")]);
+        let imp = parse(&bytes, &mut ids).expect("parse");
+        assert!(matches!(imp.pages[0].shapes[0].kind, ShapeKind::Text { .. }));
     }
 
     /// A PDF whose text is in an embedded Type 1 font (`FontFile`) with

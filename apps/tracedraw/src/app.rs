@@ -9908,6 +9908,12 @@ impl App {
         if ext == "ai" && crate::files::read(path).is_ok_and(|b| b.starts_with(b"%!")) {
             return "eps".into();
         }
+        // A PDF named `.eps` or `.ps` (some drawings are handed out so):
+        // the PostScript reader turned it down as "not a PostScript file",
+        // and dropped on a drawing it did not come in (#4668).
+        if (ext == "eps" || ext == "ps") && is_pdf_head(&crate::files::head(path, 1024)) {
+            return "pdf".into();
+        }
         // Print files: PostScript, often after a printer job header.
         if ext == "prn" {
             return "ps".into();
@@ -12449,6 +12455,16 @@ impl App {
                 )
             });
         match parsed {
+            // A program that drew nothing the reader keeps: said, rather
+            // than nothing happening at all (#4668).
+            Ok(imported) if imported.shapes.is_empty() => {
+                let mut e = String::from("no objects could be read from it");
+                if let Some(w) = imported.warnings.first() {
+                    e.push_str(&format!(" ({w})"));
+                }
+                log::warn!("eps import: {}", imported.warnings.join("; "));
+                self.status = crate::i18n::trf("status.import_failed", &[("e", &e)]);
+            }
             Ok(imported) => {
                 let mut cmds = Vec::new();
                 let mut ids = Vec::new();
@@ -13335,6 +13351,18 @@ pub fn color_description(c: Color) -> String {
         ),
         Color::Registration => "Registration".into(),
         Color::Spot { ink, tint, .. } => format!("Spot {ink} {:.0}%", tint * 100.0),
+    }
+}
+
+/// Whether the first bytes of a file are those of a PDF: its `%PDF-`
+/// header in the first kilobyte (after a few stray bytes, as the format
+/// allows), before any PostScript `%!` header.
+pub(crate) fn is_pdf_head(head: &[u8]) -> bool {
+    let find = |pat: &[u8]| head.windows(pat.len()).position(|w| w == pat);
+    match (find(b"%PDF-"), find(b"%!")) {
+        (Some(pdf), Some(ps)) => pdf < ps,
+        (Some(_), None) => true,
+        _ => false,
     }
 }
 
@@ -16019,6 +16047,32 @@ mod tests {
         assert_eq!(saved, ["AutoBackup_of_art.tdraw"], "no .part left");
         let back = std::fs::read(dir.join("auto").join(&saved[0])).unwrap();
         assert!(tracedraw_core::Document::from_tdraw_bytes(&back).is_ok());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A PDF named `.eps` (or `.ps`) was turned down by the PostScript
+    /// reader and, dropped on a drawing, did not come in (#4668): it is
+    /// read as the PDF it is. A real EPS, plain or with a binary header,
+    /// stays EPS.
+    #[test]
+    fn a_pdf_named_eps_is_read_as_pdf() {
+        let dir = std::env::temp_dir().join(format!("tracedraw-eps-pdf-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let pdf = dir.join("template.EPS");
+        std::fs::write(&pdf, b"%PDF-1.6\n%\xe2\xe3\xcf\xd3\n").unwrap();
+        assert_eq!(App::file_kind(&pdf), "pdf");
+        let ps = dir.join("print.ps");
+        std::fs::write(&ps, b"\x00\x00%PDF-1.4\n").unwrap();
+        assert_eq!(App::file_kind(&ps), "pdf");
+        let eps = dir.join("logo.eps");
+        std::fs::write(&eps, b"%!PS-Adobe-3.0 EPSF-3.0\n%%Title: (%PDF-1.4)\n").unwrap();
+        assert_eq!(App::file_kind(&eps), "eps");
+        let dos = dir.join("dos.eps");
+        std::fs::write(&dos, [0xc5, 0xd0, 0xd3, 0xc6, 30, 0, 0, 0]).unwrap();
+        assert_eq!(App::file_kind(&dos), "eps");
+        assert_eq!(App::file_kind(&dir.join("missing.eps")), "eps");
+        assert_eq!(crate::files::head(&eps, 4), b"%!PS");
         let _ = std::fs::remove_dir_all(&dir);
     }
 
