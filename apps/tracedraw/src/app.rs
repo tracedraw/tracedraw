@@ -4717,6 +4717,11 @@ impl App {
             polygon_points: self.polygon_points,
             star_sharpness: self.star_sharpness,
             star_complex: self.star_complex,
+            builder_keep: self.builder.keep_originals,
+            builder_guides: self.builder.use_guides,
+            builder_grid: self.builder.use_grid,
+            builder_page: self.builder.use_page,
+            builder_leftovers: self.builder.remove_leftovers,
             complex_points: self.complex_points,
             complex_sharpness: self.complex_sharpness,
             rect_corners: self.rect_corners,
@@ -4817,6 +4822,12 @@ impl App {
         // Negative: inverted stars (#1331).
         self.star_sharpness = finite(t.star_sharpness, -1.0, 1.0, 0.5);
         self.star_complex = t.star_complex;
+        // The Shape Builder's options stay as they were left (#4684).
+        self.builder.keep_originals = t.builder_keep;
+        self.builder.use_guides = t.builder_guides;
+        self.builder.use_grid = t.builder_grid;
+        self.builder.use_page = t.builder_page;
+        self.builder.remove_leftovers = t.builder_leftovers;
         use tracedraw_core::geometry::{complex_star_max_sharpness, COMPLEX_STAR_MIN_POINTS};
         self.complex_points = t.complex_points.clamp(COMPLEX_STAR_MIN_POINTS, 500);
         self.complex_sharpness = t

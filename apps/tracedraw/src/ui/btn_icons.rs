@@ -559,6 +559,9 @@ fn exact(key: &str) -> Option<Src> {
         "options.workspace_export" => Src::Action(Action::Export),
         "options.save_as_default" => Src::Glyph(Glyph::SaveDefaults),
         "color_mgmt.load_profiles" => Src::Glyph(Glyph::ColorManagement),
+        // The red property bar grip's note (#4657).
+        "bars.property_one_row" => Src::B(B::Minus),
+        "bars.property_keep_rows" => Src::B(B::List),
         "bars.customize_options" | "writing.options" | "table.options" => {
             Src::Action(Action::Options)
         }

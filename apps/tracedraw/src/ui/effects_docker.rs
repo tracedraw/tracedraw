@@ -381,7 +381,12 @@ pub fn shadow_row(app: &mut App, ui: &mut Ui, shape: &Shape) {
             toggle = true;
         }
         let name = egui::RichText::new(tr("toolbar.drop_shadow"));
-        ui.label(if on { name } else { name.color(Tokens::text_dim()) });
+        let label = ui.label(if on { name } else { name.color(Tokens::text_dim()) });
+        // What the shadow is (flat, 50 % opacity...), which the section
+        // of its own used to say (#4676).
+        if let Some(sh) = &shape.shadow {
+            label.on_hover_text(crate::ui::dockers::shadow_summary(sh));
+        }
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             if ui
                 .small_button("\u{00D7}")

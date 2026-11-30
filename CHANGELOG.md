@@ -6,6 +6,10 @@ full, row-by-row status.
 
 ## Unreleased
 
+- The property bar's grip turns red while the bar wraps on to more rows, so the taller bar no longer looks like a fault; pointing at it explains why and offers Keep on One Row (the bar slides with « and ») or Keep Several Rows, which turns the grip back to normal (#4657, #4660, #4683).
+- Shape Builder: merging shapes with curves (ellipses, a star with a circle) no longer leaves stray lines shooting across the canvas: thin slivers left along a shared edge are dropped instead of staying as objects, and doubled points and back-turns are taken out of the outlines it draws (#4663, #4675).
+- Shape Builder: Use Grid cuts only by a grid the page shows (#4682), and Keep Originals, Use Guidelines, Use Grid, Use Page and Remove Leftovers are kept for the next start (#4684).
+- Properties: a drop shadow shows once, as its row in FX with its eye and Edit; the section of its own below repeated it. Pointing at the row's name tells what the shadow is (#4676).
 - Text > Convert to paragraph text gives the new frame the height of its lines, from the top of the first line to the bottom of the last; it used to add a line's height and 2 mm, leaving an empty band under the text.
 
 ## 0.54.1 (2026-11-30)

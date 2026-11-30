@@ -15,6 +15,7 @@
 use crate::app::App;
 use crate::i18n::tr;
 use crate::theme::Tokens;
+use crate::ui::btn_icons::IconUi as _;
 use crate::ui::tips::RichTip;
 use egui::{pos2, vec2, Color32, Pos2, Rect, Sense, Stroke, Ui, Vec2};
 use serde::{Deserialize, Serialize};
@@ -470,6 +471,10 @@ pub struct BarLayout {
     /// the « and » buttons (#4566).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub property_scroll: bool,
+    /// "Keep Several Rows" was picked on the property bar's red grip:
+    /// the grip no longer turns red when the bar wraps (#4657, #4660).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub property_rows_kept: bool,
     /// The property bar's buttons show their pictures without their
     /// names (the name in the tip), and its hint sentences go to the
     /// status bar (#4567). Off at first.
@@ -540,6 +545,7 @@ impl Default for BarLayout {
             rows: Default::default(),
             locked: false,
             property_scroll: false,
+            property_rows_kept: false,
             property_icons: false,
             property_float_width: None,
             version: LAYOUT_VERSION,
@@ -930,8 +936,12 @@ fn paint_grip(ui: &Ui, r: Rect) {
 /// docked along the top or the bottom runs down its whole height, the
 /// property bar's down all its rows when it wraps.
 fn paint_grip_up_to(ui: &Ui, r: Rect, most: i32) {
+    paint_grip_in(ui, r, most, crate::theme::Tokens::text_dim());
+}
+
+/// [`paint_grip_up_to`] in `color`.
+fn paint_grip_in(ui: &Ui, r: Rect, most: i32, color: Color32) {
     let p = ui.painter();
-    let color = crate::theme::Tokens::text_dim();
     let vertical = r.height() >= r.width();
     let n = ((if vertical { r.height() } else { r.width() } - 6.0) / 4.0)
         .floor()
@@ -958,11 +968,69 @@ pub fn grip(app: &mut App, ui: &mut Ui, bar: Bar, horizontal: bool) {
         vec2(ui.available_width().max(16.0), 9.0)
     };
     let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
-    if !app.settings.bars.locked {
-        let most = if horizontal { 64 } else { 8 };
+    let alert = bar == Bar::Property && horizontal && property_rows_alert(app);
+    let most = if horizontal { 64 } else { 8 };
+    if alert {
+        paint_grip_in(ui, rect.shrink2(vec2(0.0, 3.0)), most, ROWS_ALERT_RED);
+    } else if !app.settings.bars.locked {
         paint_grip_up_to(ui, rect.shrink2(vec2(0.0, 3.0)), most);
     }
     grip_zone(app, ui, bar, rect, 0);
+    if alert {
+        property_rows_choice(app, ui, rect);
+    }
+}
+
+/// The red of the property bar's grip while the bar wraps (#4657).
+const ROWS_ALERT_RED: Color32 = Color32::from_rgb(0xD0, 0x2B, 0x2B);
+
+/// Whether the docked property bar's grip turns red: the bar has wrapped
+/// on to more rows than one, and "Keep Several Rows" was never picked.
+/// People who did not know the bar now wraps took the taller band for a
+/// fault (#4657, #4660, #4683).
+pub fn property_rows_alert(app: &App) -> bool {
+    !app.settings.bars.property_scroll
+        && !app.settings.bars.property_rows_kept
+        && property_rows() > 1
+}
+
+/// Over the red grip at `grip`: a note saying why the bar takes more
+/// rows, with a button keeping it on one row that slides and one keeping
+/// the rows (the grip is then no longer red). It stays while the pointer
+/// is over the grip or the note.
+fn property_rows_choice(app: &mut App, ui: &mut Ui, grip: Rect) {
+    let id = egui::Id::new("property_rows_choice");
+    let ctx = ui.ctx().clone();
+    let pointer = ctx.pointer_hover_pos();
+    let mut open = ctx.data(|d| d.get_temp::<bool>(id).unwrap_or(false))
+        || pointer.is_some_and(|p| grip.contains(p));
+    if open {
+        let shown = egui::Area::new(id)
+            .order(egui::Order::Foreground)
+            .fixed_pos(grip.right_top() + vec2(2.0, 0.0))
+            .show(&ctx, |ui| {
+                egui::Frame::popup(ui.style()).show(ui, |ui| {
+                    ui.set_max_width(340.0);
+                    ui.label(tr("bars.property_rows_alert"));
+                    ui.add_space(4.0);
+                    if ui.ibutton("bars.property_one_row").clicked() {
+                        app.settings.bars.property_scroll = true;
+                        open = false;
+                    }
+                    if ui.ibutton("bars.property_keep_rows").clicked() {
+                        app.settings.bars.property_rows_kept = true;
+                        open = false;
+                    }
+                });
+            });
+        let near = pointer.is_some_and(|p| {
+            grip.expand(4.0).contains(p) || shown.response.rect.expand(8.0).contains(p)
+        });
+        if !near {
+            open = false;
+        }
+    }
+    ctx.data_mut(|d| d.insert_temp(id, open));
 }
 
 /// Make `r` (already painted as a grip) drag `bar` and open its menu;
@@ -974,9 +1042,13 @@ pub fn grip_zone(app: &mut App, ui: &mut Ui, bar: Bar, r: Rect, salt: u8) {
     } else {
         "bars.grip_desc"
     };
-    let resp = ui
-        .interact(r, id, Sense::click_and_drag())
-        .rich_tip(format!("{}\n{}", bar.name(app), tr(desc)));
+    let resp = ui.interact(r, id, Sense::click_and_drag());
+    // The red property bar grip shows its own note instead (#4657).
+    let resp = if bar == Bar::Property && property_rows_alert(app) {
+        resp
+    } else {
+        resp.rich_tip(format!("{}\n{}", bar.name(app), tr(desc)))
+    };
     let resp = if app.settings.bars.locked {
         resp
     } else {
@@ -2554,6 +2626,37 @@ mod tests {
         }
         assert!(property_rows() >= 2);
         assert!(right <= width + 0.5, "an item reaches {right}");
+    }
+
+    /// A property bar wrapped on to more rows has a red grip, which turns
+    /// back to normal once the bar slides on one row or "Keep Several
+    /// Rows" was picked (#4657, #4660, #4683).
+    #[test]
+    fn a_wrapped_property_bar_has_a_red_grip_until_a_choice() {
+        let mut app = app_with_text();
+        let ctx = crate::theme::ui_context();
+        let frame = |app: &mut App| {
+            let input = egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1400.0, 900.0))),
+                ..Default::default()
+            };
+            let mut out = ctx.run_ui(input, |ui| crate::ui::root(app, ui));
+            out.textures_delta.clear();
+        };
+        for _ in 0..5 {
+            frame(&mut app);
+        }
+        assert!(property_rows() >= 2);
+        assert!(property_rows_alert(&app));
+        app.settings.bars.property_rows_kept = true;
+        assert!(!property_rows_alert(&app));
+        app.settings.bars.property_rows_kept = false;
+        app.settings.bars.property_scroll = true;
+        for _ in 0..3 {
+            frame(&mut app);
+        }
+        assert_eq!(property_rows(), 1);
+        assert!(!property_rows_alert(&app));
     }
 
     /// The second row of a wrapped property bar is drawn inside its band,

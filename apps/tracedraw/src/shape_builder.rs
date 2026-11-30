@@ -378,7 +378,8 @@ impl App {
         if self.builder.use_guides {
             lines = self.shown_guide_lines();
         }
-        if self.builder.use_grid {
+        // Only a grid the page shows cuts, as with guidelines (#4682).
+        if self.builder.use_grid && self.show_grid {
             lines.extend(self.builder_grid_lines());
         }
         if self.builder.use_page {
@@ -459,7 +460,7 @@ impl App {
             self.engine.revision(),
             self.selection.clone(),
             self.builder.use_guides,
-            self.builder.use_grid,
+            self.builder.use_grid && self.show_grid,
             self.builder.use_page,
         );
         if let Some(h) = self.builder.hover.borrow().as_ref() {
@@ -747,7 +748,7 @@ impl App {
                 kept.push(q.id);
                 continue;
             }
-            let rest = overlay(&polygon(&q.area), &union, Op::Trim);
+            let rest = without_slivers(&overlay(&polygon(&q.area), &union, Op::Trim));
             if tracedraw_core::shaping::filled_area(&rest, Default::default()) < 1e-6 {
                 gone.push(q.id);
                 continue;
@@ -1167,10 +1168,9 @@ fn screen_runs(app: &App, path: &BezPath) -> Vec<(Vec<egui::Pos2>, bool)> {
     let mut start = Point::ZERO;
     let steps = |len: f64| ((len * zoom / 4.0).ceil() as usize).clamp(1, 256);
     let flush = |pts: &mut Vec<egui::Pos2>, runs: &mut Vec<(Vec<egui::Pos2>, bool)>, closed: bool| {
-        if pts.len() >= 2 {
-            runs.push((std::mem::take(pts), closed));
-        } else {
-            pts.clear();
+        let run = tidy_run(std::mem::take(pts), closed);
+        if run.len() >= 2 {
+            runs.push((run, closed));
         }
     };
     for el in path.elements() {
@@ -1210,6 +1210,89 @@ fn screen_runs(app: &App, path: &BezPath) -> Vec<(Vec<egui::Pos2>, bool)> {
     }
     flush(&mut pts, &mut runs, false);
     runs
+}
+
+/// `pts` without the points that would make a joined screen line throw
+/// long spikes across the canvas (#4663, #4675): a point on (or within
+/// half a pixel of) the one before it, whose direction is undefined, and
+/// a point where the line turns straight back on itself. Where a merge
+/// meets an ellipse's arcs such points came in pairs at the crossings.
+fn tidy_run(pts: Vec<egui::Pos2>, closed: bool) -> Vec<egui::Pos2> {
+    const NEAR: f32 = 0.5;
+    let mut out: Vec<egui::Pos2> = Vec::with_capacity(pts.len());
+    for p in pts {
+        if !(p.x.is_finite() && p.y.is_finite()) {
+            continue;
+        }
+        if out.last().is_some_and(|q| q.distance(p) < NEAR) {
+            continue;
+        }
+        out.push(p);
+    }
+    if closed {
+        while out.len() > 2 && out[0].distance(out[out.len() - 1]) < NEAR {
+            out.pop();
+        }
+    }
+    // Back-and-forth turns, repeated until none is left (taking one out
+    // can make its neighbours one).
+    let mut changed = true;
+    while changed && out.len() > 2 {
+        changed = false;
+        let n = out.len();
+        let mut i = if closed { 0 } else { 1 };
+        let end = if closed { n } else { n - 1 };
+        while i < end && out.len() > 2 {
+            let n = out.len();
+            if i >= n || (!closed && i >= n - 1) {
+                break;
+            }
+            let a = out[(i + n - 1) % n];
+            let b = out[i];
+            let c = out[(i + 1) % n];
+            let (u, v) = (b - a, c - b);
+            let (lu, lv) = (u.length(), v.length());
+            let back = lu > 0.0 && lv > 0.0 && u.dot(v) / (lu * lv) < -0.995;
+            if back || a.distance(b) < NEAR || a.distance(c) < NEAR {
+                out.remove(i);
+                changed = true;
+            } else {
+                i += 1;
+            }
+        }
+    }
+    out
+}
+
+/// `path` without its slivers: the subpaths a merge leaves along an
+/// edge it shared with another object, thinner on average than a fiftieth
+/// of a millimetre or smaller than a hundredth of a square millimetre.
+/// They were kept as what was left of the object, stayed selected, and
+/// their sharp ends drew stray lines across the canvas (#4663, #4675).
+fn without_slivers(path: &BezPath) -> BezPath {
+    use tracedraw_core::geometry::PathEl;
+    let mut subs: Vec<BezPath> = Vec::new();
+    for el in path.elements() {
+        if matches!(el, PathEl::MoveTo(_)) || subs.is_empty() {
+            subs.push(BezPath::new());
+        }
+        if let Some(last) = subs.last_mut() {
+            last.push(*el);
+        }
+    }
+    let mut out = BezPath::new();
+    for sub in subs {
+        let area = sub.area().abs();
+        let per = sub.perimeter(1e-3);
+        let thin = per > 0.0 && 2.0 * area / per < 0.02;
+        if area < 0.01 || thin {
+            continue;
+        }
+        for el in sub.elements() {
+            out.push(*el);
+        }
+    }
+    out
 }
 
 /// A run of points as one joined line, closed when it closes.
@@ -1640,6 +1723,11 @@ mod tests {
         assert!((area(&whole) - 400.0).abs() < 1e-6, "{}", area(&whole));
         app.builder.use_grid = true;
         assert!(!app.builder_grid_lines().is_empty());
+        // A hidden grid cuts nothing (#4682).
+        app.show_grid = false;
+        let hidden = app.builder_part_at(p).expect("the square");
+        assert!((area(&hidden) - 400.0).abs() < 1e-6, "{}", area(&hidden));
+        app.show_grid = true;
         let cell = app.builder_part_at(p).expect("a cell of the square");
         let b = cell.bounding_box();
         assert!(b.width() <= g.spacing_x + 1e-6 && b.height() <= g.spacing_y + 1e-6, "{b:?}");
@@ -1971,5 +2059,58 @@ mod tests {
         let got = app.doc().find_shape(made).unwrap();
         assert_eq!(got.fill, want.fill);
         assert_eq!(got.stroke, want.stroke);
+    }
+
+    /// A screen line keeps no doubled point and no point where it turns
+    /// straight back, which egui draws as long spikes (#4663, #4675).
+    #[test]
+    fn screen_runs_lose_doubled_points_and_back_turns() {
+        use egui::pos2;
+        let run = vec![
+            pos2(0.0, 0.0),
+            pos2(10.0, 0.0),
+            pos2(10.1, 0.0),
+            pos2(10.0, 10.0),
+            pos2(10.0, 30.0),
+            pos2(10.0, 10.2),
+            pos2(0.0, 10.0),
+            pos2(0.0, 0.2),
+        ];
+        let out = tidy_run(run, true);
+        assert_eq!(
+            out,
+            vec![pos2(0.0, 0.0), pos2(10.0, 0.0), pos2(10.0, 10.0), pos2(0.0, 10.0)]
+        );
+    }
+
+    /// What a merge leaves of an object along a shared edge, a sliver
+    /// thinner than a fiftieth of a millimetre, is dropped; a real piece
+    /// stays (#4663).
+    #[test]
+    fn slivers_are_dropped_from_what_is_left() {
+        let mut p = rect(0.0, 0.0, 10.0, 10.0);
+        let sliver = rect(20.0, 0.0, 30.0, 0.001);
+        for el in sliver.elements() {
+            p.push(*el);
+        }
+        let kept = without_slivers(&p);
+        assert!((area(&kept) - 100.0).abs() < 1e-9, "{}", area(&kept));
+        assert!(without_slivers(&sliver).elements().is_empty());
+    }
+
+    /// The Shape Builder's options come back as they were left at the
+    /// next start (#4684).
+    #[test]
+    fn the_builder_options_are_kept_in_the_tool_settings() {
+        let mut app = App::headless();
+        app.builder.use_guides = true;
+        app.builder.use_page = true;
+        app.builder.remove_leftovers = true;
+        let prefs = app.tool_prefs();
+        let mut next = App::headless();
+        assert!(!next.builder.use_guides);
+        next.apply_tool_prefs(&prefs);
+        assert!(next.builder.use_guides && next.builder.use_page && next.builder.remove_leftovers);
+        assert!(!next.builder.use_grid && !next.builder.keep_originals);
     }
 }

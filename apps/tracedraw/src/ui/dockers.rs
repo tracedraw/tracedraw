@@ -2288,15 +2288,8 @@ fn properties(app: &mut App, ui: &mut Ui) {
     }
     // Bitmap effects: a bitmap's, or a vector object's.
     sections.push(("effects", "docker.fx", SectionIcon::Effects));
-    // A drop shadow: what it is, and Edit Shadow to the Drop Shadow tool.
-    let shadow = app.selected_shadow().map(|(_, sh, _)| sh);
-    if shadow.is_some() {
-        sections.push((
-            "shadow",
-            "tool.drop_shadow",
-            SectionIcon::Tool(crate::tools::Tool::DropShadow),
-        ));
-    }
+    // A drop shadow has its row in FX, with its eye and Edit; the
+    // section of its own that showed it a second time is gone (#4676).
     if matches!(first.kind, ShapeKind::Text { .. }) {
         sections.push((
             "character",
@@ -2539,18 +2532,6 @@ fn properties(app: &mut App, ui: &mut Ui) {
                     ui.add_space(2.0);
                 }
                 crate::ui::effect_dialog::fx_section(app, ui, id);
-            }
-            "shadow" => {
-                if let Some(sh) = shadow {
-                    ui.label(shadow_summary(&sh));
-                    if ui
-                        .ibutton("context.edit_shadow")
-                        .rich_tip(tr("docker.edit_shadow_tip"))
-                        .clicked()
-                    {
-                        app.edit_shadow();
-                    }
-                }
             }
             "character" => {
                 if matches!(first.kind, ShapeKind::Text { .. }) {
@@ -3282,14 +3263,13 @@ fn section_button_id(id: &str) -> egui::Id {
 }
 
 /// Every section the Properties docker can show, whatever is selected.
-const PROPERTIES_SECTIONS: [&str; 9] = [
+const PROPERTIES_SECTIONS: [&str; 8] = [
     "qr",
     "outline",
     "fill",
     "transparency",
     "corners",
     "effects",
-    "shadow",
     "character",
     "summary",
 ];
