@@ -4,7 +4,7 @@ Versions follow the tags of this repository; every push to `main` also
 publishes a nightly build. [`docs/features.md`](docs/features.md) has the
 full, row-by-row status.
 
-## Unreleased
+## 0.54.0 (2026-11-30)
 
 - The property bar no longer flickers or keeps changing height when it wraps on to more rows: its rows stay put while the window and its controls keep their size, and a bar too long for its rows slides on one row until its controls change instead of switching back and forth (#4618).
 - VBA macros: a form that switches between frames by moving one over another shows only the frame on top; the controls of every frame used to draw over each other, and what sits in a frame or page is now cut at its edges (#4610).
@@ -82,13 +82,13 @@ full, row-by-row status.
 - Objects panel: whole layers can be dragged to reorder them and dropped on another page to move them there (#4426; PR #4428 by Anton Karpov).
 - Formulas are inserted with fewer nodes, and the Pick tool no longer covers them with node marks (#4453).
 - Effects and Properties panels: the drop shadow has a row of its own with an eye to hide it and bring it back as it was, Edit and remove (#4454).
-- Shape Builder: Use Page lets the page's edges cut the objects into parts, and with nothing selected the page itself is a part (#4458).
+- Merging overlapping parts with a drag: Use Page lets the page's edges cut the objects into parts, and with nothing selected the page itself is a part (#4458).
 - Object Styles: a style can be kept for all drawings; new drawings start with those styles and any drawing can add them from the panel (#4416).
 - TraceCut Shape Nesting: a stock of several sheet sizes, each with how many there are, and Smallest sheet that fits, which changes each sheet for the smallest size that still holds its objects; both nesting tools nest copies of each object, can put each sheet on a new page of its size ready to print or export as PDF, add a bleed, cut lines and crop marks round each object, and give the share of each sheet used (#4460).
 - Toolbox "+" menu (quick customize) reorganized: a section per flyout with a check box, picture and name, then a row per tool with its own check box, picture, name and shortcut, so single tools can be left out of a flyout (the last one stays); no more long comma lists that wrapped, the list scrolls and Reset / Customize... stay below it. The Outline flyout stays unticked at first, as the toolbox hides it until it is ticked.
-- Shape Builder: with Use Guidelines on, a place off the objects that two or more guidelines close in together with an object's edge is a part (#4456).
-- Shape Builder: outlines are drawn as one joined line, so an ellipse shows no notches at the joins of its arcs when zoomed in (#4457).
-- Shape Builder: Delete Segment with the selection only (Alt) reaches an object picked inside a group, without its siblings (#4412).
+- Merging overlapping parts with a drag: with Use Guidelines on, a place off the objects that two or more guidelines close in together with an object's edge is a part (#4456).
+- Merging overlapping parts with a drag: outlines are drawn as one joined line, so an ellipse shows no notches at the joins of its arcs when zoomed in (#4457).
+- Merging overlapping parts with a drag: Delete Segment with the selection only (Alt) reaches an object picked inside a group, without its siblings (#4412).
 - Shape tool: Ctrl+click picks an object inside a group, one level further in at each click, so its nodes can be edited without ungrouping (#4417).
 - Guidelines panel: Alt+A and Alt+M add and modify from the position typed, instead of typing the letter into the box, and the box keeps the focus with its value selected for the next one (#4418).
 - Guidelines panel: after Delete, the next guideline of the list is selected, so Delete again takes it too (#4420).
@@ -104,7 +104,7 @@ full, row-by-row status.
 - Panel columns split in two keep a group of tabs in each part: tabs dragged onto the lower part, or past the line in the tab strip, join the lower group, whose tabs start at the height of the lower panel; a click on one shows it below while the upper panel stays, and both groups come back with the workspace (#4372).
 - Contour tool: dragging an object that already has a contour goes on from that contour instead of starting again; hold Shift for fine steps (#4364).
 - Block shadow: a new Expand box on the property bar grows the shadow all round (#4378).
-- Shape Builder: Use grid on the property bar cuts the pieces by the grid lines, as Use guidelines does with guides (#4390).
+- Merging overlapping parts with a drag: Use grid on the property bar cuts the pieces by the grid lines, as Use guidelines does with guides (#4390).
 - Ctrl+Shift+V (Paste in View) works on Windows when the clipboard holds no text, and can be captured in Options > Customization > Commands: the key's own press can be dropped there, so the command also fires from its release (#4380; PR #4382 by SnakyWarrior).
 - Moving objects snaps their edges and middle onto slanted guidelines, and slanted guidelines draw thinner (#4383).
 - Tabs dialog: when the text has no Tab yet, a hint says that leaders fill the space a Tab leaves (#4366).
