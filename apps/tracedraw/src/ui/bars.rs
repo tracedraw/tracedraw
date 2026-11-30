@@ -1684,9 +1684,11 @@ fn toolbar_body(app: &mut App, ui: &mut Ui, bar: Bar) -> f32 {
             overflow::row(ui, "property", |ui| property_bar_body(app, ui))
         }
         Bar::Property => {
-            let (len, rows) = overflow::wrapped_row(ui, "property", PROPERTY_MAX_ROWS, |ui| {
-                property_bar_body(app, ui)
-            });
+            let row_h = Bar::Property.inner_height_at(crate::theme::bar_size());
+            let (len, rows) =
+                overflow::wrapped_row(ui, "property", PROPERTY_MAX_ROWS, row_h, |ui| {
+                    property_bar_body(app, ui)
+                });
             set_property_rows(app, &ui.ctx().clone(), rows);
             len
         }
@@ -2459,6 +2461,58 @@ mod tests {
         }
         assert!(property_rows() >= 2);
         assert!(right <= width + 0.5, "an item reaches {right}");
+    }
+
+    /// The second row of a wrapped property bar is drawn inside its band,
+    /// right under the first: the first row is one row high, not as tall
+    /// as the whole band, which pushed the second row below the band, out
+    /// of sight (#4630, #4649); and no item lies past the window's right
+    /// edge.
+    #[test]
+    fn a_wrapped_property_bar_shows_its_second_row_in_the_band() {
+        use crate::tools::Tool;
+        for tool in [Tool::Pen, Tool::Rectangle, Tool::Ellipse] {
+            let mut app = App::headless();
+            app.show_welcome = false;
+            app.settings.bars.property_scroll = false;
+            app.set_tool(tool);
+            let ctx = crate::theme::ui_context();
+            let width = 1346.0;
+            let mut lowest = 0.0f32;
+            let mut right = 0.0f32;
+            let mut band = Rect::NOTHING;
+            for _ in 0..5 {
+                let input = egui::RawInput {
+                    screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(width, 900.0))),
+                    ..Default::default()
+                };
+                let mut out = ctx.run_ui(input, |ui| crate::ui::root(&mut app, ui));
+                out.textures_delta.clear();
+                band = app
+                    .bar_rows
+                    .iter()
+                    .flat_map(|r| r.slots.iter())
+                    .find(|(bar, _)| *bar == Bar::Property)
+                    .map(|(_, rect)| *rect)
+                    .expect("the property bar");
+                let drawn: Vec<Rect> = out
+                    .shapes
+                    .iter()
+                    .filter(|c| band.expand(1.0).contains_rect(c.clip_rect))
+                    .map(|c| c.shape.visual_bounding_rect())
+                    .filter(|r| r.is_positive())
+                    .collect();
+                lowest = drawn.iter().map(|r| r.bottom()).fold(0.0, f32::max);
+                right = drawn.iter().map(|r| r.right()).fold(0.0, f32::max);
+            }
+            assert!(property_rows() >= 2, "{tool:?} wraps at {width}");
+            assert!(
+                lowest <= band.bottom() + 0.5,
+                "{tool:?}: an item reaches {lowest}, the band ends at {}",
+                band.bottom()
+            );
+            assert!(right <= width + 0.5, "{tool:?}: an item reaches x {right}");
+        }
     }
 
     /// The texts drawn over the property bar's band in one frame.

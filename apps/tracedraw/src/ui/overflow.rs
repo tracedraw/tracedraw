@@ -396,11 +396,15 @@ pub fn wraps_again(slid_at: f32, room: f32, content: f32, max_rows: u8, was: Opt
 /// lengths the groups had in the frame before. A bar longer than its
 /// rows slides on one row as [`row`] does. The length the bar takes
 /// along its longest row, and the rows it takes; the band is given that
-/// many rows in the next frame.
+/// many rows in the next frame. Each row is `row_height` high: the items
+/// are laid out in a row of that height, not in the whole band, which is
+/// taller once the bar wraps (a first row as tall as the band pushed the
+/// second one below it, out of sight, #4630).
 pub fn wrapped_row(
     ui: &mut Ui,
     id_salt: &str,
     max_rows: u8,
+    row_height: f32,
     add: impl FnOnce(&mut Ui),
 ) -> (f32, u8) {
     let id = ui.make_persistent_id(("bar_wrap", id_salt));
@@ -430,7 +434,7 @@ pub fn wrapped_row(
         UiBuilder::new()
             .max_rect(Rect::from_min_size(
                 full.min,
-                Vec2::new(100_000.0, full.height().max(1.0)),
+                Vec2::new(100_000.0, row_height.min(full.height()).max(1.0)),
             ))
             .layout(Layout::left_to_right(Align::Center).with_main_wrap(true)),
     );
@@ -965,7 +969,7 @@ mod tests {
         let mut out = ctx.run_ui(input, |ui| {
             ui.spacing_mut().item_spacing.x = 0.0;
             let had = ui.available_width();
-            let n = wrapped_row(ui, "jitter", 3, |ui| {
+            let n = wrapped_row(ui, "jitter", 3, 20.0, |ui| {
                 for (i, w) in widths.iter().enumerate() {
                     if i > 0 {
                         bar_separator(ui, SEP_W);
