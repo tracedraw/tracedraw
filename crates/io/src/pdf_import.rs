@@ -499,6 +499,10 @@ fn pdf_string(b: &[u8]) -> String {
 #[derive(Clone)]
 struct GState {
     ctm: Affine,
+    /// The CTM the content stream started with (the page's, or a form's
+    /// at its `Do` with its own matrix): pattern space is placed from
+    /// it, not from the CTM at the time the pattern is chosen (8.7.2).
+    pattern_ctm: Affine,
     fill: Option<Color>,
     stroke: Option<Color>,
     fill_pattern: Option<Fill>,
@@ -528,6 +532,7 @@ impl Default for GState {
     fn default() -> Self {
         GState {
             ctm: Affine::IDENTITY,
+            pattern_ctm: Affine::IDENTITY,
             fill: Some(Color::BLACK),
             stroke: Some(Color::BLACK),
             fill_pattern: None,
@@ -1745,6 +1750,7 @@ impl<'a> Importer<'a> {
         let content = self.doc.get_page_content(page_id);
         let mut gs = GState {
             ctm: base,
+            pattern_ctm: base,
             ..GState::default()
         };
         self.shapes.clear();
@@ -2826,6 +2832,7 @@ impl<'a> Importer<'a> {
         {
             gs.ctm *= m;
         }
+        gs.pattern_ctm = gs.ctm;
         if let Some(b) = self
             .get(&stream.dict, b"BBox")
             .and_then(|o| self.rect_of(o))
@@ -3282,7 +3289,9 @@ impl<'a> Importer<'a> {
                 .get(&pd, b"Shading")
                 .and_then(|o| self.dict_of(o))
                 .cloned()?;
-            return self.shading_fill(&sh, gs.ctm * matrix).map(Fill::Fountain);
+            return self
+                .shading_fill(&sh, gs.pattern_ctm * matrix)
+                .map(Fill::Fountain);
         }
         // Tiling pattern: the tile content is rendered into a vector
         // pattern fill when it is small enough, else its average colour.
@@ -3306,12 +3315,37 @@ impl<'a> Importer<'a> {
             // the page's open clip frame set aside and taken up again after.
             let saved_open = self.open.take();
             let saved = std::mem::take(&mut self.shapes);
-            let m = gs.ctm * matrix;
-            let scale = Self::scale_of(m);
+            // Pattern space to the page: the pattern's matrix from the
+            // CTM its content stream started with, not the CTM of the
+            // moment (a fill chosen after a `cm` that scales the text
+            // would otherwise blow the tiles up by that scale).
+            let m = gs.pattern_ctm * matrix;
+            let [a, b, c, d, _, _] = m.as_coeffs();
+            // Tiles that stay upright (flipped or not) are drawn in their
+            // own mm with Y up, from the corner of the box nearest the
+            // origin, and placed where that corner falls on the page;
+            // turned ones keep the scale only.
+            let upright = b.abs() < 1e-9 && c.abs() < 1e-9;
+            let (sx, sy) = if upright {
+                (a, d)
+            } else {
+                let s = Self::scale_of(m);
+                (s, s)
+            };
+            let corner = Point::new(
+                if sx < 0.0 { bbox.x1 } else { bbox.x0 },
+                if sy < 0.0 { bbox.y1 } else { bbox.y0 },
+            );
             let mut inner = GState {
-                ctm: Affine::scale(scale) * Affine::translate((-bbox.x0, -bbox.y0)),
+                ctm: Affine::scale_non_uniform(sx, sy) * Affine::translate((-corner.x, -corner.y)),
                 ..GState::default()
             };
+            // The tile stream's `Matrix` is the pattern's, taken in `m`
+            // above: drawing the tile as a form must not apply it again,
+            // or a pattern placed away from the origin draws its content
+            // outside its own tile and fills with nothing (#4632).
+            let mut tile = tile.clone();
+            tile.dict.remove(b"Matrix");
             let before = self.ops;
             self.draw_form(&tile, &mut inner, depth + 1);
             self.ops = before + 1;
@@ -3322,13 +3356,19 @@ impl<'a> Importer<'a> {
                 return None;
             }
             let tile_size = Size::new(
-                (xstep.abs() * scale).max(tracedraw_core::Pattern::MIN_TILE_MM),
-                (ystep.abs() * scale).max(tracedraw_core::Pattern::MIN_TILE_MM),
+                (xstep * sx).abs().max(tracedraw_core::Pattern::MIN_TILE_MM),
+                (ystep * sy).abs().max(tracedraw_core::Pattern::MIN_TILE_MM),
             );
+            let at = m * corner;
+            let placement = tracedraw_core::style::PatternPlacement {
+                offset_x: if upright { at.x } else { 0.0 },
+                offset_y: if upright { at.y } else { 0.0 },
+                ..Default::default()
+            };
             return Some(Fill::Pattern(tracedraw_core::Pattern::Vector {
                 shapes,
                 tile: tile_size,
-                placement: Default::default(),
+                placement,
             }));
         }
         None
@@ -7108,6 +7148,47 @@ mod tests {
         assert_eq!(p.shapes.len(), 1, "{:?}", imp.warnings);
         assert!(matches!(p.shapes[0].fill, Fill::Pattern(_)));
         assert!(imp.warnings.is_empty(), "{:?}", imp.warnings);
+    }
+
+    /// A tiling pattern placed away from the origin by its matrix, and
+    /// chosen after a `cm` that scales the text, keeps its tiles at the
+    /// size and place its matrix gives from the page: the tile's content
+    /// was moved by the pattern's matrix a second time, out of its own
+    /// tile, and the tiles were scaled by the `cm`, so text filled with
+    /// a gradient picture came out with no gradient (#4632).
+    #[test]
+    fn a_tiling_pattern_keeps_its_place_and_size() {
+        let tile = stream(
+            "/Type /Pattern /PatternType 1 /PaintType 1 /TilingType 1 /BBox [0 0 20 10] \
+             /XStep 20 /YStep 10 /Matrix [1 0 0 1 40 30]",
+            "0 0 1 rg 0 0 20 10 re f",
+        );
+        let bytes = one_page(
+            "q 3 0 0 3 0 0 cm /Pattern cs /P scn 10 5 10 5 re f Q",
+            "<< /Pattern << /P 5 0 R >> >>",
+            &[tile],
+        );
+        let mut ids = IdSource::default();
+        let imp = parse(&bytes, &mut ids).expect("parse");
+        let p = &imp.pages[0];
+        assert_eq!(p.shapes.len(), 1, "{:?}", imp.warnings);
+        let Fill::Pattern(tracedraw_core::Pattern::Vector {
+            shapes,
+            tile,
+            placement,
+        }) = &p.shapes[0].fill
+        else {
+            panic!("{:?}", p.shapes[0].fill);
+        };
+        assert!((tile.width - 20.0 * PT_MM).abs() < 1e-6, "{tile:?}");
+        assert!((tile.height - 10.0 * PT_MM).abs() < 1e-6, "{tile:?}");
+        assert!((placement.offset_x - 40.0 * PT_MM).abs() < 1e-6);
+        assert!((placement.offset_y - 30.0 * PT_MM).abs() < 1e-6);
+        // The tile's square fills its own tile, not a place 40 pt away.
+        let b = shapes[0].bounds();
+        assert!(b.x0.abs() < 1e-6 && b.y0.abs() < 1e-6, "{b:?}");
+        assert!((b.x1 - 20.0 * PT_MM).abs() < 1e-6, "{b:?}");
+        assert!((b.y1 - 10.0 * PT_MM).abs() < 1e-6, "{b:?}");
     }
 
     /// A PDF in RGB colours, clipped ones too, opens as an RGB document,

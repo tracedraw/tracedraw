@@ -6,6 +6,7 @@ full, row-by-row status.
 
 ## Unreleased
 
+- PDF import: text and shapes filled with a tiling pattern (a gradient picture, as some online design tools save gradient text) keep the pattern at its own size and place; the pattern was drawn outside its tile, or scaled with the text, and the gradient was lost (#4632).
 - PDF export: Compress pictures and Target file size get a Page choice (A4, A5, A6, Same as Document or a custom size), so the PDF can be made smaller and set to another page size in one step; each page is scaled to fit and centred, never stretched (#4617).
 - The 32-bit Windows build compiles again: the Explorer preview pane handed the window a value of the wrong width on 32-bit Windows, so 0.54.0 shipped without its 32-bit setup and portable zip.
 
