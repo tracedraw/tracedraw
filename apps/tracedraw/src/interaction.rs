@@ -1159,13 +1159,43 @@ impl App {
     /// one over an object that is not selected takes the press, as in
     /// CorelDRAW (#2640: over a picture first, then over any object, a
     /// shape or a group too); over what is selected the press still moves
-    /// the selection. The rotation handles of a guideline in rotate mode
-    /// win over everything.
+    /// the selection. A line or an object with no fill, hit on its
+    /// outline, takes the press too: it lies on the guideline, and the
+    /// guideline can still be taken anywhere else along it (#4651). The
+    /// rotation handles of a guideline in rotate mode win over everything.
     pub fn guide_wins_press(&self, p: Point) -> bool {
         if self.guide_rotate.is_some() {
             return true;
         }
-        self.over_selection(p) != Some(true)
+        if self.over_selection(p) == Some(true) {
+            return false;
+        }
+        let fill_open = self.doc().metadata.fill_open_curves;
+        let tol = self.object_pick_tol();
+        let on_outline = self
+            .hit_chain(p)
+            .last()
+            .and_then(|id| self.doc().find_shape(*id).map(|s| (*id, s)))
+            .is_some_and(|(id, s)| {
+                let unfilled = (s.kind.is_open_curve() && !fill_open)
+                    || (matches!(s.fill, Fill::None)
+                        && matches!(
+                            s.kind,
+                            ShapeKind::Path { .. }
+                                | ShapeKind::Rect { .. }
+                                | ShapeKind::Ellipse { .. }
+                                | ShapeKind::Polygon { .. }
+                        ));
+                if !unfilled {
+                    return false;
+                }
+                use tracedraw_core::geometry::ParamCurveNearest as _;
+                let to_page = self.doc().parent_transform(id).unwrap_or_default();
+                (to_page * s.page_path())
+                    .segments()
+                    .any(|seg| seg.nearest(p, 1e-6).distance_sq.sqrt() <= tol)
+            });
+        !on_outline
     }
 
     /// Whether a Pick press at `p` lands on what is selected: `None`

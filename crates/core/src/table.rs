@@ -353,36 +353,36 @@ impl Table {
     /// first, the table's border where a side has none of its own. A line
     /// shared by two cells takes the setting of the cell that has one (the
     /// cell below or to the right when both do). With separated borders
-    /// every cell draws its own box and the table its outline.
+    /// every cell draws its own box, closed when its sides share an
+    /// outline, and the table no outline of its own (#4687).
     pub fn border_paths(&self) -> Vec<(Stroke, BezPath)> {
         let mut groups: Vec<(Stroke, BezPath)> = Vec::new();
-        let mut add = |s: Option<Stroke>, a: Point, b: Point| {
+        // A run of points, closed into a box when `closed`.
+        let mut add_run = |s: Option<Stroke>, pts: &[Point], closed: bool| {
             let Some(s) = s else {
                 return;
             };
-            if let Some((_, p)) = groups.iter_mut().find(|(g, _)| *g == s) {
-                p.move_to(a);
-                p.line_to(b);
-            } else {
-                let mut p = BezPath::new();
-                p.move_to(a);
-                p.line_to(b);
-                groups.push((s, p));
+            let i = match groups.iter().position(|(g, _)| *g == s) {
+                Some(i) => i,
+                None => {
+                    groups.push((s, BezPath::new()));
+                    groups.len() - 1
+                }
+            };
+            let p = &mut groups[i].1;
+            p.move_to(pts[0]);
+            for q in &pts[1..] {
+                p.line_to(*q);
+            }
+            if closed {
+                p.close_path();
             }
         };
         if self.spacing.is_some() {
-            if let Some(b) = &self.border {
-                let r = self.rect;
-                let corners = [
-                    Point::new(r.x0, r.y1),
-                    Point::new(r.x1, r.y1),
-                    Point::new(r.x1, r.y0),
-                    Point::new(r.x0, r.y0),
-                ];
-                for i in 0..4 {
-                    add(Some(b.clone()), corners[i], corners[(i + 1) % 4]);
-                }
-            }
+            // Each cell is a box of its own, closed when its four sides
+            // share one outline; the table draws no outline round them,
+            // which lay half the spacing outside the outer cells and
+            // doubled their borders (#4687).
             for cell in &self.cells {
                 if self.covered(cell.row, cell.col) {
                     continue;
@@ -390,10 +390,24 @@ impl Table {
                 let r = self.cell_box(cell);
                 let (tl, tr) = (Point::new(r.x0, r.y1), Point::new(r.x1, r.y1));
                 let (bl, br) = (Point::new(r.x0, r.y0), Point::new(r.x1, r.y0));
-                add(self.resolve(&cell.borders.top), tl, tr);
-                add(self.resolve(&cell.borders.right), tr, br);
-                add(self.resolve(&cell.borders.bottom), br, bl);
-                add(self.resolve(&cell.borders.left), bl, tl);
+                let sides = [
+                    self.resolve(&cell.borders.top),
+                    self.resolve(&cell.borders.right),
+                    self.resolve(&cell.borders.bottom),
+                    self.resolve(&cell.borders.left),
+                ];
+                let same = sides[0]
+                    .as_ref()
+                    .is_some_and(|s| sides.iter().all(|x| x.as_ref() == Some(s)));
+                if same {
+                    add_run(sides[0].clone(), &[tl, tr, br, bl], true);
+                    continue;
+                }
+                let [t, rt, b, l] = sides;
+                add_run(t, &[tl, tr], false);
+                add_run(rt, &[tr, br], false);
+                add_run(b, &[br, bl], false);
+                add_run(l, &[bl, tl], false);
             }
             return groups;
         }
@@ -434,14 +448,14 @@ impl Table {
                 match &run {
                     Some((rs, _)) if *rs == s => {}
                     Some((rs, x0)) => {
-                        add(rs.clone(), Point::new(*x0, y), Point::new(x, y));
+                        add_run(rs.clone(), &[Point::new(*x0, y), Point::new(x, y)], false);
                         run = Some((s, x));
                     }
                     None => run = Some((s, x)),
                 }
             }
             if let Some((rs, x0)) = run {
-                add(rs, Point::new(x0, y), Point::new(self.col_x(cols), y));
+                add_run(rs, &[Point::new(x0, y), Point::new(self.col_x(cols), y)], false);
             }
         }
         // Vertical lines: line k is the left of column k.
@@ -464,14 +478,14 @@ impl Table {
                 match &run {
                     Some((rs, _)) if *rs == s => {}
                     Some((rs, y0)) => {
-                        add(rs.clone(), Point::new(x, *y0), Point::new(x, y));
+                        add_run(rs.clone(), &[Point::new(x, *y0), Point::new(x, y)], false);
                         run = Some((s, y));
                     }
                     None => run = Some((s, y)),
                 }
             }
             if let Some((rs, y0)) = run {
-                add(rs, Point::new(x, y0), Point::new(x, self.row_top(rows)));
+                add_run(rs, &[Point::new(x, y0), Point::new(x, self.row_top(rows))], false);
             }
         }
         groups
@@ -1060,8 +1074,10 @@ mod tests {
         assert!((black - 60.0).abs() < 1e-6, "{black}");
     }
 
+    /// Separated borders: each cell is a closed box of its own, and no
+    /// table outline doubles the outer cells' borders (#4687).
     #[test]
-    fn separated_borders_shrink_cells_and_draw_the_outline() {
+    fn separated_borders_make_a_closed_box_per_cell() {
         let mut t = grid(1, 2);
         t.spacing = Some([2.0, 4.0]);
         let c = t.cells[0].clone();
@@ -1069,8 +1085,29 @@ mod tests {
         assert_eq!(b, Rect::new(1.0, 2.0, 9.0, 8.0));
         let g = t.border_paths();
         let len: f64 = g.iter().map(|(_, p)| total(p)).sum();
-        // Table outline 60 + two boxes of 8 x 6.
-        assert!((len - (60.0 + 2.0 * 28.0)).abs() < 1e-6, "{len}");
+        // Two boxes of 8 x 6.
+        assert!((len - 2.0 * 28.0).abs() < 1e-6, "{len}");
+        let closes = g
+            .iter()
+            .flat_map(|(_, p)| p.elements().iter())
+            .filter(|e| matches!(e, crate::geometry::PathEl::ClosePath))
+            .count();
+        assert_eq!(closes, 2);
+    }
+
+    /// Expanded (as Convert to Curves does), a table with separated
+    /// borders gives one closed curve a cell (#4687).
+    #[test]
+    fn separated_borders_expand_to_closed_curves() {
+        let mut t = grid(3, 4);
+        t.spacing = Some([1.0, 1.0]);
+        let shape = crate::Shape::new(crate::ShapeId(1), crate::ShapeKind::Table(t));
+        let closed = shape
+            .expand(&[])
+            .iter()
+            .filter(|s| matches!(s.kind, crate::ShapeKind::Path { closed: true, .. }))
+            .count();
+        assert_eq!(closed, 12);
     }
 
     #[test]

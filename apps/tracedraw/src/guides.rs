@@ -2035,6 +2035,24 @@ mod tests {
         assert!(app.selection.is_empty());
     }
 
+    /// #4651: a line drawn on a guideline is picked by a click on it; the
+    /// guideline is still taken along the rest of its length.
+    #[test]
+    fn a_line_on_a_guideline_takes_the_click() {
+        let mut app = app();
+        let mut path = tracedraw_core::geometry::BezPath::new();
+        path.move_to((10.0, 50.0));
+        path.line_to((40.0, 50.0));
+        let id = app
+            .new_shape(tracedraw_core::ShapeKind::Path { path, closed: false })
+            .expect("a line");
+        app.add_guide(Guide::horizontal(50.0));
+        let on_line = Point::new(25.0, 50.0);
+        assert_eq!(app.hit_test(on_line), Some(id));
+        assert!(!app.guide_wins_press(on_line));
+        assert!(app.guide_wins_press(Point::new(70.0, 50.0)));
+    }
+
     /// keeping its distance from it (#1850).
     #[test]
     fn a_guides_rotation_centre_drags_and_snaps_to_a_node() {

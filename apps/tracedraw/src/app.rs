@@ -2515,6 +2515,9 @@ pub struct App {
     /// Shape Recognition's levels and Sketch's settings (their bars).
     pub recognize: crate::recognize::RecognizeSettings,
     pub sketch: crate::recognize::SketchSettings,
+    /// The curve the Sketch tool drew last since it was chosen: only it is
+    /// continued by a stroke started at its end (#4679).
+    pub sketch_last: Option<ShapeId>,
     /// The revision, objects and effect kind of the last effect edit from
     /// a panel or bar, so a slider drag is one undo step.
     pub effect_edit_step: Option<(u64, Vec<ShapeId>, String)>,
@@ -4068,6 +4071,7 @@ impl App {
             connector_radius_step: None,
             recognize: Default::default(),
             sketch: Default::default(),
+            sketch_last: None,
             effect_edit_step: None,
             shadow_step: None,
             deferred_keys: Vec::new(),
@@ -7400,6 +7404,7 @@ impl App {
             self.crop_area = None;
             self.crop_drag = None;
             self.dimension_points.clear();
+            self.sketch_last = None;
             self.previous_tool = self.tool;
             self.tool = tool;
             // Cancel undoes only what the Shape Builder made since it was

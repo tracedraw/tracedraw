@@ -5026,16 +5026,42 @@ impl Shape {
                     }
                 }
                 for (border, path) in t.border_paths() {
-                    let mut b = Shape::new(
-                        placeholder,
-                        ShapeKind::Path {
-                            path,
-                            closed: false,
-                        },
-                    );
-                    b.fill = Fill::None;
-                    b.stroke = Some(border);
-                    out.push(b);
+                    // The closed boxes of separated borders become closed
+                    // curves of their own, one a cell; the lines stay
+                    // together as one open curve (#4687).
+                    let mut lines = BezPath::new();
+                    let mut boxes: Vec<BezPath> = Vec::new();
+                    let mut sub = BezPath::new();
+                    let flush = |sub: &mut BezPath, lines: &mut BezPath| {
+                        for el in sub.elements() {
+                            lines.push(*el);
+                        }
+                        *sub = BezPath::new();
+                    };
+                    for el in path.elements() {
+                        match el {
+                            crate::geometry::PathEl::MoveTo(_) => {
+                                flush(&mut sub, &mut lines);
+                                sub.push(*el);
+                            }
+                            crate::geometry::PathEl::ClosePath => {
+                                sub.push(*el);
+                                boxes.push(std::mem::take(&mut sub));
+                            }
+                            _ => sub.push(*el),
+                        }
+                    }
+                    flush(&mut sub, &mut lines);
+                    let parts = boxes
+                        .into_iter()
+                        .map(|p| (p, true))
+                        .chain((!lines.elements().is_empty()).then_some((lines, false)));
+                    for (path, closed) in parts {
+                        let mut b = Shape::new(placeholder, ShapeKind::Path { path, closed });
+                        b.fill = Fill::None;
+                        b.stroke = Some(border.clone());
+                        out.push(b);
+                    }
                 }
                 out
             }
