@@ -4372,6 +4372,7 @@ status.already_open = "{name} is al geopend" # mt
 status.anchor_added = "Anker toegevoegd. Sleep om het te verplaatsen, Delete of dubbelklik om het te verwijderen"
 status.anchor_hint = "Klik binnen het object om een anker toe te voegen; verbindingslijnen kleven aan ankers"
 status.area_fill_open = "Hier is geen ingesloten gebied"
+status.live_fill_chosen = "Live vulling gekozen: klik op een kleur om die te wijzigen, of op Geen kleur om haar te verwijderen"
 status.arrowhead_created = "Pijlpunt gemaakt van de selectie; kies hem in Omtrek > Begin of Einde"
 status.arrowhead_needs_curve = "Selecteer één gesloten curve om een pijlpunt te maken"
 status.auto_backup_saved = "Automatische back-up opgeslagen"

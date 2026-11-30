@@ -33026,3 +33026,42 @@ fn a_stop_added_after_removing_all_is_the_only_one() {
     let stops = tab_stops_of(&app, id);
     assert_eq!(stops.len(), 1, "{stops:?}");
 }
+
+#[test]
+fn a_press_just_beside_the_selection_moves_it_not_the_object_behind() {
+    // #4167: a picture selected over a background; the press that missed
+    // its edge by a pixel or two dragged the background away instead.
+    let mut app = App::headless();
+    app.view.zoom = 2.0;
+    let solid = |app: &mut App, r: Rect| {
+        let id = app
+            .new_shape(ShapeKind::Rect {
+                rect: r,
+                radius: 0.0,
+                corners: None,
+            })
+            .expect("rect");
+        app.select(vec![id]);
+        app.apply_fill(tracedraw_core::Fill::Solid(tracedraw_core::Color::rgb8(
+            30, 30, 200,
+        )));
+        id
+    };
+    let behind = solid(&mut app, Rect::new(50.0, 50.0, 250.0, 250.0));
+    let picture = solid(&mut app, Rect::new(100.0, 100.0, 150.0, 150.0));
+    let tol = app.object_pick_tol();
+    // Not selected: what the pointer is over takes the press.
+    app.select(Vec::new());
+    let beside = Point::new(150.0 + tol + 1.0, 120.0);
+    assert_eq!(app.press_target(beside, false), Some(behind));
+    // Selected: a press a pixel or two off its edge moves it.
+    app.select(vec![picture]);
+    assert_eq!(app.press_target(beside, false), Some(picture));
+    assert_eq!(app.press_target(Point::new(99.0, 99.0), false), Some(picture));
+    // Farther off, the object behind is pressed as before.
+    assert_eq!(app.press_target(Point::new(170.0, 120.0), false), Some(behind));
+    // An object in front of the selection still takes the press.
+    let front = solid(&mut app, Rect::new(152.0, 100.0, 200.0, 150.0));
+    app.select(vec![picture]);
+    assert_eq!(app.press_target(Point::new(153.0, 120.0), false), Some(front));
+}

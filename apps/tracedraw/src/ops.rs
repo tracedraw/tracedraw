@@ -1881,6 +1881,62 @@ fn simplified(
     })
 }
 
+/// How close (mm) a piece of an open curve may lie to the edge of a
+/// closed object and still count as running along it (#4207).
+const EDGE_TOL: f64 = 0.02;
+
+/// Whether a point of `seg` away from its ends lies further than `tol`
+/// from every outline of `regions`.
+fn leaves_the_edges(seg: kurbo::PathSeg, regions: &[tracedraw_core::BezPath], tol: f64) -> bool {
+    use kurbo::ParamCurve;
+    [0.25, 0.5, 0.75].iter().any(|&t| {
+        let p = seg.eval(t);
+        regions.iter().all(|r| {
+            crate::canvas::nearest_on_path(r, p).is_none_or(|(_, d)| d > tol)
+        })
+    })
+}
+
+/// The parts of the open `line` outside the closed `regions` that do not
+/// only run along their edges.
+fn off_the_edges(
+    line: &tracedraw_core::BezPath,
+    regions: &[tracedraw_core::BezPath],
+    tol: f64,
+) -> tracedraw_core::BezPath {
+    let mut out = tracedraw_core::BezPath::new();
+    let mut end: Option<kurbo::Point> = None;
+    for seg in line.segments() {
+        if !leaves_the_edges(seg, regions, tol) {
+            end = None;
+            continue;
+        }
+        use kurbo::ParamCurve;
+        let a = seg.start();
+        if end.is_none_or(|e| (e - a).hypot() > 1e-9) {
+            out.move_to(a);
+        }
+        match seg {
+            kurbo::PathSeg::Line(l) => out.line_to(l.p1),
+            kurbo::PathSeg::Quad(q) => out.quad_to(q.p1, q.p2),
+            kurbo::PathSeg::Cubic(c) => out.curve_to(c.p1, c.p2, c.p3),
+        }
+        end = Some(seg.end());
+    }
+    out
+}
+
+/// Whether the open `line` runs only inside the closed `regions` or along
+/// their edges (#4207).
+fn line_within(line: &tracedraw_core::BezPath, regions: &[tracedraw_core::BezPath], tol: f64) -> bool {
+    use tracedraw_core::shaping::{cut_open, Keep};
+    if regions.is_empty() {
+        return false;
+    }
+    let outside = cut_open(line, regions, Keep::Outside);
+    off_the_edges(&outside, regions, tol).elements().is_empty()
+}
+
 /// The area an object covers on the page, as an outline read with the
 /// even-odd rule, for the shaping operations: text and curves set to the
 /// nonzero rule (#1919) without holes where their contours overlap, and
@@ -2138,6 +2194,32 @@ impl App {
             self.weld_open_curves();
             return;
         }
+        // Weld with an open curve as the target whose line runs only
+        // inside the closed objects selected with it or along their edges
+        // (a star drawn with the Pen whose areas Area Fill filled, all
+        // selected): the line adds nothing to the area, so it goes with
+        // the welded objects and the last closed one keeps its
+        // attributes. It was the target, so its leftover pieces along the
+        // edges came back as lines across the welded shape (#4207).
+        let mut swallowed: Vec<tracedraw_core::ShapeId> = Vec::new();
+        let kept = if matches!(op, Shaping::Weld) && open(&kept) {
+            let regions: Vec<tracedraw_core::BezPath> = ordered
+                .iter()
+                .filter(|s| !open(s))
+                .map(Shape::page_path)
+                .collect();
+            let closed_last = shapes.iter().rev().find(|s| !open(s)).cloned();
+            match closed_last {
+                Some(c) if line_within(&kept.page_path(), &regions, EDGE_TOL) => {
+                    swallowed.push(kept.id);
+                    ordered.retain(|s| s.id != kept.id);
+                    c
+                }
+                _ => kept,
+            }
+        } else {
+            kept
+        };
         let subtracts = matches!(
             op,
             Shaping::Trim | Shaping::FrontMinusBack | Shaping::BackMinusFront
@@ -2173,6 +2255,7 @@ impl App {
         let target = kept;
         let mut used: Vec<tracedraw_core::ShapeId> = ordered.iter().map(|s| s.id).collect();
         used.extend(&slicer_ids);
+        used.extend(&swallowed);
         // The area each object fills: text and a curve that fills nonzero
         // (#1919) as the even-odd outline of that area, so its overlaps
         // are not read as holes, and a group as what its objects cover
@@ -2195,7 +2278,10 @@ impl App {
                         .iter()
                         .skip(1)
                         .fold(regions[0].clone(), |acc, p| overlay(&acc, p, Op::Weld));
-                    for el in cut_open(&line, &regions, Keep::Outside).elements() {
+                    // Not the pieces that only run along the edges of
+                    // the welded objects (#4207).
+                    let outside = cut_open(&line, &regions, Keep::Outside);
+                    for el in off_the_edges(&outside, &regions, EDGE_TOL).elements() {
                         welded.push(*el);
                     }
                     welded

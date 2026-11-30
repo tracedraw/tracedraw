@@ -4372,6 +4372,7 @@ status.already_open = "{name} è già aperto" # mt
 status.anchor_added = "Ancoraggio aggiunto. Trascinalo per spostarlo, Delete o doppio clic per rimuoverlo"
 status.anchor_hint = "Fai clic all'interno dell'oggetto per aggiungere un ancoraggio; i connettori si agganciano agli ancoraggi"
 status.area_fill_open = "Nessuna area chiusa qui"
+status.live_fill_chosen = "Riempimento dinamico scelto: fai clic su un colore per ricolorarlo, o su Nessun colore per toglierlo"
 status.arrowhead_created = "Punta di freccia creata dalla selezione; sceglila in Contorno > Inizio o Fine"
 status.arrowhead_needs_curve = "Seleziona una curva chiusa per creare una punta di freccia"
 status.auto_backup_saved = "Backup automatico salvato"

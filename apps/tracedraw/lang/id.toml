@@ -4372,6 +4372,7 @@ status.already_open = "{name} sudah terbuka" # mt
 status.anchor_added = "Jangkar ditambahkan. Seret untuk memindahkan, Delete atau klik ganda untuk menghapus"
 status.anchor_hint = "Klik di dalam objek untuk menambah jangkar; konektor menempel pada jangkar"
 status.area_fill_open = "Tidak ada area tertutup di sini"
+status.live_fill_chosen = "Isian langsung dipilih: klik warna untuk mewarnai ulang, atau Tanpa Warna untuk menghapusnya"
 status.arrowhead_created = "Mata panah dibuat dari seleksi; pilih di Garis luar > Awal atau Akhir"
 status.arrowhead_needs_curve = "Pilih satu kurva tertutup untuk membuat mata panah"
 status.auto_backup_saved = "Cadangan otomatis disimpan"

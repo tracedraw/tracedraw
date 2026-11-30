@@ -1183,6 +1183,9 @@ pub struct App {
     pub paste_seen: bool,
     /// A system clipboard read and picture preparation running in the background.
     pub clipboard_paste: Option<crate::clipboard::PendingPaste>,
+    /// The clipboard's text being read off the window's thread for the
+    /// text being edited, and that text (#4636).
+    pub text_paste_read: Option<(std::sync::mpsc::Receiver<Option<String>>, ShapeId)>,
     pub curve: Option<CurveInProgress>,
     /// Undo and redo steps of `curve`, node by node.
     pub curve_steps: CurveSteps,
@@ -2564,6 +2567,9 @@ pub struct App {
     /// group close off as a live fill of the group, which follows its
     /// lines when they move ([`tracedraw_core::live_paint`]).
     pub area_fill_live: bool,
+    /// The live fill a Ctrl+click chose (#4300): its group and its index
+    /// among the group's fills ([`crate::live_fill_pick`]).
+    pub live_fill_pick: Option<(ShapeId, usize)>,
     /// Smart Fill with Use Guidelines on: the guidelines the page shows
     /// close off areas too, as in the Shape Builder (#3863).
     pub area_fill_guides: bool,
@@ -3502,6 +3508,7 @@ impl App {
             pen_editing: false,
             paste_seen: false,
             clipboard_paste: None,
+            text_paste_read: None,
             curve: None,
             text_edit: None,
             ime_preedit: String::new(),
@@ -4081,6 +4088,7 @@ impl App {
             area_outline_color: Color::BLACK,
             area_fill_outline_edges: false,
             area_fill_live: false,
+            live_fill_pick: None,
             area_fill_guides: false,
             mesh_rows: 2,
             mesh_cols: 2,
@@ -9078,6 +9086,11 @@ impl App {
         // With the Table tool, a colour fills the selected cells; so it
         // does for cells chosen with the Pick or the Shape tool (#2707).
         if self.palette_goes_to_cells() && self.table_set_cell_fill(Some(fill.clone())) {
+            return;
+        }
+        // A live fill chosen with Ctrl+click takes the colour alone
+        // (#4300).
+        if self.color_live_fill(&fill) {
             return;
         }
         // Monochrome bitmaps take the colour as their background.

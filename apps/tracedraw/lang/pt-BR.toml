@@ -4372,6 +4372,7 @@ status.already_open = "{name} já está aberto" # mt
 status.anchor_added = "Âncora adicionada. Arraste para mover, Delete ou clique duplo para remover"
 status.anchor_hint = "Clique dentro do objeto para adicionar uma âncora; os conectores encaixam nas âncoras"
 status.area_fill_open = "Nenhuma área fechada aqui"
+status.live_fill_chosen = "Preenchimento ao vivo escolhido: clique numa cor para mudá-la, ou em Sem cor para tirá-lo"
 status.arrowhead_created = "Ponta de seta criada a partir da seleção; escolha-a em Contorno > Início ou Fim"
 status.arrowhead_needs_curve = "Selecione uma curva fechada para criar uma ponta de seta"
 status.auto_backup_saved = "Backup automático salvo"

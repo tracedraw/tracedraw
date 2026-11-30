@@ -526,8 +526,19 @@ fn x11_offers_text_and_files() -> Option<(bool, bool)> {
 /// parts, which the text read stops after the first part, and then wait
 /// for the rest and answer nobody, so the picture never pasted and the
 /// window froze for the reads that waited (#1488).
+///
+/// On Linux the windowing layer reads the text only for a field that
+/// has the keyboard or an active table cell (see
+/// [`note_paste_reads_text_now`]): elsewhere the paste reads the
+/// clipboard off the window's thread, so a program that is slow to hand
+/// over its text (a chat message copied in a browser, #4636) no longer
+/// holds the window until the desktop calls it not responding.
 #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
 pub fn paste_may_read_text() -> bool {
+    #[cfg(all(unix, not(target_os = "macos")))]
+    if !PASTE_READS_TEXT_NOW.load(std::sync::atomic::Ordering::Relaxed) {
+        return false;
+    }
     #[cfg(windows)]
     {
         #[cfg_attr(
@@ -544,6 +555,25 @@ pub fn paste_may_read_text() -> bool {
     }
     #[cfg(not(windows))]
     x11_offers_text_and_files().is_none_or(|(text, _)| text)
+}
+
+/// Whether a paste shortcut now goes to a field or a table cell, which
+/// take the text the windowing layer reads with the key; set each frame.
+#[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+static PASTE_READS_TEXT_NOW: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
+
+/// Set each frame: whether a field or an active table cell has the
+/// keyboard (see [`paste_may_read_text`], #4636).
+#[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+pub fn note_paste_reads_text_now(now: bool) {
+    PASTE_READS_TEXT_NOW.store(now, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// Whether a paste into the text being edited reads the clipboard on a
+/// thread of its own (Linux, where the windowing layer no longer reads
+/// it with the key, #4636).
+fn text_read_off_thread() -> bool {
+    cfg!(all(unix, not(target_os = "macos"), not(target_os = "android"), not(test)))
 }
 
 /// The clipboard's text and files, not its picture (decoding one costs
@@ -1387,6 +1417,10 @@ impl App {
         // While a text is being edited: into the text at the caret
         // (#1377).
         if self.editing_text() {
+            if text.as_deref().is_none_or(str::is_empty) && text_read_off_thread() {
+                self.start_text_paste_read(system_text);
+                return;
+            }
             self.text_paste(text);
             return;
         }
@@ -1474,7 +1508,56 @@ impl App {
     }
 
     pub fn clipboard_paste_busy(&self) -> bool {
-        self.clipboard_paste.is_some() || handed_awaited()
+        self.clipboard_paste.is_some() || self.text_paste_read.is_some() || handed_awaited()
+    }
+
+    /// Read the clipboard's text with `read` on a thread of its own for
+    /// the text being edited; [`App::poll_text_paste_read`] puts it in at
+    /// the caret when it comes (#4636).
+    pub(crate) fn start_text_paste_read(
+        &mut self,
+        read: impl FnOnce() -> Option<String> + Send + 'static,
+    ) {
+        if self.text_paste_read.is_some() {
+            return;
+        }
+        let Some(shape) = self.text_edit.as_ref().map(|te| te.shape) else {
+            return;
+        };
+        let (send, ready) = std::sync::mpsc::channel();
+        match std::thread::Builder::new()
+            .name("clipboard-text".into())
+            .spawn(move || {
+                let _ = send.send(read());
+            }) {
+            Ok(_) => {
+                self.text_paste_read = Some((ready, shape));
+                self.status = tr("status.pasting");
+            }
+            Err(_) => self.text_paste(None),
+        }
+    }
+
+    /// The text read for the text being edited, put in at the caret if
+    /// that text is still being edited. Whether the read still runs.
+    pub fn poll_text_paste_read(&mut self) -> bool {
+        let Some((ready, shape)) = self.text_paste_read.as_ref() else {
+            return false;
+        };
+        let shape = *shape;
+        let text = match ready.try_recv() {
+            Ok(text) => text,
+            Err(std::sync::mpsc::TryRecvError::Empty) => return true,
+            Err(std::sync::mpsc::TryRecvError::Disconnected) => None,
+        };
+        self.text_paste_read = None;
+        if self.status == tr("status.pasting") {
+            self.status.clear();
+        }
+        if self.text_edit.as_ref().is_some_and(|te| te.shape == shape) && self.editing_text() {
+            self.text_paste_text(text.filter(|t| !t.is_empty()));
+        }
+        false
     }
 
     #[cfg(test)]

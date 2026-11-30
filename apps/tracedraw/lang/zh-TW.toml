@@ -4372,6 +4372,7 @@ status.already_open = "{name} 已開啟" # mt
 status.anchor_added = "已新增錨點。拖曳可移動，按 Delete 或按兩下可移除"
 status.anchor_hint = "在物件內按一下即可新增錨點；連接線會貼齊錨點"
 status.area_fill_open = "此處沒有封閉區域"
+status.live_fill_chosen = "已選取即時填色：按一下顏色可重新著色，按一下「無色彩」可移除"
 status.arrowhead_created = "已從選取範圍建立箭頭；請在 外框 > 起點或終點 中選取"
 status.arrowhead_needs_curve = "請選取一條封閉曲線以製作箭頭"
 status.auto_backup_saved = "已儲存自動備份"

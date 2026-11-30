@@ -167,6 +167,7 @@ mod join_tool;
 mod kind_nodes;
 mod knife;
 mod lens;
+mod live_fill_pick;
 mod live_guides;
 #[cfg(test)]
 mod macos_package;
@@ -1243,6 +1244,16 @@ impl eframe::App for Shell {
         files::run_finished(app, ui.ctx());
         // Clipboard pictures are read and encoded away from the UI thread.
         app.poll_clipboard_paste();
+        app.poll_text_paste_read();
+        // A paste shortcut next frame goes to a field or a table cell,
+        // which take the text read with the key; else the paste reads the
+        // clipboard off this thread (#4636).
+        #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+        clipboard::note_paste_reads_text_now(
+            ui.ctx().egui_wants_keyboard_input()
+                || (app.table_edit.is_some()
+                    && matches!(app.tool, crate::tools::Tool::Table | crate::tools::Tool::Text)),
+        );
         // Files a later start handed over (one try_recv when none came).
         #[cfg(not(target_arch = "wasm32"))]
         if let Some(inbox) = &mut self.handed_over {

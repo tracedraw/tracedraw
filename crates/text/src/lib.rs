@@ -4063,6 +4063,15 @@ impl FontSystem {
         {
             return whole;
         }
+        // Every letter the face lacks looked for in the other fonts at
+        // once (#4636).
+        let mut lacking: Vec<char> = text
+            .chars()
+            .filter(|&c| !inherits_face(c) && face_glyph(&face, c).is_none())
+            .collect();
+        lacking.sort_unstable();
+        lacking.dedup();
+        self.prefetch_fallbacks(&lacking, bold, italic);
         // One face for each syllable: the span's when it has all of its
         // letters, else the face that has the first one it lacks (#599).
         let mut runs: Vec<(Range<usize>, fontdb::ID)> = Vec::new();
@@ -4121,6 +4130,18 @@ impl FontSystem {
     }
 
     fn find_fallback(&self, c: char, bold: bool, italic: bool) -> Option<fontdb::ID> {
+        if let Some(id) = self.script_fallback(c, bold, italic) {
+            return Some(id);
+        }
+        if !searched_in_every_face(c) {
+            return None;
+        }
+        self.scan_faces(&[c], bold)[0]
+    }
+
+    /// The face of the fonts made for `c`'s script (see [`script_fonts`])
+    /// that has it, asking for offered families that are not installed.
+    fn script_fallback(&self, c: char, bold: bool, italic: bool) -> Option<fontdb::ID> {
         let weight = if bold {
             fontdb::Weight::BOLD
         } else {
@@ -4130,16 +4151,6 @@ impl FontSystem {
             fontdb::Style::Italic
         } else {
             fontdb::Style::Normal
-        };
-        let covers = |db: &fontdb::Database, id: fontdb::ID| {
-            db.with_face_data(id, |d, i| {
-                ttf_parser::Face::parse(d, i)
-                    .ok()
-                    .filter(has_outlines)
-                    .and_then(|f| f.glyph_index(c).filter(|g| !picture_only(&f, *g)))
-                    .is_some()
-            })
-            .unwrap_or(false)
         };
         for name in script_fonts(c) {
             if !self.has_family(name) {
@@ -4154,26 +4165,95 @@ impl FontSystem {
                 style,
             };
             if let Some(id) = db.query(&q) {
-                if covers(&db, id) {
+                let covers = db
+                    .with_face_data(id, |d, i| {
+                        ttf_parser::Face::parse(d, i)
+                            .ok()
+                            .filter(has_outlines)
+                            .and_then(|f| f.glyph_index(c).filter(|g| !picture_only(&f, *g)))
+                            .is_some()
+                    })
+                    .unwrap_or(false);
+                if covers {
                     return Some(id);
                 }
             }
         }
-        if !searched_in_every_face(c) {
-            return None;
-        }
+        None
+    }
+
+    /// For each of `chars`, a face of any font that has it: upright
+    /// faces of the weight asked for first. All of them in one pass over
+    /// the installed faces, each face read once: a pass for each letter
+    /// read every font on the computer again for each emoji or letter of
+    /// another script no font had, so pasting a chat message with a few
+    /// of them held the window for many seconds on a computer with many
+    /// fonts (#4636).
+    fn scan_faces(&self, chars: &[char], bold: bool) -> Vec<Option<fontdb::ID>> {
+        let mut best: Vec<Option<fontdb::ID>> = vec![None; chars.len()];
+        let mut any: Vec<Option<fontdb::ID>> = vec![None; chars.len()];
         let db = self.db();
-        let mut any = None;
         for f in db.faces() {
-            if !covers(&db, f.id) {
+            if best.iter().all(Option::is_some) {
+                break;
+            }
+            let preferred = f.style == fontdb::Style::Normal && (f.weight.0 >= 600) == bold;
+            db.with_face_data(f.id, |d, i| {
+                let Some(face) = ttf_parser::Face::parse(d, i).ok().filter(has_outlines) else {
+                    return;
+                };
+                for (k, &c) in chars.iter().enumerate() {
+                    if best[k].is_some() || (!preferred && any[k].is_some()) {
+                        continue;
+                    }
+                    if face.glyph_index(c).is_some_and(|g| !picture_only(&face, g)) {
+                        if preferred {
+                            best[k] = Some(f.id);
+                        }
+                        any[k].get_or_insert(f.id);
+                    }
+                }
+            });
+        }
+        best.into_iter().zip(any).map(|(b, a)| b.or(a)).collect()
+    }
+
+    /// The fallback faces of all of `chars` worked out at once and
+    /// remembered (see [`FontSystem::scan_faces`]), before the letters of
+    /// a text are looked up one by one (#4636).
+    fn prefetch_fallbacks(&self, chars: &[char], bold: bool, italic: bool) {
+        let mut need: Vec<char> = Vec::new();
+        for &c in chars {
+            let key = (c, bold, italic);
+            let known = self
+                .fallbacks
+                .lock()
+                .ok()
+                .is_some_and(|m| m.contains_key(&key));
+            if known || need.contains(&c) {
                 continue;
             }
-            if f.style == fontdb::Style::Normal && (f.weight.0 >= 600) == bold {
-                return Some(f.id);
+            let found = self.script_fallback(c, bold, italic);
+            if found.is_some() || !searched_in_every_face(c) {
+                if let Ok(mut m) = self.fallbacks.lock() {
+                    m.insert(key, found);
+                }
+                continue;
             }
-            any.get_or_insert(f.id);
+            need.push(c);
         }
-        any
+        if need.len() < 2 {
+            return;
+        }
+        let found = self.scan_faces(&need, bold);
+        if let Ok(mut m) = self.fallbacks.lock() {
+            if m.len() + need.len() > 20000 {
+                m.clear();
+            }
+            for (c, id) in need.into_iter().zip(found) {
+                m.insert((c, bold, italic), id);
+            }
+        }
     }
 
     /// Shape `text` with the face `id` (see [`FontSystem::shape_run`]).

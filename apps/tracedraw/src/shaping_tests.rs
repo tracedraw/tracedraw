@@ -752,3 +752,53 @@ fn intersect_with_a_picture_can_make_a_new_picture() {
         }
     }
 }
+
+/// #4207: a star drawn with the Pen as one open line crossing itself, its
+/// areas filled with Area Fill, and everything selected with the line as
+/// the target: the weld is the whole star, one closed object, with no
+/// piece of the line left across it.
+#[test]
+fn weld_of_a_pen_star_with_its_filled_areas_is_the_whole_star() {
+    let mut app = App::headless();
+    let pts: Vec<Point> = (0..5)
+        .map(|i| {
+            let a = std::f64::consts::FRAC_PI_2 + i as f64 * 4.0 * std::f64::consts::PI / 5.0;
+            Point::new(100.0 + 40.0 * a.cos(), 100.0 + 40.0 * a.sin())
+        })
+        .collect();
+    let mut line = BezPath::new();
+    line.move_to(pts[0]);
+    for p in pts.iter().skip(1) {
+        line.line_to(*p);
+    }
+    line.line_to(pts[0]);
+    let star = app
+        .new_shape(ShapeKind::Path {
+            path: line,
+            closed: false,
+        })
+        .expect("star");
+    app.select(vec![star]);
+    let made = app.area_fill_all();
+    assert_eq!(made, 6, "five points and the middle");
+    let pieces = app.selection.clone();
+    let mut all = pieces.clone();
+    all.push(star);
+    app.select(all);
+    app.shaping(Shaping::Weld);
+    assert_eq!(app.selection.len(), 1);
+    let id = app.selection[0];
+    let s = app.doc().find_shape(id).expect("welded").clone();
+    assert!(app.doc().find_shape(star).is_none(), "the line went with the weld");
+    assert!(matches!(s.kind, ShapeKind::Path { closed: true, .. }), "{:?}", s.kind);
+    let p = s.page_path();
+    let starts = p
+        .elements()
+        .iter()
+        .filter(|e| matches!(e, kurbo::PathEl::MoveTo(_)))
+        .count();
+    assert_eq!(starts, 1, "one outline, no lines across");
+    // The star's area: the five points and the middle pentagon.
+    let whole = area_of(&p);
+    assert!(whole > 1500.0 && whole < 2000.0, "{whole}");
+}

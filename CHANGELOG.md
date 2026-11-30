@@ -6,6 +6,12 @@ full, row-by-row status.
 
 ## Unreleased
 
+- Pick tool: a press on the edge of the selected object, or a few pixels off it, moves the selection instead of dragging away the object behind it (#4167).
+- Weld: a curve drawn with the Pen whose areas were filled with Area Fill, welded with those areas, gives the whole shape as one closed object; pieces of the line no longer stay across it (#4207).
+- Facing pages and the Multipage View: a click on the other page no longer makes the pages flicker; each page keeps the picture already drawn until it is drawn again (#4527).
+- Area Fill with Live: the filled areas take the outline set in the bar, and with Up to outline edges they follow the width of the lines, so a thicker line makes them smaller (#4298).
+- Area Fill with Live: Ctrl+click with the Pick tool chooses one live filled area; a palette colour then recolours it alone and No Color removes it (#4300).
+- Linux: pasting reads the clipboard off the window's thread, also into a text being edited, so text copied from a chat program no longer freezes the window; letters no font has (emoji, other scripts) are looked up in all the fonts in one pass (#4636).
 - The property bar's second and third rows now hang over the top of the drawing area instead of making the band taller, so the drawing area and its zoom stay the same when a tool or object with a longer bar is picked (#4657).
 - Shape Builder: cells made by lines merge into one clean outline, with no slits left where the lines ran between them (#4678); an open curve and the guidelines across it close in parts (#4681); with Alt, a segment of an outline ends where a guideline crosses it (#4677).
 - A double click on the Text tool selects every text object of the page, each one on its own, so their font, size and style can be changed together on the property bar; inside a group in focus or a clip frame being edited it takes the texts among its objects. With Shift the texts are added to what is selected. Edit > Select All > Text works the same way, and the Text tool's hint in the status bar names it (#4575).

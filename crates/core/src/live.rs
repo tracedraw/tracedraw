@@ -412,8 +412,18 @@ pub enum Effect {
     /// each fill a point in the group's own space with its colour; the
     /// area the group's lines close around each point is drawn filled
     /// under its objects, following the lines as they change (see
-    /// [`crate::live_paint`]).
-    LivePaint { fills: Vec<(f64, f64, Color)> },
+    /// [`crate::live_paint`]). `outline`: the outline each filled area
+    /// is drawn with (the Area Fill bar's outline when the fill was
+    /// made, #4298). `edges`: each line counts as wide as it is drawn,
+    /// the areas stopping at its inner edge, so a thicker line makes
+    /// them smaller (the bar's "Up to outline edges", #4298).
+    LivePaint {
+        fills: Vec<(f64, f64, Color)>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        outline: Option<crate::style::Stroke>,
+        #[serde(default, skip_serializing_if = "is_false")]
+        edges: bool,
+    },
     /// Halftone: the object as drawn with its other effects (shadows,
     /// glows, overlays) turned into a screen of dots, live. Drawn by the
     /// renderer.
@@ -2443,8 +2453,17 @@ fn evaluate_now(shape: &Shape) -> Evaluated {
             } => {
                 above.extend(crate::tiles::tiles_group(&main, *preset, *width, *color));
             }
-            Effect::LivePaint { fills } => {
-                below.extend(crate::live_paint::paint_shapes(&main, fills));
+            Effect::LivePaint {
+                fills,
+                outline,
+                edges,
+            } => {
+                below.extend(crate::live_paint::paint_shapes_with(
+                    &main,
+                    fills,
+                    outline.as_ref(),
+                    *edges,
+                ));
             }
             Effect::Scribble {
                 angle,

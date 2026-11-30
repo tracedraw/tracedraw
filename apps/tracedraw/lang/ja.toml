@@ -4372,6 +4372,7 @@ status.already_open = "{name} はすでに開いています" # mt
 status.anchor_added = "アンカーを追加しました。ドラッグで移動、Delete またはダブルクリックで削除"
 status.anchor_hint = "オブジェクト内をクリックしてアンカーを追加。コネクタはアンカーにスナップします"
 status.area_fill_open = "ここには閉じた領域がありません"
+status.live_fill_chosen = "ライブ塗りを選択しました: 色をクリックすると色が変わり、「色なし」で取り除きます"
 status.arrowhead_created = "選択範囲から矢印を作成しました。アウトライン > 始点または終点で選べます"
 status.arrowhead_needs_curve = "矢印を作成するには閉じた曲線を 1 つ選択してください"
 status.auto_backup_saved = "自動バックアップを保存しました"

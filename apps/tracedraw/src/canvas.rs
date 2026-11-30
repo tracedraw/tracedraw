@@ -208,6 +208,7 @@ pub fn draw_canvas(app: &App, painter: &Painter, rect: ERect) {
         None => draw_selection(app, painter, None),
     }
     draw_table_cells(app, painter);
+    draw_chosen_live_fill(app, painter);
     crate::table_tool::draw_table_drag(app, painter);
     crate::variable_outline::draw_width_nodes(app, painter);
     crate::join_tool::draw_join_ends(app, painter);
@@ -2435,6 +2436,22 @@ fn draw_content_links(app: &App, painter: &Painter) {
         ];
         painter.extend(egui::Shape::dashed_line(&pts, stroke, 4.0, 3.0));
         chain_at(r);
+    }
+}
+
+/// The live fill chosen with Ctrl+click (#4300): its area outlined.
+fn draw_chosen_live_fill(app: &App, painter: &Painter) {
+    let Some(path) = app.chosen_live_fill_path() else {
+        return;
+    };
+    let stroke = EStroke::new(1.5, Tokens::SELECTION);
+    for (mut pts, closed) in flatten(&path, &app.view) {
+        if closed {
+            if let Some(first) = pts.first().copied() {
+                pts.push(first);
+            }
+        }
+        painter.extend(egui::Shape::dashed_line(&pts, stroke, 5.0, 3.0));
     }
 }
 

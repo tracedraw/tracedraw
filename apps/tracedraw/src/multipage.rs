@@ -434,6 +434,25 @@ impl App {
 
     /// Make `page` the current page and keep every page where it is on
     /// screen: the view moves by the page's place in the grid.
+    /// The pictures already drawn change places when another shown page
+    /// becomes current: the current page's goes to it as a page beside,
+    /// and the new current page's own picture becomes the canvas's, each
+    /// shown where it was until its next render. Before, the canvas
+    /// showed the old page's picture over the new page for a moment and
+    /// the old page stayed blank until drawn, so a click on the facing
+    /// page made both flicker (#4527).
+    fn swap_page_pictures(&mut self, old: PageId, new: PageId) {
+        if old == new {
+            return;
+        }
+        let mut rasters = self.page_rasters.borrow_mut();
+        let mut main = self.raster.borrow_mut();
+        let mut incoming = rasters.remove(&new).unwrap_or_default();
+        incoming.follows_zoom = false;
+        let outgoing = std::mem::replace(&mut *main, incoming);
+        rasters.insert(old, outgoing);
+    }
+
     pub fn multipage_activate(&mut self, page: PageId) {
         if page == self.page {
             return;
@@ -454,6 +473,7 @@ impl App {
             if self.multipage && self.doc().pages.iter().any(|p| p.id == page) {
                 let before = self.page;
                 self.page = page;
+                self.swap_page_pictures(before, page);
                 match self.shown_pages().into_iter().find(|(id, _)| *id == before) {
                     Some((_, old)) => {
                         let z = self.view.zoom;
@@ -473,7 +493,9 @@ impl App {
         self.view.origin = self
             .view
             .to_screen(tracedraw_core::geometry::Point::new(r.x0, r.y0));
+        let before = self.page;
         self.page = page;
+        self.swap_page_pictures(before, page);
         self.selection.clear();
         self.focus.clear();
         self.keep_picked_master_layer(index);
@@ -1808,6 +1830,32 @@ mod tests {
         app.set_facing_pages(false, PageSide::Right);
         assert!(!app.multipage_press(on_p3));
         assert_eq!(app.fit_rect(), app.page_rect());
+    }
+
+    /// A click on the facing page swaps the pictures already drawn: the
+    /// page that was current keeps its picture as a page beside, and the
+    /// new current page shows its own until redrawn, so neither flickers
+    /// (#4527).
+    #[test]
+    fn the_facing_page_keeps_its_picture_when_it_becomes_current() {
+        let mut app = facing_app();
+        app.set_facing_pages(true, PageSide::Right);
+        app.fit_pending = false;
+        let (p2, p3) = (app.doc().pages[1].id, app.doc().pages[2].id);
+        // Marks telling the two pictures apart.
+        app.raster.borrow_mut().light_zoom = true;
+        let mut beside = crate::raster::Raster::default();
+        beside.defer = true;
+        beside.follows_zoom = true;
+        app.page_rasters.borrow_mut().insert(p3, beside);
+        app.multipage_activate(p3);
+        assert_eq!(app.page, p3);
+        let main = app.raster.borrow();
+        assert!(main.defer, "page 3's own picture on the canvas");
+        assert!(!main.follows_zoom);
+        let rasters = app.page_rasters.borrow();
+        assert!(rasters.get(&p2).is_some_and(|r| r.light_zoom), "page 2's beside it");
+        assert!(!rasters.contains_key(&p3));
     }
 
     /// Objects of both pages of a spread selected together (#3488): a

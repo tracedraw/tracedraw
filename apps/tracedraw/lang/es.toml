@@ -4372,6 +4372,7 @@ status.already_open = "{name} ya está abierto" # mt
 status.anchor_added = "Ancla añadida. Arrastre para moverla, Supr o doble clic para quitarla"
 status.anchor_hint = "Haga clic dentro del objeto para añadir un ancla; los conectores se ajustan a las anclas"
 status.area_fill_open = "No hay ninguna área cerrada aquí"
+status.live_fill_chosen = "Relleno en vivo elegido: haga clic en un color para cambiarlo, o en Sin color para quitarlo"
 status.arrowhead_created = "Punta de flecha creada a partir de la selección; elíjala en Contorno > Inicio o Fin"
 status.arrowhead_needs_curve = "Seleccione una curva cerrada para crear una punta de flecha"
 status.auto_backup_saved = "Copia automática guardada"

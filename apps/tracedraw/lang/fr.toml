@@ -4372,6 +4372,7 @@ status.already_open = "{name} est déjà ouvert" # mt
 status.anchor_added = "Ancre ajoutée. Faites-la glisser pour la déplacer, Suppr ou double-clic pour la retirer"
 status.anchor_hint = "Cliquez dans l'objet pour ajouter une ancre ; les connecteurs s'accrochent aux ancres"
 status.area_fill_open = "Aucune zone fermée à cet endroit"
+status.live_fill_chosen = "Remplissage dynamique choisi : cliquez sur une couleur pour le recolorer, ou sur Aucune couleur pour le retirer"
 status.arrowhead_created = "Pointe de flèche créée à partir de la sélection ; choisissez-la dans Contour > Début ou Fin"
 status.arrowhead_needs_curve = "Sélectionnez une courbe fermée pour créer une pointe de flèche"
 status.auto_backup_saved = "Sauvegarde automatique enregistrée"

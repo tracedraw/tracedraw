@@ -4372,6 +4372,7 @@ status.already_open = "{name} 已打开" # mt
 status.anchor_added = "已添加锚点。拖动可移动，按 Delete 或双击可删除"
 status.anchor_hint = "在对象内部单击可添加锚点；连接线会吸附到锚点"
 status.area_fill_open = "此处没有封闭区域"
+status.live_fill_chosen = "已选中实时填充：单击颜色可重新着色，单击“无颜色”可移除"
 status.arrowhead_created = "已根据所选对象创建箭头；在轮廓 > 起点或终点中选择"
 status.arrowhead_needs_curve = "选择一条闭合曲线以创建箭头"
 status.auto_backup_saved = "已保存自动备份"

@@ -4372,6 +4372,7 @@ status.already_open = "{name} je už otevřený" # mt
 status.anchor_added = "Kotva přidána. Tažením ji přesunete, klávesou Delete nebo dvojitým kliknutím ji odeberete"
 status.anchor_hint = "Kliknutím dovnitř objektu přidáte kotvu; spojnice se ke kotvám přichytávají"
 status.area_fill_open = "Zde není žádná uzavřená oblast"
+status.live_fill_chosen = "Vybrána živá výplň: klepnutím na barvu ji přebarvíte, Bez barvy ji odstraní"
 status.arrowhead_created = "Z výběru byl vytvořen hrot šipky; vyberte jej v nabídce Obrys > Začátek nebo Konec"
 status.arrowhead_needs_curve = "Chcete-li vytvořit hrot šipky, vyberte jednu uzavřenou křivku"
 status.auto_backup_saved = "Automatická záloha uložena"

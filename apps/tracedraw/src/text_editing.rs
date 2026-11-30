@@ -2907,6 +2907,38 @@ mod tests {
         assert!(!fills.contains(&red), "{fills:?}");
     }
 
+    /// #4636: the clipboard's text read off the window's thread goes in at
+    /// the caret when it comes, and not into a text no longer edited.
+    #[test]
+    fn text_read_off_the_window_thread_goes_in_at_the_caret() {
+        let mut app = App::headless();
+        app.start_text(Point::new(0.0, 80.0), None);
+        app.text_insert("a");
+        let (go, wait) = std::sync::mpsc::channel::<()>();
+        app.start_text_paste_read(move || {
+            let _ = wait.recv();
+            Some("bc".into())
+        });
+        assert!(app.clipboard_paste_busy());
+        assert!(app.poll_text_paste_read(), "still reading");
+        assert_eq!(app.edit_text(), "a");
+        go.send(()).expect("reader");
+        let until = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        while app.poll_text_paste_read() && std::time::Instant::now() < until {
+            std::thread::yield_now();
+        }
+        assert_eq!(app.edit_text(), "abc");
+        assert!(!app.clipboard_paste_busy());
+        // The text left before the read comes: nothing goes anywhere.
+        app.start_text_paste_read(|| Some("zz".into()));
+        app.finish_text();
+        let until = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        while app.poll_text_paste_read() && std::time::Instant::now() < until {
+            std::thread::yield_now();
+        }
+        assert!(app.text_edit.is_none());
+    }
+
     /// Characters copied from one text into another keep the colour they
     /// showed, also where it was their text's own.
     #[test]

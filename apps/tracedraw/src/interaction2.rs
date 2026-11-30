@@ -507,14 +507,20 @@ impl App {
                 other => other,
             },
         };
-        s.stroke = match self.area_outline_mode {
+        s.stroke = self.area_fill_outline();
+    }
+
+    /// The Area Fill bar's outline for a new area: the default outline,
+    /// its own, or none.
+    fn area_fill_outline(&self) -> Option<Stroke> {
+        match self.area_outline_mode {
             1 => Some(Stroke::new(
                 self.area_outline_color,
                 self.area_outline_width.max(0.0),
             )),
             2 => None,
             _ => self.default_stroke(),
-        };
+        }
     }
 
     /// Area Fill > Fill All Areas (#4200): every area the outlines of the
@@ -731,31 +737,40 @@ impl App {
         let mut fills = effects
             .iter()
             .find_map(|e| match e {
-                Effect::LivePaint { fills } => Some(fills.clone()),
+                Effect::LivePaint { fills, .. } => Some(fills.clone()),
                 _ => None,
             })
             .unwrap_or_default();
+        // The bar's outline and "Up to outline edges", as for an area
+        // made without Live (#4298).
+        let outline = self.area_fill_outline();
+        let edges = self.area_fill_outline_edges;
         let parent = self
             .doc()
             .parent_transform(group.id)
             .unwrap_or(Affine::IDENTITY);
         let local = (parent * group.transform).inverse() * p;
-        if !tracedraw_core::live_paint::paint_at(&group, &mut fills, local, color) {
+        if !tracedraw_core::live_paint::paint_at_with(&group, &mut fills, local, color, edges) {
             if let Some(mark) = grouped {
                 // Nothing painted: the objects are not left grouped.
                 self.engine.end_group(mark, "Area Fill");
                 self.undo();
             }
-            return tracedraw_core::live_paint::region_at(&group, local).is_some();
+            return tracedraw_core::live_paint::region_at_with(&group, local, edges).is_some();
         }
+        let live = Effect::LivePaint {
+            fills,
+            outline,
+            edges,
+        };
         match effects
             .iter_mut()
             .find(|e| matches!(e, Effect::LivePaint { .. }))
         {
-            Some(e) => *e = Effect::LivePaint { fills },
-            None => effects.insert(0, Effect::LivePaint { fills }),
+            Some(e) => *e = live,
+            None => effects.insert(0, live),
         }
-        effects.retain(|e| !matches!(e, Effect::LivePaint { fills } if fills.is_empty()));
+        effects.retain(|e| !matches!(e, Effect::LivePaint { fills, .. } if fills.is_empty()));
         self.run(Command::SetEffects {
             shape: group.id,
             effects,

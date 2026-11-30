@@ -4372,6 +4372,7 @@ status.already_open = "{name} jest już otwarty" # mt
 status.anchor_added = "Dodano punkt zakotwiczenia. Przeciągnij, aby go przesunąć; Delete lub dwukrotne kliknięcie usuwa go"
 status.anchor_hint = "Kliknij wewnątrz obiektu, aby dodać punkt zakotwiczenia; łączniki przyciągają do punktów zakotwiczenia"
 status.area_fill_open = "Brak zamkniętego obszaru w tym miejscu"
+status.live_fill_chosen = "Wybrano wypełnienie na żywo: kliknij kolor, aby je przekolorować, lub Brak koloru, aby je usunąć"
 status.arrowhead_created = "Utworzono grot strzałki z zaznaczenia; wybierz go w Kontur > Początek lub Koniec"
 status.arrowhead_needs_curve = "Zaznacz jedną zamkniętą krzywą, aby utworzyć grot strzałki"
 status.auto_backup_saved = "Zapisano automatyczną kopię zapasową"

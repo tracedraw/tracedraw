@@ -4372,6 +4372,7 @@ status.already_open = "{name} zaten açık" # mt
 status.anchor_added = "Bağlantı noktası eklendi. Taşımak için sürükleyin, kaldırmak için Delete tuşuna basın veya çift tıklayın"
 status.anchor_hint = "Bağlantı noktası eklemek için nesnenin içine tıklayın; bağlayıcılar bağlantı noktalarına yapışır"
 status.area_fill_open = "Burada kapalı alan yok"
+status.live_fill_chosen = "Canlı dolgu seçildi: yeniden renklendirmek için bir renge, kaldırmak için Renk Yok'a tıklayın"
 status.arrowhead_created = "Seçimden ok ucu oluşturuldu; onu Anahat > Başlangıç veya Bitiş içinden seçin"
 status.arrowhead_needs_curve = "Ok ucu yapmak için bir kapalı eğri seçin"
 status.auto_backup_saved = "Otomatik yedek kaydedildi"

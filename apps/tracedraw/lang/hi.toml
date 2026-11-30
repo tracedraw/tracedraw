@@ -4372,6 +4372,7 @@ status.already_open = "{name} पहले से खुला है" # mt
 status.anchor_added = "एंकर जोड़ा गया। खींचकर हिलाएँ, Delete या डबल-क्लिक से हटाएँ"
 status.anchor_hint = "एंकर जोड़ने के लिए ऑब्जेक्ट के अंदर क्लिक करें; कनेक्टर एंकर से जुड़ते हैं"
 status.area_fill_open = "यहाँ कोई बंद क्षेत्र नहीं है"
+status.live_fill_chosen = "लाइव फ़िल चुना गया: रंग बदलने के लिए किसी रंग पर क्लिक करें, या हटाने के लिए कोई रंग नहीं पर"
 status.arrowhead_created = "चयन से तीर का सिरा बनाया गया; इसे आउटलाइन > प्रारंभ या अंत में चुनें"
 status.arrowhead_needs_curve = "तीर का सिरा बनाने के लिए एक बंद वक्र चुनें"
 status.auto_backup_saved = "स्वचालित बैकअप सहेजा गया"

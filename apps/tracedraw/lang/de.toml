@@ -4372,6 +4372,7 @@ status.already_open = "{name} ist bereits geöffnet" # mt
 status.anchor_added = "Anker hinzugefügt. Ziehen zum Verschieben, Entf oder Doppelklick zum Entfernen"
 status.anchor_hint = "In das Objekt klicken, um einen Anker hinzuzufügen; Verbindungslinien rasten an Ankern ein"
 status.area_fill_open = "Hier gibt es keinen geschlossenen Bereich"
+status.live_fill_chosen = "Live-Füllung gewählt: Klicken Sie auf eine Farbe, um sie umzufärben, oder auf Keine Farbe, um sie zu entfernen"
 status.arrowhead_created = "Pfeilspitze aus der Auswahl erstellt; wählbar unter Umriss > Anfang oder Ende"
 status.arrowhead_needs_curve = "Wählen Sie eine geschlossene Kurve, um eine Pfeilspitze zu erstellen"
 status.auto_backup_saved = "Automatische Sicherung gespeichert"

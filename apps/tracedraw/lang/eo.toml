@@ -4448,6 +4448,7 @@ status.already_open = "{name} jam estas malfermita" # mt
 status.anchor_added = "Ankro aldonita. Trenu por movi, Delete aŭ duobla alklako por forigi" # mt
 status.anchor_hint = "Alklaku interne de la objekto por aldoni ankron; konektiloj kroĉiĝas al ankroj" # mt
 status.area_fill_open = "Neniu fermita areo ĉi tie" # mt
+status.live_fill_chosen = "Viva plenigo elektita: alklaku koloron por rekolori ĝin, aŭ Neniu koloro por forigi ĝin"
 status.arrowhead_created = "Sagpinto kreita el la elektaĵo; elektu ĝin en Konturo > Komenco aŭ Fino" # mt
 status.arrowhead_needs_curve = "Elektu fermitan kurbon por krei sagopinton" # mt
 status.auto_backup_saved = "Aŭtomata sekurkopio konservita" # mt

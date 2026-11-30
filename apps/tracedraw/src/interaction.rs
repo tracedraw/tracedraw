@@ -82,6 +82,10 @@ pub(crate) fn handle_point(b: Rect, h: Handle) -> Point {
 /// How near the centre of rotation the pointer grabs it, screen pixels.
 const PIVOT_PX: f32 = 8.0;
 
+/// How far past the pick distance, in screen pixels, a press beside the
+/// selection still moves it rather than the object behind (#4167).
+const SELECTION_EDGE_PX: f64 = 5.0;
+
 /// `p` turned about `from` onto the nearest multiple of `step_deg`,
 /// keeping how far it reaches along that direction (Ctrl while drawing
 /// lines and curves).
@@ -977,7 +981,7 @@ impl App {
     /// first, each in page space; a child group counts only where one of
     /// its own objects is. The children of a clip frame are its contents,
     /// and only where they show: inside the frame.
-    fn children_hit(
+    pub(crate) fn children_hit(
         &self,
         g: &tracedraw_core::Shape,
         p: Point,
@@ -1255,10 +1259,36 @@ impl App {
     /// object chosen inside a group stays chosen, so a drag moves it alone,
     /// #849), else with `ctrl` the object one group level in, else the
     /// topmost object.
+    /// The selected object whose edge `p` lies on or just beside (within
+    /// [`SELECTION_EDGE_PX`] screen pixels past the pick distance), when
+    /// `top`, the object the press hits, is drawn behind it or there is
+    /// none (#4167).
+    fn selection_just_beside(&self, p: Point, top: Option<ShapeId>) -> Option<ShapeId> {
+        if self.selection.is_empty() {
+            return None;
+        }
+        let reach = self.object_pick_tol() + SELECTION_EDGE_PX / self.view.zoom.max(1e-6) as f64;
+        self.selection.iter().copied().find(|&id| {
+            top.is_none_or(|t| t != id && self.stacked_below(t, id))
+                && self
+                    .doc()
+                    .shape_on_page(id)
+                    .is_some_and(|s| !s.locked && self.shape_hit(&s, p, reach))
+        })
+    }
+
     pub fn press_target(&self, p: Point, ctrl: bool) -> Option<ShapeId> {
         let chain = self.hit_chain(p);
         if let Some(id) = chain.iter().rev().find(|id| self.selection.contains(id)) {
             return Some(*id);
+        }
+        // A press just beside the selection, on its edge or a few pixels
+        // off it, moves the selection and not the object behind it: the
+        // pointer that missed a picture's edge by a pixel dragged the
+        // background under it away (#4167). An object in front of the
+        // selection still takes the press.
+        if let Some(id) = self.selection_just_beside(p, chain.first().copied()) {
+            return Some(id);
         }
         if ctrl {
             self.hit_test_step(p)
@@ -2737,6 +2767,16 @@ impl App {
                 return;
             }
             self.table_edit = None;
+            // Ctrl+click on a live fill chooses it on its own (#4300);
+            // any other click lets it go.
+            if (mods.command || mods.ctrl)
+                && !mods.shift
+                && self.handle_at(screen).is_none()
+                && self.pick_live_fill(p)
+            {
+                return;
+            }
+            self.live_fill_pick = None;
         }
         // A press on a frame's flow tab: where its text flows on is the
         // next click (#371).
