@@ -10,6 +10,7 @@ full, row-by-row status.
 - Shape Builder: merging shapes with curves (ellipses, a star with a circle) no longer leaves stray lines shooting across the canvas: thin slivers left along a shared edge are dropped instead of staying as objects, and doubled points and back-turns are taken out of the outlines it draws (#4663, #4675).
 - Shape Builder: Use Grid cuts only by a grid the page shows (#4682), and Keep Originals, Use Guidelines, Use Grid, Use Page and Remove Leftovers are kept for the next start (#4684).
 - Properties: a drop shadow shows once, as its row in FX with its eye and Edit; the section of its own below repeated it. Pointing at the row's name tells what the shadow is (#4676).
+- Interface texts: the English interface uses one spelling throughout (Color, Center, Gray, Miter; 321 texts mixed two), says "panel" where 12 texts still said "docker", and writes "..." the same way everywhere; the PDF page size options added in 0.54.1 (Page, Same as Document, Custom Size and their description) are translated in every language instead of staying in English; the note under hardware acceleration says a change takes effect at the next start.
 - Text > Convert to paragraph text gives the new frame the height of its lines, from the top of the first line to the bottom of the last; it used to add a line's height and 2 mm, leaving an empty band under the text.
 
 ## 0.54.1 (2026-11-30)

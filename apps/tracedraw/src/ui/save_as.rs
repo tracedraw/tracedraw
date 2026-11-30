@@ -2838,7 +2838,7 @@ mod tests {
         ])
         .expect("a note");
         assert!(
-            note.contains("Raj 50 (its licence forbids embedding)"),
+            note.contains("Raj 50 (its license forbids embedding)"),
             "{note}"
         );
         assert!(
