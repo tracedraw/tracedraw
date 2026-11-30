@@ -4,7 +4,7 @@ Versions follow the tags of this repository; every push to `main` also
 publishes a nightly build. [`docs/features.md`](docs/features.md) has the
 full, row-by-row status.
 
-## Unreleased
+## 0.54.1 (2026-11-30)
 
 - PDF import: text and shapes filled with a tiling pattern (a gradient picture, as some online design tools save gradient text) keep the pattern at its own size and place; the pattern was drawn outside its tile, or scaled with the text, and the gradient was lost (#4632).
 - Status bar: a selected bitmap shows its resolution on the page (dpi) after its pixel size and colour mode (#4639).
