@@ -6,6 +6,8 @@ full, row-by-row status.
 
 ## Unreleased
 
+- A double click on the Text tool selects every text object of the page, each one on its own, so their font, size and style can be changed together on the property bar; inside a group in focus or a clip frame being edited it takes the texts among its objects. With Shift the texts are added to what is selected. Edit > Select All > Text works the same way, and the Text tool's hint in the status bar names it (#4575).
+- Help > Mark TraceDraw-Only Features: the menus underline, with a dashed line in the TraceDraw colour, the commands TraceDraw has of its own (Shape Generator, Math Shapes, TraceCut, Mockup, Sort Lines, Link Text Content, Cut into Grid and many more), so they are easy to find and tell apart from the everyday ones. Off at first; the choice is kept (#4680).
 - The property bar's grip turns red while the bar wraps on to more rows, so the taller bar no longer looks like a fault; pointing at it explains why and offers Keep on One Row (the bar slides with « and ») or Keep Several Rows, which turns the grip back to normal (#4657, #4660, #4683).
 - Shape Builder: merging shapes with curves (ellipses, a star with a circle) no longer leaves stray lines shooting across the canvas: thin slivers left along a shared edge are dropped instead of staying as objects, and doubled points and back-turns are taken out of the outlines it draws (#4663, #4675).
 - Shape Builder: Use Grid cuts only by a grid the page shows (#4682), and Keep Originals, Use Guidelines, Use Grid, Use Page and Remove Leftovers are kept for the next start (#4684).

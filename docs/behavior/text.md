@@ -1871,3 +1871,20 @@ frame as Fit Text to Frame is). On, paragraph text is laid out by
 
 Test: `tracedraw_text::tests::a_type_block_fills_the_frame_width_line_by_line`.
 
+## Select every text
+
+- A double click on the Text tool's toolbox button, and Edit > Select
+  All > Text, select every text object of the page (artistic text,
+  paragraph text, text on a path), each one on its own, and nothing
+  else; the Text tool stays chosen, so the property bar sets the font,
+  size and style of them all at once (#4575).
+- It works in the place being edited: on the page, the loose texts of
+  its unlocked layers (a group or a clip frame holding text is not taken
+  in place of its texts); with a group in focus, the texts among the
+  group's objects and nothing outside it; while a clip frame's contents
+  are edited, the texts among the contents.
+- Hidden and locked texts are left alone.
+- Shift held on the double click keeps what is selected and adds the
+  texts to it.
+- The Text tool's status bar hint names the double click.
+- Check: `select_similar::tests::select_all_text_takes_the_texts_of_the_place_being_edited`.

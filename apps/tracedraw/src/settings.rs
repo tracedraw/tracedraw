@@ -350,6 +350,9 @@ pub struct Settings {
     pub show_welcome_on_start: bool,
     /// Help > Mark New Features, kept across starts and updates (#4325).
     pub mark_new_features: bool,
+    /// Help > Mark TraceDraw-Only Features (#4680).
+    #[serde(default)]
+    pub mark_own_features: bool,
     /// The version of the last start: the first start of a newer one
     /// opens What's New when Mark New Features is on (#4325).
     pub last_run_version: String,
@@ -2795,6 +2798,7 @@ impl Default for Settings {
             search_field: true,
             show_welcome_on_start: true,
             mark_new_features: false,
+            mark_own_features: false,
             last_run_version: String::new(),
             welcome_tab_closed: false,
             crop_picture_pixels: true,

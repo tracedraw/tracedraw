@@ -417,7 +417,109 @@ thread_local! {
     /// Whether Help > Mark New Features is on (set from the app each
     /// frame the menus draw).
     static HIGHLIGHT_NEW: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// Whether Help > Mark TraceDraw-Only Features is on (#4680).
+    static HIGHLIGHT_OWN: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
+
+/// The menu rows of commands TraceDraw has of its own, which people used
+/// to other drawing programs will not know from them. Help > Mark
+/// TraceDraw-Only Features underlines them with a dashed line in the
+/// TraceDraw colour (#4680).
+pub const TRACEDRAW_ONLY: &[&str] = &[
+    "menu.file.github",
+    "menu.file.github_open",
+    "menu.file.github_save",
+    "menu.file.github_history",
+    "menu.file.combine_files",
+    "menu.file.save_pages_as_files",
+    "menu.edit.copy_visible_area",
+    "menu.edit.repeat_on_similar",
+    "menu.edit.repeat_similar_fill",
+    "menu.edit.repeat_similar_outline",
+    "menu.edit.repeat_similar_text_format",
+    "menu.edit.repeat_similar_kind",
+    "menu.edit.repeat_similar_size",
+    "menu.edit.repeat_similar_look",
+    "menu.object.ai_generate",
+    "menu.object.ai_create_image",
+    "menu.object.ai_remix_image",
+    "menu.object.ai_create_vector",
+    "menu.object.ai_draw_words",
+    "menu.object.add_common_shape",
+    "menu.object.shape_generator",
+    "menu.object.math_shapes",
+    "menu.object.insert_formula",
+    "menu.object.insert_flare",
+    "menu.object.insert_serials",
+    "menu.object.insert_chart",
+    "menu.object.insert_table_shapes",
+    "menu.object.add_dimensions",
+    "menu.object.add_dimensions_each",
+    "menu.object.symbol_from_copies",
+    "menu.object.symbol_stretch_zones",
+    "menu.object.rotate_by_lines",
+    "menu.object.transform_each",
+    "menu.object.envelope_from_top",
+    "menu.object.arrange_in_grid",
+    "menu.object.fill_with_copies",
+    "menu.object.weave",
+    "menu.object.group_as_one",
+    "menu.object.group_knockout",
+    "menu.object.break_pieces",
+    "menu.object.merge_colors",
+    "menu.object.cut_to_top",
+    "menu.object.piece_outlines",
+    "menu.object.cut_below",
+    "menu.object.cut_grid",
+    "menu.object.remove_strays",
+    "menu.object.convert_to_ellipse",
+    "menu.object.node_add_every",
+    "menu.text.text_statistics",
+    "menu.text.font_sampler",
+    "menu.text.font_size_box",
+    "menu.text.text_height",
+    "menu.text.sort_lines",
+    "menu.text.sort_a_z",
+    "menu.text.sort_z_a",
+    "menu.text.sort_numbers_up",
+    "menu.text.sort_numbers_down",
+    "menu.text.link_content",
+    "menu.text.unlink_content",
+    "menu.text.frame_inside_shape",
+    "menu.text.join_lines",
+    "menu.table.edit_in_spreadsheet",
+    "menu.bitmaps.captions",
+    "menu.bitmaps.scale_known",
+    "menu.bitmaps.ai_vectorize",
+    "menu.bitmaps.ai_turn",
+    "menu.bitmaps.ai_remove_object",
+    "menu.bitmaps.ai_depth_map",
+    "menu.bitmaps.ai_sketch",
+    "menu.bitmaps.ai_art_styles",
+    "menu.effects.all_pages",
+    "menu.effects.merge_shapes",
+    "menu.effects.bend_pins",
+    "menu.effects.layer_effects",
+    "menu.effects.symbol_scatter",
+    "menu.effects.frame_generator",
+    "menu.effects.mockup",
+    "menu.effects.shape3d",
+    "menu.effects.picker",
+    "menu.layout.gather_pages",
+    "menu.tools.ai_generate",
+    "menu.tools.options_ai",
+    "menu.tools.workflow",
+    "menu.tools.sizes_areas",
+    "menu.tools.tracecut",
+    "menu.tools.time_tracker",
+    "menu.tools.plugins",
+    "menu.tools.plugin_manager",
+    "menu.tools.plugin_new",
+    "menu.tools.plugin_install",
+    "menu.window.simple_interface",
+    "menu.help.search_commands",
+    "menu.help.benchmark",
+];
 
 /// The Centerline presets, as Image > Trace and a bitmap's right-click
 /// menu list them.
@@ -550,6 +652,49 @@ pub fn marked_new(key: &str) -> bool {
     HIGHLIGHT_NEW.with(|h| h.get()) && NEW_IN_THIS_VERSION.contains(&key)
 }
 
+pub fn set_highlight_own(on: bool) {
+    HIGHLIGHT_OWN.with(|h| h.set(on));
+}
+
+/// Whether the row `key` is marked as a TraceDraw-only command now
+/// (#4680).
+pub fn marked_own(key: &str) -> bool {
+    HIGHLIGHT_OWN.with(|h| h.get()) && TRACEDRAW_ONLY.contains(&key)
+}
+
+/// The mark of a TraceDraw-only row: a dashed line in the TraceDraw
+/// colour under its label, which starts `label_x` from the row's left
+/// edge (in the highlight's ink while the row is lit, to stay readable).
+fn paint_own_mark(ui: &Ui, row: &egui::Response, label_x: f32, label: &str) {
+    let width = ui.fonts_mut(|f| {
+        f.layout_no_wrap(
+            label.to_string(),
+            egui::FontId::proportional(FONT),
+            Tokens::ACCENT,
+        )
+        .size()
+        .x
+    });
+    let lit = row.sense.senses_click()
+        && (row.has_focus() || row.hovered() && !crate::ui::keynav::keyboard_mode(ui.ctx()));
+    let color = if lit {
+        crate::theme::on_highlight()
+    } else {
+        Tokens::ACCENT
+    };
+    let y = (row.rect.center().y + FONT * 0.5 + 3.5).min(row.rect.bottom() - 1.0);
+    let (x0, x1) = (row.rect.left() + label_x, row.rect.left() + label_x + width);
+    let mut x = x0;
+    while x < x1 {
+        let end = (x + 4.0).min(x1);
+        ui.painter().line_segment(
+            [egui::pos2(x, y), egui::pos2(end, y)],
+            egui::Stroke::new(1.5, color),
+        );
+        x += 7.0;
+    }
+}
+
 /// The mark of a new row: a small accent disc at the row's right end.
 fn paint_new_mark(ui: &Ui, row: egui::Rect) {
     let c = egui::pos2(row.right() - 8.0, row.center().y);
@@ -592,6 +737,9 @@ fn item_text_tip(
     };
     if marked_new(id) {
         paint_new_mark(ui, r.rect);
+    }
+    if marked_own(id) {
+        paint_own_mark(ui, &r, LABEL_X, label);
     }
     #[cfg(test)]
     if replay::hit_with_label(id, label, enabled) {
@@ -976,6 +1124,9 @@ pub(crate) fn check_pic(
     if marked_new(key) {
         paint_new_mark(ui, r.rect);
     }
+    if marked_own(key) {
+        paint_own_mark(ui, &r, LABEL_X + PIC_SLOT, &tr(key));
+    }
     #[cfg(test)]
     record_row(&r, key);
     #[cfg(test)]
@@ -1029,6 +1180,9 @@ fn mark_item_if(ui: &mut Ui, key: &str, shortcut: &str, mark: Mark, enabled: boo
     if marked_new(key) {
         paint_new_mark(ui, r.rect);
     }
+    if marked_own(key) {
+        paint_own_mark(ui, &r, LABEL_X, &tr(key));
+    }
     #[cfg(test)]
     record_row(&r, key);
     #[cfg(test)]
@@ -1080,6 +1234,9 @@ pub(crate) fn sub_if<R>(ui: &mut Ui, key: &str, enabled: bool, add: impl FnOnce(
         && crate::ui::context_menu_filter::show_item(ui, key)
     {
         let (r, _) = menu_row(ui, &tr(key), "", false, Mark::Submenu);
+        if marked_own(key) {
+            paint_own_mark(ui, &r, LABEL_X, &tr(key));
+        }
         #[cfg(test)]
         record_row(&r, key);
         row_picture(ui, r.rect, key, false);
@@ -1142,6 +1299,9 @@ fn sub_row_dynamic<R>(
     if marked_new(key) {
         // Left of the submenu arrow.
         paint_new_mark(ui, resp.rect.translate(egui::vec2(-14.0, 0.0)));
+    }
+    if marked_own(key) {
+        paint_own_mark(ui, &resp, LABEL_X, &tr(key));
     }
     let open = egui::containers::menu::MenuState::from_ui(ui, |state, _| {
         state.open_item == Some(egui::containers::menu::SubMenu::id_from_widget_id(resp.id))
@@ -2276,6 +2436,27 @@ mod tests {
         assert!(marked_new("menu.text.text_height"));
         assert!(!marked_new("menu.file.export"));
         set_highlight_new(false);
+        // Every row Mark TraceDraw-Only Features underlines is in the
+        // menus too, and only those rows are marked, only while it is on
+        // (#4680). The AI rows show once AI is turned on.
+        for key in TRACEDRAW_ONLY {
+            assert!(
+                key.contains(".ai_")
+                    || *key == "menu.tools.options_ai"
+                    || find(key).is_some()
+                    || entries.iter().any(|e| e.path.iter().any(|p| p == key)),
+                "{key} is not in the menus"
+            );
+        }
+        let mut seen = std::collections::HashSet::new();
+        for key in TRACEDRAW_ONLY {
+            assert!(seen.insert(key), "{key} is listed twice");
+        }
+        assert!(!marked_own("menu.tools.tracecut"));
+        set_highlight_own(true);
+        assert!(marked_own("menu.tools.tracecut"));
+        assert!(!marked_own("menu.file.export"));
+        set_highlight_own(false);
         assert!(
             find("menu.edit.select_all").is_none(),
             "submenus are not commands"
@@ -3048,6 +3229,7 @@ pub fn menu_bar(app: &mut App, ui: &mut Ui) {
     // The Simple interface leaves the specialist rows out (#4569).
     let _simple = crate::ui::simple::menu_scope(app);
     set_highlight_new(app.highlight_whats_new);
+    set_highlight_own(app.settings.mark_own_features);
     open_requested_properties(app);
     PICK_ROWS.with(|c| c.set(crate::ui::bar_items::customization_open(app)));
     // Alt and a letter the user gave a command keeps running that command
@@ -3640,7 +3822,7 @@ fn edit_menu(app: &mut App, ui: &mut Ui) {
             app.select_all();
         }
         if item(ui, "menu.edit.select_all_text", "", true) {
-            app.select_all_of(|s| matches!(s.kind, ShapeKind::Text { .. }));
+            app.select_all_text(false);
         }
         if item(ui, "menu.edit.select_all_guidelines", "", true) {
             app.select_all_guides();
@@ -6217,6 +6399,16 @@ fn help_menu(app: &mut App, ui: &mut Ui) {
         app.highlight_whats_new = !app.highlight_whats_new;
         // Kept for the next starts and across updates (#4325).
         app.settings.mark_new_features = app.highlight_whats_new;
+        app.settings.save();
+    }
+    // The commands TraceDraw has of its own, underlined (#4680).
+    if check(
+        ui,
+        "menu.help.mark_own_features",
+        "",
+        app.settings.mark_own_features,
+    ) {
+        app.settings.mark_own_features = !app.settings.mark_own_features;
         app.settings.save();
     }
     sep(ui);

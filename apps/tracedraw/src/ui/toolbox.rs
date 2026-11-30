@@ -888,7 +888,8 @@ fn tool_button(
         }
     }
     // Double-clicking a tool button: Pick selects every object, Shape
-    // every node, Zoom fits the drawing, Rectangle adds a frame around
+    // every node, Text every text object (with Shift, added to the
+    // selection), Zoom fits the drawing, Rectangle adds a frame around
     // the page (with Shift, around the selection).
     if resp.double_clicked() {
         match shown {
@@ -898,6 +899,9 @@ fn tool_button(
             Tool::Rectangle => app.add_page_frame(),
             // The Shape tool selects every node of the selected curves.
             Tool::Shape => app.select_all_nodes(),
+            // The Text tool selects every text object in reach; with
+            // Shift it adds them to the selection (#4575).
+            Tool::Text => app.select_all_text(ui.input(|i| i.modifiers.shift)),
             _ => {}
         }
     }
