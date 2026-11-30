@@ -6734,6 +6734,7 @@ pub(crate) mod tests {
         app.undo();
         assert_eq!(app.doc().pages[0].layers.len(), 3);
         assert!(app.doc().master.iter().any(|l| l.id == master));
+        app.select(Vec::new());
         // The layer menu's Delete takes the same set.
         app.selected_layers = vec![first, master];
         app.picked_layer = Some(first);
@@ -6749,6 +6750,7 @@ pub(crate) mod tests {
         app.undo();
         assert_eq!(app.doc().pages[0].layers.len(), 3);
         assert!(app.doc().master.iter().any(|l| l.id == master));
+        app.select(Vec::new());
         // All three page layers picked: only two may go, the page keeps
         // one.
         app.selected_layers = vec![first, second, third];

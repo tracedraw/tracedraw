@@ -628,6 +628,10 @@ pub struct Settings {
     /// Options > General: undo levels.
     #[serde(default = "default_undo_levels")]
     pub undo_levels: usize,
+    /// Options > General: Undo and Redo select the objects the step
+    /// changed (#4658). On by default.
+    #[serde(default = "default_true")]
+    pub undo_selects_changed: bool,
     /// Options > Display.
     #[serde(default = "default_true")]
     pub show_tooltips: bool,
@@ -2840,6 +2844,7 @@ impl Default for Settings {
             object_style_library: Vec::new(),
             startup: Startup::default(),
             undo_levels: default_undo_levels(),
+            undo_selects_changed: true,
             show_tooltips: true,
             font_manager: Default::default(),
             tracecut: Default::default(),

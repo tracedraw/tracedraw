@@ -33113,3 +33113,67 @@ fn a_press_just_beside_the_selection_moves_it_not_the_object_behind() {
     app.select(vec![picture]);
     assert_eq!(app.press_target(Point::new(153.0, 120.0), false), Some(front));
 }
+
+/// A side being resized in small steps, as a hand moves the pointer,
+/// stops on a guideline, on another object's line along it and on a line
+/// inside a group, and the release just past them keeps it there (#4658).
+#[test]
+fn a_slow_resize_stops_on_guidelines_and_lines() {
+    let (ctx, mut app, id) = setup();
+    let page = app.page;
+    app.run(tracedraw_core::Command::AddGuide {
+        page,
+        guide: tracedraw_core::document::Guide::vertical(100.0),
+    });
+    let line = |app: &mut App, x: f64| {
+        let mut path = tracedraw_core::geometry::BezPath::new();
+        path.move_to((x, 0.0));
+        path.line_to((x, 60.0));
+        app.new_shape(ShapeKind::Path {
+            path,
+            closed: false,
+        })
+        .expect("line")
+    };
+    line(&mut app, 150.0);
+    let far = app
+        .new_shape(ShapeKind::Rect {
+            rect: Rect::new(180.0, -100.0, 200.0, -90.0),
+            radius: 0.0,
+            corners: None,
+        })
+        .expect("rect");
+    let grouped = line(&mut app, 170.0);
+    app.select(vec![far, grouped]);
+    app.group_selection();
+    app.select(vec![id]);
+    frame(&ctx, &mut app, Vec::new(), Modifiers::NONE);
+    for target in [100.0, 150.0, 170.0] {
+        let e = handle(&app, Handle::E) + egui::vec2(1.0, 1.0);
+        let to = egui::pos2(app.view.to_screen(Point::new(target, 25.0)).x + 2.0, e.y);
+        frame(&ctx, &mut app, vec![Event::PointerMoved(e)], Modifiers::NONE);
+        frame(
+            &ctx,
+            &mut app,
+            vec![button(e, true, PointerButton::Primary, Modifiers::NONE)],
+            Modifiers::NONE,
+        );
+        for i in 1..=30 {
+            let p = e + (to - e) * (i as f32 / 30.0);
+            frame(&ctx, &mut app, vec![Event::PointerMoved(p)], Modifiers::NONE);
+        }
+        frame(
+            &ctx,
+            &mut app,
+            vec![button(to, false, PointerButton::Primary, Modifiers::NONE)],
+            Modifiers::NONE,
+        );
+        frame(&ctx, &mut app, Vec::new(), Modifiers::NONE);
+        let b = bounds(&app, id);
+        assert!((b.x1 - target).abs() < 1e-6, "{target}: {b:?}");
+        assert!((b.x0 - 10.0).abs() < 1e-6);
+        app.undo();
+        app.select(vec![id]);
+        frame(&ctx, &mut app, Vec::new(), Modifiers::NONE);
+    }
+}

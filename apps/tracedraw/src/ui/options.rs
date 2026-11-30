@@ -1353,6 +1353,14 @@ fn general_page(app: &mut App, ui: &mut Ui) {
             ));
             ui.end_row();
         });
+        ui.checkbox(
+            &mut app.settings.undo_selects_changed,
+            tr("options.undo_selects_changed"),
+        )
+        .rich_tip(crate::ui::tips::pair(
+            "options.undo_selects_changed",
+            "options.undo_selects_changed_tip",
+        ));
     });
 }
 

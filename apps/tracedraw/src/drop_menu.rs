@@ -628,6 +628,8 @@ mod tests {
         assert!((h.height() - bounds(&app, a).height()).abs() < 1e-6);
         app.undo();
         app.undo();
+        // Undo selected the object it changed (#4658); the source again.
+        app.select(vec![a]);
         app.copy_size_onto(b, true, true);
         let both = bounds(&app, b);
         let src = bounds(&app, a);
@@ -948,6 +950,10 @@ mod tests {
                 app.doc().find_shape(b).expect("b").fill,
                 Fill::Mesh(_)
             ));
+            // Undo selected the target it changed (#4658): the source
+            // again for the menu.
+            assert_eq!(app.selection, vec![b]);
+            app.select(vec![a]);
             // The drop menu's Copy All Properties fits it too.
             let menu = DropMenu {
                 screen: egui::Pos2::ZERO,

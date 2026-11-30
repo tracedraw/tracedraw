@@ -10863,6 +10863,7 @@ mod fit_page_tests {
         // every side and the drawing sits that far in; a margin that is
         // not a number counts as none.
         app.undo();
+        app.select(Vec::new());
         app.fit_page_to_drawing_with_margin(5.0);
         let size = app.page_size();
         assert!(
@@ -10875,6 +10876,7 @@ mod fit_page_tests {
             "{ba:?}"
         );
         app.undo();
+        app.select(Vec::new());
         app.fit_page_to_drawing_with_margin(f64::NAN);
         assert!((app.page_size().width - 90.0).abs() < 1e-9);
         // Nothing selected: Fit Page to Selection does nothing.

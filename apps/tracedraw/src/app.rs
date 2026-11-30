@@ -9620,6 +9620,7 @@ impl App {
         // before swapping the document rather than looking it up afterwards.
         let resume_pen = self.pen_step_shown_on_current_page(step);
         let at = self.page_index_now();
+        let before = self.engine.shared_document();
         let undone = match self.engine.undo() {
             Ok(l) => {
                 self.status = crate::i18n::trf("status.undo_n", &[("l", l)]);
@@ -9644,6 +9645,7 @@ impl App {
                 self.resume_pen_step(step, true);
             }
             self.sync_layer_ranges(None);
+            self.select_changed_by_history(&before);
         }
     }
 
@@ -9665,6 +9667,7 @@ impl App {
             self.prepare_shared_layer_editing();
         }
         let at = self.page_index_now();
+        let before = self.engine.shared_document();
         let redone = match self.engine.redo() {
             Ok(l) => {
                 self.status = crate::i18n::trf("status.redo_n", &[("l", l)]);
@@ -9686,6 +9689,43 @@ impl App {
                 self.resume_pen_step(self.engine.last_step_id(), false);
             }
             self.sync_layer_ranges(None);
+            self.select_changed_by_history(&before);
+        }
+    }
+
+    /// After Undo or Redo (#4658): the objects the step changed, brought
+    /// back or moved are selected, so the next edit goes on with them, as
+    /// when they were changed. Objects only taken away select nothing new;
+    /// a selection holding everything that changed, or inside it (a member
+    /// of a group), stays, and so do layers picked in the Objects panel.
+    /// Options > General > "Select what Undo changes" turns it off.
+    fn select_changed_by_history(&mut self, before: &tracedraw_core::Document) {
+        if !self.settings.undo_selects_changed
+            || self.curve.is_some()
+            || !self.selected_layers.is_empty()
+        {
+            return;
+        }
+        let doc = self.engine.shared_document();
+        let changed: Vec<ShapeId> = self
+            .selectable_ids()
+            .into_iter()
+            .filter(|id| before.find_shape(*id) != doc.find_shape(*id))
+            .collect();
+        if changed.is_empty() {
+            return;
+        }
+        // What is selected stays when it holds everything that changed, or
+        // lies inside it (a member of a group that changed).
+        let tops: Vec<ShapeId> = self
+            .selection
+            .iter()
+            .filter_map(|s| doc.top_level_of(*s))
+            .collect();
+        let holds = changed.iter().all(|c| tops.contains(c));
+        let inside = !tops.is_empty() && tops.iter().all(|t| changed.contains(t));
+        if !(holds || inside) {
+            self.select(changed);
         }
     }
 
@@ -16396,5 +16436,50 @@ mod whats_new_tests {
         assert!(!super::whats_new_after("0.52.1", "0.52.1"));
         assert!(!super::whats_new_after("", "0.52.1"));
         assert!(!super::whats_new_after("0.53.0", "0.52.1"));
+    }
+}
+
+#[cfg(test)]
+mod undo_selection_tests {
+    use super::*;
+    use tracedraw_core::geometry::{Rect, Vec2};
+
+    fn rect(app: &mut App, x: f64) -> ShapeId {
+        app.new_shape(ShapeKind::Rect {
+            rect: Rect::new(x, 10.0, x + 20.0, 30.0),
+            radius: 0.0,
+            corners: None,
+        })
+        .expect("rectangle made")
+    }
+
+    /// #4658: Undo and Redo select the object the step changed, also when
+    /// something else was selected meanwhile or nothing was; a deleted
+    /// object brought back by Undo comes back selected. The option turns
+    /// it off.
+    #[test]
+    fn undo_and_redo_select_what_the_step_changed() {
+        let mut app = App::headless();
+        let a = rect(&mut app, 10.0);
+        let b = rect(&mut app, 60.0);
+        app.select(vec![a]);
+        app.nudge(Vec2::new(5.0, 0.0));
+        app.select(vec![b]);
+        app.undo();
+        assert_eq!(app.selection, vec![a], "the moved object, not the one clicked");
+        app.select(vec![]);
+        app.redo();
+        assert_eq!(app.selection, vec![a]);
+
+        app.select(vec![b]);
+        app.delete_selection();
+        assert!(app.selection.is_empty());
+        app.undo();
+        assert_eq!(app.selection, vec![b], "the deleted object comes back selected");
+
+        app.settings.undo_selects_changed = false;
+        app.select(vec![]);
+        app.undo();
+        assert!(app.selection.is_empty(), "off: Undo leaves the selection alone");
     }
 }

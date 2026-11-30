@@ -6,6 +6,9 @@ full, row-by-row status.
 
 ## Unreleased
 
+- Undo and Redo select the objects the step changed or brought back, so you can go on editing them; Options > Undo has a box to turn this off (#4658).
+- Picture editing on tablets and big pictures: effect previews and moving a selection wait for the last preview to be drawn, so dragging a slider no longer freezes the editor, and the last setting is always shown (#4631).
+- Text to curves: letters of variable fonts (bold or slanted styles of Roboto, Montserrat and similar) no longer get holes where a letter's outline runs over itself (#4543).
 - PDF import: text whose file does not say which letters its glyphs are (no character map in the file) comes in drawn from the file's own font; before, such text was missing, as Hebrew text in some PDFs was, or came in as the wrong letters (#4645).
 - A PDF named .eps or .ps opens and imports as the PDF it is, also when dropped on a drawing, instead of being refused as "not a PostScript file"; an EPS file that draws nothing TraceDraw can read says so on the status bar instead of nothing happening (#4668).
 - `.cdr` version 16 and later: letters with an angle and shifts of their own, such as captions curved under icons, keep them, so such text no longer opens in a straight line; a frame turned half a turn turns its letters with it (#4379).
