@@ -1583,6 +1583,16 @@ fn char_shift(angle: Option<i32>, dx: Option<i32>, dy: Option<i32>) -> Option<Ch
     (shift != CharShift::default()).then_some(shift)
 }
 
+/// `deg` half a turn on, the short way (-180 to 180).
+fn half_turned(deg: f64) -> f64 {
+    let a = (deg + 180.0).rem_euclid(360.0);
+    if a > 180.0 {
+        a - 360.0
+    } else {
+        a
+    }
+}
+
 /// Runs of consecutive characters sharing a style index, each with the
 /// style it names.
 fn runs_by_index(style_of: &[usize], styles: &[(usize, RunStyle)]) -> Vec<(usize, RunStyle)> {
@@ -1773,7 +1783,21 @@ fn read_txsm_16(d: &[u8], v: u16, charset: u8, warn: &mut dyn FnMut(String)) -> 
         let style_id = r.u32()?;
         r.skip(1);
         let flag = if frame { r.u8()? } else { 0 };
+        // Flag 1: 64 bytes follow, two u32 (4 and 0 seen), a matrix of
+        // six f64 placing the line, then two u32 that read as the
+        // horizontal and vertical mirror flags of text fitted to a path.
+        // Both set turn every letter half a turn more than its own angle
+        // says: the captions of a version 20 file (#4379), detached from
+        // the bottom of their circles, hold letter angles of 139 to 220
+        // degrees and the file's preview shows them upright, curving
+        // under the circle (assumed from that one file).
+        let mut turned = false;
         if flag == 1 {
+            let word = |k: usize| {
+                d.get(r.pos + k..r.pos + k + 4)
+                    .map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]))
+            };
+            turned = word(56).is_some_and(|w| w == 1) && word(60).is_some_and(|w| w == 1);
             r.skip(64);
         }
         // Paragraph text of a layout before 1700 may hold the paragraph's
@@ -1905,10 +1929,15 @@ fn read_txsm_16(d: &[u8], v: u16, charset: u8, warn: &mut dyn FnMut(String)) -> 
         for ch in text.chars() {
             let idx = overrides.get(i).copied().unwrap_or(usize::MAX);
             i += ch.len_utf16();
-            let style = match records.get(idx) {
+            let mut style = match records.get(idx) {
                 Some(s) => s.over(&default),
                 None => default.clone(),
             };
+            if turned {
+                if let Some(c) = style.char_shift.as_mut() {
+                    c.angle_deg = half_turned(c.angle_deg);
+                }
+            }
             match runs.last_mut() {
                 Some(last) if last.style == style => last.text.push(ch),
                 _ => runs.push(TextRun {
@@ -2378,6 +2407,33 @@ fn apply_style_object(s: &mut RunStyle, obj: &Json, depth: usize) {
                     }
                 }
                 ("paragraph", Json::Obj(p)) => apply_paragraph_object(s, p),
+                ("character", Json::Obj(c)) => {
+                    apply_style_object(s, v, depth + 1);
+                    // A letter's own angle (millionths of a degree) and
+                    // shifts (hundredths of the font size), as version 7
+                    // to 15 records keep them: a version 20 file's
+                    // captions, every letter turned and moved onto an
+                    // arc under its icon (#4379). Read straight before.
+                    let member = |name: &str| {
+                        c.iter().find(|(k, _)| k == name).and_then(|(_, v)| match v {
+                            Json::Str(t) => t.trim().parse::<f64>().ok(),
+                            Json::Num(n) => Some(*n),
+                            _ => None,
+                        })
+                    };
+                    let whole = |x: Option<f64>| {
+                        x.filter(|n| n.is_finite() && n.abs() < 2.0e9)
+                            .map(|n| n.round() as i32)
+                    };
+                    let (angle, dx, dy) = (
+                        whole(member("angle")),
+                        whole(member("h_shift")),
+                        whole(member("v_shift")),
+                    );
+                    if angle.is_some() || dx.is_some() || dy.is_some() {
+                        s.char_shift = char_shift(angle, dx, dy);
+                    }
+                }
                 (_, Json::Obj(_)) => apply_style_object(s, v, depth + 1),
                 _ => apply_style_key(s, k, v),
             }
@@ -3017,6 +3073,22 @@ mod tests {
         assert!(object_transparency_is_empty(st));
         assert!(parse_json("{not json").is_none());
         assert!(parse_json("{not json").is_none());
+    }
+
+    /// #4379: a version 16+ letter keeps its own angle and shifts in the
+    /// character section of its style string; a paragraph whose mirror
+    /// flags are both set turns its letters half a turn more.
+    #[test]
+    fn letters_keep_their_angle_and_shifts_from_the_style_string() {
+        let st = r#"{"character":{"angle":"138933112","outline":{"angle":"0"},"latin":{"font":"Arial","size":"49389"},"h_shift":"236","v_shift":"192"}}"#;
+        let c = parse_style_string(st).char_shift.expect("a shift");
+        assert!((c.angle_deg - 138.933112).abs() < 1e-9, "{c:?}");
+        assert_eq!((c.x_pct, c.y_pct), (236.0, 192.0));
+        assert!((half_turned(c.angle_deg) + 41.066888).abs() < 1e-9);
+        assert!((half_turned(-170.0) - 10.0).abs() < 1e-9);
+        // An upright letter with no shift keeps none.
+        let plain = r#"{"character":{"angle":"0","h_shift":"0","v_shift":"0"}}"#;
+        assert_eq!(parse_style_string(plain).char_shift, None);
     }
 
     /// Style strings of version 17 on are UTF-8: a font named in Chinese

@@ -8,6 +8,9 @@ full, row-by-row status.
 
 - PDF import: text whose file does not say which letters its glyphs are (no character map in the file) comes in drawn from the file's own font; before, such text was missing, as Hebrew text in some PDFs was, or came in as the wrong letters (#4645).
 - A PDF named .eps or .ps opens and imports as the PDF it is, also when dropped on a drawing, instead of being refused as "not a PostScript file"; an EPS file that draws nothing TraceDraw can read says so on the status bar instead of nothing happening (#4668).
+- `.cdr` version 16 and later: letters with an angle and shifts of their own, such as captions curved under icons, keep them, so such text no longer opens in a straight line; a frame turned half a turn turns its letters with it (#4379).
+- `.cdr` version 27: a group whose transparency is a pattern of an empty drawing opens hidden, as in the file's own preview, where it drew black over what lay beneath (the pupils of a mascot's eyes and the soles of its shoes in the reported file) (#4306).
+- `.cdr` versions 23 and 24: an inner shadow opens as the object's inner shadow, on the object the file links it to; a perspective shadow of these versions is not read yet and the import says so instead of dropping it silently (#4301).
 - Windows: File > Save As no longer freezes the program: the dialog lists the drive letters without reading each drive (an offline network drive or a card reader with no card held it for minutes), Windows no longer shows its own "no disk" box behind the window, and the dialog does not wait for the system fonts while they are still being read (#4706).
 - Shift+F3 while typing with some characters selected changes the case of those characters only, as Text > Change Case does, instead of the whole text (#4705).
 - Full-screen preview (F9): zooming with the wheel or the plus and minus keys draws the drawing again at the new zoom, so it stays on the page instead of drifting from it (#4707).
