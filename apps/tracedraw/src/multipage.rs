@@ -268,7 +268,13 @@ impl App {
     /// page's own box without facing pages); `None` when the page is not
     /// shown.
     pub fn shown_spread_rect(&self, page: PageId) -> Option<Rect> {
-        let shown = self.shown_pages();
+        self.spread_rect_in(&self.shown_pages(), page)
+    }
+
+    /// [`App::shown_spread_rect`] in `shown`, the pages [`App::shown_pages`]
+    /// gave: made once for all the pages a frame draws, not again for
+    /// each (#4772).
+    pub fn spread_rect_in(&self, shown: &[(PageId, Rect)], page: PageId) -> Option<Rect> {
         let doc = self.doc();
         let index = doc.pages.iter().position(|p| p.id == page)?;
         let spread = doc.spread_at(index);
@@ -278,7 +284,8 @@ impl App {
             .collect();
         bounds(
             &shown
-                .into_iter()
+                .iter()
+                .copied()
                 .filter(|(id, _)| ids.contains(id) || *id == page)
                 .collect::<Vec<_>>(),
         )
@@ -1060,12 +1067,15 @@ pub fn draw_other_pages(
     let mut rasters = app.page_rasters.borrow_mut();
     rasters.retain(|id, _| doc.pages.iter().any(|p| p.id == *id));
     let mut rendered = rendered;
+    // Where the pages are, made once for the frame, not for each page
+    // (#4772).
+    let shown = if facing { app.shown_pages() } else { Vec::new() };
     for (index, id, _, paper) in placed.iter().copied() {
         if id != app.page {
             // The part of the desktop the page's objects show on: the
             // page, or its spread.
             let area = if facing {
-                app.shown_spread_rect(id)
+                app.spread_rect_in(&shown, id)
                     .map(|r| {
                         let r = app.view.rect_to_screen(r);
                         ERect::from_min_max(r.min.round(), r.max.round())
@@ -1737,6 +1747,11 @@ mod tests {
         assert!((shown[1].1.x0 - w).abs() < 1e-9, "page 3 at the spine");
         assert!((app.fit_rect().width() - 2.0 * w).abs() < 1e-9);
         assert_eq!(app.shown_spread_rect(p3), Some(app.fit_rect()));
+        // #4772: the same box from the pages made once for a frame.
+        let once = app.shown_pages();
+        for id in [p2, p3] {
+            assert_eq!(app.spread_rect_in(&once, id), app.shown_spread_rect(id));
+        }
         // Page 1 stands alone.
         app.goto_page(0);
         assert_eq!(app.shown_pages().len(), 1);

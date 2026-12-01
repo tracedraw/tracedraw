@@ -4031,6 +4031,17 @@ impl App {
         self.pen_stroke.pressures(points.len())
     }
 
+    /// The Pen's preview segment follows the pointer this frame: the
+    /// canvas snaps the pointer for it (and marks the snap), so a plain
+    /// hover need not be snapped again for the curve (#4776).
+    pub fn pen_preview_follows_pointer(&self) -> bool {
+        self.tool == Tool::Pen
+            && self.settings.curves.pen_preview
+            && self.curve.as_ref().is_some_and(|c| {
+                c.smooth && !c.bspline && c.closing.is_none() && !c.dragging_handle
+            })
+    }
+
     /// Bezier/Pen: click places a node without a handle (the segment to
     /// it follows the handle of the node before and arrives straight),
     /// click-and-drag pulls out a smooth handle (C while
@@ -4044,6 +4055,18 @@ impl App {
         // selected curve: a click on a segment adds a node, a node is
         // dragged like with the Shape tool.
         if self.pen_edit_input(response, p, mods) {
+            return;
+        }
+        // A plain hover changes nothing in the curve: only a press, drag
+        // or click places or pulls a point. While the Pen's preview
+        // follows the pointer the canvas snaps it for the preview, so it
+        // is not snapped here too (#4776).
+        let pressed = response.clicked_by(PointerButton::Primary)
+            || response.double_clicked_by(PointerButton::Primary)
+            || response.drag_started_by(PointerButton::Primary)
+            || response.dragged_by(PointerButton::Primary)
+            || response.drag_stopped_by(PointerButton::Primary);
+        if !pressed && self.pen_preview_follows_pointer() {
             return;
         }
         let raw = p;

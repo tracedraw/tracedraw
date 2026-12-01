@@ -109,6 +109,11 @@ struct PageBounds {
     /// reach is not its box (effects, shadows, bitmap effects, symbols)
     /// are not listed: their objects are tested one by one.
     reach: std::collections::HashMap<ShapeId, Rect>,
+    /// Where each top-level object of each drawn layer can paint, in
+    /// paint order, so a band skips those that cannot reach it from a
+    /// list, without asking each object (#4334). `None` for an object
+    /// that is tested as before (it can paint anywhere).
+    top: std::collections::HashMap<tracedraw_core::LayerId, Vec<Option<Rect>>>,
 }
 
 impl PageBounds {
@@ -214,9 +219,15 @@ fn page_bounds_cache(doc: &Document, page: PageId) -> PageBounds {
     let mut map = PageBounds::default();
     if let Ok(layers) = doc.layers_drawn_for_page(page) {
         for layer in layers {
+            let mut top = Vec::with_capacity(layer.shapes.len());
             for s in &layer.shapes {
-                walk(s, Affine::IDENTITY, &mut map);
+                top.push(match walk(s, Affine::IDENTITY, &mut map) {
+                    Reach::Inside(r) => Some(r),
+                    // Hidden: [`Renderer::out_of_sight`] says so at once.
+                    Reach::Nothing | Reach::Anywhere => None,
+                });
             }
+            map.top.insert(layer.id, top);
         }
     }
     map
@@ -1281,7 +1292,20 @@ fn render_page_whole_in(
         if !layer.visible || rest_hidden {
             continue;
         }
-        for shape in &layer.shapes {
+        // The objects' reach listed once for all bands (#4334): those
+        // whose reach misses this band are passed over at once. Not while
+        // something is dragged (the boxes were made where it stood), nor
+        // when the list is not this layer's as it is.
+        let top = bounds
+            .filter(|_| opts.preview.is_none())
+            .and_then(|b| b.top.get(&layer.id))
+            .filter(|t| t.len() == layer.shapes.len());
+        for (i, shape) in layer.shapes.iter().enumerate() {
+            if let Some(Some(b)) = top.map(|t| t[i]) {
+                if b.x1 < visible.x0 || b.x0 > visible.x1 || b.y1 < visible.y0 || b.y0 > visible.y1 {
+                    continue;
+                }
+            }
             if r.out_of_sight(shape, &visible) {
                 continue;
             }
@@ -2088,6 +2112,17 @@ impl Renderer<'_> {
             }
             return;
         }
+        // A plain object with uniform transparency and no drop shadow is
+        // drawn whole in its scratch layer, where its outline is made:
+        // made here too, it was made twice and used once (#4777).
+        {
+            let opacity = shape.opacity.clamp(0.0, 1.0) as f32;
+            let shadow = shape.shadow.as_ref().is_some_and(|sh| sh.opacity > 0.0);
+            if !self.flags.wireframe && opacity > 0.0 && opacity < 1.0 && !shadow {
+                self.draw_in_opacity_layer(shape, parent, opacity);
+                return;
+            }
+        }
         let local = shape.local_path();
         if local.elements().is_empty() {
             return;
@@ -2145,75 +2180,7 @@ impl Renderer<'_> {
         // and outline do not double up where they overlap.
         // The layer covers only what the object can reach (#1335).
         if opacity < 1.0 {
-            let (x, y, w, h) = self.layer_area(shape, parent);
-            if w == 0 || h == 0 {
-                return;
-            }
-            if let Some(mut layer) = Pixmap::new(w, h) {
-                let mut sub = self.sub(&mut layer);
-                sub.screen = Affine::translate((-(x as f64), -(y as f64))) * self.screen;
-                sub.origin = (self.origin.0 + x as i32, self.origin.1 + y as i32);
-                let mut opaque = shape.clone();
-                opaque.opacity = 1.0;
-                // The shadow is drawn once, above; left on the clone it
-                // came a second time (#4766).
-                opaque.shadow = None;
-                // A simulated overprint multiplies with what lies beneath:
-                // the layer starts as a copy of it, and is then mixed in
-                // by the opacity. On a clear layer the overprint saw
-                // nothing to multiply with (#4767).
-                let overprints = self.flags.simulate_overprints
-                    && (shape.overprint_fill || shape.overprint_outline);
-                if overprints {
-                    let tw = self.pixmap.width() as usize;
-                    let src = self.pixmap.pixels();
-                    let dst = sub.pixmap.pixels_mut();
-                    for row in 0..h as usize {
-                        let a = (y as usize + row) * tw + x as usize;
-                        dst[row * w as usize..(row + 1) * w as usize]
-                            .copy_from_slice(&src[a..a + w as usize]);
-                    }
-                }
-                sub.draw_shape(&opaque, parent);
-                if overprints {
-                    let tw = self.pixmap.width() as usize;
-                    let lw = w as usize;
-                    let lpx = layer.pixels();
-                    let back = self.pixmap.pixels_mut();
-                    let mix = |a: u8, b: u8| -> u8 {
-                        (f32::from(a) + (f32::from(b) - f32::from(a)) * opacity).round() as u8
-                    };
-                    for row in 0..h as usize {
-                        for col in 0..lw {
-                            let i = (y as usize + row) * tw + x as usize + col;
-                            let (d, l) = (back[i], lpx[row * lw + col]);
-                            let alpha = mix(d.alpha(), l.alpha());
-                            let c = |a: u8, b: u8| mix(a, b).min(alpha);
-                            if let Some(px) = tiny_skia::PremultipliedColorU8::from_rgba(
-                                c(d.red(), l.red()),
-                                c(d.green(), l.green()),
-                                c(d.blue(), l.blue()),
-                                alpha,
-                            ) {
-                                back[i] = px;
-                            }
-                        }
-                    }
-                    return;
-                }
-                let paint = tiny_skia::PixmapPaint {
-                    opacity,
-                    ..Default::default()
-                };
-                self.pixmap.draw_pixmap(
-                    x as i32,
-                    y as i32,
-                    layer.as_ref(),
-                    &paint,
-                    Transform::identity(),
-                    None,
-                );
-            }
+            self.draw_in_opacity_layer(shape, parent, opacity);
             return;
         }
 
@@ -2513,6 +2480,81 @@ impl Renderer<'_> {
         }
     }
 
+    /// `shape` (opacity `opacity`, below 1) drawn whole into a scratch
+    /// layer and laid down with its opacity, so its fill and outline do
+    /// not double up where they overlap. The layer covers only what the
+    /// object can reach (#1335).
+    fn draw_in_opacity_layer(&mut self, shape: &Shape, parent: Affine, opacity: f32) {
+        let (x, y, w, h) = self.layer_area(shape, parent);
+        if w == 0 || h == 0 {
+            return;
+        }
+        if let Some(mut layer) = Pixmap::new(w, h) {
+            let mut sub = self.sub(&mut layer);
+            sub.screen = Affine::translate((-(x as f64), -(y as f64))) * self.screen;
+            sub.origin = (self.origin.0 + x as i32, self.origin.1 + y as i32);
+            let mut opaque = shape.clone();
+            opaque.opacity = 1.0;
+            // The shadow is drawn once, above; left on the clone it
+            // came a second time (#4766).
+            opaque.shadow = None;
+            // A simulated overprint multiplies with what lies beneath:
+            // the layer starts as a copy of it, and is then mixed in
+            // by the opacity. On a clear layer the overprint saw
+            // nothing to multiply with (#4767).
+            let overprints = self.flags.simulate_overprints
+                && (shape.overprint_fill || shape.overprint_outline);
+            if overprints {
+                let tw = self.pixmap.width() as usize;
+                let src = self.pixmap.pixels();
+                let dst = sub.pixmap.pixels_mut();
+                for row in 0..h as usize {
+                    let a = (y as usize + row) * tw + x as usize;
+                    dst[row * w as usize..(row + 1) * w as usize]
+                        .copy_from_slice(&src[a..a + w as usize]);
+                }
+            }
+            sub.draw_shape(&opaque, parent);
+            if overprints {
+                let tw = self.pixmap.width() as usize;
+                let lw = w as usize;
+                let lpx = layer.pixels();
+                let back = self.pixmap.pixels_mut();
+                let mix = |a: u8, b: u8| -> u8 {
+                    (f32::from(a) + (f32::from(b) - f32::from(a)) * opacity).round() as u8
+                };
+                for row in 0..h as usize {
+                    for col in 0..lw {
+                        let i = (y as usize + row) * tw + x as usize + col;
+                        let (d, l) = (back[i], lpx[row * lw + col]);
+                        let alpha = mix(d.alpha(), l.alpha());
+                        let c = |a: u8, b: u8| mix(a, b).min(alpha);
+                        if let Some(px) = tiny_skia::PremultipliedColorU8::from_rgba(
+                            c(d.red(), l.red()),
+                            c(d.green(), l.green()),
+                            c(d.blue(), l.blue()),
+                            alpha,
+                        ) {
+                            back[i] = px;
+                        }
+                    }
+                }
+                return;
+            }
+            let paint = tiny_skia::PixmapPaint {
+                opacity,
+                ..Default::default()
+            };
+            self.pixmap.draw_pixmap(
+                x as i32,
+                y as i32,
+                layer.as_ref(),
+                &paint,
+                Transform::identity(),
+                None,
+            );
+        }
+    }
     /// Paint the fill through the bitmap's original coverage on a layer
     /// bounded by the bitmap. Transparency effects can then fade this
     /// result independently of the bitmap's feathering.
@@ -13729,6 +13771,54 @@ mod band_tests {
         assert_eq!(band.data(), whole.data(), "the same picture as without the boxes");
     }
 
+    /// #4334: a band passes over the top-level objects whose reach
+    /// misses it from the list made once for all bands, without asking
+    /// each object, and draws the same picture.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn bands_skip_objects_out_of_reach_from_one_list() {
+        let rect_shape = |id: u64, r: Rect| {
+            let mut s = Shape::new(
+                tracedraw_core::ShapeId(id),
+                ShapeKind::Rect {
+                    rect: r,
+                    radius: 0.0,
+                    corners: None,
+                },
+            );
+            s.fill = tracedraw_core::Fill::Solid(tracedraw_core::Color::rgb8(10, 20, 30));
+            s
+        };
+        let mut doc = Document::new("t", tracedraw_core::geometry::Size::new(200.0, 200.0));
+        let page = doc.pages[0].id;
+        // 400 small squares down the page, one every half millimetre.
+        doc.pages[0].layers[0].shapes = (0..400)
+            .map(|i| {
+                let y = i as f64 * 0.5;
+                rect_shape(10 + i, Rect::new(10.0, y, 12.0, y + 0.4))
+            })
+            .collect();
+        let boxes = page_bounds_cache(&doc, page);
+        // A band 20 mm tall at the top of the page.
+        let opts = RenderOptions {
+            width: 200,
+            height: 20,
+            view: ViewTransform {
+                zoom: 1.0,
+                origin_x: 0.0,
+                origin_y: 200.0,
+                stretch_y: 1.0,
+            },
+            ..RenderOptions::default()
+        };
+        SIGHT_TESTS.with(|n| n.set(0));
+        let band = render_page_whole_in(&doc, page, &opts, None, Some(&boxes)).expect("drawn");
+        let asked = SIGHT_TESTS.with(|n| n.get());
+        assert!(asked < 100, "{asked} of 400 objects asked about");
+        let whole = render_page_whole_in(&doc, page, &opts, None, None).expect("drawn");
+        assert_eq!(band.data(), whole.data(), "the same picture as without the list");
+    }
+
     /// The same inside a group, nested twice, and an ordinary 16 mm
     /// outline inside a group: the strips no longer cut the band flat at
     /// the group's bounds, which count no outline (#626).
@@ -14912,5 +15002,39 @@ mod holo_tests {
             })
             .count();
         assert!(coloured > pm.pixels().len() / 50, "{coloured}");
+    }
+
+    /// #4777: a filled and outlined object at 50% opacity, no drop shadow,
+    /// has its outline made once (in its scratch layer), not also before.
+    #[test]
+    fn a_half_transparent_object_makes_its_outline_once() {
+        let mut doc = Document::new("t", tracedraw_core::geometry::Size::new(100.0, 100.0));
+        let page = doc.pages[0].id;
+        let mut r = Shape::new(
+            ShapeId(1),
+            ShapeKind::Rect {
+                rect: tracedraw_core::geometry::Rect::new(10.0, 10.0, 60.0, 60.0),
+                radius: 0.0,
+                corners: None,
+            },
+        );
+        r.fill = tracedraw_core::Fill::Solid(tracedraw_core::Color::rgb8(200, 30, 30));
+        r.opacity = 0.5;
+        doc.pages[0].layers[0].shapes = vec![r];
+        let opts = RenderOptions {
+            width: 100,
+            height: 100,
+            view: ViewTransform {
+                zoom: 1.0,
+                origin_x: 0.0,
+                origin_y: 100.0,
+                stretch_y: 1.0,
+            },
+            ..RenderOptions::default()
+        };
+        PATHS_DRAWN.with(|n| n.set(0));
+        let pm = render_page_whole(&doc, page, &opts, None).expect("render");
+        assert_eq!(PATHS_DRAWN.with(|n| n.get()), 1);
+        assert!(pm.pixels().iter().any(|p| p.alpha() > 0 && p.alpha() < 255));
     }
 }

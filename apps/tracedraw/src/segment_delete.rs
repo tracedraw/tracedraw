@@ -602,22 +602,59 @@ fn cuttable(s: &Shape) -> bool {
 }
 
 /// An object's outline on the page and its box, worked out once for a
-/// click or a drag.
-struct Outline {
+/// click or a drag, and only for an object that comes near: its box
+/// first, from the object as it is, so the objects far from the pointer
+/// or the stroke are never flattened (#4413).
+struct Outline<'a> {
     id: ShapeId,
-    path: BezPath,
-    bounds: Rect,
+    shape: &'a Shape,
+    /// The object's box, a little grown: never smaller than its outline's.
+    coarse: Rect,
+    path: std::cell::OnceCell<(BezPath, Rect)>,
 }
 
-fn outlines_of(all: &[Shape]) -> Vec<Outline> {
+impl Outline<'_> {
+    fn prepared(&self) -> &(BezPath, Rect) {
+        self.path.get_or_init(|| {
+            let path = self.shape.page_path();
+            let bounds = path.bounding_box();
+            (path, bounds)
+        })
+    }
+
+    fn path(&self) -> &BezPath {
+        &self.prepared().0
+    }
+
+    /// The outline's exact box.
+    fn bounds(&self) -> Rect {
+        self.prepared().1
+    }
+
+    /// Whether the outline's box can meet `r`, overlap counted inclusive
+    /// (a level or upright line has a box of no height or width): its
+    /// coarse box first, the outline made only when that meets `r`.
+    fn meets(&self, r: Rect) -> bool {
+        let meets = |b: Rect| !(b.x0 > r.x1 || b.x1 < r.x0 || b.y0 > r.y1 || b.y1 < r.y0);
+        meets(self.coarse) && meets(self.bounds())
+    }
+}
+
+fn outlines_of(all: &[Shape]) -> Vec<Outline<'_>> {
     all.iter()
         .map(|s| {
-            let path = s.page_path();
-            let bounds = path.bounding_box();
+            let b = s.bounds();
+            let grow = 1e-6 * (1.0 + b.width().abs().max(b.height().abs())) + 1e-3;
+            let finite = b.x0.is_finite() && b.y0.is_finite() && b.x1.is_finite() && b.y1.is_finite();
             Outline {
                 id: s.id,
-                path,
-                bounds,
+                shape: s,
+                coarse: if finite {
+                    b.inflate(grow, grow)
+                } else {
+                    Rect::new(f64::NEG_INFINITY, f64::NEG_INFINITY, f64::INFINITY, f64::INFINITY)
+                },
+                path: std::cell::OnceCell::new(),
             }
         })
         .collect()
@@ -726,16 +763,10 @@ impl App {
         let reach = reach.inflate(0.1, 0.1);
         let mut out = Vec::new();
         for o in outlines {
-            let b = o.bounds;
-            if o.id == id
-                || b.x0 > reach.x1
-                || b.x1 < reach.x0
-                || b.y0 > reach.y1
-                || b.y1 < reach.y0
-            {
+            if o.id == id || !o.meets(reach) {
                 continue;
             }
-            out.extend(cutters_of(&o.path));
+            out.extend(cutters_of(o.path()));
         }
         out
     }
@@ -938,15 +969,11 @@ impl App {
         let outlines = outlines_of(&all);
         let mut found = Vec::new();
         for (s, o) in all.iter().zip(&outlines).filter(|(s, _)| cuttable(s)) {
-            let b = o.bounds;
-            if b.x0 > stroke_box.x1
-                || b.x1 < stroke_box.x0
-                || b.y0 > stroke_box.y1
-                || b.y1 < stroke_box.y0
-            {
+            if !o.meets(stroke_box) {
                 continue;
             }
-            let subs = subs_of(&o.path);
+            let b = o.bounds();
+            let subs = subs_of(o.path());
             let reached: Vec<bool> = subs
                 .iter()
                 .map(|sub| {
@@ -993,11 +1020,11 @@ impl App {
         for (s, o) in all.iter().zip(&outlines).filter(|(s, _)| cuttable(s)) {
             // Overlap, not area: a level or upright line has a box of no
             // height or width.
-            let b = o.bounds;
-            if b.x0 > rect.x1 || b.x1 < rect.x0 || b.y0 > rect.y1 || b.y1 < rect.y0 {
+            if !o.meets(rect) {
                 continue;
             }
-            let subs = subs_of(&o.path);
+            let b = o.bounds();
+            let subs = subs_of(o.path());
             // Only subpaths the rectangle reaches need their crossings.
             let reached: Vec<bool> = subs
                 .iter()
@@ -1053,6 +1080,28 @@ mod tests {
 
     fn path_of(app: &App, id: ShapeId) -> BezPath {
         app.doc().find_shape(id).expect("object").page_path()
+    }
+
+    /// #4413: the outlines of objects far from where a segment is cut
+    /// are never made; a level line (a box of no height) that crosses is.
+    #[test]
+    fn distant_outlines_are_not_prepared() {
+        let mut app = App::headless();
+        let near = line(&mut app, (0.0, 0.0), (30.0, 0.0));
+        let far = line(&mut app, (500.0, 500.0), (600.0, 500.0));
+        let all = app.segment_leaves_in(None);
+        let outlines = outlines_of(&all);
+        let reach = Rect::new(10.0, -5.0, 20.0, 5.0);
+        let cutters = App::cutters_near(&outlines, ShapeId(999_999), reach);
+        assert!(!cutters.is_empty(), "the line that crosses cuts");
+        for o in &outlines {
+            if o.id == far {
+                assert!(o.path.get().is_none(), "the distant line was flattened");
+            }
+            if o.id == near {
+                assert!(o.path.get().is_some());
+            }
+        }
     }
 
     #[test]

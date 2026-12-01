@@ -423,8 +423,10 @@ pub fn draw_canvas(app: &App, painter: &Painter, rect: ERect) {
         // will get, the Pen's dashed preview to the pointer, the nodes
         // and the last node's handles (see `pen_look`).
         let ctrl = painter.ctx().input(|i| app.constrain_held(&i.modifiers));
+        // Snapped only when the preview draws to it (#4776).
         let pointer = app
             .pointer_page
+            .filter(|_| app.pen_preview_follows_pointer())
             .map(|p| app.curve_point(app.snap_point(p), ctrl));
         let preview = app.tool == crate::tools::Tool::Pen && app.settings.curves.pen_preview;
         let outline = app.default_stroke().map(|s| to_color32(s.color));

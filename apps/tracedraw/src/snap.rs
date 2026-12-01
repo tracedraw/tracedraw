@@ -332,7 +332,13 @@ impl App {
                 // Its straight upright and level sides inside the box
                 // too: the inner edges of a frame or of a shape with a
                 // hole hold a moved box as its outer edges do (#3970).
-                if matches!(sh.kind, ShapeKind::Path { .. }) {
+                // Its inner sides lie within its box: a box that faces
+                // the moved one on neither axis has none that could take
+                // it, so its outline is not walked (#4520).
+                let faces_any = near.is_none_or(|m| {
+                    faces(b.y0, b.y1, m.y0, m.y1) || faces(b.x0, b.x1, m.x0, m.x1)
+                });
+                if faces_any && matches!(sh.kind, ShapeKind::Path { .. }) {
                     inner_sides(sh, b, &mut |upright, at, lo, hi| {
                         if upright {
                             if near.is_none_or(|m| faces(lo, hi, m.y0, m.y1)) {
@@ -612,13 +618,18 @@ impl App {
         points: bool,
         lines: bool,
     ) -> Option<Target> {
+        snap_points::best(&self.object_targets(p, exclude, own), points, lines)
+    }
+
+    /// The objects' snap targets near `p`, points and edges both, which
+    /// [`snap_points::best`] picks from.
+    fn object_targets(&self, p: Point, exclude: &[ShapeId], own: &[&Geo]) -> Vec<(Target, f64)> {
         let tol = self.snap_tolerance();
         let mut geo = self.snap_geometry(p, tol, exclude);
         // What stays put of the curves being edited (#673): only its few
         // pieces near the pointer, each of at most 16 segments.
         geo.extend(own.iter().map(|g| (*g).clone()));
-        let found = snap_points::targets(&geo, p, tol, self.snap_from(), &self.settings.snap.modes);
-        snap_points::best(&found, points, lines)
+        snap_points::targets(&geo, p, tol, self.snap_from(), &self.settings.snap.modes)
     }
 
     /// The selection's own snap point under `p` (a node, midpoint,
@@ -864,14 +875,26 @@ impl App {
             return p;
         }
         let enabled = self.snap_enabled();
+        // The objects' targets near the pointer, found once: the points
+        // first and the edges after take them from the same list, not
+        // from the objects read again (#4773).
+        let found: std::cell::OnceCell<Vec<(Target, f64)>> = std::cell::OnceCell::new();
+        let targets = || found.get_or_init(|| self.object_targets(p, exclude, own));
+        let edge = || match snap_points::best(targets(), false, true) {
+            Some(t) => {
+                self.snap_mark.set(Some(t));
+                t.point
+            }
+            None => p,
+        };
         if enabled {
-            if let Some(t) = self.object_snap(p, exclude, own, true, false) {
+            if let Some(t) = snap_points::best(targets(), true, false) {
                 self.acquire_anchor(t);
                 self.snap_mark.set(Some(t));
                 return t.point;
             }
             if self.is_dimension_tool() {
-                if let Some(t) = self.object_snap(p, exclude, own, false, true) {
+                if let Some(t) = snap_points::best(targets(), false, true) {
                     self.snap_mark.set(Some(t));
                     return t.point;
                 }
@@ -907,7 +930,7 @@ impl App {
             return q;
         }
         if !self.snap.guides {
-            return self.edge_snap(p, exclude, own);
+            return edge();
         }
         // Angled guides: project onto the nearest one within tolerance.
         let tol = self.snap_tolerance();
@@ -932,7 +955,7 @@ impl App {
                 return q;
             }
         }
-        self.edge_snap(p, exclude, own)
+        edge()
     }
 
     /// `p` snapped to an angled document grid (#4395): onto the crossing
@@ -1194,17 +1217,6 @@ impl App {
             self.snap_mark.set(Some(t));
         }
         (q, (sx, sy))
-    }
-
-    /// An object's or the page's edge, or a text baseline, near `p`.
-    fn edge_snap(&self, p: Point, exclude: &[ShapeId], own: &[&Geo]) -> Point {
-        match self.object_snap(p, exclude, own, false, true) {
-            Some(t) => {
-                self.snap_mark.set(Some(t));
-                t.point
-            }
-            None => p,
-        }
     }
 
     /// Snap a translation of the selection: its snap point `source`

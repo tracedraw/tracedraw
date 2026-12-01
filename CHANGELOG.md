@@ -4,6 +4,17 @@ Versions follow the tags of this repository; every push to `main` also
 publishes a nightly build. [`docs/features.md`](docs/features.md) has the
 full, row-by-row status.
 
+## Unreleased
+
+- Canvas: a page render given up after it had finished drawing no longer replaces the picture shown with an older state of the drawing (#4335).
+- Facing pages in the Multipage View: the pages' placement is worked out once a frame, not again for each page (#4772).
+- Snapping to objects: the targets near the pointer are found once for each snap, the edges after the points taking them from the same list (#4773).
+- Pen tool: a hover with a segment under way is snapped once a frame, by the preview, not also by the curve being drawn (#4776).
+- Moving with snapping on: far curves are no longer walked for inner edges, and the Pick pointer no longer searches the page with nothing selected (#4520).
+- Delete Segment: only the objects near the pointer, the stroke or the box have their outlines prepared (#4413).
+- Drawing: an object with uniform transparency and no drop shadow prepares its outline once (#4777).
+- Drawing in bands: the objects out of a band's reach are passed over from a list made once for the page (#4334).
+- Tables: borders of large tables are worked out with each cell found once, not by searching every cell for every grid position (#4793).
 ## 0.56.0 (2026-12-01)
 
 - Open .cdr version 16 and newer: the colours of a fountain fill keep their own transparency, so a gradient that fades out to clear shows what lies beneath; it opened opaque (#3866).

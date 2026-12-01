@@ -383,8 +383,19 @@ impl Table {
             // share one outline; the table draws no outline round them,
             // which lay half the spacing outside the outer cells and
             // doubled their borders (#4687).
+            // The positions under another cell's span, found once (#4793).
+            let mut under: std::collections::HashSet<(u32, u32)> = std::collections::HashSet::new();
+            for c in &self.cells {
+                for r in c.row..c.row.saturating_add(c.row_span) {
+                    for k in c.col..c.col.saturating_add(c.col_span) {
+                        if (r, k) != (c.row, c.col) {
+                            under.insert((r, k));
+                        }
+                    }
+                }
+            }
             for cell in &self.cells {
-                if self.covered(cell.row, cell.col) {
+                if under.contains(&(cell.row, cell.col)) {
                     continue;
                 }
                 let r = self.cell_box(cell);
@@ -411,11 +422,41 @@ impl Table {
             }
             return groups;
         }
-        let cell_at = |r: u32, c: u32| {
-            self.anchor_of(r, c)
-                .and_then(|(ar, ac)| self.cell_index(ar, ac))
-                .and_then(|i| self.cells.get(i))
+        let (rows, cols) = (self.rows(), self.cols());
+        // The cell covering each grid position, found once: asking the
+        // cells for each position of each line searched them all twice,
+        // which on a table of thousands of cells took most of a render
+        // (#4793). The same cell as `anchor_of` then `cell_index` find.
+        let owner: Vec<Option<usize>> = {
+            let mut first_at: std::collections::HashMap<(u32, u32), usize> =
+                std::collections::HashMap::with_capacity(self.cells.len());
+            for (i, c) in self.cells.iter().enumerate() {
+                first_at.entry((c.row, c.col)).or_insert(i);
+            }
+            let mut grid: Vec<Option<(u32, u32)>> = vec![None; rows as usize * cols as usize];
+            for c in &self.cells {
+                for r in c.row..c.row.saturating_add(c.row_span).min(rows) {
+                    for k in c.col..c.col.saturating_add(c.col_span).min(cols) {
+                        let at = &mut grid[r as usize * cols as usize + k as usize];
+                        if at.is_none() {
+                            *at = Some((c.row, c.col));
+                        }
+                    }
+                }
+            }
+            grid.into_iter()
+                .map(|a| a.and_then(|a| first_at.get(&a).copied()))
+                .collect()
         };
+        let cell_at = |r: u32, c: u32| {
+            if r >= rows || c >= cols {
+                return None;
+            }
+            owner[r as usize * cols as usize + c as usize].and_then(|i| self.cells.get(i))
+        };
+        // Where each line lies, worked out once.
+        let xs: Vec<f64> = (0..=cols).map(|k| self.col_x(k)).collect();
+        let ys: Vec<f64> = (0..=rows).map(|k| self.row_top(k)).collect();
         let pick = |before: Option<&TableCell>, after: Option<&TableCell>, s: CellSide| {
             // `after` is below or to the right of the line; its side facing
             // the line is `s`, the other cell's is the opposite one.
@@ -427,10 +468,9 @@ impl Table {
                 _ => self.border.clone(),
             }
         };
-        let (rows, cols) = (self.rows(), self.cols());
         // Horizontal lines: line k is the top of row k.
         for k in 0..=rows {
-            let y = self.row_top(k);
+            let y = ys[k as usize];
             let mut run: Option<(Option<Stroke>, f64)> = None;
             for j in 0..cols {
                 let above = if k > 0 { cell_at(k - 1, j) } else { None };
@@ -444,7 +484,7 @@ impl Table {
                 } else {
                     pick(above, below, CellSide::Top)
                 };
-                let x = self.col_x(j);
+                let x = xs[j as usize];
                 match &run {
                     Some((rs, _)) if *rs == s => {}
                     Some((rs, x0)) => {
@@ -455,12 +495,12 @@ impl Table {
                 }
             }
             if let Some((rs, x0)) = run {
-                add_run(rs, &[Point::new(x0, y), Point::new(self.col_x(cols), y)], false);
+                add_run(rs, &[Point::new(x0, y), Point::new(xs[cols as usize], y)], false);
             }
         }
         // Vertical lines: line k is the left of column k.
         for k in 0..=cols {
-            let x = self.col_x(k);
+            let x = xs[k as usize];
             let mut run: Option<(Option<Stroke>, f64)> = None;
             for i in 0..rows {
                 let left = if k > 0 { cell_at(i, k - 1) } else { None };
@@ -474,7 +514,7 @@ impl Table {
                 } else {
                     pick(left, right, CellSide::Left)
                 };
-                let y = self.row_top(i);
+                let y = ys[i as usize];
                 match &run {
                     Some((rs, _)) if *rs == s => {}
                     Some((rs, y0)) => {
@@ -485,7 +525,7 @@ impl Table {
                 }
             }
             if let Some((rs, y0)) = run {
-                add_run(rs, &[Point::new(x, y0), Point::new(x, self.row_top(rows))], false);
+                add_run(rs, &[Point::new(x, y0), Point::new(x, ys[rows as usize])], false);
             }
         }
         groups
@@ -1228,5 +1268,30 @@ mod tests {
         let b = t.block_cells((0, 0), (1, 1));
         assert_eq!(b, vec![(0, 0), (0, 1), (0, 2), (1, 0), (1, 1), (2, 0)]);
         assert_eq!(t.span_of(&b), Some((0, 2, 0, 2)));
+    }
+
+    /// #4793: a table of 100 x 100 cells with a merged block draws its
+    /// borders from the cells found once per grid position: every grid
+    /// line once, none inside the merged block, a cell's own border kept.
+    #[test]
+    fn a_large_table_with_a_merged_block_draws_each_border_once() {
+        let mut t = grid(100, 100);
+        // Merge rows 10-11, columns 20-22.
+        t.cells.retain(|c| {
+            !((10..=11).contains(&c.row) && (20..=22).contains(&c.col) && !(c.row == 10 && c.col == 20))
+        });
+        let i = t.cell_index(10, 20).unwrap();
+        t.cells[i].row_span = 2;
+        t.cells[i].col_span = 3;
+        let j = t.cell_index(50, 50).unwrap();
+        t.cells[j].borders.top = EdgeBorder::Stroke(Box::new(red()));
+        let g = t.border_paths();
+        let length: f64 = g.iter().map(|(_, p)| total(p)).sum();
+        // 101 lines each way of 1000 mm, less what lies inside the block:
+        // one horizontal line 30 mm long, two vertical ones 20 mm long.
+        let want = 2.0 * 101.0 * 1000.0 - 30.0 - 2.0 * 20.0;
+        assert!((length - want).abs() < 1e-6, "{length} vs {want}");
+        let red_len: f64 = g.iter().filter(|(s, _)| *s == red()).map(|(_, p)| total(p)).sum();
+        assert!((red_len - 10.0).abs() < 1e-6, "{red_len}");
     }
 }

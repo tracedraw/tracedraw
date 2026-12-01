@@ -1606,7 +1606,14 @@ impl Raster {
         match job.rx.try_recv() {
             Ok(result) => {
                 let job = self.job.take().expect("job");
-                if let Some((image, seconds)) = result {
+                // A render told to give up after it had drawn everything
+                // (the drawing changed, or the view zoomed on, between its
+                // last object and this frame) is of a state nobody waits
+                // for: its picture is dropped and the last one stays,
+                // with its key, until a render still wanted is ready
+                // (#4335).
+                let given_up = job.cancel.load(std::sync::atomic::Ordering::Relaxed);
+                if let (Some((image, seconds)), false) = (result, given_up) {
                     self.last_seconds = seconds;
                     self.take_picture(ctx, image, job.filter, job.key.clone(), job.page_rect);
                 }
@@ -3550,5 +3557,61 @@ mod tests {
         }
         assert!(settled, "revision 5 rendered once job 2 aborted");
         assert_eq!(raster.render_count(), renders + 2);
+    }
+
+    /// #4335: a render that had finished drawing when it was told to give
+    /// up, its picture already waiting, does not replace the picture shown
+    /// nor its revision.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn a_finished_render_told_to_give_up_is_not_shown() {
+        let ctx = Context::default();
+        let doc = Document::new("t", Size::new(100.0, 50.0));
+        let page = doc.pages[0].id;
+        let rect = Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(320.0, 200.0));
+        let view = View::default();
+        let mut raster = Raster::default();
+        let mut frame = |raster: &mut Raster, revision: u64| {
+            let mut full = ctx.run_ui(egui::RawInput::default(), |ui| {
+                raster.texture(
+                    ui.ctx(),
+                    &doc,
+                    page,
+                    &view,
+                    rect,
+                    None,
+                    revision,
+                    false,
+                    false,
+                    false,
+                    false,
+                    None,
+                    None,
+                );
+            });
+            full.textures_delta.clear();
+        };
+        frame(&mut raster, 1);
+        assert_eq!(raster.shown_revision(), Some(1));
+        let mut key = raster.key.clone().expect("a key");
+        key.revision = 2;
+        let (tx, rx) = std::sync::mpsc::channel();
+        tx.send(Some((ColorImage::filled([4, 4], egui::Color32::RED), 0.1)))
+            .expect("sent");
+        let cancel = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(true));
+        raster.job = Some(Job {
+            key,
+            page_rect: None,
+            rx,
+            cancel,
+            bands: None,
+            incoming: None,
+            arrived: Vec::new(),
+            size: (4, 4),
+            filter: TextureOptions::LINEAR,
+        });
+        raster.threaded = true;
+        frame(&mut raster, 3);
+        assert_ne!(raster.shown_revision(), Some(2), "the given-up picture was shown");
     }
 }
