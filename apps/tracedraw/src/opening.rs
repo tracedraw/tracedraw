@@ -257,6 +257,60 @@ fn read_cdr(
         })
 }
 
+/// The machine's physical RAM in bytes; 0 when the OS will not say.
+#[cfg_attr(any(target_arch = "wasm32", target_pointer_width = "32"), allow(dead_code))]
+pub(crate) fn total_ram() -> u64 {
+    #[cfg(windows)]
+    {
+        #[link(name = "kernel32")]
+        extern "system" {
+            fn GlobalMemoryStatusEx(lpBuffer: *mut MEMORYSTATUSEX) -> i32;
+        }
+        #[repr(C)]
+        struct MEMORYSTATUSEX {
+            dw_length: u32,
+            dw_memory_load: u32,
+            ull_total_phys: u64,
+            ull_avail_phys: u64,
+            ull_total_page_file: u64,
+            ull_avail_page_file: u64,
+            ull_total_virtual: u64,
+            ull_avail_virtual: u64,
+            ull_avail_extended_virtual: u64,
+        }
+        let mut s: MEMORYSTATUSEX = unsafe { std::mem::zeroed() };
+        s.dw_length = std::mem::size_of::<MEMORYSTATUSEX>() as u32;
+        if unsafe { GlobalMemoryStatusEx(&mut s) } != 0 {
+            s.ull_total_phys
+        } else {
+            0
+        }
+    }
+    #[cfg(target_os = "linux")]
+    {
+        let text = std::fs::read_to_string("/proc/meminfo").unwrap_or_default();
+        text.lines()
+            .find_map(|l| l.strip_prefix("MemTotal:"))
+            .and_then(|rest| rest.trim().trim_end_matches("kB").trim().parse::<u64>().ok())
+            .map_or(0, |kib| kib.saturating_mul(1024))
+    }
+    #[cfg(target_os = "macos")]
+    {
+        // `sysctl -n hw.memsize`: the machine's memory in bytes.
+        std::process::Command::new("sysctl")
+            .args(["-n", "hw.memsize"])
+            .output()
+            .ok()
+            .and_then(|o| String::from_utf8(o.stdout).ok())
+            .and_then(|t| t.trim().parse().ok())
+            .unwrap_or(0)
+    }
+    #[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
+    {
+        0
+    }
+}
+
 /// Free physical RAM in bytes; 0 when the OS will not say.
 pub(crate) fn free_ram() -> u64 {
     #[cfg(windows)]
@@ -353,6 +407,19 @@ fn read_text(
 
 #[cfg(test)]
 mod tests {
+    /// #4845: Undo keeps room for a third of the machine's memory, at
+    /// least 1 GB: with 1 GB only, a drawing of half a million objects
+    /// kept its newest step alone, and Undo went back once.
+    #[test]
+    fn undo_has_room_for_a_third_of_the_memory() {
+        let room = crate::app::undo_memory();
+        assert!(room >= crate::app::UNDO_MEMORY);
+        let total = super::total_ram();
+        if cfg!(target_pointer_width = "64") && total > 0 {
+            assert!(room as u64 >= total / 3, "{room} of {total}");
+        }
+    }
+
     use super::*;
 
     /// A file read on the worker thread gives the drawing and its version,

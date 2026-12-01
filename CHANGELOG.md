@@ -74,6 +74,18 @@ full, row-by-row status.
 - Color eyedropper: on objects of CMYK colours, a reading the screen shows a level or two off an ink amount those objects use comes back as that amount, alone or as two of them overprinted: Y100 at the end of a gradient, C100 Y100 where cyan multiplies yellow (it read Y98 and C96 Y100) (#4784).
 - Bullets and numbering: a bullet wider than its indent (a large symbol, or a number of several digits) pushes the text on past it by a quarter of its size, so the two no longer overlap whatever the font and size (#4182).
 - Image > Resample opens with the method, file format, quality, target size, aspect choice and paper used last time; Reset goes back to the first settings (#4184).
+- Drop shadow, contour and block shadow drags: the quick picture shown while the page catches up is of the page as it is in all the part the drag passed over, on the paper, so a semi-transparent shadow keeps its shade (it looked twice as dark while dragged) and no old shadow stays beside the new one (#4829).
+- Text: a font, size or style chosen on the property bar with the caret alone in a text (nothing selected) goes to the characters typed next at that place; it went to the whole text, so an initial in another font could not be typed before a word (#4822).
+- Break Shadow Apart: the curves of a block shadow on an object with a contour are those the shadow draws, cast by the contour too; they came out as the shadow of the object alone and lost the contour's shape (#4828).
+- Transparency merge modes mix with the white page: a red object set to Screen is white where the page is beneath it and red over black; it stayed red all over, mixing with nothing, on screen and in pictures exported on white (#4787).
+- Objects docker: an object with effects has an "fx" mark before its eye; its tip lists the effects, and a click switches them all off or back on (with several objects selected, theirs too, in one undo step). Switched off they stay in the object's effect stack and come back as they were (#4680).
+- A toolbar you made is listed once in the toolbars' right-click menu and in Window > Toolbars; it came after each of the built-in bars, ten times (#4847).
+- Create Boundary goes round what an object's contour, block shadow or extrusion draws too, not only round the object itself (#4831).
+- Drop shadows: the feathering fades the shadow over about the width set. It spread over three and a half times that, so the shadow of a small object or of thin letters came out so pale it could hardly be seen, at any opacity (#4848).
+- Undo keeps room for a third of the computer's memory (at least 1 GB, as before): each step holds a copy of the drawing, and in a drawing of hundreds of thousands of objects only the newest step fitted, so Undo went back once and no further (#4845, #4815).
+- Objects dragged from the drawing and let go on a layer row of the Objects docker go to that layer, where they were on the page, in one undo step (#4838).
+- A symbol copy's right-click menu has Revert to Objects beside Edit Symbol (#4844).
+- An object with a contour selected with the Pick tool shows the contour's controls on the property bar, so its steps, offset and colours change without the Contour tool (#4836).
 
 ## 0.56.0 (2026-12-01)
 

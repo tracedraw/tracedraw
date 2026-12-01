@@ -1709,6 +1709,23 @@ pub fn property_bar(app: &mut App, ui: &mut Ui) {
                 crate::ui::propbar::wrap_part(app, ui);
                 crate::ui::propbar::arrange_part(app, ui);
             }
+            Tool::Pick | Tool::FreeformPick
+                if shapes.len() == 1
+                    && shapes.first().is_some_and(|s| {
+                        s.effects
+                            .iter()
+                            .any(|e| matches!(e, tracedraw_core::live::Effect::Contour { .. }))
+                    }) =>
+            {
+                // An object with a contour selected with the Pick tool:
+                // the object fields, then the contour's, so it changes
+                // without a change of tool (#4836).
+                object_properties(app, ui);
+                vsep(ui);
+                crate::ui::contour_bar::contour_controls(app, ui);
+                crate::ui::propbar::sep(ui);
+                crate::ui::contour_bar::contour_actions(app, ui);
+            }
             Tool::Pick | Tool::FreeformPick => {
                 object_properties(app, ui);
                 // Several objects: grouping, combining and shaping them

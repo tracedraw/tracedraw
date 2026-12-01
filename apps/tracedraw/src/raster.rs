@@ -668,6 +668,7 @@ impl Raster {
             anti_alias: true,
             draft: true,
             focus: None,
+            paper: true,
         };
         let lut = key.proof.then(|| {
             self.proof
@@ -1101,6 +1102,7 @@ impl Raster {
             anti_alias: true,
             draft: true,
             focus,
+            paper: true,
         };
         let lut = proof.then(|| {
             self.proof
@@ -1373,6 +1375,7 @@ impl Raster {
                         anti_alias: true,
                         draft: true,
                         focus: None,
+                        paper: true,
                     };
                     let page_rect = tracedraw_core::geometry::Rect::new(
                         area.x0,
@@ -2124,6 +2127,7 @@ mod tests {
             anti_alias: true,
             draft: true,
             focus: None,
+            paper: false,
         };
         let full = render_page(&doc, page, &opts(320, 200, vt)).expect("rendered");
         // A region part of it covered by a shape, part of it bare page.

@@ -288,6 +288,12 @@ pub struct RenderOptions {
     /// Focus mode: these objects drawn as they are and everything else
     /// faded to the given visibility (0 to 1).
     pub focus: Option<(Vec<tracedraw_core::ShapeId>, f32)>,
+    /// The page is white paper beneath the objects (the drawing window,
+    /// pictures on white): the page's area is white before they are
+    /// drawn, so a merge mode mixes with the paper. Drawn on nothing, a
+    /// red square set to Screen stayed red over the white page instead
+    /// of white (#4787). Off for pictures with a clear background.
+    pub paper: bool,
 }
 
 impl Default for RenderOptions {
@@ -308,6 +314,7 @@ impl Default for RenderOptions {
             anti_alias: true,
             draft: false,
             focus: None,
+            paper: false,
         }
     }
 }
@@ -1345,6 +1352,16 @@ fn render_page_whole_layers(
             &resolved[..]
         }
     };
+    // White paper under the objects, for merge modes to mix with (#4787).
+    if opts.paper && !rest_hidden {
+        let at = screen.transform_rect_bbox(page.rect());
+        if let Some(rect) = tiny_skia::Rect::from_ltrb(at.x0 as f32, at.y0 as f32, at.x1 as f32, at.y1 as f32) {
+            let mut paint = tiny_skia::Paint::default();
+            paint.set_color(SkColor::WHITE);
+            paint.anti_alias = false;
+            r.pixmap.fill_rect(rect, &paint, Transform::identity(), None);
+        }
+    }
     // A plain picture on top that covers the whole target opaquely: what
     // lies beneath it cannot show, so drawing starts with it (#4446).
     let cut = if rest_hidden {
@@ -5808,7 +5825,12 @@ fn shade_shadow(
 ) {
     use tracedraw_core::shadow::FeatherDirection;
     let blur = if sh.blur.is_finite() { sh.blur } else { 0.0 };
-    let radius = (blur * zoom).round() as i32;
+    // Each of the three box passes reaches half the feathering, so the
+    // shadow fades out over about the width set: a pass of the whole
+    // width each spread it over three and a half times that, and the
+    // shadow of a small object or a thin letter came out so faint it
+    // could hardly be seen, at any opacity (#4848).
+    let radius = (blur * zoom / 2.0).round() as i32;
     let feathered = radius > 0;
     if feathered {
         match sh.feather_direction {
@@ -7650,6 +7672,7 @@ fn page_image_in(
             anti_alias: opts.anti_alias,
             draft: false,
             focus: None,
+            paper: true,
         },
     )?;
     let mut out = Pixmap::new(w, h)?;
@@ -7988,6 +8011,82 @@ mod tests {
         let whole = render_page_image(&doc, page, 72.0).unwrap();
         FULL_MASK.with(|f| f.set(false));
         assert!(one.data() == whole.data(), "the pictures differ");
+    }
+
+    /// A red square set to Screen, uniform at 0 %, over the white page
+    /// and a black square: white where the page is beneath it, red over
+    /// the black (Screen keeps the lighter of each channel). It stayed
+    /// red all over, mixed with nothing before the paper was put under
+    /// it (#4787). A clear picture still has the square as it is.
+    /// #4848: the drop shadow of a thin object, feathered, stays dark
+    /// enough to see: the feathering fades it over about the width set.
+    /// Each blur pass spread it over that whole width, three of them over
+    /// three and a half times it, and a 1 mm line's shadow came out a
+    /// pale grey even at full opacity.
+    #[test]
+    fn a_thin_objects_feathered_shadow_stays_dark() {
+        let mut s = Shape::new(
+            tracedraw_core::ShapeId(1),
+            ShapeKind::Rect {
+                rect: Rect::new(20.0, 10.0, 21.0, 40.0),
+                radius: 0.0,
+                corners: None,
+            },
+        );
+        s.fill = Fill::None;
+        s.stroke = None;
+        s.shadow = Some(tracedraw_core::Shadow {
+            opacity: 1.0,
+            blur: 2.0,
+            offset: tracedraw_core::geometry::Vec2::new(0.0, 0.0),
+            merge: tracedraw_core::live::MergeMode::Normal,
+            ..Default::default()
+        });
+        let (doc, page) = doc_with(vec![s]);
+        let img = render_page_image(&doc, page, 254.0).unwrap();
+        let h = doc.page(page).unwrap().size.height;
+        let at = |x: f64| 255 - img.pixel((x * 10.0) as u32, ((h - 25.0) * 10.0) as u32).unwrap().red();
+        assert!(at(20.5) > 75, "the middle of the line's shadow: {}", at(20.5));
+        assert!(at(24.0) < 10, "gone 3.5 mm away: {}", at(24.0));
+    }
+
+    #[test]
+    fn a_screen_merge_mixes_with_the_white_paper() {
+        let mut black = Shape::new(
+            tracedraw_core::ShapeId(1),
+            ShapeKind::Rect {
+                rect: Rect::new(10.0, 10.0, 30.0, 30.0),
+                radius: 0.0,
+                corners: None,
+            },
+        );
+        black.fill = Fill::Solid(Color::BLACK);
+        black.stroke = None;
+        let mut red = Shape::new(
+            tracedraw_core::ShapeId(2),
+            ShapeKind::Rect {
+                rect: Rect::new(20.0, 10.0, 60.0, 30.0),
+                radius: 0.0,
+                corners: None,
+            },
+        );
+        red.fill = Fill::Solid(Color::rgb8(255, 0, 0));
+        red.stroke = None;
+        red.effects.push(tracedraw_core::live::Effect::Transparency {
+            mask: Fill::Solid(Color::WHITE),
+            merge: tracedraw_core::live::MergeMode::Screen,
+            target: 2,
+        });
+        let (doc, page) = doc_with(vec![black, red]);
+        let img = render_page_image(&doc, page, 25.4).unwrap();
+        let h = doc.page(page).unwrap().size.height;
+        let px = |img: &Pixmap, x: f64, y: f64| {
+            let p = img.pixel(x as u32, (h - y) as u32).unwrap();
+            [p.red(), p.green(), p.blue()]
+        };
+        assert_eq!(px(&img, 25.0, 20.0), [255, 0, 0], "red over the black");
+        let paper = px(&img, 50.0, 20.0);
+        assert!(paper.iter().all(|c| *c > 245), "white over the paper: {paper:?}");
     }
 
     /// An object with a fountain transparency casts the whole shadow

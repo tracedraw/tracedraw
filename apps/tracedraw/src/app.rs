@@ -1046,12 +1046,32 @@ pub const IMPORT_EXTENSIONS: &[&str] = &[
     "tsv", "pmd", "pm6", "p65", "png", "jpg", "jpeg", "bmp", "gif", "webp", "tif", "tiff", "jxl",
 ];
 
-/// The memory the undo steps of one drawing may hold before the oldest
-/// go (the newest always stays), next to Undo levels' step count.
+/// The least memory the undo steps of one drawing may hold before the
+/// oldest go (the newest always stays), next to Undo levels' step count.
 #[cfg(not(target_arch = "wasm32"))]
 pub const UNDO_MEMORY: usize = 1 << 30;
 #[cfg(target_arch = "wasm32")]
 pub const UNDO_MEMORY: usize = 256 << 20;
+
+/// The memory the undo steps of one drawing may hold: a third of the
+/// machine's memory, and never less than [`UNDO_MEMORY`]. Each step keeps
+/// a copy of the drawing, so with 1 GB a drawing of half a million
+/// objects (about 2 KB each) had room for its newest step only, and Undo
+/// went back one step and no further (#4845).
+pub fn undo_memory() -> usize {
+    #[cfg(any(target_arch = "wasm32", target_pointer_width = "32"))]
+    {
+        UNDO_MEMORY
+    }
+    #[cfg(not(any(target_arch = "wasm32", target_pointer_width = "32")))]
+    {
+        static BYTES: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
+        *BYTES.get_or_init(|| {
+            let third = crate::opening::total_ram() / 3;
+            usize::try_from(third).unwrap_or(usize::MAX).max(UNDO_MEMORY)
+        })
+    }
+}
 
 /// Auto-backups being written on a thread: the folder, and each file's
 /// name and the drawing's state it holds with how its write went.
@@ -2375,6 +2395,10 @@ pub struct App {
     /// Where the Color Styles docker is this frame, for objects let go
     /// on it (#2625).
     pub color_styles_rect: Option<egui::Rect>,
+    /// The layer rows of the Objects docker this frame and where they
+    /// are, for objects dragged from the drawing and let go on one
+    /// (#4838).
+    pub objects_layer_rows: Vec<(tracedraw_core::LayerId, egui::Rect)>,
     /// The styles picked in the Color Styles docker (#778).
     pub color_styles_sel: Vec<usize>,
     /// Where the bars of the user's own palettes were last drawn, by
@@ -3928,6 +3952,7 @@ impl App {
             fill_drag: None,
             doc_palette_rect: None,
             color_styles_rect: None,
+            objects_layer_rows: Vec::new(),
             color_styles_sel: Vec::new(),
             palette_drop_rects: Vec::new(),
             palette_strip_rects: Vec::new(),
@@ -4352,7 +4377,7 @@ impl App {
         }
         self.raster.borrow_mut().invalidate();
         let levels = self.settings.undo_levels.max(1);
-        let bytes = UNDO_MEMORY;
+        let bytes = undo_memory();
         self.engine.set_max_history(levels);
         self.engine.set_max_history_bytes(bytes);
         for slot in &mut self.docs {
@@ -8253,6 +8278,7 @@ impl App {
                 .map(|step| crate::text_editing::NewText { before, step });
             self.text_edit = Some(TextEdit {
                 created,
+                typing: None,
                 ..TextEdit::at_end(id, 0)
             });
             self.select(vec![id]);
@@ -8305,7 +8331,15 @@ impl App {
                     hit
                 })
             });
-            if let Some(sp) = span_at.or_else(|| spans.first()) {
+            // A style chosen for the caret's place, for what is typed
+            // there next (#4822).
+            let typing = self
+                .text_edit
+                .as_ref()
+                .filter(|te| te.shape == id && !te.has_selection())
+                .and_then(|te| te.typing.as_ref().filter(|(at, _)| *at == te.caret))
+                .map(|(_, s)| s.clone());
+            if let Some(sp) = typing.as_ref().or(span_at).or_else(|| spans.first()) {
                 self.text_font = sp.font_family.clone();
                 // The size as seen on the page, to the hundredth of a point.
                 let seen = sp.size_pt * self.text_scale(id);

@@ -4904,6 +4904,38 @@ impl App {
             });
             return;
         }
+        // While editing with the caret alone in a text that has
+        // characters, what the bar changed is kept for the characters
+        // typed next there, the rest of the text as it is (#4822).
+        if let Some(te) = self.text_edit.as_ref().filter(|te| !te.has_selection()) {
+            let caret = te.caret;
+            let scale = self.text_scale(te.shape);
+            let has_chars = self
+                .edit_spans()
+                .is_some_and(|sp| sp.iter().any(|s| s.char_count() > 0));
+            if has_chars {
+                let base = te
+                    .typing
+                    .as_ref()
+                    .filter(|(at, _)| *at == caret)
+                    .map(|(_, s)| s.clone())
+                    .or_else(|| self.text_span_at_caret());
+                if let Some(mut style) = base {
+                    style.font_family = self.text_font.clone();
+                    if ((style.size_pt * scale) - self.text_size_pt).abs() > 0.005 {
+                        style.size_pt = self.text_size_pt / scale;
+                    }
+                    style.bold = self.text_bold;
+                    style.italic = self.text_italic;
+                    style.underline = self.text_underline.into();
+                    style.strikethrough = self.text_strikethrough.into();
+                    if let Some(te) = self.text_edit.as_mut() {
+                        te.typing = Some((caret, style));
+                    }
+                    return;
+                }
+            }
+        }
         let selected = self.selected_shapes();
         // The fields the bar shows were read from one text object (the
         // first selected); only those changed since go to every selected

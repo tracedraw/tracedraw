@@ -1130,6 +1130,7 @@ mod tests {
             goal_x: None,
             step: None,
             created: None,
+            typing: None,
         };
         // The caret between "b" and "c": the space after "b" only.
         app.text_edit = Some(edit(2, 2));

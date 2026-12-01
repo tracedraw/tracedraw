@@ -4812,6 +4812,18 @@ impl App {
                 }
                 self.end_page_drag_group();
             }
+            // Let go on a layer row of the Objects docker: the selection
+            // goes to the top of that layer, where it was on the page
+            // (#4838).
+            Drag::Move { .. } if self.objects_layer_drop_target().is_some() => {
+                self.drag_copy = false;
+                self.drop_frame = None;
+                if let Some(layer) = self.objects_layer_drop_target() {
+                    let ids = self.selection.clone();
+                    crate::ui::objects_docker::move_to_layer(self, &ids, layer);
+                }
+                self.end_page_drag_group();
+            }
             // Dropped on a page tab: the selection goes to that page, at
             // its place there (#1346).
             Drag::Move { .. } if self.page_tab_under_pointer().is_some() => {

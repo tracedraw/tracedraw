@@ -328,6 +328,31 @@ mod tests {
         assert_eq!(app.contour.direction, ContourDirection::Inside);
     }
 
+    /// #4836: an object with a contour selected with the Pick tool shows
+    /// the contour's controls on the property bar, read from its contour.
+    #[test]
+    fn the_pick_bar_shows_a_selected_objects_contour() {
+        let ctx = crate::theme::ui_context();
+        let mut app = App::headless();
+        let id = app
+            .new_shape(ShapeKind::Rect {
+                rect: Rect::new(0.0, 0.0, 20.0, 20.0),
+                radius: 0.0,
+                corners: None,
+            })
+            .expect("square");
+        app.select(vec![id]);
+        app.contour.steps = 4;
+        app.add_contour();
+        app.tool = crate::tools::Tool::Pick;
+        app.contour.steps = 1;
+        let mut out = ctx.run_ui(Default::default(), |ui| {
+            crate::ui::toolbar::property_bar(&mut app, ui);
+        });
+        out.textures_delta.clear();
+        assert_eq!(app.contour.steps, 4, "the bar reads the object's contour");
+    }
+
     /// A selected group is offered Apply, and Copy Contour From gives
     /// the selection the contour of the object clicked next (#3667).
     #[test]

@@ -2033,9 +2033,32 @@ fn boundary_area(s: &Shape) -> (tracedraw_core::BezPath, bool) {
     if leaves.is_empty() {
         leaves.push(s.clone());
     }
-    if !leaves.iter().any(open) {
+    // An object's effects that draw shapes of their own (a contour's
+    // steps, a block shadow, an extrusion's faces) are part of what it
+    // covers: the boundary goes round them too (#4831).
+    if leaves.iter().any(|l| !l.effects.is_empty()) {
+        leaves = leaves
+            .into_iter()
+            .flat_map(|l| {
+                if l.effects.is_empty() {
+                    return vec![l];
+                }
+                let ev = tracedraw_core::live::evaluate(&l);
+                let mut main = ev.main;
+                main.effects.clear();
+                let mut out = ev.below;
+                out.push(main);
+                out.extend(ev.above);
+                for o in &mut out {
+                    o.effects.clear();
+                }
+                out
+            })
+            .collect();
+    } else if !leaves.iter().any(open) {
         return (shaping_area(s), false);
     }
+    let any_open = leaves.iter().any(open);
     let empty = tracedraw_core::BezPath::new();
     let mut all = tracedraw_core::BezPath::new();
     for leaf in &leaves {
@@ -2058,7 +2081,7 @@ fn boundary_area(s: &Shape) -> (tracedraw_core::BezPath, bool) {
             overlay(&all, &clean, Op::Weld)
         };
     }
-    (all, true)
+    (all, any_open)
 }
 
 /// What a picture target shows, for a shaping result to hold: the picture

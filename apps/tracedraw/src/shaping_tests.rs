@@ -802,3 +802,51 @@ fn weld_of_a_pen_star_with_its_filled_areas_is_the_whole_star() {
     let whole = area_of(&p);
     assert!(whole > 1500.0 && whole < 2000.0, "{whole}");
 }
+
+/// #4831: Create Boundary of an object with a contour and a block shadow
+/// goes round the contour's steps and the shadow too, not only round the
+/// object itself.
+#[test]
+fn boundary_goes_round_a_contour_and_a_block_shadow() {
+    use tracedraw_core::live::Effect;
+    let build = |app: &mut App| {
+        let id = app
+            .new_shape(ShapeKind::Rect {
+                rect: Rect::new(0.0, 0.0, 40.0, 40.0),
+                radius: 0.0,
+                corners: None,
+            })
+            .expect("square");
+        let contour = Effect::Contour {
+            steps: 1,
+            offset: 5.0,
+            outside: true,
+            to_center: false,
+            both: false,
+            fill_to: Color::WHITE,
+            outline_to: None,
+            fill_end_to: None,
+            color_blend: 0,
+            corners: None,
+            accel_objects: 0.0,
+            accel_colors: 0.0,
+        };
+        let block = Effect::BlockShadow {
+            offset: tracedraw_core::geometry::Vec2::new(10.0, -10.0),
+            color: Color::BLACK,
+            gap: 0.0,
+            expand: 0.0,
+        };
+        app.run(tracedraw_core::Command::SetEffects {
+            shape: id,
+            effects: vec![contour, block],
+        });
+        vec![id]
+    };
+    let (_, made, _) = run(&build, Shaping::Boundary, &as_built).expect("a boundary");
+    let b = made[0].page_path().bounding_box();
+    // The square is 40 mm; the contour reaches 5 mm round it and the
+    // shadow 10 mm further one way: the boundary takes in both.
+    assert!(b.x0 < -4.0 && b.x1 > 49.0, "{b:?}");
+    assert!(b.y0 < -9.0 && b.y1 > 44.0, "{b:?}");
+}

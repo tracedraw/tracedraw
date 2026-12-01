@@ -1891,6 +1891,26 @@ mod tests {
         super::PICK_ROWS.with(|c| c.set(false));
     }
 
+    /// #4847: a toolbar the user made is listed once in the toolbars'
+    /// menu (the bars' right-click menu and Window > Toolbars); it came
+    /// after each of the ten built-in bars.
+    #[test]
+    fn a_custom_toolbar_is_listed_once_in_the_toolbars_menu() {
+        let ctx = crate::theme::ui_context();
+        let mut app = crate::app::App::headless();
+        let bar = app.settings.bars.add_custom("Mine").expect("a slot");
+        let id = format!("menu.window.toolbar_{}", bar.id());
+        for _ in 0..2 {
+            super::ROWS.with(|r| r.borrow_mut().clear());
+            let mut out = ctx.run_ui(Default::default(), |ui| {
+                super::toolbars_list(&mut app, ui);
+            });
+            out.textures_delta.clear();
+            let n = super::ROWS.with(|r| r.borrow().iter().filter(|(k, _)| *k == id).count());
+            assert_eq!(n, 1, "listed once a frame");
+        }
+    }
+
     /// Window > Panels shows each panel's picture beside its name, as
     /// the panel bar's "..." list does (#3221).
     #[test]
@@ -6233,7 +6253,15 @@ pub(crate) fn toolbar_item(app: &mut App, ui: &mut Ui, key: &str) {
     if check(ui, key, "", *visible) {
         *visible = !*visible;
     }
-    // The toolbars the user made, by their names (#3264).
+    // The toolbars the user made, by their names (#3264), once per menu:
+    // after the first bar listed in it, not after each of them (they
+    // came ten times, #4847).
+    let mark = egui::Id::new("custom_bars_listed").with(ui.layer_id());
+    let pass = ui.ctx().cumulative_pass_nr();
+    if ui.data(|d| d.get_temp::<u64>(mark)) == Some(pass) {
+        return;
+    }
+    ui.data_mut(|d| d.insert_temp(mark, pass));
     let slots: Vec<u8> = app.settings.bars.custom.iter().map(|c| c.slot).collect();
     for slot in slots {
         let bar = crate::ui::bars::Bar::Custom(slot);

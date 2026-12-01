@@ -72,6 +72,9 @@ struct Actions {
     /// An object's eye or padlock was clicked (#832).
     object_visible: Option<(ShapeId, bool)>,
     object_locked: Option<(ShapeId, bool)>,
+    /// An object's "fx" mark was clicked: its effects switched on (true)
+    /// or off, kept in its effect stack either way (#4680).
+    object_fx: Option<(ShapeId, bool)>,
     rename_layer: Option<(LayerId, String)>,
     rename_object: Option<(ShapeId, String)>,
     rename_page: Option<String>,
@@ -268,6 +271,86 @@ pub(crate) fn paint_eye(ui: &Ui, r: Rect, on: bool) {
         for dx in [-3.5f32, 0.0, 3.5] {
             let base = Pos2::new(c.x + dx, c.y + 3.0 * (1.0 - (dx / w).powi(2)));
             p.line_segment([base, base + Vec2::new(dx * 0.15, 2.0)], stroke);
+        }
+    }
+}
+
+/// The "fx" mark of an object row with effects: dark when they are
+/// drawn, pale and struck through when they are switched off (#4680).
+pub(crate) fn paint_fx(ui: &Ui, r: Rect, on: bool) {
+    let p = ui.painter();
+    let color = if on {
+        Tokens::icon()
+    } else {
+        Tokens::icon_off()
+    };
+    p.text(
+        r.center(),
+        egui::Align2::CENTER_CENTER,
+        "fx",
+        egui::FontId::proportional(11.0),
+        color,
+    );
+    if !on {
+        let y = r.center().y;
+        p.line_segment(
+            [Pos2::new(r.left() + 3.0, y + 4.0), Pos2::new(r.right() - 3.0, y - 4.0)],
+            Stroke::new(1.0, color),
+        );
+    }
+}
+
+/// The tip of an object's "fx" mark: its effects, each marked when it is
+/// switched off, and what a click does.
+fn effects_tip(s: &Shape) -> String {
+    let mut tip = String::new();
+    for (e, on) in s.effect_stack() {
+        tip.push_str(&tr(crate::ui::effects_docker::effect_key(&e)));
+        if !on {
+            tip.push_str(&format!(" ({})", tr("docker.effect_off")));
+        }
+        tip.push('\n');
+    }
+    tip.push_str(&tr("docker.effects_toggle"));
+    tip
+}
+
+/// Switch all the effects of `id` on or off, keeping them in its effect
+/// stack (each at its place) so they come back as they were; with `id`
+/// among several selected objects, theirs too, in one undo step (#4680).
+pub(crate) fn set_object_effects_on(app: &mut App, id: ShapeId, on: bool) {
+    let ids = if app.selection.len() > 1 && app.selection.contains(&id) {
+        app.selection.clone()
+    } else {
+        vec![id]
+    };
+    let mut cmds = Vec::new();
+    for sid in ids {
+        let Some(shape) = app.doc().find_shape(sid) else {
+            continue;
+        };
+        if shape.effects.is_empty() && shape.parked_effects.is_empty() {
+            continue;
+        }
+        let stack = shape
+            .effect_stack()
+            .into_iter()
+            .map(|(e, _)| (e, on))
+            .collect();
+        let (effects, parked) = Shape::split_stack(stack);
+        cmds.push(Command::SetEffectStack {
+            shape: sid,
+            effects,
+            parked,
+        });
+    }
+    match cmds.len() {
+        0 => {}
+        1 => app.run(cmds.pop().unwrap()),
+        _ => {
+            if let Err(e) = app.engine.run_batch("Effects On/Off", &cmds) {
+                app.status = e.to_string();
+            }
         }
     }
 }
@@ -2523,8 +2606,11 @@ fn object_row(
     } else {
         Tokens::text_dim()
     };
-    // The name stops short of the eye and padlock.
-    let name_room = Rect::from_min_max(rect.min, Pos2::new(rect.right() - 48.0, rect.max.y));
+    // An object with effects has an "fx" mark before its eye (#4680).
+    let has_fx = !s.effects.is_empty() || !s.parked_effects.is_empty();
+    // The name stops short of the eye and padlock (and the fx mark).
+    let end = if has_fx { 70.0 } else { 48.0 };
+    let name_room = Rect::from_min_max(rect.min, Pos2::new(rect.right() - end, rect.max.y));
     // Renamed in place: an edit box over the name (#4472).
     let field = Rect::from_min_max(
         Pos2::new(x - 2.0, rect.top() + 1.0),
@@ -2548,6 +2634,15 @@ fn object_row(
     paint_eye(ui, er, s.visible);
     if e.rich_tip(tr("docker.show_hide")).clicked() {
         act.object_visible = Some((s.id, !s.visible));
+    }
+    if has_fx {
+        let on = !s.effects.is_empty();
+        let (fr, f) = hot(ui, rect, eye_x - 22.0, 20.0, base.with("fx"));
+        paint_fx(ui, fr, on);
+        let f = f.rich_tip_with(|| effects_tip(s));
+        if f.clicked() {
+            act.object_fx = Some((s.id, !on));
+        }
     }
     let (lr, l) = hot(ui, rect, lock_x, 18.0, base.with("lock"));
     paint_lock(ui, lr, s.locked);
@@ -4647,6 +4742,15 @@ fn apply_layer_switch(
 }
 
 fn apply(app: &mut App, ui: &Ui, mut act: Actions) {
+    // The layer rows in sight take objects dragged from the drawing and
+    // let go on them (#4838).
+    let shown = ui.clip_rect();
+    app.objects_layer_rows = act
+        .layer_drop_rows
+        .iter()
+        .filter(|(_, r)| shown.contains(r.center()))
+        .copied()
+        .collect();
     if let Some((id, pos, page)) = drag_rows(
         app,
         ui,
@@ -4700,6 +4804,9 @@ fn apply(app: &mut App, ui: &Ui, mut act: Actions) {
             vec![id]
         };
         app.run(Command::SetVisible { shapes, visible });
+    }
+    if let Some((id, on)) = act.object_fx {
+        set_object_effects_on(app, id, on);
     }
     if let Some((id, locked)) = act.object_locked {
         app.run(Command::SetLocked {
@@ -5130,6 +5237,48 @@ pub(crate) mod tests {
         // No row clicked before: Shift selects the one row.
         select_row(&mut app, rows[4], &rows, None, true, false);
         assert_eq!(app.selection, vec![rows[4]]);
+    }
+
+    /// #4680: the "fx" mark of an object row switches its effects off and
+    /// back on; switched off they stay in its effect stack, at their
+    /// places, and with several objects selected all go in one undo step.
+    #[test]
+    fn the_fx_mark_switches_an_objects_effects_off_and_back_on() {
+        use tracedraw_core::live::Effect;
+        let mut app = App::headless();
+        let a = app.new_shape(rect_kind()).expect("shape");
+        let b = app.new_shape(rect_kind()).expect("shape");
+        let blur = Effect::GaussianBlur {
+            radius: 4.0,
+            pins: Vec::new(),
+        };
+        for id in [a, b] {
+            app.run(Command::SetEffects {
+                shape: id,
+                effects: vec![blur.clone()],
+            });
+        }
+        set_object_effects_on(&mut app, a, false);
+        let s = app.doc().find_shape(a).unwrap();
+        assert!(s.effects.is_empty(), "nothing is drawn");
+        assert_eq!(s.effect_stack(), vec![(blur.clone(), false)]);
+        assert_eq!(
+            app.doc().find_shape(b).unwrap().effects.len(),
+            1,
+            "an object out of the selection keeps its own"
+        );
+        set_object_effects_on(&mut app, a, true);
+        assert_eq!(app.doc().find_shape(a).unwrap().effects, vec![blur.clone()]);
+        // Both selected: both off together, back with one undo.
+        app.select(vec![a, b]);
+        set_object_effects_on(&mut app, b, false);
+        for id in [a, b] {
+            assert!(app.doc().find_shape(id).unwrap().effects.is_empty());
+        }
+        app.undo();
+        for id in [a, b] {
+            assert_eq!(app.doc().find_shape(id).unwrap().effects, vec![blur.clone()]);
+        }
     }
 
     /// A new drawing without its desktop layer, for the tests of the

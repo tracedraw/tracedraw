@@ -1163,6 +1163,24 @@ fn object_menu_for(app: &mut App, ui: &mut Ui, close: &mut bool, source: Option<
                 }
             }
         }
+        "menu.object.symbol_revert" => {
+            // Symbol instances back to ordinary objects, as Object >
+            // Symbol > Revert to Objects does (#4844).
+            let has_instance = app.selected_shapes().iter().any(|s| {
+                matches!(s.kind, tracedraw_core::ShapeKind::SymbolInstance { .. })
+            });
+            if has_instance
+                && ci(
+                    ui,
+                    close,
+                    "menu.object.symbol_revert",
+                    "",
+                    app.clip_frame_edit.is_none(),
+                )
+            {
+                app.revert_symbol_instances();
+            }
+        }
         "context.internet_links" => {
             sub(
                 ui,
@@ -1632,6 +1650,22 @@ mod context_menu_settings_tests {
 
     fn has_row(rows: &[String], key: &str) -> bool {
         rows.iter().any(|row| row == key)
+    }
+
+    /// #4844: a symbol instance's right-click menu has Revert to
+    /// Objects beside Edit Symbol; another object's menu has neither.
+    #[test]
+    fn a_symbol_instance_menu_reverts_it_to_objects() {
+        let mut app = object_app();
+        assert!(!has_row(&drawn_rows(&mut app), "menu.object.symbol_revert"));
+        app.create_symbol_from_selection();
+        let id = app.selected_symbol_instance().expect("an instance");
+        let rows = drawn_rows(&mut app);
+        assert!(has_row(&rows, "menu.object.symbol_edit"), "{rows:?}");
+        assert!(has_row(&rows, "menu.object.symbol_revert"), "{rows:?}");
+        app.select(vec![id]);
+        app.revert_symbol_instances();
+        assert!(app.selected_symbol_instance().is_none());
     }
 
     #[test]
