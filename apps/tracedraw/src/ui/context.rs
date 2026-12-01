@@ -432,6 +432,19 @@ fn table_items(app: &mut App, ui: &mut Ui, close: &mut bool) {
         if ci(ui, close, "menu.table.split_into_columns", "", true) {
             app.open_table_count(TableCountKind::SplitCols);
         }
+        // A table in parts (#4691).
+        sep(ui);
+        let split = app.table_split_row().is_some();
+        if ci(ui, close, "menu.table.split_table", "", split) {
+            app.table_split_here();
+        }
+        let parts = app.table_is_part();
+        if ci(ui, close, "menu.table.attach_parts", "", parts) {
+            app.table_attach_parts();
+        }
+        if ci(ui, close, "menu.table.flow_pages", "", true) {
+            app.table_flow_to_pages();
+        }
     });
 }
 
@@ -1494,6 +1507,13 @@ fn page_menu(app: &mut App, ui: &mut Ui, close: &mut bool) {
                     .unwrap_or_default();
                 app.dialog = Dialog::RenamePage { name };
             }
+        }
+        "pages.master_menu" => {
+            // The page's master page (#4733).
+            let page = app.page;
+            sub(ui, "pages.master_menu", |ui| {
+                crate::master_pages::master_menu_items(app, ui, page, close);
+            });
         }
         "menu.layout.page_size" => {
             if ci(ui, close, "menu.layout.page_size", "", true) {

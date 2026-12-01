@@ -210,6 +210,8 @@ pub fn draw_canvas(app: &App, painter: &Painter, rect: ERect) {
     draw_table_cells(app, painter);
     draw_chosen_live_fill(app, painter);
     crate::table_tool::draw_table_drag(app, painter);
+    crate::table_parts::draw_table_links(app, painter);
+    crate::page_batch::draw_page_picks(app, painter);
     crate::variable_outline::draw_width_nodes(app, painter);
     crate::join_tool::draw_join_ends(app, painter);
     crate::shape_builder::draw(app, painter);

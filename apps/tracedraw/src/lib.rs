@@ -129,6 +129,7 @@ mod symbol_copies;
 mod weave;
 #[cfg(any(target_arch = "wasm32", test))]
 mod font_folder;
+mod font_install;
 #[cfg(not(target_arch = "wasm32"))]
 mod frame_stats;
 #[cfg(not(target_arch = "wasm32"))]
@@ -317,6 +318,10 @@ mod spreadsheet_import;
 mod table;
 mod table_clipboard;
 mod table_external;
+mod master_pages;
+mod page_batch;
+mod table_parts;
+mod table_templates;
 mod table_tool;
 mod templates;
 mod text_editing;

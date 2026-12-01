@@ -2349,6 +2349,9 @@ pub struct App {
     )>,
     /// The Table tool's drag and bar choices.
     pub table_ui: crate::table_tool::TableUi,
+    /// Pages chosen together in the Multipage View and the Pages panel
+    /// (#4739).
+    pub page_batch: crate::page_batch::PageBatch,
     pub missing_fonts: Vec<String>,
     /// Ask which font draws each missing family after a drawing opens
     /// (the Missing Fonts dialog, #936): the windowed application only;
@@ -4060,6 +4063,7 @@ impl App {
             clip_edit_shell: None,
             clip_edit_outer: Vec::new(),
             table_ui: Default::default(),
+            page_batch: Default::default(),
             missing_fonts: Vec::new(),
             ask_missing_fonts: true,
             shaping_op: crate::ops::Shaping::Weld,
@@ -7286,7 +7290,7 @@ impl App {
             .doc()
             .master
             .iter()
-            .filter(|layer| layer.page_range.is_some() && !layer.applies_to(index))
+            .filter(|layer| self.doc().layer_hidden_on(layer, index))
             .map(|layer| layer.id)
             .collect();
         let restricted = !layers.is_empty();
@@ -7359,7 +7363,7 @@ impl App {
         let mut shapes = std::collections::HashSet::new();
         let index = self.page_index();
         for layer in &self.doc().master {
-            if only.is_none_or(|id| id == layer.id) && !layer.applies_to(index) {
+            if only.is_none_or(|id| id == layer.id) && !self.doc().layer_shows_on(layer, index) {
                 layers.insert(layer.id);
                 for shape in &layer.shapes {
                     collect(shape, &mut shapes);
@@ -8183,7 +8187,7 @@ impl App {
             .and_then(|step| self.doc().top_level_of(step.shape))
             .and_then(|id| self.doc().locate(id).ok())
             .and_then(|(id, _)| self.doc().master.iter().find(|layer| layer.id == id))
-            .is_none_or(|layer| layer.applies_to(self.page_index()))
+            .is_none_or(|layer| self.doc().layer_shows_on(layer, self.page_index()))
     }
 
     /// The curve `id`, just made with the outline `line` from the B-spline

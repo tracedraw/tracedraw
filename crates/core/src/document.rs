@@ -2847,6 +2847,10 @@ pub struct Table {
     /// with the drawing so the sheet can be opened again as it was.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub source_xlsx: Option<crate::SharedBytes>,
+    /// Rounded corners: the table's outer corners, its top two or bottom
+    /// two, or every cell's box (#4688); `None` = square corners.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rounding: Option<crate::table::TableRounding>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -2897,6 +2901,7 @@ impl Table {
             margins: None,
             spacing: None,
             source_xlsx: None,
+            rounding: None,
         }
     }
 
@@ -4985,12 +4990,19 @@ impl Shape {
                     let r = t.cell_box(cell);
                     let fill = cell.fill.clone().unwrap_or_else(|| t.cell_fill.clone());
                     if !matches!(fill, Fill::None) {
+                        // A rounded table rounds the fills at its corners,
+                        // or of every cell (#4688).
+                        let radii = t.cell_corner_radii(cell);
+                        let corners = radii.iter().any(|v| *v > 0.0).then(|| Corners {
+                            radii,
+                            ..Corners::default()
+                        });
                         let mut bg = Shape::new(
                             placeholder,
                             ShapeKind::Rect {
                                 rect: r,
                                 radius: 0.0,
-                                corners: None,
+                                corners,
                             },
                         );
                         bg.fill = fill;
@@ -5813,6 +5825,37 @@ impl MasterScope {
     }
 }
 
+/// A master page (#4733): a named set of master layers ("A-Master",
+/// "B-Master", ...) that shows only on the pages it is applied to. The
+/// master layers of no master page show on every page, as they always
+/// did. A master page with facing pages has a layer for the left pages
+/// and one for the right pages (their [`MasterScope`]), drawn together
+/// as a spread in the Master Pages panel. Pages keep their master page
+/// when they are moved; a page added after one takes its master page.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(default)]
+pub struct MasterPage {
+    /// The short letter or word that names it on the pages ("A").
+    pub prefix: String,
+    /// Its name after the prefix ("Master").
+    pub name: String,
+    /// Its master layers, bottom to top as in the master layers.
+    pub layers: Vec<LayerId>,
+    /// The pages it is applied to.
+    pub pages: Vec<PageId>,
+}
+
+impl MasterPage {
+    /// "A-Master".
+    pub fn title(&self) -> String {
+        if self.name.is_empty() {
+            self.prefix.clone()
+        } else {
+            format!("{}-{}", self.prefix, self.name)
+        }
+    }
+}
+
 /// A named set of object properties (Object Styles panel). Objects it is
 /// applied to keep a link to it ([`Shape::style`]), so changing the style
 /// changes them; the parts it leaves out stay as each object has them.
@@ -6371,6 +6414,10 @@ pub struct Metadata {
     /// The drawing's language (a language tag such as "en-US"; empty: not
     /// set).
     pub language: String,
+    /// The master pages and the pages each is applied to (#4733). Left
+    /// out of the file while there are none.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub master_pages: Vec<MasterPage>,
     pub author: String,
     pub subject: String,
     pub keywords: String,
@@ -8102,12 +8149,53 @@ impl Document {
         }
     }
 
+    /// The master page master layer `layer` belongs to, if any (#4733).
+    pub fn master_page_of(&self, layer: LayerId) -> Option<&MasterPage> {
+        self.metadata
+            .master_pages
+            .iter()
+            .find(|m| m.layers.contains(&layer))
+    }
+
+    /// The master page applied to `page`, if any (#4733).
+    pub fn master_page_on(&self, page: PageId) -> Option<&MasterPage> {
+        self.metadata
+            .master_pages
+            .iter()
+            .find(|m| m.pages.contains(&page))
+    }
+
+    /// Whether master layer `layer` shows on the page at 0-based position
+    /// `index`: its scope and page range allow it, and a layer of a master
+    /// page shows only on the pages that master page is applied to
+    /// (#4733).
+    pub fn layer_shows_on(&self, layer: &Layer, index: usize) -> bool {
+        if !layer.applies_to(index) {
+            return false;
+        }
+        if self.metadata.master_pages.is_empty() {
+            return true;
+        }
+        match self.master_page_of(layer.id) {
+            None => true,
+            Some(m) => self.pages.get(index).is_some_and(|p| m.pages.contains(&p.id)),
+        }
+    }
+
+    /// Whether master layer `layer` is one that pages can lack (a page
+    /// range or a master page) and the page at `index` lacks it: its
+    /// objects are not picked or listed there.
+    pub fn layer_hidden_on(&self, layer: &Layer, index: usize) -> bool {
+        (layer.page_range.is_some() || self.master_page_of(layer.id).is_some())
+            && !self.layer_shows_on(layer, index)
+    }
+
     pub fn layers_for_page(&self, page: PageId) -> Result<Vec<&Layer>> {
         let idx = self.page_index(page)?;
         let masters = |front: bool| {
             self.master
                 .iter()
-                .filter(move |l| l.applies_to(idx) && l.in_front == front)
+                .filter(move |l| self.layer_shows_on(l, idx) && l.in_front == front)
         };
         let mut out: Vec<&Layer> = masters(false).collect();
         out.extend(self.pages[idx].layers.iter());
@@ -9815,6 +9903,7 @@ mod tests {
                     margins: None,
                     spacing: None,
                     source_xlsx: None,
+                    rounding: None,
                 }),
             ),
         ];

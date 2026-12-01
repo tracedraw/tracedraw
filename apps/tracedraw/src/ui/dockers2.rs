@@ -3907,10 +3907,27 @@ fn pages(app: &mut App, ui: &mut Ui) {
             app.page_sorter = !app.page_sorter;
         }
     });
+    // The master pages and what they are applied to (#4733).
+    crate::master_pages::master_section(app, ui);
+    // Pages chosen together and what is done to them (#4739).
+    crate::page_batch::batch_section(app, ui);
     let revision = app.engine.revision();
     for (i, (id, name, size)) in pages.iter().enumerate() {
         ui.horizontal_wrapped(|ui| {
             let active = *id == app.page;
+            // A box to choose the page with others (#4739).
+            let mut chosen = app.page_is_chosen(*id);
+            if ui
+                .checkbox(&mut chosen, "")
+                .rich_tip(tr("pages.batch_choose_tip"))
+                .changed()
+            {
+                if ui.input(|i| i.modifiers.shift) {
+                    app.choose_page_range(*id);
+                } else {
+                    app.toggle_page_choice(*id);
+                }
+            }
             // The page's miniature, so a page is found by what it shows,
             // not by its number alone (#2932).
             let (r, resp) =
@@ -3927,8 +3944,13 @@ fn pages(app: &mut App, ui: &mut Ui) {
             {
                 app.goto_page(i);
             }
+            // The page's master page letter (#4733).
+            let label = match app.master_prefix_of(*id) {
+                Some(p) => format!("{}. {name}  [{p}]", i + 1),
+                None => format!("{}. {name}", i + 1),
+            };
             if ui
-                .selectable_label(active, format!("{}. {name}", i + 1))
+                .selectable_label(active, label)
                 .rich_tip_with(|| format!("{name}\n{}", tr("docker.page_list_desc")))
                 .clicked()
             {

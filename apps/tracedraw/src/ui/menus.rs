@@ -4182,6 +4182,21 @@ pub(crate) fn layout_menu(app: &mut App, ui: &mut Ui) {
             page: app.page_index() + 1,
         };
     }
+    // Master pages, at the top of the Pages panel (#4733).
+    if item(ui, "menu.layout.master_pages", "", true) {
+        app.open_docker(DockerTab::Pages);
+    }
+    // Pages chosen together, then turned, flipped, sized or deleted
+    // from the Pages panel (#4739).
+    if check(ui, "menu.layout.select_pages", "", app.page_batch.picking) {
+        let on = !app.page_batch.picking;
+        app.set_page_picking(on);
+        app.open_docker(DockerTab::Pages);
+    }
+    if item(ui, "menu.layout.select_all_pages", "", true) {
+        app.choose_all_pages();
+        app.open_docker(DockerTab::Pages);
+    }
     sep(ui);
     sub(ui, "menu.layout.insert_page_number", |ui| {
         for (key, where_) in [
@@ -6039,6 +6054,26 @@ fn table_menu(app: &mut App, ui: &mut Ui) {
     if item(ui, "menu.table.split_into_columns", "", in_table) {
         app.open_table_count(crate::ui::table_bar::TableCountKind::SplitCols);
     }
+    // A table in parts that move on their own, and a long table carried
+    // on over the next pages (#4691).
+    sep(ui);
+    let split = in_table && app.table_split_row().is_some();
+    if item(ui, "menu.table.split_table", "", split) {
+        app.table_split_here();
+    }
+    if item(ui, "menu.table.attach_parts", "", in_table && app.table_is_part()) {
+        app.table_attach_parts();
+    }
+    if item(ui, "menu.table.flow_pages", "", in_table) {
+        app.table_flow_to_pages();
+    }
+    sub(ui, "menu.table.templates", |ui| {
+        for t in crate::table_templates::TEMPLATES {
+            if item(ui, t.key, "", in_table) {
+                app.table_apply_template(t);
+            }
+        }
+    });
 }
 
 /// Tools > Macros: the Macro Manager, Run Macro, the editor, loading a

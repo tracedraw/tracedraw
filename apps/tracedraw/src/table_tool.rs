@@ -57,13 +57,27 @@ pub struct TableDrag {
 }
 
 /// The Table tool's state besides the cell selection.
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone)]
 pub struct TableUi {
     pub drag: Option<TableDrag>,
     /// Which borders of the selected cells the bar's border fields set.
     pub border_set: BorderSet,
     /// The bar's margins are given per side (else one value for all).
     pub margins_separate: bool,
+    /// How many header rows a table split or flowed into parts repeats
+    /// on top of each later part (#4691).
+    pub repeat_header: u32,
+}
+
+impl Default for TableUi {
+    fn default() -> Self {
+        TableUi {
+            drag: None,
+            border_set: BorderSet::default(),
+            margins_separate: false,
+            repeat_header: 1,
+        }
+    }
 }
 
 /// Border styles offered on the bar: solid, dashed, dotted.

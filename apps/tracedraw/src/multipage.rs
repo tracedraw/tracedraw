@@ -433,7 +433,7 @@ impl App {
             self.doc()
                 .master
                 .iter()
-                .any(|l| l.id == *id && l.applies_to(index))
+                .any(|l| l.id == *id && self.doc().layer_shows_on(l, index))
         });
         self.picked_layer = keep;
         self.selected_layers = keep.into_iter().collect();

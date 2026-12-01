@@ -518,13 +518,19 @@ pub fn pages_resized(doc: &Document, size: Size) -> Document {
         .collect();
     let alike = moves.windows(2).all(|w| w[0] == w[1]);
     if !alike && !out.master.is_empty() {
+        // Which master layers each page shows (master pages too, #4733).
+        let shows: Vec<Vec<bool>> = (0..out.pages.len())
+            .map(|i| out.master.iter().map(|l| out.layer_shows_on(l, i)).collect())
+            .collect();
         let masters = std::mem::take(&mut out.master);
         for (i, page) in out.pages.iter_mut().enumerate() {
+            let shows = &shows[i];
             let shown = |front: bool| {
                 masters
                     .iter()
-                    .filter(move |l| l.applies_to(i) && l.in_front == front)
-                    .cloned()
+                    .enumerate()
+                    .filter(move |(k, l)| shows[*k] && l.in_front == front)
+                    .map(|(_, l)| l.clone())
             };
             let mut layers: Vec<_> = shown(false).collect();
             layers.append(&mut page.layers);

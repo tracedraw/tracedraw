@@ -196,6 +196,8 @@ pub fn for_key(key: &str) -> Option<Glyph> {
         "menu.layout.document_options" | "menu.layout.page_layout" => DocOptions,
         "menu.layout.page_background" | "menu.effects.frame_generator" => PageBackground,
         "menu.layout.page_size" => PageSize,
+        "pages.master_menu" | "pages.master_new_menu" | "menu.layout.master_pages" => PageDuplicate,
+        "menu.layout.select_pages" | "menu.layout.select_all_pages" => Multipage,
         "menu.object.align_left" | "menu.object.align_distribute" => AlignLeft,
         "menu.object.align_right" => AlignRight,
         "menu.object.align_top" => AlignTop,

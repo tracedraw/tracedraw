@@ -563,12 +563,12 @@ impl App {
             let i = pages
                 .iter()
                 .position(|(_, p)| *p == active)
-                .filter(|i| master_layer.applies_to(*i) && self.page_numbers.field().numbers_in(*i, count))
+                .filter(|i| self.doc().layer_shows_on(master_layer, *i) && self.page_numbers.field().numbers_in(*i, count))
                 .or_else(|| {
                     let first = self.page_numbers.first_page.max(1) - 1;
                     (first..pages.len())
                         .chain(0..first)
-                        .find(|i| master_layer.applies_to(*i))
+                        .find(|i| self.doc().layer_shows_on(master_layer, *i))
                 })
                 .unwrap_or(0);
             let size = pages

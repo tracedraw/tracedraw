@@ -1390,7 +1390,7 @@ pub(crate) fn drawing_window(app: &mut App, ui: &mut Ui, full: egui::Rect) {
 
     // A guideline or the ruler origin dragged out of the rulers
     // follows the pointer until release.
-    if app.shows_other_pages() && two_fingers.is_none() {
+    if app.shows_other_pages() && two_fingers.is_none() && !app.page_batch.picking {
         let press = ui.input(|i| {
             i.pointer
                 .primary_pressed()
@@ -1412,6 +1412,7 @@ pub(crate) fn drawing_window(app: &mut App, ui: &mut Ui, full: egui::Rect) {
         && !rulers::ruler_drag(app, ui)
         && !app.comments_pointer(&response)
         && !app.perspective_pointer(&response)
+        && !app.page_pick_pointer(&response, mods)
     {
         app.canvas_input(&response, mods);
     }

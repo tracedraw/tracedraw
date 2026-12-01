@@ -935,7 +935,7 @@ pub fn objects(app: &mut App, ui: &mut Ui) {
                     index: i,
                     count,
                     master: true,
-                    shown: layer.applies_to(index),
+                    shown: doc.layer_shows_on(layer, index),
                     page: None,
                 };
                 layer_rows(app, ui, layer, place, active, &mut act);
@@ -994,7 +994,7 @@ pub fn objects(app: &mut App, ui: &mut Ui) {
                         index: i,
                         count,
                         master: true,
-                        shown: layer.applies_to(index),
+                        shown: doc.layer_shows_on(layer, index),
                         page: None,
                     },
                     active,
@@ -1797,7 +1797,7 @@ pub(crate) fn open_row_menu(app: &mut App, id: ShapeId, pos: Pos2) {
         let outside_range = app
             .doc()
             .layer(layer)
-            .is_ok_and(|layer| layer.page_range.is_some() && !layer.applies_to(app.page_index()));
+            .is_ok_and(|layer| app.doc().layer_hidden_on(layer, app.page_index()));
         if outside_range && !activate_range_layer(app, layer) {
             app.context_menu = None;
             app.context_docker = None;
@@ -4906,9 +4906,10 @@ fn apply(app: &mut App, ui: &Ui, mut act: Actions) {
     let mut select = act.select;
     if let Some(id) = select {
         if let Some(layer) = layer_holding(app, id) {
-            let outside_range = app.doc().layer(layer).is_ok_and(|layer| {
-                layer.page_range.is_some() && !layer.applies_to(app.page_index())
-            });
+            let outside_range = app
+                .doc()
+                .layer(layer)
+                .is_ok_and(|layer| app.doc().layer_hidden_on(layer, app.page_index()));
             if outside_range && !activate_range_layer(app, layer) {
                 select = None;
             }
@@ -5042,7 +5043,7 @@ fn select_row(
     let mut unavailable = app.locked_ids();
     let index = app.page_index();
     for layer in &app.doc().master {
-        if layer.page_range.is_some() && !layer.applies_to(index) {
+        if app.doc().layer_hidden_on(layer, index) {
             for shape in &layer.shapes {
                 exclude(shape, &mut unavailable);
             }

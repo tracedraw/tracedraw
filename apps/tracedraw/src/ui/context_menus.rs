@@ -295,6 +295,7 @@ pub(crate) const CATALOG: &[MenuDefinition] = &[
             "menu.file.import",
             "menu.layout.insert_page",
             "menu.layout.rename_page",
+            "pages.master_menu",
             "menu.layout.page_size",
             "menu.layout.page_background",
             "menu.view.zoom_to_page",
@@ -648,6 +649,8 @@ pub(crate) const CATALOG: &[MenuDefinition] = &[
         key: "context_menu.font",
         items: &[
             "font_manager.install",
+            "font_manager.install_user",
+            "font_manager.install_all_users",
             "font_manager.uninstall",
             "font_manager.use_in_drawing",
             "font_manager.remove_favorite",
