@@ -621,6 +621,14 @@ struct Ctx<'a> {
     embedded_packages: HashMap<String, String>,
     /// The `.tdraw` drawings packages wrap whole, by storage name.
     embedded_package_files: HashMap<String, Vec<u8>>,
+    /// Every package's file, by storage name: an embedded file kept in
+    /// the drawing, opened with its own program on a double click
+    /// (#4491).
+    embedded_any_files: HashMap<String, Vec<u8>>,
+    /// The package (file name, storage name) of the object being read.
+    pending_package: Option<(String, String)>,
+    /// The embedded files of the objects read, by their shape.
+    embedded_files: Vec<tracedraw_core::EmbeddedFile>,
     /// The object just read drew a metafile: its objects need ids from
     /// the document's source.
     pending_renumber: bool,
@@ -768,6 +776,9 @@ impl<'a> Ctx<'a> {
             embedded_metafiles: HashMap::new(),
             embedded_packages: HashMap::new(),
             embedded_package_files: HashMap::new(),
+            embedded_any_files: HashMap::new(),
+            pending_package: None,
+            embedded_files: Vec::new(),
             pending_renumber: false,
             pattern_tiles: HashMap::new(),
             vector_patterns: HashMap::new(),
@@ -938,6 +949,8 @@ pub(crate) fn parse_document_kept_data(
                 label.to_ascii_lowercase().ends_with(".tdraw")
             });
             ctx.embedded_package_files.extend(drawings);
+            let files = crate::ole::embedded_package_files(ctx.data(c), |_| true);
+            ctx.embedded_any_files.extend(files);
         }
     });
     ctx.read_bitmaps(&bitmaps);
@@ -1308,6 +1321,7 @@ pub(crate) fn parse_document_kept_data(
         ));
     }
     doc.symbols.extend(std::mem::take(&mut ctx.symbols));
+    doc.metadata.embedded_files = std::mem::take(&mut ctx.embedded_files);
     ctx.report.pages = doc.pages.len();
     ctx.report.layers = doc.pages.iter().map(|p| p.layers.len()).sum();
     ctx.report.shapes = doc
@@ -3877,6 +3891,7 @@ impl<'a> Ctx<'a> {
                     self.report.warn(format!(
                         "embedded file \"{label}\" has no picture; shown as a box"
                     ));
+                    self.pending_package = Some((label.clone(), name.to_string()));
                     self.pending_renumber = true;
                     return Some(ShapeKind::Group { children: vec![b] });
                 }
@@ -5716,6 +5731,17 @@ impl<'a> Ctx<'a> {
                         let visible = shape.visible && !self.shape_hidden(c);
                         if std::mem::take(&mut self.pending_renumber) {
                             renumber(&mut shape, ids);
+                        }
+                        // A wrapped file: kept with its object, to open
+                        // with its own program (#4491).
+                        if let Some((label, name)) = self.pending_package.take() {
+                            if let Some(bytes) = self.embedded_any_files.get(&name) {
+                                self.embedded_files.push(tracedraw_core::EmbeddedFile {
+                                    shape: shape.id,
+                                    name: label,
+                                    data: bytes.clone().into(),
+                                });
+                            }
                         }
                         if std::mem::take(&mut self.pending_cmyk) {
                             shape.cmyk_bitmap = true;
@@ -17756,7 +17782,7 @@ pub(crate) mod tests {
         );
         let ole = crate::ole::tests::compound_named(
             "\u{1}Ole10Native",
-            &crate::ole::tests::package("New.crv3d"),
+            &crate::ole::tests::package_with("New.crv3d", b"the file itself"),
         );
         let body = [
             chunk(b"mcfg", &mcfg(12, 2_540_000, 2_540_000)),
@@ -17775,6 +17801,11 @@ pub(crate) mod tests {
         assert!((rect.width() - 20.0).abs() < 1e-9 && (rect.height() - 10.0).abs() < 1e-9);
         assert_eq!(children[0].name.as_deref(), Some("New.crv3d"));
         assert!(rep.warnings.iter().any(|w| w.contains("New.crv3d")));
+        // #4491: the file is kept with the object, to open with its own
+        // program.
+        let f = doc.metadata.embedded_file(first_shape(&doc).id).expect("kept");
+        assert_eq!(f.name, "New.crv3d");
+        assert_eq!(&f.data[..], b"the file itself");
     }
 
     #[test]
