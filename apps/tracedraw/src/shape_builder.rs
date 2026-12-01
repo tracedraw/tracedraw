@@ -57,6 +57,11 @@ pub struct Builder {
     /// the last Accept) cut, and the objects they made (#4123).
     pub session_sources: Vec<ShapeId>,
     pub session_made: Vec<ShapeId>,
+    /// The fill the shapes it builds get, chosen in the tool's right-click
+    /// menu (#4744); None: the fill of the object they came from.
+    pub fill: Option<tracedraw_core::Fill>,
+    /// Their outline likewise; `Some(None)`: no outline (#4744).
+    pub outline: Option<Option<tracedraw_core::Stroke>>,
     hover: std::cell::RefCell<Option<Hover>>,
 }
 
@@ -860,6 +865,13 @@ impl App {
                 // of a new curve (#4123).
                 self.doc().defaults.apply_to(&mut s);
             }
+            // The colours chosen in the tool's right-click menu (#4744).
+            if let Some(fill) = &self.builder.fill {
+                s.fill = fill.clone();
+            }
+            if let Some(outline) = &self.builder.outline {
+                s.stroke = outline.clone();
+            }
             cmds.push(Command::AddShape { layer, shape: s });
             made = Some(id);
         }
@@ -944,6 +956,18 @@ impl App {
 }
 
 impl App {
+    /// The Shape Builder's eyedropper (#4744): the shapes it builds next
+    /// take the fill and outline of the object under `p`. False when no
+    /// object is there.
+    pub fn builder_take_colors_at(&mut self, p: Point) -> bool {
+        let Some(src) = self.hit_test_to_read(p).and_then(|id| self.doc().find_shape(id).cloned()) else {
+            return false;
+        };
+        self.builder.fill = Some(src.fill.clone());
+        self.builder.outline = Some(src.stroke.clone());
+        true
+    }
+
     /// The Shape Builder's Accept (#3220): the shapes built stay, and the
     /// Pick tool comes back.
     pub fn builder_accept(&mut self) {

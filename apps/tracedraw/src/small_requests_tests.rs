@@ -213,3 +213,73 @@ fn quick_silhouette_trace_covers_what_a_transparent_picture_shows() {
     app.undo();
     assert!(app.doc().find_shape(made[0]).is_none());
 }
+
+#[test]
+fn the_shape_builder_gives_new_shapes_the_colours_chosen() {
+    let mut app = App::headless();
+    let a = app
+        .new_shape(ShapeKind::Rect { rect: Rect::new(0.0, 0.0, 20.0, 20.0), radius: 0.0, corners: None })
+        .expect("a");
+    let b = app
+        .new_shape(ShapeKind::Rect { rect: Rect::new(10.0, 0.0, 30.0, 20.0), radius: 0.0, corners: None })
+        .expect("b");
+    let red = Color::rgb8(220, 20, 20);
+    app.run(Command::SetFill { shapes: vec![a, b], fill: Fill::Solid(red) });
+    // The eyedropper takes the colours of the object under the point.
+    assert!(app.builder_take_colors_at(Point::new(5.0, 10.0)));
+    assert_eq!(app.builder.fill, Some(Fill::Solid(red)));
+    assert!(!app.builder_take_colors_at(Point::new(500.0, 500.0)));
+    // A colour chosen: the shape built gets it.
+    let green = Color::rgb8(20, 200, 40);
+    app.builder.fill = Some(Fill::Solid(green));
+    app.builder.outline = Some(None);
+    app.select(vec![a, b]);
+    app.tool = crate::tools::Tool::ShapeBuilder;
+    let before = ids_on_page(&app);
+    app.builder.parts = [Point::new(5.0, 10.0), Point::new(15.0, 10.0)]
+        .iter()
+        .filter_map(|p| app.builder_part_at(*p))
+        .collect();
+    app.builder_finish(false);
+    let made: Vec<ShapeId> = ids_on_page(&app).into_iter().filter(|id| !before.contains(id)).collect();
+    assert_eq!(made.len(), 1, "{made:?}");
+    let s = app.doc().find_shape(made[0]).expect("made").clone();
+    assert_eq!(s.fill, Fill::Solid(green));
+    assert!(s.stroke.is_none());
+}
+
+#[test]
+fn the_status_bar_outline_eyedropper_colours_outlines() {
+    let mut app = App::headless();
+    let a = rect(&mut app, 0.0);
+    let b = rect(&mut app, 20.0);
+    let blue = Color::rgb8(20, 20, 220);
+    app.run(Command::SetFill { shapes: vec![a], fill: Fill::Solid(blue) });
+    app.select(vec![]);
+    app.status_eyedropper(true);
+    assert_eq!(app.tool, crate::tools::Tool::ColorEyedropper);
+    app.eyedropper_click(Point::new(5.0, 5.0), false, false, false);
+    app.eyedropper_click(Point::new(25.0, 5.0), false, false, false);
+    let s = app.doc().find_shape(b).expect("b").clone();
+    assert_eq!(s.stroke.map(|st| st.color), Some(blue), "the outline took it");
+    assert_ne!(s.fill, Fill::Solid(blue), "not the fill");
+    // Another tool: the next eyedropper goes to fills again.
+    app.set_tool(crate::tools::Tool::Pick);
+    assert!(!app.eyedropper_to_outline);
+}
+
+#[test]
+fn white_objects_without_outline_get_the_transparency_grid() {
+    let mut app = App::headless();
+    let a = rect(&mut app, 0.0);
+    app.run(Command::SetFill { shapes: vec![a], fill: Fill::Solid(Color::WHITE) });
+    app.run(Command::SetStroke { shapes: vec![a], stroke: None });
+    let s = app.doc().find_shape(a).expect("a").clone();
+    assert!(crate::ui::objects_docker::thumb_on_grid(&s));
+    let mut outlined = s.clone();
+    outlined.stroke = Some(tracedraw_core::Stroke::hairline(Color::BLACK));
+    assert!(!crate::ui::objects_docker::thumb_on_grid(&outlined));
+    let mut red = s;
+    red.fill = Fill::Solid(Color::rgb8(220, 20, 20));
+    assert!(!crate::ui::objects_docker::thumb_on_grid(&red));
+}

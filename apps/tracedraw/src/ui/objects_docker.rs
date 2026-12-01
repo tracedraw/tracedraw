@@ -2600,13 +2600,26 @@ fn object_row(
     }
 }
 
+/// A white (or nearly white) object with no outline, which a white tile
+/// would hide: its thumbnail sits on the transparency grid (#4559).
+pub(crate) fn thumb_on_grid(s: &Shape) -> bool {
+    let outlined = s.stroke.as_ref().is_some_and(|st| st.width > 0.0);
+    !outlined
+        && crate::app::fill_preview_color(&s.fill)
+            .is_some_and(|c| c.r() >= 235 && c.g() >= 235 && c.b() >= 235)
+}
+
 /// The thumbnail of `s` in the square `r`: the object drawn small on a
 /// white tile, centred; dimmed when the object is hidden. Until its
 /// picture is drawn (a few per frame), the swatch of its fill and outline
-/// stands in.
+/// stands in. A white object with no outline sits on the transparency
+/// grid instead, so it shows (#4559).
 fn paint_thumb(app: &App, ui: &Ui, r: Rect, s: &Shape, act: &mut Actions) {
     let p = ui.painter();
     p.rect_filled(r, 2.0, Color32::WHITE);
+    if thumb_on_grid(s) {
+        crate::ui::before_after::checkerboard(p, r.shrink(1.0));
+    }
     p.rect_stroke(
         r,
         2.0,

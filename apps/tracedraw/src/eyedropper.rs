@@ -1195,9 +1195,13 @@ impl App {
             self.pick_mask_color_at(p);
         } else {
             let apply = self.eyedropper_apply && self.eyedropper_color.is_some() && !resample;
+            // Started from the status bar's outline part: the colour goes
+            // to the outline, as with Shift (#4671); sampling still reads
+            // the fill first.
+            let to_outline = shift || self.eyedropper_to_outline;
             if apply {
                 if let Some(c) = self.eyedropper_color {
-                    self.apply_color_at(p, c, shift);
+                    self.apply_color_at(p, c, to_outline);
                 }
                 if self.settings.eyedropper_sample_after_apply {
                     self.eyedropper_apply = false;
@@ -1214,7 +1218,7 @@ impl App {
                 if from_selection {
                     self.keep_sampled_color(c);
                 } else {
-                    self.took_sampled_color(c, shift);
+                    self.took_sampled_color(c, to_outline);
                 }
             }
         }
@@ -1263,6 +1267,15 @@ impl App {
         self.set_tool(crate::tools::Tool::ColorEyedropper);
         self.eyedropper_apply = false;
         self.mask.picking = false;
+        self.eyedropper_to_outline = false;
+    }
+
+    /// The eyedroppers beside the status bar's fill and outline (#4671):
+    /// the Color Eyedropper, sampling; the colour then goes to the fill
+    /// of the objects clicked, or to their outline from the outline part.
+    pub fn status_eyedropper(&mut self, outline: bool) {
+        self.docker_eyedropper();
+        self.eyedropper_to_outline = outline;
     }
 
     /// Esc or the Select Color button: back to sampling.

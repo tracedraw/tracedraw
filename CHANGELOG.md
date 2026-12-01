@@ -6,6 +6,10 @@ full, row-by-row status.
 
 ## Unreleased
 
+- Shape Builder: its right-click menu chooses the fill and outline colour of the shapes it builds next, takes both from the object under the click with an eyedropper, or goes back to the colours of the objects they come from (#4744).
+- Status bar: an eyedropper at the end of the fill part and of the outline part picks a colour and gives it to the fill, or the outline, of the objects clicked next (#4671).
+- Objects panel: a white object with no outline shows its thumbnail on the transparency grid, so it no longer looks empty (#4559).
+- Wireframe view: a picture shows what it holds, pale and in greys, inside its outline, instead of a grey box with a cross; the box stays for a picture that cannot be read (#4642).
 - Drawing: a picture on top that covers the whole view with no see-through pixel hides what lies beneath it, so the pictures under it are no longer drawn for each band (#4446).
 - Very large pictures, bigger than the memory kept for pictures, stay decoded a moment after use while the machine has the memory, so the bands of a close zoom and the pan right after no longer decode them again each time (#4447).
 - Uniform transparency: its value is read from one pixel, not from a mask the size of the object, with the same picture (#4519).

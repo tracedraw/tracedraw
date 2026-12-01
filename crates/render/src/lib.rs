@@ -2252,6 +2252,13 @@ impl Renderer<'_> {
             // with a white outline did not show on the page at all
             // (#2041).
             if let ShapeKind::Bitmap { rect, .. } = &shape.kind {
+                // The picture itself, pale and in greys, so it can be told
+                // apart and placed by what it shows (#4642); the grey box
+                // with a cross only when it cannot be read.
+                if self.draw_wireframe_bitmap(shape, transform, &sk) {
+                    self.hairline(&sk, tracedraw_core::Color::BLACK);
+                    return;
+                }
                 let mut paint = Paint::default();
                 paint.anti_alias = self.flags.anti_alias;
                 paint.set_color_rgba8(208, 208, 208, 255);
@@ -2665,6 +2672,49 @@ impl Renderer<'_> {
             );
         }
     }
+
+    /// Wireframe view: a picture drawn pale and without colour inside its
+    /// outline `sk` (#4642). False when its pixels cannot be read.
+    fn draw_wireframe_bitmap(&mut self, shape: &Shape, transform: Affine, sk: &tiny_skia::Path) -> bool {
+        let ShapeKind::Bitmap { rect, png, .. } = &shape.kind else {
+            return false;
+        };
+        let (w, h) = (rect.width(), rect.height());
+        if w <= 0.0 || h <= 0.0 {
+            return false;
+        }
+        let probe = self.screen * transform * Affine::new([w, 0.0, 0.0, -h, rect.x0, rect.y1]);
+        let level = bitmap_level(probe);
+        let Some(img) = image_cache::decode_level(png, level) else {
+            return false;
+        };
+        // Greys from how light each pixel is, faded 60 % towards white
+        // (premultiplied: white is the pixel's own alpha).
+        let mut pale = (*img).clone();
+        for px in pale.data_mut().chunks_exact_mut(4) {
+            let (r, g, b, a) = (px[0] as f32, px[1] as f32, px[2] as f32, px[3] as f32);
+            let lum = 0.299 * r + 0.587 * g + 0.114 * b;
+            let v = (a - (a - lum) * 0.4).round().clamp(0.0, a) as u8;
+            px[0] = v;
+            px[1] = v;
+            px[2] = v;
+        }
+        let (lw, lh) = (pale.width().max(1) as f64, pale.height().max(1) as f64);
+        let m = (self.screen * transform * Affine::new([w / lw, 0.0, 0.0, -h / lh, rect.x0, rect.y1])).as_coeffs();
+        let t = Transform::from_row(m[0] as f32, m[1] as f32, m[2] as f32, m[3] as f32, m[4] as f32, m[5] as f32);
+        let mut paint = Paint::default();
+        paint.anti_alias = self.flags.anti_alias;
+        paint.shader = tiny_skia::Pattern::new(
+            pale.as_ref(),
+            SpreadMode::Pad,
+            tiny_skia::FilterQuality::Bilinear,
+            1.0,
+            t,
+        );
+        self.pixmap.fill_path(sk, &paint, FillRule::Winding, Transform::identity(), None);
+        true
+    }
+
     /// Paint the fill through the bitmap's original coverage on a layer
     /// bounded by the bitmap. Transparency effects can then fade this
     /// result independently of the bitmap's feathering.
@@ -9435,32 +9485,41 @@ mod tests {
         assert_eq!(px(&pm, 12, 60), (0, 0, 0), "the outline, past the frame");
     }
 
-    /// A picture in the Wireframe view is a grey box crossed corner to
-    /// corner, the mark of a picture left out, not a plain box (#2146).
+    /// A picture in the Wireframe view shows what it holds, pale and in
+    /// greys, inside its hairline (#4642); one whose pixels cannot be
+    /// read is a grey box crossed corner to corner (#2146).
     #[test]
-    fn wireframe_marks_pictures_with_a_cross() {
+    fn wireframe_shows_pictures_pale_and_grey() {
         let mut photo = Pixmap::new(2, 2).unwrap();
         photo.fill(tiny_skia::Color::from_rgba8(255, 0, 0, 255));
         let png = photo.encode_png().unwrap();
-        let bmp = Shape::new(
-            ShapeId(1),
-            ShapeKind::Bitmap {
-                rect: Rect::new(20.0, 20.0, 80.0, 80.0),
-                width_px: 2,
-                height_px: 2,
-                png: png.into(),
-                fx: None,
-            },
-        );
-        let (doc, page) = doc_with(vec![bmp]);
+        let bmp = |id, png: Vec<u8>| {
+            Shape::new(
+                ShapeId(id),
+                ShapeKind::Bitmap {
+                    rect: Rect::new(20.0, 20.0, 80.0, 80.0),
+                    width_px: 2,
+                    height_px: 2,
+                    png: png.into(),
+                    fx: None,
+                },
+            )
+        };
         let opts = RenderOptions {
             wireframe: true,
             ..RenderOptions::default()
         };
+        let (doc, page) = doc_with(vec![bmp(1, png)]);
         let pm = render_page_image_with(&doc, page, 25.4, &opts).unwrap();
-        // Off the diagonals: the grey of the box.
+        // Red at 40 %, its colour taken out: one pale grey, darker than
+        // the paper.
+        let (r, g, b) = px(&pm, 50, 30);
+        assert!(r.abs_diff(g) <= 2 && g.abs_diff(b) <= 2, "grey: {r} {g} {b}");
+        assert!(r < 250 && r > 150, "pale: {r}");
+        // Unreadable pixels: the grey box with its cross.
+        let (doc, page) = doc_with(vec![bmp(2, b"not a picture".to_vec())]);
+        let pm = render_page_image_with(&doc, page, 25.4, &opts).unwrap();
         assert_eq!(px(&pm, 50, 30), (208, 208, 208));
-        // On them, at a quarter and at the middle: a dark line.
         for (x, y) in [(35, 35), (65, 35), (50, 50)] {
             let darkest = (x - 1..=x + 1)
                 .flat_map(|i| (y - 1..=y + 1).map(move |j| (i, j)))

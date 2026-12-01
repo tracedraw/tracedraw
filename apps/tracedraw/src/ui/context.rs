@@ -8,6 +8,8 @@ use crate::ui::dialogs::Dialog;
 use crate::ui::menus::{
     body, check, item, item_label_keyed, menu_popup_style, radio, sep, sub, CLIP_EDIT_KEY,
 };
+use crate::ui::btn_icons::IconUi as _;
+use crate::ui::tips::RichTip as _;
 use egui::{Response, Ui};
 use tracedraw_core::{document::ShapeKind, Command, ShapeId};
 
@@ -127,8 +129,62 @@ pub(crate) fn menu_items(app: &mut App, ui: &mut Ui, close: &mut bool) {
     } else if app.selection.is_empty() {
         page_menu(app, ui, close);
     } else {
+        if app.tool == Tool::ShapeBuilder {
+            builder_colors(app, ui, p, close);
+        }
         object_menu(app, ui, close);
     }
+}
+
+/// The Shape Builder's colours (#4744), at the top of its right-click
+/// menu: the fill and outline of the shapes it builds next, an eyedropper
+/// taking both from the object under the right click, and the way back
+/// to the colours of the objects they come from.
+fn builder_colors(app: &mut App, ui: &mut Ui, p: tracedraw_core::Point, close: &mut bool) {
+    use tracedraw_core::{Color, Fill, Stroke};
+    ui.horizontal(|ui| {
+        ui.label(tr("context.builder_fill"));
+        let mut c = match &app.builder.fill {
+            Some(f) => f.preview_color().unwrap_or(Color::WHITE),
+            None => Color::BLACK,
+        };
+        if crate::ui::color_picker::color_button(ui, &mut c) {
+            app.builder.fill = Some(Fill::Solid(c));
+        }
+    })
+    .response
+    .rich_tip(crate::ui::tips::keyed("context.builder_fill"));
+    ui.horizontal(|ui| {
+        ui.label(tr("context.builder_outline"));
+        let current = app.builder.outline.clone().flatten();
+        let mut c = current.as_ref().map_or(Color::BLACK, |st| st.color);
+        if crate::ui::color_picker::color_button(ui, &mut c) {
+            let mut st = current.unwrap_or_else(|| Stroke::hairline(c));
+            st.color = c;
+            app.builder.outline = Some(Some(st));
+        }
+    })
+    .response
+    .rich_tip(crate::ui::tips::keyed("context.builder_outline"));
+    if ui
+        .ibutton("context.builder_eyedropper")
+        .rich_tip(crate::ui::tips::keyed("context.builder_eyedropper"))
+        .clicked()
+    {
+        app.builder_take_colors_at(p);
+        *close = true;
+    }
+    let chosen = app.builder.fill.is_some() || app.builder.outline.is_some();
+    if ui
+        .add_enabled(chosen, crate::ui::btn_icons::Ib::new("context.builder_own_colors"))
+        .rich_tip(crate::ui::tips::keyed("context.builder_own_colors"))
+        .clicked()
+    {
+        app.builder.fill = None;
+        app.builder.outline = None;
+        *close = true;
+    }
+    ui.separator();
 }
 
 /// Opens Text > Change Case for the text under the right click: a text

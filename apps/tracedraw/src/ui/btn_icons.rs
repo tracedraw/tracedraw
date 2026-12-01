@@ -317,7 +317,10 @@ fn exact(key: &str) -> Option<Src> {
         "knife.split" => Src::B(B::Split),
         "knife.gap" => Src::B(B::Gap),
         "toolbar.sample_screen" => Src::B(B::Screen),
-        "toolbar.select_color" | "toolbar.apply_color" => Src::Tool(Tool::ColorEyedropper),
+        "toolbar.select_color" | "toolbar.apply_color" | "context.builder_eyedropper" => {
+            Src::Tool(Tool::ColorEyedropper)
+        }
+        "context.builder_own_colors" => Src::B(B::Reset),
         "toolbar.select_attrs" | "toolbar.apply_attrs" => Src::Tool(Tool::AttributesEyedropper),
         "toolbar.attr_properties" | "docker.layer_properties" => {
             Src::Glyph(Glyph::Properties)

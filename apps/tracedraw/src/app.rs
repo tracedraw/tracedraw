@@ -1553,6 +1553,9 @@ pub struct App {
     /// Sample from Screen: the next click anywhere in the window samples
     /// the colour shown there (#3040).
     pub eyedropper_screen: bool,
+    /// The colour eyedropper started from the status bar's outline part
+    /// (#4671): the colour goes to the outline without Shift.
+    pub eyedropper_to_outline: bool,
     /// The Shape tool's Bulge, percent: 100 bows a segment into a quarter
     /// circle, negative the other way (#3335).
     pub segment_bulge: f64,
@@ -3697,6 +3700,7 @@ impl App {
             eyedropper_apply: false,
             eyedropper_sample: 1,
             eyedropper_screen: false,
+            eyedropper_to_outline: false,
             segment_bulge: 50.0,
             screen_sample: None,
             screen_sample_frames: 0,
@@ -7475,6 +7479,9 @@ impl App {
         } else {
             tool
         };
+        if tool != Tool::ColorEyedropper {
+            self.eyedropper_to_outline = false;
+        }
         if self.tool != tool {
             self.zoom_one_shot = false;
             self.end_free_transform_group();
