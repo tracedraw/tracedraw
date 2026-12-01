@@ -2592,6 +2592,53 @@ pub(crate) fn object_fill_winding(style: &str) -> Option<bool> {
     }
 }
 
+/// The transparency of each colour of a version 16+ fountain fill, from
+/// the object's style string (#3866): `fill.primaryAlpha` for the first
+/// colour, `fill.secondaryAlpha` for the last (0 clear, 255 opaque; 255
+/// when missing), and the third field of each `intermediateColors` entry
+/// (`position:colour:alpha:...`, position in percent). As (position 0 to
+/// 1 from the first colour, opacity) pairs in order of position; `None`
+/// when the fill is not a fountain or every colour is opaque.
+pub(crate) fn object_fill_stop_opacity(style: &str) -> Option<Vec<(f64, f32)>> {
+    let t = style.trim_matches(|c: char| c == '\0' || c.is_whitespace());
+    let json = parse_json(t)?;
+    let Json::Obj(items) = &*json else {
+        return None;
+    };
+    let Json::Obj(fill) = &items.iter().find(|(k, _)| k == "fill")?.1 else {
+        return None;
+    };
+    let get = |key: &str| fill.iter().find(|(k, _)| k == key).map(|(_, v)| v);
+    if get("type").and_then(Json::num) != Some(2.0) {
+        return None;
+    }
+    let alpha = |key: &str| get(key).and_then(Json::num).unwrap_or(255.0);
+    let mut stops = vec![(0.0, alpha("primaryAlpha")), (1.0, alpha("secondaryAlpha"))];
+    if let Some(Json::Arr(list)) = get("intermediateColors") {
+        for entry in list {
+            let Json::Str(s) = entry else { continue };
+            let parts: Vec<&str> = s.split(':').collect();
+            let (Some(pos), Some(a)) = (
+                parts.first().and_then(|p| p.trim().parse::<f64>().ok()),
+                parts.get(2).and_then(|p| p.trim().parse::<f64>().ok()),
+            ) else {
+                continue;
+            };
+            stops.push(((pos / 100.0).clamp(0.0, 1.0), a));
+        }
+    }
+    if stops.iter().all(|(_, a)| *a >= 255.0) {
+        return None;
+    }
+    stops.sort_by(|a, b| a.0.total_cmp(&b.0));
+    Some(
+        stops
+            .into_iter()
+            .map(|(p, a)| (p, (a / 255.0).clamp(0.0, 1.0) as f32))
+            .collect(),
+    )
+}
+
 /// The opacity an object's version 16+ style string gives it: its
 /// `transparency` section's `uniformTransparency` is the share of the
 /// object that lets the background through (0.3 draws it at 70 %: the
@@ -3100,6 +3147,27 @@ mod tests {
         assert!(object_transparency_is_empty(st));
         assert!(parse_json("{not json").is_none());
         assert!(parse_json("{not json").is_none());
+    }
+
+    /// #3866: a version 23 rectangle whose fountain runs from yellow, 0 %
+    /// transparent, through orange at 61 % with 61 % transparency, to
+    /// red, wholly transparent (the reporter's own description of the
+    /// file); the circle under it shows through in the file's preview.
+    #[test]
+    fn fountain_colours_take_their_transparency_from_the_style_string() {
+        let st = r#"{"fill":{"secondaryAlpha":"0","type":"2","primaryAlpha":"255","intermediateColors":["61:CMYK100,USER,0,156,255,0,100,00000000-0000-0000-0000-000000000000:99:0:50"],"secondaryColor":"CMYK255,USER,0,255,255,0,100,u","primaryColor":"CMYK255,USER,0,0,255,0,100,u"},"transparency":{}}"#;
+        let a = object_fill_stop_opacity(st).expect("graded");
+        assert_eq!(a.len(), 3);
+        assert_eq!(a[0], (0.0, 1.0));
+        assert!((a[1].0 - 0.61).abs() < 1e-9 && (a[1].1 - 99.0 / 255.0).abs() < 1e-6);
+        assert_eq!(a[2], (1.0, 0.0));
+        // Only the last alpha given: the first colour stays opaque.
+        let two = r#"{"fill":{"type":"2","secondaryAlpha":"0","intermediateColors":[]}}"#;
+        assert_eq!(object_fill_stop_opacity(two), Some(vec![(0.0, 1.0), (1.0, 0.0)]));
+        // Every colour opaque, or a plain fill: nothing to do.
+        let opaque = r#"{"fill":{"type":"2","primaryAlpha":"255","secondaryAlpha":"255"}}"#;
+        assert_eq!(object_fill_stop_opacity(opaque), None);
+        assert_eq!(object_fill_stop_opacity(r#"{"fill":{"type":"1","secondaryAlpha":"0"}}"#), None);
     }
 
     /// #4379: a version 16+ letter keeps its own angle and shifts in the

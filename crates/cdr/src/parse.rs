@@ -5340,6 +5340,14 @@ impl<'a> Ctx<'a> {
             };
         }
         shape.fill = fill;
+        // Version 16+: a fountain's colours with their own transparency
+        // (#3866): the alphas are in the style string only.
+        if let (Fill::Fountain(f), Some(alphas)) = (
+            &mut shape.fill,
+            style_string.as_deref().and_then(text::object_fill_stop_opacity),
+        ) {
+            apply_stop_opacity(f, &alphas);
+        }
         shape.stroke = stroke;
         // A drawn embedded object's objects carry their own colours.
         if matches!(shape.kind, ShapeKind::Group { .. }) {
@@ -8110,6 +8118,32 @@ fn radial_frame(d: &[u8]) -> Option<tracedraw_core::style::FountainHandles> {
     })
 }
 
+/// Gives each stop of `f` the opacity `alphas` (position from the first
+/// colour, opacity; in order of position) has there, run straight between
+/// its entries. Radial and square fountains list their stops from the
+/// edge (`mirror_centred_stops`), the style string from the first colour.
+fn apply_stop_opacity(f: &mut Fountain, alphas: &[(f64, f32)]) {
+    let flipped = matches!(f.kind, FountainKind::Radial | FountainKind::Square);
+    let at = |p: f64| -> f32 {
+        let p = if flipped { 1.0 - p } else { p };
+        let Some(first) = alphas.first() else { return 1.0 };
+        if p <= first.0 {
+            return first.1;
+        }
+        for w in alphas.windows(2) {
+            let ((p0, a0), (p1, a1)) = (w[0], w[1]);
+            if p <= p1 {
+                let t = if p1 > p0 { (p - p0) / (p1 - p0) } else { 1.0 };
+                return a0 + (a1 - a0) * t as f32;
+            }
+        }
+        alphas.last().map_or(1.0, |l| l.1)
+    };
+    for s in &mut f.stops {
+        s.opacity = at(s.pos).clamp(0.0, 1.0);
+    }
+}
+
 /// The run of a version 16+ linear fill from the tail after its stops
 /// (`d`): eight f64, the centre of the fill (x, y) and a matrix (a, c, e,
 /// b, d, f; the offsets zero) in units of the object box's width and
@@ -10276,6 +10310,25 @@ pub(crate) mod tests {
             };
             assert!((f.angle - want).abs() < 1e-6, "{m:?}: {}", f.angle);
         }
+    }
+
+    /// #3866: the style string's alphas run along the stops by position;
+    /// a radial fountain's stops count from its edge.
+    #[test]
+    fn fountain_stops_take_the_style_string_transparency() {
+        let black = Color::BLACK;
+        let mut f = Fountain {
+            kind: FountainKind::Linear,
+            stops: vec![Stop::new(0.0, black), Stop::new(0.5, black), Stop::new(1.0, black)],
+            ..Default::default()
+        };
+        apply_stop_opacity(&mut f, &[(0.0, 1.0), (1.0, 0.0)]);
+        let got: Vec<f32> = f.stops.iter().map(|s| s.opacity).collect();
+        assert_eq!(got, vec![1.0, 0.5, 0.0]);
+        f.kind = FountainKind::Radial;
+        apply_stop_opacity(&mut f, &[(0.0, 1.0), (1.0, 0.0)]);
+        let got: Vec<f32> = f.stops.iter().map(|s| s.opacity).collect();
+        assert_eq!(got, vec![0.0, 0.5, 1.0]);
     }
 
     /// The mid point of a two-colour linear fountain fill is where its
