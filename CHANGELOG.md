@@ -4,8 +4,13 @@ Versions follow the tags of this repository; every push to `main` also
 publishes a nightly build. [`docs/features.md`](docs/features.md) has the
 full, row-by-row status.
 
-## Unreleased
+## 0.55.1 (2026-12-01)
 
+- The property bar is on one row again by default. Showing every control on more rows stays an option, and the bar then takes its own room: its rows no longer lie over the document tabs and the ruler.
+- Weld, Trim, Intersect, Simplify, Front Minus Back, Back Minus Front and Create Boundary are separate buttons on the property bar again, as are the other controls that had been put together under one button; putting them together stays an option in the bar's "···" menu.
+- The gear menu and Tools > Options name their pages TraceDraw, Global and Tools again.
+- Shape Generator: Update selected keeps the size, the place and the turn given to the pattern, and changes only the pattern.
+- Windows: Alt+Tab to another window and back no longer opens the menu bar (#4714).
 - Toolbox: the Transparency button has a flyout with Uniform transparency (a click makes the whole object evenly transparent by the amount on the bar) and the gradient Transparency tool; the button shows the way last chosen, from the flyout or the property bar.
 - Options > Display > Open lists on hover (off by default): resting the pointer on a button with a list, such as a toolbox flyout, a drop-down list or a menu button, opens the list with no click; moving away closes it.
 

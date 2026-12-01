@@ -1929,27 +1929,30 @@ pub const MORE_ACTION_VARIATION: &str = "action_variation";
 pub const MORE_NUDGE: &str = "nudge";
 /// The seven shaping buttons, one drop-down otherwise.
 pub const MORE_SHAPING: &str = "shaping";
-/// Where the groups put on the bar are kept in `settings.bar_items`.
-const ON_BAR: &str = "property_on_bar";
+/// Where the groups taken off the bar are kept in `settings.bar_items`.
+/// Every group is on the bar unless taken off with "···" (0.55.1: the
+/// groups of #4568 waited under "···" by default, which hid the shaping
+/// buttons and the nudge distances; a new key, so they all come back).
+const OFF_BAR: &str = "property_off_bar";
 
 /// Whether the group `id` is on the property bar rather than under its
 /// "..." button (#4568).
 pub fn on_bar(app: &App, id: &str) -> bool {
-    app.settings
+    !app.settings
         .bar_items
-        .get(ON_BAR)
+        .get(OFF_BAR)
         .is_some_and(|ids| ids.iter().any(|i| i == id))
 }
 
-/// Put the group `id` on the property bar, or back under "...".
+/// Put the group `id` on the property bar, or under "...".
 pub fn set_on_bar(app: &mut App, id: &str, on: bool) {
-    let ids = app.settings.bar_items.entry(ON_BAR.to_string()).or_default();
+    let ids = app.settings.bar_items.entry(OFF_BAR.to_string()).or_default();
     ids.retain(|i| i != id);
-    if on {
+    if !on {
         ids.push(id.to_string());
     }
     if ids.is_empty() {
-        app.settings.bar_items.remove(ON_BAR);
+        app.settings.bar_items.remove(OFF_BAR);
     }
 }
 
@@ -1977,7 +1980,7 @@ pub fn more_button(app: &mut App, ui: &mut Ui) {
 /// groups of controls that are not on the bar, each under its name and
 /// drawn by `body` (the groups whose `bool` is false only change how they
 /// look on the bar and have nothing to draw here), then Show on the Bar
-/// with a box for each group, and Reset, which takes them all off again.
+/// with a box for each group, and Reset, which puts them all back on it.
 /// `salt` keeps the popups of the bars apart.
 pub fn more_menu(
     app: &mut App,
@@ -2011,14 +2014,14 @@ pub fn more_menu(
                     set_on_bar(app, id, on);
                 }
             }
-            let any = groups.iter().any(|(id, _, _)| on_bar(app, id));
+            let any = groups.iter().any(|(id, _, _)| !on_bar(app, id));
             if ui
                 .add_enabled(any, crate::ui::btn_icons::Ib::new("bars.more_reset"))
                 .rich_tip(tr("bars.more_reset_tip"))
                 .clicked()
             {
                 for (id, _, _) in groups {
-                    set_on_bar(app, id, false);
+                    set_on_bar(app, id, true);
                 }
             }
         });
@@ -4138,9 +4141,9 @@ pub fn order_part(app: &mut App, ui: &mut Ui) {
 mod tests {
     use super::*;
 
-    /// The object bar keeps the nudge distances and the shaping buttons
-    /// off the bar until they are put on it with "..." (#4568): the bar is
-    /// shorter by them, and putting them back makes it longer again.
+    /// The object bar shows the nudge distances and the seven shaping
+    /// buttons (0.55.1); "..." can take them off (#4568), which makes the
+    /// bar shorter, and putting them back makes it longer again.
     #[test]
     fn less_used_controls_wait_under_more() {
         let ctx = crate::theme::ui_context();
@@ -4170,16 +4173,16 @@ mod tests {
             ctx.data(|d| d.get_temp::<f32>(egui::Id::new(("bar_natural", salt))))
                 .expect("the property bar's length")
         };
-        assert!(!on_bar(&app, MORE_NUDGE) && !on_bar(&app, MORE_SHAPING));
-        let short = natural(&mut app);
-        set_on_bar(&mut app, MORE_NUDGE, true);
-        set_on_bar(&mut app, MORE_SHAPING, true);
+        assert!(on_bar(&app, MORE_NUDGE) && on_bar(&app, MORE_SHAPING));
         let long = natural(&mut app);
-        assert!(long > short + 250.0, "{short} then {long}");
         set_on_bar(&mut app, MORE_NUDGE, false);
         set_on_bar(&mut app, MORE_SHAPING, false);
-        assert!(!app.settings.bar_items.contains_key(ON_BAR));
-        assert_eq!(natural(&mut app), short);
+        let short = natural(&mut app);
+        assert!(long > short + 250.0, "{short} then {long}");
+        set_on_bar(&mut app, MORE_NUDGE, true);
+        set_on_bar(&mut app, MORE_SHAPING, true);
+        assert!(!app.settings.bar_items.contains_key(OFF_BAR));
+        assert_eq!(natural(&mut app), long);
     }
 
     /// The Drop Shadow, Shape, Action Lines and Dimension bars end with a
@@ -4224,16 +4227,16 @@ mod tests {
             app.set_tool(tool);
             let id = egui::Id::new(("more_menu_button", salt));
             ctx.data_mut(|d| d.remove::<egui::Rect>(id));
-            let short = draw(&mut app);
+            let long = draw(&mut app);
             assert!(
                 ctx.data(|d| d.get_temp::<egui::Rect>(id)).is_some(),
                 "{tool:?} has ···"
             );
-            set_on_bar(&mut app, group, true);
-            let long = draw(&mut app);
-            assert!(long > short + 20.0, "{tool:?}: {short} then {long}");
             set_on_bar(&mut app, group, false);
-            assert_eq!(draw(&mut app), short, "{tool:?}");
+            let short = draw(&mut app);
+            assert!(long > short + 20.0, "{tool:?}: {short} then {long}");
+            set_on_bar(&mut app, group, true);
+            assert_eq!(draw(&mut app), long, "{tool:?}");
         }
     }
     use tracedraw_core::geometry::Rect as R;

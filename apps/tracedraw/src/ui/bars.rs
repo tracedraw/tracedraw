@@ -419,11 +419,21 @@ pub fn property_rows() -> u8 {
 /// again in the next frame. Docked along the top, the extra rows are
 /// drawn over the top of the drawing area, so the drawing area keeps its
 /// size and place and the drawing does not move (see [`overlays_rows`]).
-fn set_property_rows(ctx: &egui::Context, rows: u8) {
+fn set_property_rows(app: &mut App, ctx: &egui::Context, rows: u8) {
     let rows = rows.clamp(1, PROPERTY_MAX_ROWS);
     let before = PROPERTY_ROWS.with(|r| r.replace(rows));
-    if before != rows {
-        ctx.request_repaint();
+    if before == rows {
+        return;
+    }
+    ctx.request_repaint();
+    // The band grows or shrinks by the rows: the drawing keeps its place
+    // on the screen.
+    if app.settings.bars.dock(Bar::Property) == Dock::Top {
+        let step =
+            Bar::Property.inner_height_at(crate::theme::bar_size()) + crate::ui::overflow::ROW_GAP;
+        if let Some(anchor) = app.view_anchor.as_mut() {
+            anchor.y += (rows as f32 - before.clamp(1, PROPERTY_MAX_ROWS) as f32) * step;
+        }
     }
 }
 
@@ -431,8 +441,15 @@ fn set_property_rows(ctx: &egui::Context, rows: u8) {
 /// the drawing area instead of making its band taller: so whenever it is
 /// docked along the top. The drawing area then keeps the same size and
 /// place whatever tool or object is picked, and the zoom does not change.
-pub fn overlays_rows(app: &App, bar: Bar, dock: Dock) -> bool {
-    bar == Bar::Property && dock == Dock::Top && !app.settings.bars.property_scroll
+pub fn overlays_rows(_app: &App, _bar: Bar, _dock: Dock) -> bool {
+    // The rows over the drawing covered the document tabs and the ruler:
+    // the rows take room of their own again (0.55.1).
+    false
+}
+
+/// The property bar starts on one row (0.55.1).
+fn one_row() -> bool {
+    true
 }
 
 /// Where each bar is, and whether bars are locked.
@@ -467,10 +484,13 @@ pub struct BarLayout {
     pub rows: std::collections::BTreeMap<String, RowPlace>,
     pub locked: bool,
     /// What the docked property bar does when it is longer than the
-    /// window: false (the default) carries the items that do not fit on
-    /// to a second and a third row; true keeps one row that slides with
-    /// the « and » buttons (#4566).
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    /// window: true (the default) keeps one row that slides with the «
+    /// and » buttons; false carries the items that do not fit on to a
+    /// second and a third row, which take room of their own above the
+    /// drawing (#4566). Stored under a new name in 0.55.1, so every
+    /// window starts on one row again; Window > Toolbars > Wrap the
+    /// Property Bar turns the rows on.
+    #[serde(rename = "property_one_row", default = "one_row")]
     pub property_scroll: bool,
     /// "Keep Several Rows" was picked on the property bar's red grip:
     /// the grip no longer turns red when the bar wraps (#4657, #4660).
@@ -545,7 +565,7 @@ impl Default for BarLayout {
             floating_pos: Default::default(),
             rows: Default::default(),
             locked: false,
-            property_scroll: false,
+            property_scroll: true,
             property_rows_kept: false,
             property_icons: false,
             property_float_width: None,
@@ -1770,7 +1790,7 @@ fn toolbar_body(app: &mut App, ui: &mut Ui, bar: Bar) -> f32 {
     match bar {
         Bar::Standard => overflow::row(ui, "standard", |ui| toolbar::standard_toolbar(app, ui)),
         Bar::Property if app.settings.bars.property_scroll || small_window(ui.ctx()) => {
-            set_property_rows(&ui.ctx().clone(), 1);
+            set_property_rows(app, &ui.ctx().clone(), 1);
             overflow::row(ui, "property", |ui| property_bar_body(app, ui))
         }
         Bar::Property => {
@@ -1779,7 +1799,7 @@ fn toolbar_body(app: &mut App, ui: &mut Ui, bar: Bar) -> f32 {
                 overflow::wrapped_row(ui, "property", PROPERTY_MAX_ROWS, row_h, |ui| {
                     property_bar_body(app, ui)
                 });
-            set_property_rows(&ui.ctx().clone(), rows);
+            set_property_rows(app, &ui.ctx().clone(), rows);
             len
         }
         Bar::Text => overflow::row(ui, "text", |ui| toolbar::text_toolbar(app, ui)),
@@ -2510,7 +2530,7 @@ fn floating_body(app: &mut App, ui: &mut Ui, bar: Bar, size: Vec2) {
         }
         Bar::Property => {
             // The docked band's rows do not count for a floating bar.
-            set_property_rows(&ui.ctx().clone(), 1);
+            set_property_rows(app, &ui.ctx().clone(), 1);
             let width = floating_property_width(app, ui.ctx());
             let row_h = Bar::Property.inner_height_at(crate::theme::bar_size());
             let inner = egui::Frame::new()
@@ -2633,23 +2653,35 @@ mod tests {
         assert!((after - before).length() < 0.5, "{before:?} -> {after:?}");
     }
 
-    /// The property bar's extra rows hang over the top of the drawing
-    /// area: the drawing area keeps the same size and place with one row
-    /// or more, so switching to a tool with a longer bar does not take
-    /// room from it (#4657).
+    /// The property bar's extra rows take room of their own: nothing of
+    /// the bar lies over the drawing area, its tabs or its ruler (0.55.1).
     #[test]
-    fn the_drawing_area_keeps_its_room_when_the_property_bar_wraps() {
+    fn the_wrapped_property_bar_covers_nothing_below_it() {
         let mut app = app_with_text();
         app.select(Vec::new());
         let (one, rows) = property_band(&mut app, 1400.0);
         assert_eq!(rows, 1);
-        let before = app.canvas_rect;
         app.select_all();
         let (band, rows) = property_band(&mut app, 1400.0);
         assert!(rows >= 2, "{rows} rows");
         assert!(band.height() > one.height() + 20.0, "{} high", band.height());
-        assert_eq!(app.canvas_rect, before);
-        assert!(band.bottom() > one.bottom() + 20.0, "the rows hang below the band");
+        assert!(
+            app.canvas_rect.top() >= band.bottom() - 0.5,
+            "{:?} under {band:?}",
+            app.canvas_rect
+        );
+    }
+
+    /// A new window's property bar keeps one row (0.55.1), also with
+    /// settings saved by an earlier version that wrapped it.
+    #[test]
+    fn the_property_bar_starts_on_one_row() {
+        assert!(BarLayout::default().property_scroll);
+        let old: BarLayout = serde_json::from_str("{}").expect("layout");
+        assert!(old.property_scroll);
+        let wrapped: BarLayout =
+            serde_json::from_str(r#"{"property_one_row": false}"#).expect("layout");
+        assert!(!wrapped.property_scroll);
     }
 
     /// No item of a wrapped property bar lies past the window's right
@@ -2914,18 +2946,6 @@ mod tests {
         assert!(named(false));
         assert!(!named(true));
         assert!(!crate::ui::btn_icons::icons_only());
-    }
-
-    /// Wrapping is the default, and choosing it again is not saved as a
-    /// change.
-    #[test]
-    fn the_property_bar_wraps_by_default() {
-        let layout = BarLayout::default();
-        assert!(!layout.property_scroll);
-        let json = serde_json::to_string(&layout).expect("layout");
-        assert!(!json.contains("property_scroll"));
-        let old: BarLayout = serde_json::from_str("{}").expect("old layout");
-        assert!(!old.property_scroll);
     }
 
     /// Customize > Default Button Size and Toolbox Toolbar > Button Size

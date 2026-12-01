@@ -2740,18 +2740,22 @@ impl crate::app::App {
     }
 
     /// Update: the selected generated group made again with the panel's
-    /// settings, in the same place (one undo step).
+    /// settings, in the same place (one undo step). A group the user
+    /// moved, resized or turned keeps that: the new pattern is made where
+    /// the old one was made and takes the old group's transformation, so
+    /// only the pattern changes.
     pub fn shape_gen_update(&mut self) -> Option<tracedraw_core::ShapeId> {
         let (old, _) = self.shape_gen_selected()?;
         let s = self.shape_gen.sanitized();
-        let center = match s.source_center {
-            Some(c) if s.kind.uses_source() => Point::new(c[0], c[1]),
-            _ => self.selection_bounds()?.center(),
+        let shape = self.selected_shapes().into_iter().next()?;
+        let (center, transform) = match s.source_center {
+            Some(c) if s.kind.uses_source() => (Point::new(c[0], c[1]), Affine::IDENTITY),
+            _ => (shape.local_bounds().center(), shape.transform),
         };
         let g = self
             .shape_gen_growth_cached(&s)
             .unwrap_or_else(|| generate(&s));
-        self.shape_gen_add(&s, &g, center, Some(old), "Shape Generator")
+        self.shape_gen_add_under(&s, &g, center, Some(old), "Shape Generator", transform)
     }
 
     pub(crate) fn shape_gen_add(
@@ -2762,11 +2766,24 @@ impl crate::app::App {
         replace: Option<tracedraw_core::ShapeId>,
         label: &'static str,
     ) -> Option<tracedraw_core::ShapeId> {
+        self.shape_gen_add_under(s, g, center, replace, label, Affine::IDENTITY)
+    }
+
+    fn shape_gen_add_under(
+        &mut self,
+        s: &ShapeGenSettings,
+        g: &Generated,
+        center: Point,
+        replace: Option<tracedraw_core::ShapeId>,
+        label: &'static str,
+        transform: Affine,
+    ) -> Option<tracedraw_core::ShapeId> {
         let layer = self.active_layer()?;
-        let Some(group) = self.shape_gen_group(s, g, center) else {
+        let Some(mut group) = self.shape_gen_group(s, g, center) else {
             self.status = crate::i18n::tr("status.shape_generator_empty");
             return None;
         };
+        group.transform = transform;
         let gid = group.id;
         let mut cmds = Vec::new();
         // The replaced group's layer, so an update stays where it was.
@@ -3313,6 +3330,38 @@ mod tests {
         let m2 = app.selection_bounds().expect("bounds").center();
         assert!((m2 - middle).hypot() < 1e-6, "{m2:?} {middle:?}");
         assert_eq!(app.shape_gen_selected().expect("generated").1.seed, 77);
+        // A moved, enlarged and turned group keeps its place, size and
+        // turn when updated: only the pattern changes.
+        let id3 = app.selection[0];
+        let c = app.selection_bounds().expect("bounds").center();
+        let t = Affine::translate((40.0, -25.0))
+            * Affine::translate(c.to_vec2())
+            * Affine::rotate(0.3)
+            * Affine::scale(2.0)
+            * Affine::translate(-c.to_vec2());
+        app.engine
+            .run(&tracedraw_core::Command::TransformShapes {
+                shapes: vec![id3],
+                transform: t,
+            })
+            .expect("transform");
+        app.select(vec![id3]);
+        let moved = app.selection_bounds().expect("bounds");
+        app.shape_gen.seed = 78;
+        app.shape_gen_update().expect("updated again");
+        let kept = app.selection_bounds().expect("bounds");
+        assert!(
+            (kept.center() - moved.center()).hypot() < 1.0,
+            "{kept:?} {moved:?}"
+        );
+        assert!(
+            (kept.width() - moved.width()).abs() < 0.05 * moved.width(),
+            "{kept:?} {moved:?}"
+        );
+        let s = app.selected_shapes().into_iter().next().expect("group");
+        assert!((s.transform.determinant() - 4.0).abs() < 1e-6);
+        app.undo();
+        app.undo();
         // Undo brings back the first group; again removes it.
         app.undo();
         assert_eq!(shape_count(&app), before + 1);

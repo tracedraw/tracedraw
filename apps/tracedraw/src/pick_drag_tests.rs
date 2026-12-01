@@ -14963,6 +14963,9 @@ fn a_chosen_segments_handles_drag() {
 #[test]
 fn the_wrap_style_list_starts_with_none() {
     let (ctx, mut app, id) = setup();
+    // Every control of the property bar in view: the bar on more rows
+    // (the one-row bar slides the wrap controls out of the window).
+    app.settings.bars.property_scroll = false;
     app.set_wrap_style(
         tracedraw_core::WrapMode::Square,
         tracedraw_core::WrapSide::Left,
@@ -14993,7 +14996,8 @@ fn the_wrap_style_list_starts_with_none() {
         all
     };
     // The small arrows of the property bar: the one that opens the wrap
-    // styles.
+    // styles (after a first frame lays out the rows).
+    texts(&mut app);
     let arrows: Vec<Pos2> = texts(&mut app)
         .into_iter()
         .filter(|(t, p)| t == "\u{23F7}" && p.y < 140.0)
