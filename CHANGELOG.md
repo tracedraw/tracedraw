@@ -4,6 +4,12 @@ Versions follow the tags of this repository; every push to `main` also
 publishes a nightly build. [`docs/features.md`](docs/features.md) has the
 full, row-by-row status.
 
+## Unreleased
+
+- Move To Own Window: the drawing tools' pointers show in the drawing's own window; only the Pick tool's arrow showed there and the other tools left no pointer at all (#4713).
+- Corners panel: a frame with contents gets its corners cut too; the frame's outline is cut and the contents stay inside it (#4711).
+- Shape tool: the arrow keys move the chosen characters of a text, as dragging them does (#4542).
+
 ## 0.55.1 (2026-12-01)
 
 - The property bar is on one row again by default. Showing every control on more rows stays an option, and the bar then takes its own room: its rows no longer lie over the document tabs and the ruler.

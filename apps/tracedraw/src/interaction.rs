@@ -6543,6 +6543,8 @@ impl App {
             let shape = self.tool == Tool::Shape;
             if shape && self.nudge_chosen_handle(d) {
                 // The handle moved.
+            } else if shape && self.nudge_text_chars(d) {
+                // Chosen characters of a text moved (#4542).
             } else if shape && !self.node_selection.is_empty() {
                 self.nudge_nodes(d);
             } else {
