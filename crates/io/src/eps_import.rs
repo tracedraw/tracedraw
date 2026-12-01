@@ -1098,6 +1098,8 @@ impl<'a> Interp<'a> {
             "languagelevel",
             "serialnumber",
             "vmstatus",
+            "cachestatus",
+            "setcachelimit",
             "flush",
             "print",
             "=",
@@ -2722,6 +2724,17 @@ impl<'a> Interp<'a> {
                 self.push(Obj::Int(0));
                 self.push(Obj::Int(1 << 20));
                 self.push(Obj::Int(1 << 24));
+            }
+            // The font cache: bsize bmax msize mmax csize cmax blimit,
+            // an empty cache with room to spare; old pattern procedure
+            // sets size their tiles by it (#4668).
+            "cachestatus" => {
+                for v in [0, 1 << 20, 0, 1 << 12, 0, 1 << 12, 1 << 12] {
+                    self.push(Obj::Int(v));
+                }
+            }
+            "setcachelimit" => {
+                self.pop();
             }
             "print" | "=" | "==" => {
                 self.pop();
@@ -5486,6 +5499,17 @@ mod tests {
         let ps = "%!PS\n%%BoundingBox: 0 0 100 100\n/helpers 5 dict dup begin def /box { 0 0 40 40 rectfill } def\nsystemdict begin /globaldict where { /globaldict get begin } if end /globaldict where { pop end } if\ncountdictstack array dictstack 0 get begin end\nbox\n";
         let imp = run(ps);
         assert_eq!(imp.shapes.len(), 1, "{:?}", imp.warnings);
+    }
+
+    /// #4668: an old pattern procedure set sizes its tiles by the font
+    /// cache (`cachestatus`, `setcachelimit`); both unknown, it went on
+    /// until the reader gave up, and the file opened empty.
+    #[test]
+    fn the_font_cache_operators_answer() {
+        let ps = "%!PS\n%%BoundingBox: 0 0 100 100\ncachestatus 7 1 roll pop pop pop pop exch pop exch 2 copy gt { exch } if pop dup setcachelimit 0 gt { 0 0 40 40 rectfill } if\n";
+        let imp = run(ps);
+        assert!(imp.warnings.is_empty(), "{:?}", imp.warnings);
+        assert_eq!(imp.shapes.len(), 1);
     }
 
     #[test]
