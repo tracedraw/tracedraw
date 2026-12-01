@@ -168,6 +168,8 @@ pub fn source(key: &str) -> Option<Src> {
 fn exact(key: &str) -> Option<Src> {
     Some(match key {
         "sprayer.replace" => Src::B(B::Swap),
+        "menu.tools.replace_color" => Src::B(B::Swap),
+        "menu.tools.convert_colors" => Src::B(B::Palette),
         "sprayer.use_selected" => Src::B(B::Check),
         "sprayer.close_library" => Src::B(B::Cross),
         "guides.lock" => Src::Pic(Pic::Lock(true)),
@@ -395,7 +397,10 @@ fn exact(key: &str) -> Option<Src> {
         "docker.iso_reset" => Src::B(B::Reset),
         "docker.font_axes_reset" => Src::Glyph(Glyph::FontManager),
         "docker.select_layer_objects" => Src::Glyph(Glyph::SelectAll),
-        "docker.delete_layer" => Src::B(B::Layer),
+        "docker.delete_layer"
+        | "docker.collapse_layers"
+        | "docker.expand_layers"
+        | "docker.layers_start_collapsed" => Src::B(B::Layer),
         "docker.layer_to_master" | "docker.master_to_page" | "docker.move_to_page" => Src::B(B::MoveTo),
         "docker.go_to_page" => Src::Glyph(Glyph::PageGoto),
         "docker.show_on" | "command_search.hide_field" => Src::B(B::Eye),

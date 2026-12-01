@@ -2151,6 +2151,9 @@ pub struct App {
     pub drop_menu: Option<crate::drop_menu::DropMenu>,
     /// Objects docker: layers shown closed, groups shown open.
     pub objects_collapsed: std::collections::HashSet<tracedraw_core::LayerId>,
+    /// The layers the Objects panel has listed, so a new one can start
+    /// collapsed (#4640).
+    pub objects_seen_layers: std::collections::HashSet<(u64, tracedraw_core::LayerId)>,
     pub objects_open_groups: std::collections::HashSet<ShapeId>,
     /// Objects docker: the pages and the Master Page nodes shown closed.
     pub objects_closed_pages: std::collections::HashSet<tracedraw_core::PageId>,
@@ -3941,6 +3944,7 @@ impl App {
             tracker: Default::default(),
             drop_menu: None,
             objects_collapsed: Default::default(),
+            objects_seen_layers: Default::default(),
             objects_open_groups: Default::default(),
             settings_written: None,
             settings_saved: None,
@@ -6533,6 +6537,18 @@ impl App {
         self.paste_any_at(Some(at));
     }
 
+    /// Edit > Paste at Pointer: centred on the last place the pointer was
+    /// over the drawing, or on the visible area before it has been there.
+    pub fn paste_at_last_pointer(&mut self) {
+        let at = self.paste_pointer();
+        self.paste_any_at(Some(at));
+    }
+
+    /// Where Paste at Pointer centres what it pastes.
+    pub fn paste_pointer(&self) -> Point {
+        self.pointer_page.unwrap_or_else(|| self.view_center())
+    }
+
     pub fn select_all_of(&mut self, pred: impl Fn(&Shape) -> bool) {
         let ids: Vec<ShapeId> = self
             .doc()
@@ -8348,6 +8364,46 @@ impl App {
     }
 
     // ----- editing -----------------------------------------------------------
+
+    /// Edit > Delete Unselected (Ctrl+Delete, #4669): every object of the
+    /// page that is not selected and does not hold a selected object goes
+    /// in one step; locked and hidden objects, and those on locked or
+    /// hidden layers, stay.
+    pub fn delete_unselected(&mut self) {
+        if self.selection.is_empty() {
+            return;
+        }
+        fn holds(s: &Shape, ids: &[ShapeId]) -> bool {
+            if ids.contains(&s.id) {
+                return true;
+            }
+            match &s.kind {
+                ShapeKind::Group { children } => children.iter().any(|c| holds(c, ids)),
+                ShapeKind::ClipFrame { frame, contents } => {
+                    holds(frame, ids) || contents.iter().any(|c| holds(c, ids))
+                }
+                _ => false,
+            }
+        }
+        let keep = self.selection.clone();
+        let shapes: Vec<ShapeId> = self
+            .doc()
+            .page(self.page)
+            .map(|p| {
+                p.layers
+                    .iter()
+                    .filter(|l| l.visible && !l.locked)
+                    .flat_map(|l| &l.shapes)
+                    .filter(|s| !s.locked && s.visible && !holds(s, &keep))
+                    .map(|s| s.id)
+                    .collect()
+            })
+            .unwrap_or_default();
+        if shapes.is_empty() {
+            return;
+        }
+        self.run(Command::DeleteShapes { shapes });
+    }
 
     pub fn delete_selection(&mut self) {
         if self.selection.is_empty() {

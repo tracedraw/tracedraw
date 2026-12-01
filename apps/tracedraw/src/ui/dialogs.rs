@@ -1558,6 +1558,18 @@ pub enum Dialog {
         shape: tracedraw_core::ShapeId,
         name: String,
     },
+    /// Layout > Nudge Distance (#4659): a field focused at once, so a
+    /// shortcut, a number and Enter set the distance the arrow keys move
+    /// the selection by. `text` is in the drawing's units.
+    NudgeDistance {
+        text: String,
+        focused: bool,
+    },
+    /// A symbol just made from the selection asks for its name (#4643).
+    NameSymbol {
+        index: usize,
+        name: String,
+    },
     /// A guideline's Rename from its menu in the Objects docker (#3574):
     /// its index among the guidelines being edited.
     RenameGuide {
@@ -2124,6 +2136,11 @@ fn cell_align_picker(ui: &mut Ui, x: &mut u8, y: &mut u8) {
             }
         }
     }
+}
+
+/// A number typed in a field, with a comma or a point for decimals.
+pub(crate) fn parse_number(text: &str) -> Option<f64> {
+    text.trim().replace(',', ".").parse::<f64>().ok().filter(|v| v.is_finite())
 }
 
 /// OK and Cancel, 100 x 27 and aligned right; OK is the default button.
@@ -3110,6 +3127,36 @@ pub fn show(app: &mut App, ctx: &Context) {
                         shape: *shape,
                         name: (!trimmed.is_empty()).then(|| trimmed.to_string()),
                     });
+                }
+            });
+        }
+        Dialog::NudgeDistance { text, focused } => {
+            let u = app.units;
+            window(ctx, tr("dialog.nudge_distance")).show(ctx, |ui| {
+                ui.horizontal(|ui| {
+                    ui.label(tr("options.nudge_label"));
+                    let r = ui.add(egui::TextEdit::singleline(text).desired_width(90.0));
+                    if !*focused {
+                        r.request_focus();
+                        *focused = true;
+                    }
+                    ui.label(u.short());
+                });
+                if ok_cancel(ui, &mut close) {
+                    if let Some(v) = parse_number(text).filter(|v| *v > 0.0) {
+                        app.nudge_mm = u.world_to_mm(v);
+                    }
+                }
+            });
+        }
+        Dialog::NameSymbol { index, name } => {
+            window(ctx, tr("dialog.name_symbol")).show(ctx, |ui| {
+                ui.horizontal(|ui| {
+                    ui.label(tr("dialog.object_name"));
+                    selected_name_field(ui, name);
+                });
+                if ok_cancel(ui, &mut close) {
+                    app.rename_symbol(*index, name.clone());
                 }
             });
         }

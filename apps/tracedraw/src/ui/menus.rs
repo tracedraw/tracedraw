@@ -1043,7 +1043,7 @@ fn menu_pic(key: &str) -> Option<crate::ui::propbar::Pic> {
         "menu.bitmaps.resample" => Pic::Resample,
         "menu.bitmaps.break_link" => Pic::BreakLink,
         "menu.bitmaps.update_from_link" => Pic::UpdateLink,
-        "menu.bitmaps.quick_trace" => Pic::QuickTrace,
+        "menu.bitmaps.quick_trace" | "menu.bitmaps.quick_silhouette_trace" => Pic::QuickTrace,
         "menu.window.new_window" => Pic::NewWindow,
         "menu.window.refresh_window" => Pic::RefreshWindow,
         "menu.window.close_window" => Pic::CloseWindow,
@@ -3847,6 +3847,11 @@ fn edit_menu(app: &mut App, ui: &mut Ui) {
     if item(ui, "menu.edit.paste_in_view", "Ctrl+Shift+V", true) {
         app.paste_in_view();
     }
+    // Centred where the pointer last was over the drawing, so a shortcut
+    // can be given to it in Options > Shortcuts (#4717).
+    if item(ui, "menu.edit.paste_at_pointer", "", true) {
+        app.paste_at_last_pointer();
+    }
     // Pasted just in front of the topmost selected object (#3673).
     if item(ui, "menu.edit.paste_above_selection", "", true) {
         app.paste_above_selection();
@@ -3869,6 +3874,9 @@ fn edit_menu(app: &mut App, ui: &mut Ui) {
         // With the Shape tool and nodes chosen: the nodes, not the
         // object they belong to (#1982).
         app.delete_nodes_or_selection();
+    }
+    if item(ui, "menu.edit.delete_unselected", "Ctrl+Delete", has && !app.editing_text()) {
+        app.delete_unselected();
     }
     sep(ui);
     // Guidelines selected (no objects) duplicate too.
@@ -4214,6 +4222,11 @@ pub(crate) fn layout_menu(app: &mut App, ui: &mut Ui) {
     if item(ui, "menu.layout.document_options", "", true) {
         app.dialog = Dialog::Options;
         app.options_page = crate::ui::dialogs::OptionsPage::DocumentGeneral;
+    }
+    // A field for the nudge distance, focused at once, so a shortcut of
+    // the user's, a number and Enter set it (#4659).
+    if item(ui, "menu.layout.nudge_distance", "", true) {
+        app.open_nudge_distance();
     }
     if item(ui, "menu.layout.page_size", "", true) {
         app.dialog = crate::ui::dialogs::page_size_dialog(app);
@@ -4638,7 +4651,7 @@ fn object_menu(app: &mut App, ui: &mut Ui) {
             .iter()
             .any(|s| matches!(s.kind, ShapeKind::SymbolInstance { .. }));
         if item(ui, "menu.object.symbol_new", "", has) {
-            app.create_symbol_from_selection();
+            app.create_symbol_and_name();
         }
         // The selected object and its copies all over the drawing become
         // instances of one symbol: edit one, they all change.
@@ -5532,6 +5545,11 @@ fn bitmaps_menu(app: &mut App, ui: &mut Ui) {
     sub_if(ui, "menu.bitmaps.trace", has_bitmap, |ui| {
         if item(ui, "menu.bitmaps.quick_trace", "", has_bitmap) {
             app.quick_trace();
+        }
+        // The black shape of what a picture with transparency shows
+        // (#4720).
+        if item(ui, "menu.bitmaps.quick_silhouette_trace", "", has_bitmap) {
+            app.quick_silhouette_trace();
         }
         let last = app.last_trace.is_some();
         if item(ui, "menu.bitmaps.repeat_last_trace", "", has_bitmap && last) {

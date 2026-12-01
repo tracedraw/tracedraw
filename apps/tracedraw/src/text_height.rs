@@ -46,16 +46,23 @@ pub fn text_height_mm(s: &Shape) -> Option<f64> {
 
 /// How tall a capital H stands against the em of `family` (bold, italic
 /// as given): 0.7 for many fonts. None when the font draws no H.
+#[cfg(test)]
 pub fn cap_ratio(family: &str, bold: bool, italic: bool) -> Option<f64> {
+    letter_ratio("H", family, bold, italic)
+}
+
+/// How tall `letter` stands against the em of `family`: an H for the
+/// capitals, an x for the small letters without ascender (#4667).
+pub fn letter_ratio(letter: &str, family: &str, bold: bool, italic: bool) -> Option<f64> {
     thread_local! {
-        static CACHE: std::cell::RefCell<Vec<((String, bool, bool), Option<f64>)>> =
+        static CACHE: std::cell::RefCell<Vec<((String, String, bool, bool), Option<f64>)>> =
             const { std::cell::RefCell::new(Vec::new()) };
     }
-    let key = (family.to_string(), bold, italic);
+    let key = (letter.to_string(), family.to_string(), bold, italic);
     if let Some(r) = CACHE.with(|c| c.borrow().iter().find(|(k, _)| *k == key).map(|(_, r)| *r)) {
         return r;
     }
-    let mut probe = TextSpan::new("H", family, 100.0);
+    let mut probe = TextSpan::new(letter, family, 100.0);
     probe.bold = bold;
     probe.italic = italic;
     let h = tracedraw_text::fonts().outline(&[probe]).path.bounding_box().height();
@@ -79,8 +86,35 @@ impl App {
         if !self.settings.text_size_by_caps {
             return size_pt;
         }
-        cap_ratio(&self.text_font, self.text_bold, self.text_italic)
-            .map_or(size_pt, |r| size_pt * r)
+        self.size_letter_ratio().map_or(size_pt, |r| size_pt * r)
+    }
+
+    /// The letter the font size fields measure with Size by Capital
+    /// Height on: the capitals (an H), or the small letters without
+    /// ascender or descender (an x) when the selected text has letters
+    /// but no capital (#4667); its height against the em.
+    fn size_letter_ratio(&self) -> Option<f64> {
+        let texts = self.text_shapes();
+        let letter = if texts.is_empty() {
+            "H"
+        } else {
+            let mut letters = false;
+            let mut caps = false;
+            for s in &texts {
+                if let ShapeKind::Text { spans, .. } = &s.kind {
+                    for c in spans.iter().flat_map(|sp| sp.text.chars()) {
+                        letters |= c.is_alphabetic();
+                        caps |= c.is_uppercase();
+                    }
+                }
+            }
+            if letters && !caps {
+                "x"
+            } else {
+                "H"
+            }
+        };
+        letter_ratio(letter, &self.text_font, self.text_bold, self.text_italic)
     }
 
     /// The font size, in points, for what a font size field shows as
@@ -89,7 +123,7 @@ impl App {
         if !self.settings.text_size_by_caps {
             return shown_pt;
         }
-        cap_ratio(&self.text_font, self.text_bold, self.text_italic)
+        self.size_letter_ratio()
             .filter(|r| *r > 1e-6)
             .map_or(shown_pt, |r| shown_pt / r)
     }

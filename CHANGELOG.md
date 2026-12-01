@@ -6,6 +6,18 @@ full, row-by-row status.
 
 ## Unreleased
 
+- Object > Insert > Serial Number: the first number can go in any corner of the grid (top left, top right, bottom left or bottom right) and the numbers can run along the rows or down the columns; they started at the bottom left (#4731, #4587).
+- Nudge: a list beside the Nudge field keeps the distances used most, one click each, and Layout > Nudge Distance opens a field focused at once, so a shortcut, a number and Enter set the distance (#4797, #4659).
+- Edit > Delete Unselected (Ctrl+Delete): every object of the page that is not selected goes in one step; locked and hidden objects stay (#4669).
+- Edit > Paste at Pointer is in the Edit menu, so it can be found in the command search and given a shortcut; it centres what is pasted where the pointer last was over the drawing (#4717).
+- Objects panel: the right-click menu of a layer collapses or expands all layers, and Layers Start Collapsed lists the layers of a drawing collapsed the first time they show (#4640).
+- New Symbol asks for the symbol's name (#4643).
+- Table tool: Ctrl+Q converts the table to curves also while a cell is being edited (#4689).
+- Shape tool: dragging a dividing line of the selected table resizes its rows or columns, as with the Table tool (#4686).
+- Find and Replace: a Colors choice opens Replace Color and Convert Colors, and Replace Color can change the colour only in the selected objects (#4729, #4704).
+- Image > Trace > Quick Silhouette Trace: a black curve covering exactly what a picture with transparency shows, laid just above it (#4720).
+- Size by Capital Height: a text with no capitals is measured by its small letters without ascender, as Text Height does (#4667).
+- Font list: its corner drags it wider and taller, the size kept; Show the Selected Text draws the first words of the selected text in each font instead of the names, and the preview shows the selected text (#4791).
 - Canvas: a page render given up after it had finished drawing no longer replaces the picture shown with an older state of the drawing (#4335).
 - Facing pages in the Multipage View: the pages' placement is worked out once a frame, not again for each page (#4772).
 - Snapping to objects: the targets near the pointer are found once for each snap, the edges after the points taking them from the same list (#4773).

@@ -373,6 +373,16 @@ pub struct Settings {
     /// Ctrl+Arrow distance (micro nudge), mm.
     #[serde(default = "default_micro_nudge")]
     pub micro_nudge_mm: f64,
+    /// How much wider and longer the font list was dragged, points (#4791).
+    pub font_list_grow: [f32; 2],
+    /// The font list shows the selected text in each font instead of the
+    /// family names (#4791).
+    pub font_list_show_text: bool,
+    /// The Objects panel lists a layer collapsed the first time it shows
+    /// it (#4640).
+    pub objects_layers_start_collapsed: bool,
+    /// Nudge distances kept in the list beside the Nudge field, mm (#4797).
+    pub nudge_presets_mm: Vec<f64>,
     pub duplicate_offset_mm: [f64; 2],
     pub default_dpi: f64,
     pub snap: SnapPrefs,
@@ -2821,6 +2831,10 @@ impl Default for Settings {
             units: "mm".into(),
             nudge_mm: 2.54,
             super_nudge_mm: default_super_nudge(),
+            nudge_presets_mm: Vec::new(),
+            objects_layers_start_collapsed: false,
+            font_list_grow: [0.0, 0.0],
+            font_list_show_text: false,
             micro_nudge_mm: default_micro_nudge(),
             // In place: the next Duplicate repeats what is done to the
             // copy (#1494).

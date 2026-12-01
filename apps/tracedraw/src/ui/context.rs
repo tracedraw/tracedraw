@@ -1050,7 +1050,7 @@ fn object_menu_for(app: &mut App, ui: &mut Ui, close: &mut bool, source: Option<
         }
         "context.create_symbol" => {
             if ci(ui, close, "context.create_symbol", "", true) {
-                app.create_symbol_from_selection();
+                app.create_symbol_and_name();
             }
         }
         "menu.object.add_dimensions" => {

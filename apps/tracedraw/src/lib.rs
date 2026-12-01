@@ -160,6 +160,8 @@ mod imposition;
 #[cfg(test)]
 mod input_method_tests;
 #[cfg(test)]
+mod small_requests_tests;
+#[cfg(test)]
 mod stress_tests;
 #[cfg(not(target_arch = "wasm32"))]
 mod instance;

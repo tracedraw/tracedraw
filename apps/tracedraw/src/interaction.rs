@@ -3517,6 +3517,11 @@ impl App {
     }
 
     fn shape_input(&mut self, response: &Response, p: Point, mods: Modifiers) {
+        // A dividing line of the selected table resizes its rows and
+        // columns, as with the Table tool (#4686).
+        if self.shape_tool_table_drag(response, p) {
+            return;
+        }
         // On a table a click chooses the cell under the pointer, with
         // Ctrl one more or less and with Shift the block from the active
         // cell, as the Table tool chooses them (which edits the text on
@@ -6260,6 +6265,13 @@ impl App {
                 // must not run on into the drawing itself (#1982).
                 self.delete_selection();
             }
+        }
+        if first_pressed(Key::Delete, cmd)
+            && self.curve.is_none()
+            && self.tool != Tool::Shape
+            && !self.editing_text()
+        {
+            self.delete_unselected();
         }
         if pressed(Key::F4, Modifiers::SHIFT) {
             self.zoom_to_page();

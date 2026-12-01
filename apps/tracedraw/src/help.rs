@@ -84,6 +84,8 @@ pub fn dialog_topic(d: &Dialog, options: OptionsPage) -> &'static str {
         | Dialog::RenameGuide { .. } => {
             "objects/objects-and-layers#rename"
         }
+        Dialog::NameSymbol { .. } => "objects/symbols",
+        Dialog::NudgeDistance { .. } => "pages-layout/document-options#rulers",
         Dialog::DocumentProperties(_) => "pages-layout/document-properties",
         Dialog::ConfirmClose => "get-started/open-and-save#closing",
         Dialog::ConfirmResetSettings => "customize/reset-settings",

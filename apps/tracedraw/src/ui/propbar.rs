@@ -1892,6 +1892,7 @@ pub fn nudge_part(app: &mut App, ui: &mut Ui) {
                 app.nudge_mm = n;
             }
         }
+        nudge_presets_menu(app, ui);
     });
     let (sup, micro) = (app.settings.super_nudge_mm, app.settings.micro_nudge_mm);
     let (mut new_sup, mut new_micro) = (None, None);
@@ -1908,6 +1909,89 @@ pub fn nudge_part(app: &mut App, ui: &mut Ui) {
     }
     if let Some(v) = new_micro.filter(|v| *v > 0.0) {
         app.settings.micro_nudge_mm = v;
+    }
+}
+
+/// The list beside the Nudge field (#4797): the kept distances, one click
+/// each, and the commands that keep or drop the current one.
+fn nudge_presets_menu(app: &mut App, ui: &mut Ui) {
+    ui.menu_button("\u{23F7}", |ui| {
+        let units = app.units;
+        let mut pick = None;
+        for &mm in &app.settings.nudge_presets_mm {
+            let on = (mm - app.nudge_mm).abs() < 1e-9;
+            if ui
+                .selectable_label(on, format!("{} {}", fmt_number(units.world_from_mm(mm)), units.short()))
+                .clicked()
+            {
+                pick = Some(mm);
+                ui.close();
+            }
+        }
+        if let Some(mm) = pick {
+            app.nudge_mm = mm;
+        }
+        if !app.settings.nudge_presets_mm.is_empty() {
+            ui.separator();
+        }
+        let kept = app.nudge_preset_kept();
+        if ui
+            .add_enabled(!kept, crate::ui::btn_icons::Ib::new("toolbar.nudge_add"))
+            .rich_tip(crate::ui::tips::keyed("toolbar.nudge_add"))
+            .clicked()
+        {
+            app.keep_nudge_preset();
+            ui.close();
+        }
+        if ui
+            .add_enabled(kept, crate::ui::btn_icons::Ib::new("toolbar.nudge_remove"))
+            .rich_tip(crate::ui::tips::keyed("toolbar.nudge_remove"))
+            .clicked()
+        {
+            app.drop_nudge_preset();
+            ui.close();
+        }
+    })
+    .response
+    .rich_tip(crate::ui::tips::keyed("toolbar.nudge_presets"));
+}
+
+/// A number with only the decimals it needs, at most four.
+fn fmt_number(v: f64) -> String {
+    let s = format!("{v:.4}");
+    let s = s.trim_end_matches('0').trim_end_matches('.');
+    if s.is_empty() || s == "-0" { "0".into() } else { s.to_string() }
+}
+
+impl App {
+    /// Whether the current nudge distance is in the kept list.
+    pub fn nudge_preset_kept(&self) -> bool {
+        self.settings.nudge_presets_mm.iter().any(|m| (m - self.nudge_mm).abs() < 1e-9)
+    }
+
+    /// Keep the current nudge distance in the list, smallest first.
+    pub fn keep_nudge_preset(&mut self) {
+        if self.nudge_mm > 0.0 && !self.nudge_preset_kept() {
+            let list = &mut self.settings.nudge_presets_mm;
+            list.push(self.nudge_mm);
+            list.sort_by(f64::total_cmp);
+            list.truncate(20);
+        }
+    }
+
+    /// Layout > Nudge Distance: its window, on the distance now.
+    pub fn open_nudge_distance(&mut self) {
+        let v = self.units.world_from_mm(self.nudge_mm);
+        self.dialog = crate::ui::dialogs::Dialog::NudgeDistance {
+            text: fmt_number(v),
+            focused: false,
+        };
+    }
+
+    /// Take the current nudge distance out of the list.
+    pub fn drop_nudge_preset(&mut self) {
+        let n = self.nudge_mm;
+        self.settings.nudge_presets_mm.retain(|m| (m - n).abs() >= 1e-9);
     }
 }
 

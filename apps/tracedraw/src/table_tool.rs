@@ -515,6 +515,44 @@ impl App {
         self.box_like_input(response, p, mods);
     }
 
+    /// Shape tool on the selected table (#4686): a drag on a dividing line
+    /// resizes the rows or columns beside it, as with the Table tool, so
+    /// the tool need not be changed. True while the drag is the table's.
+    pub fn shape_tool_table_drag(&mut self, response: &Response, p: Point) -> bool {
+        if self.table_ui.drag.is_none() {
+            if !response.drag_started_by(PointerButton::Primary) {
+                return false;
+            }
+            let Some((id, tf, t)) = self.table_target() else {
+                return false;
+            };
+            let tol = REACH_PX / self.view.zoom.max(1e-3) as f64 / scale_of(&tf);
+            let local = tf.inverse() * p;
+            if !matches!(t.hit(local, tol), Some(TableHit::ColLine(_) | TableHit::RowLine(_)))
+                || !self.table_drag_begin(id, local, tol)
+            {
+                return false;
+            }
+        }
+        let Some(d) = self.table_ui.drag else {
+            return false;
+        };
+        let tf = self
+            .doc()
+            .shape(d.shape)
+            .map(|(_, s)| s.transform)
+            .unwrap_or(Affine::IDENTITY);
+        let primary_down = response.ctx.input(|i| i.pointer.primary_down());
+        if response.dragged_by(PointerButton::Primary) {
+            self.table_drag_to(tf.inverse() * p);
+        }
+        if response.drag_stopped_by(PointerButton::Primary) || !primary_down {
+            self.table_drag_to(tf.inverse() * p);
+            self.table_drag_end();
+        }
+        true
+    }
+
     /// The cursor of the Table tool at a screen point: resize arrows over a
     /// dividing line, an arrow into the table over the row and column
     /// pointers, the I-beam over a cell, else the tool's cross hair.

@@ -3545,6 +3545,57 @@ impl App {
         self.last_trace = Some((preset, settings));
     }
 
+    /// Image > Trace > Quick Silhouette Trace (#4720): for each selected
+    /// picture with see-through pixels, one black curve covering exactly
+    /// what shows (its holes open), laid just above the picture and
+    /// selected, so an outline or a contour can go round it. One undo
+    /// step; pictures without transparency are left alone and the status
+    /// line says so.
+    pub fn quick_silhouette_trace(&mut self) {
+        let mut cmds = Vec::new();
+        let mut made = Vec::new();
+        for s in self.selected_shapes() {
+            let ShapeKind::Bitmap { rect, png, .. } = &s.kind else {
+                continue;
+            };
+            let Some(path) = tracedraw_core::alpha_outline::opaque_outline(png, *rect) else {
+                continue;
+            };
+            let id = self.engine.new_shape_id();
+            let mut curve = Shape::new(id, ShapeKind::Path { path, closed: true });
+            curve.transform = s.transform;
+            curve.fill = Fill::Solid(tracedraw_core::Color::BLACK);
+            curve.stroke = None;
+            curve.name = Some(tr("trace.silhouette_name"));
+            match self.doc().shape(s.id).map(|(l, _)| l.id) {
+                Ok(layer) => {
+                    cmds.push(Command::AddShape { layer, shape: curve });
+                    cmds.push(Command::OrderRelative {
+                        shapes: vec![id],
+                        reference: s.id,
+                        in_front: true,
+                    });
+                }
+                Err(_) => {
+                    let Some(layer) = self.active_layer() else {
+                        continue;
+                    };
+                    cmds.push(Command::AddShape { layer, shape: curve });
+                }
+            }
+            made.push(id);
+        }
+        if made.is_empty() {
+            self.status = tr("trace.silhouette_none");
+            return;
+        }
+        if let Err(e) = self.engine.run_batch("Quick Silhouette Trace", &cmds) {
+            self.status = e.to_string();
+            return;
+        }
+        self.select(made);
+    }
+
     /// The Trace dialog on `preset` (Centerline and Outline Trace).
     pub fn open_trace(&mut self, preset: crate::trace::Preset) {
         self.dialog = crate::ui::dialogs::Dialog::Trace(crate::ui::dialogs::TraceState::new(
@@ -6455,6 +6506,20 @@ impl App {
             ],
         ));
         self.selection.clear();
+    }
+
+    /// New Symbol from a menu or panel: the symbol is made, then a small
+    /// window asks for its name, the number it got chosen to type over
+    /// (#4643).
+    pub fn create_symbol_and_name(&mut self) {
+        let before = self.doc().symbols.len();
+        self.create_symbol_from_selection();
+        let symbols = &self.doc().symbols;
+        if symbols.len() > before {
+            let index = symbols.len() - 1;
+            let name = symbols[index].name.clone();
+            self.dialog = crate::ui::dialogs::Dialog::NameSymbol { index, name };
+        }
     }
 
     /// Symbols docker: rename symbol `index` (double-click its name).

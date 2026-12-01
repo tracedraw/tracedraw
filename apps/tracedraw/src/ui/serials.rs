@@ -80,6 +80,32 @@ impl Backdrop {
     }
 }
 
+/// The corner of the grid the first number goes in.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StartCorner {
+    TopLeft,
+    TopRight,
+    BottomLeft,
+    BottomRight,
+}
+
+impl StartCorner {
+    pub const ALL: [StartCorner; 4] = [
+        StartCorner::TopLeft,
+        StartCorner::TopRight,
+        StartCorner::BottomLeft,
+        StartCorner::BottomRight,
+    ];
+    fn key(self) -> &'static str {
+        match self {
+            StartCorner::TopLeft => "serials.start_top_left",
+            StartCorner::TopRight => "serials.start_top_right",
+            StartCorner::BottomLeft => "serials.start_bottom_left",
+            StartCorner::BottomRight => "serials.start_bottom_right",
+        }
+    }
+}
+
 /// The dialog's settings, kept for the next time.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Serials {
@@ -103,6 +129,11 @@ pub struct Serials {
     pub gap: f64,
     pub text_color: Color,
     pub back_color: Color,
+    /// Where the first number goes.
+    pub start_corner: StartCorner,
+    /// The numbers run down the columns (up from a bottom corner) instead
+    /// of along the rows.
+    pub by_columns: bool,
 }
 
 impl Default for Serials {
@@ -123,6 +154,8 @@ impl Default for Serials {
             gap: 3.0,
             text_color: Color::BLACK,
             back_color: Color::rgb8(255, 205, 60),
+            start_corner: StartCorner::TopLeft,
+            by_columns: false,
         }
     }
 }
@@ -309,8 +342,16 @@ impl App {
         }
         let size = st.size.clamp(1.0, 1000.0);
         let gap = st.gap.clamp(0.0, 1000.0);
-        let cols = (st.columns.max(1) as usize).min(texts.len());
-        let rows = texts.len().div_ceil(cols);
+        let (cols, rows) = if st.by_columns {
+            // `columns` still sets how many columns there are; the numbers
+            // fill each column before the next.
+            let cols = (st.columns.max(1) as usize).min(texts.len());
+            let rows = texts.len().div_ceil(cols);
+            (texts.len().div_ceil(rows), rows)
+        } else {
+            let cols = (st.columns.max(1) as usize).min(texts.len());
+            (cols, texts.len().div_ceil(cols))
+        };
         // One size for every number, so the widest fits.
         let (room_w, room_h) = text_room(st.backdrop);
         let longest = texts.iter().max_by_key(|t| t.chars().count()).cloned().unwrap_or_default();
@@ -327,7 +368,9 @@ impl App {
         let corner = page.center() - total / 2.0;
         let mut items = Vec::with_capacity(texts.len());
         for (i, t) in texts.iter().enumerate() {
-            let (r, c) = (i / cols, i % cols);
+            let (r, c) = if st.by_columns { (i % rows, i / rows) } else { (i / cols, i % cols) };
+            // Row 0 is the top of the grid (the model's Y axis points up).
+            let (r, c) = cell_for(st.start_corner, r, c, rows, cols);
             let mid = corner + Vec2::new(c as f64 * pitch + size / 2.0, r as f64 * pitch + size / 2.0);
             let mut text = self.serial_text(t, pt, st.text_color);
             // Centre the letters themselves on the cell.
@@ -370,6 +413,19 @@ impl App {
         self.run(Command::AddShape { layer, shape: group });
         self.select(vec![id]);
         Some(id)
+    }
+}
+
+/// The grid cell (row from the bottom, column from the left) of the item in
+/// row `r` and column `c` counted from the start corner.
+fn cell_for(start: StartCorner, r: usize, c: usize, rows: usize, cols: usize) -> (usize, usize) {
+    let last_r = rows.saturating_sub(1);
+    let last_c = cols.saturating_sub(1);
+    match start {
+        StartCorner::TopLeft => (last_r - r.min(last_r), c),
+        StartCorner::TopRight => (last_r - r.min(last_r), last_c - c.min(last_c)),
+        StartCorner::BottomLeft => (r, c),
+        StartCorner::BottomRight => (r, last_c - c.min(last_c)),
     }
 }
 
@@ -482,6 +538,25 @@ pub fn dialog(app: &mut App, ctx: &Context, st: &mut Serials, close: &mut bool) 
             ui.label(tr("serials.gap"));
             length(ui, &mut st.gap, 0.0, "serials.gap");
             ui.end_row();
+            ui.label(tr("serials.start_corner"));
+            crate::ui::keynav::ComboBox::from_id_salt("serials_start_corner")
+                .selected_text(tr(st.start_corner.key()))
+                .show_ui(ui, |ui| {
+                    for c in StartCorner::ALL {
+                        ui.selectable_value(&mut st.start_corner, c, tr(c.key()));
+                    }
+                })
+                .response
+                .rich_tip(crate::ui::tips::keyed("serials.start_corner"));
+            ui.end_row();
+            ui.label(tr("serials.order"));
+            ui.horizontal(|ui| {
+                ui.radio_value(&mut st.by_columns, false, tr("serials.order_rows"))
+                    .rich_tip(crate::ui::tips::keyed("serials.order_rows"));
+                ui.radio_value(&mut st.by_columns, true, tr("serials.order_columns"))
+                    .rich_tip(crate::ui::tips::keyed("serials.order_columns"));
+            });
+            ui.end_row();
             ui.label(tr("serials.text_color"));
             crate::ui::color_picker::color_button(ui, &mut st.text_color);
             ui.end_row();
@@ -582,10 +657,11 @@ mod tests {
         let text_b = app.visual_bounds(&parts[1]);
         assert!((star_b.center().x - text_b.center().x).abs() < 0.2, "{star_b:?} {text_b:?}");
         assert!(star_b.contains(text_b.origin()) && text_b.width() < star_b.width() * 0.5);
-        // Five across: the sixth starts the second row.
+        // Five across from the top left: the sixth starts the second row,
+        // under the first.
         let a = app.visual_bounds(&children[0]);
         let f = app.visual_bounds(&children[5]);
-        assert!((a.center().x - f.center().x).abs() < 0.5 && f.center().y > a.center().y + 10.0);
+        assert!((a.center().x - f.center().x).abs() < 0.5 && f.center().y < a.center().y - 10.0);
         // The grid is centred on the page.
         let all = app.visual_bounds(&g);
         let pc = app.page_rect().center();
@@ -593,6 +669,31 @@ mod tests {
         assert_eq!(app.last_serials, st);
         app.undo();
         assert!(app.doc().find_shape(id).is_none());
+    }
+
+    #[test]
+    fn numbers_start_in_the_chosen_corner_and_can_run_down_columns() {
+        let centres = |st: &Serials| {
+            let mut app = App::headless();
+            let id = app.insert_serials_seeded(st, 1).expect("serials");
+            let g = app.doc().find_shape(id).expect("group").clone();
+            let ShapeKind::Group { children } = &g.kind else {
+                panic!("{:?}", g.kind);
+            };
+            children.iter().map(|c| app.visual_bounds(c).center()).collect::<Vec<_>>()
+        };
+        let base = Serials { end: 6, columns: 3, backdrop: Backdrop::Circle, ..Default::default() };
+        // Bottom right: the second number is left of the first, the fourth above.
+        let p = centres(&Serials { start_corner: StartCorner::BottomRight, ..base.clone() });
+        assert!(p[1].x < p[0].x - 5.0 && (p[1].y - p[0].y).abs() < 0.5, "{p:?}");
+        assert!(p[3].y > p[0].y + 5.0 && (p[3].x - p[0].x).abs() < 0.5, "{p:?}");
+        // Top right: the fourth is under the first.
+        let p = centres(&Serials { start_corner: StartCorner::TopRight, ..base.clone() });
+        assert!(p[1].x < p[0].x - 5.0 && p[3].y < p[0].y - 5.0, "{p:?}");
+        // Down the columns from the top left: the second is under the first.
+        let p = centres(&Serials { by_columns: true, ..base.clone() });
+        assert!(p[1].y < p[0].y - 5.0 && (p[1].x - p[0].x).abs() < 0.5, "{p:?}");
+        assert!(p[2].x > p[0].x + 5.0, "two to a column, three columns: {p:?}");
     }
 
     #[test]

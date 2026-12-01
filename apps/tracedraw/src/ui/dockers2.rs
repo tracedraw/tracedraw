@@ -900,9 +900,34 @@ fn find_replace(app: &mut App, ui: &mut Ui) {
                 "find.properties",
                 "find.properties_desc",
             ));
+        ui.radio_value(&mut st.kind, 3, tr("find.colors"))
+            .rich_tip(crate::ui::tips::keyed("find.colors"));
     });
     if st.kind == 2 {
         find_properties(app, ui, &mut st);
+        app.find_state = st;
+        return;
+    }
+    if st.kind == 3 {
+        // Colours are found and replaced by Replace Color (one colour for
+        // another, in the drawing or the selection) and changed to another
+        // colour model by Convert Colors (#4729, #4704).
+        ui.label(egui::RichText::new(tr("find.colors_note")).weak());
+        ui.horizontal_wrapped(|ui| {
+            let on = app.has_document();
+            if ui
+                .add_enabled(on, crate::ui::btn_icons::Ib::new("menu.tools.replace_color"))
+                .clicked()
+            {
+                app.replace_color_dialog();
+            }
+            if ui
+                .add_enabled(on, crate::ui::btn_icons::Ib::new("menu.tools.convert_colors"))
+                .clicked()
+            {
+                app.convert_colors_dialog();
+            }
+        });
         app.find_state = st;
         return;
     }
@@ -3559,7 +3584,7 @@ fn symbols(app: &mut App, ui: &mut Ui) {
             .rich_disabled_tip(crate::ui::tips::keyed("docker.new_symbol"))
             .clicked()
         {
-            app.create_symbol_from_selection();
+            app.create_symbol_and_name();
         }
         // Every group copying the selected one becomes an instance where
         // it stood, labels staying text (#2343).

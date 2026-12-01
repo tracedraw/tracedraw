@@ -62,6 +62,11 @@ struct Actions {
     in_front: Option<(LayerId, bool)>,
     /// The desktop takes objects put beside the page, or not (#3100).
     desktop_takes: Option<bool>,
+    /// Collapse Layers (true) or Expand Layers (false) from a layer's
+    /// right-click menu (#4640).
+    collapse_all: Option<bool>,
+    /// Layers Start Collapsed turned on or off (#4640).
+    start_collapsed: Option<bool>,
     pick: Option<LayerId>,
     select: Option<ShapeId>,
     /// An object's eye or padlock was clicked (#832).
@@ -759,9 +764,34 @@ pub fn reveal_selection(app: &mut App) {
     app.objects_open_groups.extend(open);
 }
 
+/// Every layer of the drawing, of its pages and Master Page.
+fn all_layer_ids(app: &App) -> Vec<LayerId> {
+    let doc = app.doc();
+    doc.pages
+        .iter()
+        .flat_map(|p| p.layers.iter())
+        .chain(doc.master.iter())
+        .map(|l| l.id)
+        .collect()
+}
+
+/// With Layers Start Collapsed on, a layer the list has not shown before
+/// (in a drawing opened or a layer added) starts collapsed (#4640).
+pub(crate) fn note_new_layers(app: &mut App) {
+    let ids = all_layer_ids(app);
+    let start = app.settings.objects_layers_start_collapsed;
+    let drawing = app.engine.instance();
+    for id in ids {
+        if app.objects_seen_layers.insert((drawing, id)) && start {
+            app.objects_collapsed.insert(id);
+        }
+    }
+}
+
 /// The tree: the pages and their layers (all of them, or the current
 /// one), then the Master Page.
 pub fn objects(app: &mut App, ui: &mut Ui) {
+    note_new_layers(app);
     let scroll_to = scroll_target(app, ui);
     if scroll_to.is_some() {
         reveal_selection(app);
@@ -1227,6 +1257,9 @@ fn layer_rows(
             "docker.layer_to_master",
             "docker.move_to_page",
             "docker.layer_properties",
+            "docker.collapse_layers",
+            "docker.expand_layers",
+            "docker.layers_start_collapsed",
             "docker.delete_layer",
         ])
         .iter()
@@ -1502,6 +1535,23 @@ fn layer_rows(
                         && ui.ibutton("docker.layer_properties").clicked()
                     {
                         act.layer_props = Some(layer.id);
+                        ui.close();
+                    }
+                }
+                "docker.collapse_layers" | "docker.expand_layers" => {
+                    let collapse = key == "docker.collapse_layers";
+                    if collapse {
+                        crate::ui::menus::sep(ui);
+                    }
+                    if show_item(ui, key) && ui.ibutton(key).clicked() {
+                        act.collapse_all = Some(collapse);
+                        ui.close();
+                    }
+                }
+                "docker.layers_start_collapsed" => {
+                    let mut on = app.settings.objects_layers_start_collapsed;
+                    if show_item(ui, key) && ui.itoggle(&mut on, key).clicked() {
+                        act.start_collapsed = Some(on);
                         ui.close();
                     }
                 }
@@ -4652,6 +4702,16 @@ fn apply(app: &mut App, ui: &Ui, mut act: Actions) {
     }
     if let Some(takes) = act.desktop_takes {
         app.settings.desktop_takes_objects_beside_page = takes;
+    }
+    if let Some(on) = act.start_collapsed {
+        app.settings.objects_layers_start_collapsed = on;
+    }
+    if let Some(collapse) = act.collapse_all {
+        if collapse {
+            app.objects_collapsed.extend(all_layer_ids(app));
+        } else {
+            app.objects_collapsed.clear();
+        }
     }
     if let Some(layer) = act.collapse {
         if !app.objects_collapsed.remove(&layer) {
