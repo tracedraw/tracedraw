@@ -85,6 +85,14 @@ and **Apply** keeps them for the next time.
   run and the piles go on top of each other in order. 100 records 4 up
   print on 25 sheets, the first holding 1, 26, 51 and 76, the second 2, 27,
   52 and 77.
+- [[print.up_menu]], beside the grid: choose 2 up to 108 pages a sheet
+  and the columns and rows are set to print them largest on the sheet;
+  [[print.up_most]] fills the sheet with as many pages as fit without
+  shrinking them, for printing small cards or labels (A6, A7, A8) on a
+  large sheet.
+- [[print.repeat_sequence]], with several pages on a sheet: three label
+  designs on three pages fill the whole sheet as 1 2 3 1 2 3 ..., each
+  with its own crop marks, without copying the pages in the drawing.
 
 ## Booklets {#booklet}
 

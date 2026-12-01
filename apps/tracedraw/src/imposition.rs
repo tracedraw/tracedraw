@@ -39,11 +39,63 @@ impl Layout {
         match self {
             Layout::AsIs => (1, 1),
             Layout::NUp { cols, rows } | Layout::Repeat { cols, rows } => {
-                (cols.clamp(1, 20), rows.clamp(1, 20))
+                (cols.clamp(1, MAX_GRID), rows.clamp(1, MAX_GRID))
             }
             Layout::Booklet => (2, 1),
         }
     }
+}
+
+/// The most columns or rows of an n-up or repeat sheet: 32 x 32, so
+/// small pages fill a large sheet (A8 on A0 is 16 x 16, #4735).
+pub const MAX_GRID: u32 = 32;
+
+/// The pages-per-sheet counts the Print dialog offers at once (#4735):
+/// 2 up to 108 up.
+pub const UP_PRESETS: [u32; 7] = [2, 4, 8, 16, 32, 64, 108];
+
+/// The grid of `n` cells (columns, rows) that holds pages of `page` size
+/// largest on a sheet of `sheet` (a fitted sheet: the squarest whole),
+/// `gutter` mm between the cells; among grids as good, the one with fewer
+/// columns. `n` is clamped to what [`MAX_GRID`] allows.
+pub fn grid_for_count(n: u32, page: Size, sheet: Option<Size>, gutter: f64) -> (u32, u32) {
+    let n = n.clamp(1, MAX_GRID * MAX_GRID);
+    let gutter = if gutter.is_finite() { gutter.max(0.0) } else { 0.0 };
+    let (pw, ph) = (page.width.max(1e-6), page.height.max(1e-6));
+    let mut best: Option<((u32, u32), f64)> = None;
+    for cols in 1..=MAX_GRID.min(n) {
+        if n % cols != 0 || n / cols > MAX_GRID {
+            continue;
+        }
+        let rows = n / cols;
+        let gw = cols as f64 * pw + (cols - 1) as f64 * gutter;
+        let gh = rows as f64 * ph + (rows - 1) as f64 * gutter;
+        let score = match sheet {
+            // How large the pages come out once the grid fits the sheet.
+            Some(s) => (s.width / gw).min(s.height / gh),
+            // The squarest grid: the shorter side over the longer.
+            None => gw.min(gh) / gw.max(gh),
+        };
+        if best.is_none_or(|(_, b)| score > b + 1e-9) {
+            best = Some(((cols, rows), score));
+        }
+    }
+    best.map_or((n.min(MAX_GRID), n.div_ceil(MAX_GRID).max(1)), |(g, _)| g)
+}
+
+/// The most pages of `page` size that fit a sheet of `sheet` at their
+/// own size (columns, rows), `gutter` mm between them and `bleed` round
+/// each, inside `room` (the sheet less its margins and marks); at least
+/// one of each.
+pub fn most_that_fit(page: Size, room: Size, gutter: f64, bleed: f64) -> (u32, u32) {
+    let ok = |v: f64| if v.is_finite() { v.max(0.0) } else { 0.0 };
+    let (gutter, bleed) = (ok(gutter), ok(bleed));
+    let count = |avail: f64, len: f64| {
+        let step = len.max(1e-6) + 2.0 * bleed + gutter;
+        let n = ((ok(avail) + gutter) / step + 1e-9).floor();
+        (n.max(1.0) as u32).min(MAX_GRID)
+    };
+    (count(room.width, page.width), count(room.height, page.height))
 }
 
 /// The order of the pages in the cells of an n-up sheet (#1658).
@@ -549,6 +601,10 @@ pub struct Options {
     pub gutter_y: Option<f64>,
     /// The order of the pages of an n-up layout (#1658).
     pub order: PageOrder,
+    /// Several pages per sheet: the pages run again from the first,
+    /// 1 2 3 1 2 3 ..., until every place of the sheet is filled, each
+    /// copy with its own crop marks (#4806).
+    pub repeat_sequence: bool,
     /// Bleed kept around every page, in mm (0 for none).
     pub bleed: f64,
     /// Scale of the pages on a fitted sheet (1 = 100 %).
@@ -610,6 +666,7 @@ impl Default for Options {
             gutter: 0.0,
             gutter_y: None,
             order: PageOrder::Across,
+            repeat_sequence: false,
             bleed: 0.0,
             scale: 1.0,
             back_side: false,
@@ -807,10 +864,17 @@ fn plan_side_bound(sizes: &[Size], o: &Options) -> Vec<SheetPlan> {
             let per = c * r;
             let n = sizes.len();
             let count = n.div_ceil(per);
+            // Repeated: the places run on past the last page and take
+            // the pages again from the first (#4806).
+            let filled = if o.repeat_sequence { count * per } else { n };
             (0..count)
                 .map(|sheet| {
                     (0..per)
-                        .map(|cell| o.order.page_at(cell, sheet, c, r, count, n))
+                        .map(|cell| {
+                            o.order
+                                .page_at(cell, sheet, c, r, count, filled)
+                                .map(|i| i % n)
+                        })
                         .collect()
                 })
                 .collect()
@@ -3118,5 +3182,100 @@ mod tests {
         let a = s.cells.iter().find(|c| c.page == Some(3)).unwrap().trim;
         let b = s.cells.iter().find(|c| c.page == Some(0)).unwrap().trim;
         assert!(a.x1 <= b.x0 + 1e-6);
+    }
+    /// #4806: Repeat the pages to fill the sheet runs the pages again
+    /// from the first until every place is taken, each copy a page of
+    /// its own (with its own crop marks); the sheets stay as many as the
+    /// pages need.
+    #[test]
+    fn a_page_sequence_repeats_until_the_sheet_is_full() {
+        let sizes = vec![Size::new(60.0, 40.0); 3];
+        let pages = |n: usize, cols: u32, rows: u32, repeat: bool| -> Vec<Vec<Option<usize>>> {
+            let o = Options {
+                layout: Layout::NUp { cols, rows },
+                repeat_sequence: repeat,
+                ..Default::default()
+            };
+            plan(&sizes[..1].repeat(n), &o)
+                .iter()
+                .map(|s| s.cells.iter().map(|c| c.page).collect())
+                .collect()
+        };
+        assert_eq!(
+            pages(3, 2, 3, true),
+            vec![vec![Some(0), Some(1), Some(2), Some(0), Some(1), Some(2)]]
+        );
+        assert_eq!(
+            pages(3, 2, 3, false),
+            vec![vec![Some(0), Some(1), Some(2), None, None, None]]
+        );
+        // Seven pages four a sheet: two sheets, the last place of the
+        // second taking the first page again.
+        assert_eq!(
+            pages(7, 2, 2, true),
+            vec![
+                vec![Some(0), Some(1), Some(2), Some(3)],
+                vec![Some(4), Some(5), Some(6), Some(0)],
+            ]
+        );
+        // Down the columns as well.
+        let o = Options {
+            layout: Layout::NUp { cols: 2, rows: 2 },
+            order: PageOrder::Down,
+            repeat_sequence: true,
+            ..Default::default()
+        };
+        let cells: Vec<Option<usize>> = plan(&sizes, &o)[0].cells.iter().map(|c| c.page).collect();
+        assert_eq!(cells, vec![Some(0), Some(2), Some(1), Some(0)]);
+        // Every copy gets crop marks of its own: a sheet full of three
+        // labels has six cells with a page.
+        let o = Options {
+            layout: Layout::NUp { cols: 3, rows: 2 },
+            repeat_sequence: true,
+            marks: Marks {
+                crop: true,
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let sheet = &plan(&sizes, &o)[0];
+        assert_eq!(sheet.cells.iter().filter(|c| c.page.is_some()).count(), 6);
+    }
+
+    /// #4735: 2 up to 108 pages a sheet, each laid out as the grid that
+    /// prints the pages largest, and Most that fit at the pages' own size
+    /// (A8 on A0: 16 x 16); the grid goes up to 32 x 32.
+    #[test]
+    fn up_to_108_pages_go_on_a_sheet_in_the_grid_that_fits_best() {
+        let a0 = Size::new(841.0, 1189.0);
+        let a7 = Size::new(74.0, 105.0);
+        assert_eq!(grid_for_count(108, a7, Some(a0), 0.0), (12, 9));
+        for n in UP_PRESETS {
+            let (c, r) = grid_for_count(n, a7, Some(a0), 0.0);
+            assert_eq!(c * r, n, "{n}");
+        }
+        // Two A4 pages on an A3 landscape sheet sit side by side.
+        assert_eq!(
+            grid_for_count(2, Size::new(210.0, 297.0), Some(Size::new(420.0, 297.0)), 0.0),
+            (2, 1)
+        );
+        // Fitted to the pages: the squarest whole.
+        assert_eq!(grid_for_count(4, Size::new(100.0, 100.0), None, 0.0), (2, 2));
+        let a8 = Size::new(52.0, 74.0);
+        assert_eq!(most_that_fit(a8, a0, 0.0, 0.0), (16, 16));
+        // A gap and a bleed take their room.
+        assert_eq!(most_that_fit(a8, a0, 5.0, 0.0), (14, 15));
+        assert_eq!(most_that_fit(Size::new(500.0, 500.0), a0, 0.0, 0.0), (1, 2));
+        assert_eq!(Layout::NUp { cols: 40, rows: 12 }.grid(), (MAX_GRID, 12));
+        // 108 A7 pages on one A0 sheet, every page there once.
+        let o = Options {
+            layout: Layout::NUp { cols: 12, rows: 9 },
+            sheet: Some(a0),
+            ..Default::default()
+        };
+        let plans = plan(&vec![a7; 108], &o);
+        assert_eq!(plans.len(), 1);
+        assert_eq!(plans[0].cells.len(), 108);
+        assert!(!overflows(&plans));
     }
 }

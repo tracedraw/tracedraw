@@ -3136,6 +3136,7 @@ pub fn print_layout(app: &App, st: &PrintState, doc: &Document) -> crate::imposi
         gutter: st.gutter.max(0.0),
         gutter_y: Some(st.gutter_y.max(0.0)),
         order: crate::imposition::PageOrder::from_index(st.page_order),
+        repeat_sequence: st.repeat_sequence && st.layout_kind == 1,
         bleed,
         scale: if st.fit_to_page {
             1.0

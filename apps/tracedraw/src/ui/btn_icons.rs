@@ -553,6 +553,8 @@ fn exact(key: &str) -> Option<Src> {
         "tracecut.laser_frame" => Src::B(B::Border),
         "tracecut.laser_test" => Src::B(B::Cells),
         "tracecut.laser_dxf" => Src::Action(Action::Export),
+        "print.up_most" => Src::B(B::Cells),
+        "border_grommet.banner" => Src::B(B::Wand),
         "menu.tools.tracecut" => Src::Glyph(Glyph::TraceCut),
         // Merge.
         "merge.place_inside" => Src::Glyph(Glyph::ClipInside),

@@ -1445,7 +1445,7 @@ impl App {
 
     /// A dimension group for `measure` in the bar's style, its points held
     /// to the objects they sit on.
-    fn dimension_group(&mut self, measure: Measure) -> Shape {
+    pub(crate) fn dimension_group(&mut self, measure: Measure) -> Shape {
         let mut d = Dimension::new(measure, self.style_for(&measure));
         d.anchors = self.anchors_for(&d);
         let ids = [

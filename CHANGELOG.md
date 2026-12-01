@@ -6,6 +6,9 @@ full, row-by-row status.
 
 ## Unreleased
 
+- Print > Layout: several pages per sheet now goes up to 108 a sheet. A list beside the grid offers 2, 4, 8, 16, 32, 64 or 108 up and picks the columns and rows that print the pages largest on the sheet, or "Most that fit at their own size"; "Repeat the pages to fill the sheet" goes on with the first page after the last until every place is taken, with nothing copied in the drawing (#4735, #4806).
+- TraceCut > Make > Box Maker: Play makes the fingers narrower than their slots for uneven material, Burn grows every outline by half the beam's width, inside corners can get dog-bone or T-bone reliefs sized to the tool, and dividers across and along the box are slotted into each other and into the walls (#4757, #4758).
+- Banner Hems and Eyelets: "Set up a banner" fills in a 1 in hem and 3/4 in eyelets 1/2 in from the finished edge at most 24 in apart; the finished size can be typed in, and an optional guides layer that does not print holds the named hem, finished and safe rectangles, the eyelet rings and dimensions, while a named centre dot (black or white) prints in each eyelet (#4811).
 - Drawing in bands: the page's layers are resolved once for all the bands of a view, not once per band (#4594).
 - Progressive zoom: each band is converted for display once and reused for the final picture, also with proofing on (#4597).
 - Shape Builder: its right-click menu chooses the fill and outline colour of the shapes it builds next, takes both from the object under the click with an eyedropper, or goes back to the colours of the objects they come from (#4744).

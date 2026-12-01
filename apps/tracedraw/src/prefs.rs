@@ -375,6 +375,9 @@ pub struct LayoutPreset {
     pub cols: u32,
     pub rows: u32,
     pub page_order: usize,
+    /// The pages run again until the sheet is full (#4806).
+    #[serde(default)]
+    pub repeat_sequence: bool,
     /// The sheet by name: "fit" (fitted to the pages), "custom", or a
     /// paper size's name ("A4"); `sheet_size` is the Custom size.
     pub sheet: String,
@@ -617,6 +620,7 @@ impl LayoutPreset {
             cols: st.cols,
             rows: st.rows,
             page_order: st.page_order,
+            repeat_sequence: st.repeat_sequence,
             sheet,
             sheet_size: st.custom_sheet,
             landscape: st.landscape,
@@ -660,6 +664,7 @@ impl LayoutPreset {
         st.cols = self.cols.clamp(1, 99);
         st.rows = self.rows.clamp(1, 99);
         st.page_order = self.page_order.min(3);
+        st.repeat_sequence = self.repeat_sequence;
         let size_ok = |s: tracedraw_core::geometry::Size| {
             s.width.is_finite()
                 && s.height.is_finite()

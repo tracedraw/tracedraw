@@ -609,10 +609,44 @@ needs no selection. The geometry is `tracedraw_tracecut::boxes`.
   says the box is too small for the material.
 - Layout: the front, the back, the left and the right side in a row
   from the page's bottom-left corner, the **gap between panels** (5 mm)
-  in from it and between them, the bottom and the top in a row above.
+  in from it and between them, the bottom and the top in a row above,
+  the dividers in a row above those. Each panel takes the room of what
+  is cut (burn and relief included).
+- **Play** (0 mm, up to 5, #4758): every finger is made narrower by the
+  play, half of it at each side, so each slot is that much wider than
+  the finger it takes, for material thicker than its nominal size or a
+  looser fit; a finger never goes below a tenth of its stretch. The
+  outside sizes stay.
+- **Burn** (0 mm, up to 5, #4758): every outline grows outward by the
+  burn, half the beam's or the bit's kerf, so the parts come out at
+  their size after the cut and the joints stay tight. Each corner moves
+  out along both of its edges' normals (the edges meet square).
+- **Inside corners** (#4757): **Square** (at first), **Dog-bone** or
+  **T-bone**, for the **bit diameter** (3.175 mm) of a CNC router, which
+  cannot cut a square inside corner. A dog-bone is a half circle of the
+  bit's radius `r` centred `r` from the corner along its bisector, out
+  into the opening: it passes through the corner and meets both edges
+  `r * sqrt(2)` from it, removing `(pi / 2 - 1) r^2` of material. A
+  T-bone is a half circle centred `r` from the corner along the joint's
+  side wall (the edge across the panel's nearest side), cutting `2 r`
+  into it along the joint, hidden by the mating panel's thickness;
+  it removes `pi r^2 / 2`. The radius is held to the room on the
+  edges: half an edge when both its ends are relieved. Dividers' slots
+  are relieved too.
+- **Dividers** (0 and 0, up to 20 each, #4758): **dividers across the
+  width** run front to back, the inside depth long less the play;
+  **dividers across the depth** run side to side, the inside width long
+  less the play; both as tall as the inside (the height less the
+  bottom, and the top when there is one), at equal spaces. Where they
+  cross they are halved into each other: the ones across the width
+  slotted from the top, the others from the bottom, half the height
+  each, the slots a thickness plus the play wide. They stand loose on
+  the bottom.
 
-No allowance for the laser's kerf or the cutter's radius is made; cut
-on the line with a laser, or with CNC Toolpath set to Outside.
+The designed outline (`Panel::outline`) keeps the fingers at their size
+and the corners square; what is cut (`Panel::path`) has the play, the
+burn and the relief. With no burn, cut on the line with a laser, or with
+CNC Toolpath set to Outside.
 
 ### Folded Tray
 

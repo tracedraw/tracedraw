@@ -89,6 +89,14 @@ configurações, e **Aplicar** as guarda para a próxima vez.
   empilhadas cada monte é uma sequência e os montes se empilham em ordem.
   100 registros, 4 por folha, saem em 25 folhas, a primeira com 1, 26, 51 e
   76, a segunda com 2, 27, 52 e 77.
+- [[print.up_menu]], ao lado da grade: escolha de 2 a 108 páginas por folha
+  e as colunas e linhas são ajustadas para imprimi-las o maior possível;
+  [[print.up_most]] enche a folha com quantas páginas couberem sem
+  reduzi-las, para imprimir cartões ou etiquetas pequenas (A6, A7, A8) numa
+  folha grande.
+- [[print.repeat_sequence]], com várias páginas por folha: três modelos de
+  etiqueta em três páginas enchem a folha toda como 1 2 3 1 2 3 ..., cada um
+  com as suas marcas de corte, sem copiar as páginas no desenho.
 
 ## Livretos {#booklet}
 

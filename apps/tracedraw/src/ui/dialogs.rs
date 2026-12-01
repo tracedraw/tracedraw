@@ -701,6 +701,9 @@ pub struct PrintState {
     /// columns of each sheet, 2 down each column through every sheet
     /// (#1658), 3 cut and stack ([`crate::imposition::PageOrder`]).
     pub page_order: usize,
+    /// Several pages per sheet: the pages run again from the first until
+    /// the sheet is full (#4806).
+    pub repeat_sequence: bool,
     /// The layout preset chosen (#1796), empty for none.
     pub layout_preset: String,
     /// The name being typed for a preset to save, while "+" is open.
@@ -899,7 +902,8 @@ impl PrintState {
     /// The imposition chosen.
     pub fn layout(&self) -> crate::imposition::Layout {
         use crate::imposition::Layout;
-        let (cols, rows) = (self.cols.clamp(1, 20), self.rows.clamp(1, 20));
+        let max = crate::imposition::MAX_GRID;
+        let (cols, rows) = (self.cols.clamp(1, max), self.rows.clamp(1, max));
         match self.layout_kind {
             1 => Layout::NUp { cols, rows },
             2 => Layout::Booklet,
@@ -1095,6 +1099,7 @@ impl Default for PrintState {
             gutter_y: 5.0,
             gaps_linked: false,
             page_order: 0,
+            repeat_sequence: false,
             layout_preset: String::new(),
             layout_preset_typed: None,
             layout_preset_delete: None,
@@ -7110,6 +7115,72 @@ fn tile_rows(app: &App, ui: &mut Ui, st: &mut PrintState) {
     ui.end_row();
 }
 
+/// The Pages per sheet menu beside the grid (#4735): 2 up to 108 up,
+/// each laid out as the grid that prints the pages largest on the sheet,
+/// and Most that fit, the grid that holds the most pages at their own
+/// size (the pages then keep their size).
+fn pages_per_sheet_menu(app: &App, ui: &mut Ui, st: &mut PrintState) {
+    use crate::imposition::{grid_for_count, most_that_fit, UP_PRESETS};
+    let doc = app.doc();
+    let page = doc
+        .page(app.page)
+        .map(|p| p.size)
+        .ok()
+        .or_else(|| doc.pages.first().map(|p| p.size))
+        .unwrap_or(Size::new(210.0, 297.0));
+    let sheet = st.sheet_size_for(page);
+    let n = st.cols * st.rows;
+    let shown = if UP_PRESETS.contains(&n) {
+        trf("print.up_n", &[("n", &n.to_string())])
+    } else {
+        tr("print.up_menu")
+    };
+    crate::ui::keynav::ComboBox::from_id_salt("print_up_presets")
+        .selected_text(shown)
+        .width(110.0)
+        .show_ui(ui, |ui| {
+            for up in UP_PRESETS {
+                let label = trf("print.up_n", &[("n", &up.to_string())]);
+                if ui.selectable_label(n == up, label).clicked() {
+                    let (c, r) = grid_for_count(up, page, sheet, st.gutter);
+                    st.cols = c;
+                    st.rows = r;
+                    st.keep_size = false;
+                }
+            }
+            ui.separator();
+            let fits = ui
+                .add_enabled(
+                    sheet.is_some(),
+                    crate::ui::btn_icons::Ib::new("print.up_most").frame(false),
+                )
+                .rich_tip(crate::ui::tips::keyed("print.up_most"));
+            if fits.clicked() {
+                if let Some(s) = sheet {
+                    let [ml, mr, mt, mb] = st.margins;
+                    let marks = if st.crop_marks || st.registration_marks || st.color_bars {
+                        2.0 * crate::imposition::MARK_MARGIN
+                    } else {
+                        0.0
+                    };
+                    let room = Size::new(
+                        s.width - ml.max(0.0) - mr.max(0.0) - marks,
+                        s.height - mt.max(0.0) - mb.max(0.0) - marks,
+                    );
+                    let bleed = if st.bleed { st.bleed_limit.clamp(0.0, 50.0) } else { 0.0 };
+                    let (c, r) = most_that_fit(page, room, st.gutter, bleed);
+                    st.cols = c;
+                    st.rows = r;
+                    st.keep_size = true;
+                    st.fit_to_page = false;
+                    st.stretch_fit = false;
+                }
+            }
+        })
+        .response
+        .rich_tip(crate::ui::tips::keyed("print.up_menu"));
+}
+
 /// Linked gaps (#2162): the one typed sets the other.
 fn link_gaps(st: &mut PrintState, across_changed: bool, down_changed: bool) {
     if across_changed {
@@ -7150,6 +7221,7 @@ pub(crate) fn print_layout_fields(app: &App, ui: &mut Ui, st: &mut PrintState) {
                             ui.add(crate::ui::field::NumField::new(&mut st.cols).range(1..=99));
                             ui.label("x");
                             ui.add(crate::ui::field::NumField::new(&mut st.rows).range(1..=99));
+                            pages_per_sheet_menu(app, ui, st);
                         });
                         ui.end_row();
                     }
@@ -7178,6 +7250,12 @@ pub(crate) fn print_layout_fields(app: &App, ui: &mut Ui, st: &mut PrintState) {
                                 orders[st.page_order.min(orders.len() - 1)],
                                 &format!("{}_desc", orders[st.page_order.min(orders.len() - 1)]),
                             ));
+                        ui.end_row();
+                        // Run the pages again until the sheet is full
+                        // (#4806).
+                        ui.label("");
+                        ui.checkbox(&mut st.repeat_sequence, tr("print.repeat_sequence"))
+                            .rich_tip(crate::ui::tips::keyed("print.repeat_sequence"));
                         ui.end_row();
                     }
                     ui.label(tr("print.sheet"));
@@ -9775,13 +9853,13 @@ fn border_grommet_dialog(
     st: &mut crate::border_grommet::BorderGrommetState,
     close: &mut bool,
 ) {
-    use crate::border_grommet::{BorderKind, Source};
+    use crate::border_grommet::{BorderKind, GrommetLook, Source};
     let units = app.units;
     let has_selection = crate::border_grommet::source_area(app, Source::Selection).is_some();
     if !has_selection {
         st.source = Source::Page;
     }
-    let area = crate::border_grommet::source_area(app, st.source);
+    let area = crate::border_grommet::source_area(app, st.source).map(|a| st.design_area(a));
     let mut ok = false;
     let mut help = false;
     let length = |ui: &mut Ui, mm: &mut f64, min: f64, tip: &str| {
@@ -9805,6 +9883,18 @@ fn border_grommet_dialog(
             border_grommet_preview(ui, st, area, units);
             ui.vertical(|ui| {
                 ui.set_width(250.0);
+                // The banner's whole set-up in one click (#4811).
+                if ui
+                    .add_sized(
+                        [ui.available_width(), 26.0],
+                        crate::ui::btn_icons::Ib::new("border_grommet.banner"),
+                    )
+                    .rich_tip(crate::ui::tips::keyed("border_grommet.banner"))
+                    .clicked()
+                {
+                    *st = st.banner();
+                }
+                ui.add_space(4.0);
                 group(ui, &tr("border_grommet.source"), |ui| {
                     ui.horizontal(|ui| {
                         ui.radio_value(
@@ -9822,6 +9912,17 @@ fn border_grommet_dialog(
                             .rich_tip_always(crate::ui::tips::keyed(
                                 "border_grommet.source_selection",
                             ));
+                        });
+                    });
+                    // A finished size typed in: the page takes it (#4811).
+                    ui.checkbox(&mut st.set_size, tr("border_grommet.set_size"))
+                        .rich_tip(crate::ui::tips::keyed("border_grommet.set_size"));
+                    ui.add_enabled_ui(st.set_size, |ui| {
+                        ui.horizontal(|ui| {
+                            let tip = crate::ui::tips::keyed("border_grommet.set_size");
+                            length(ui, &mut st.size.width, 1.0, &tip);
+                            ui.label("x");
+                            length(ui, &mut st.size.height, 1.0, &tip);
                         });
                     });
                 });
@@ -9859,6 +9960,20 @@ fn border_grommet_dialog(
                         });
                     });
                 });
+                // Named guides for the print set-up (#4811).
+                group(ui, &tr("border_grommet.guides"), |ui| {
+                    ui.checkbox(&mut st.guides, tr("border_grommet.add_guides"))
+                        .rich_tip(crate::ui::tips::keyed("border_grommet.add_guides"));
+                    ui.add_enabled_ui(st.guides, |ui| {
+                        ui.horizontal(|ui| {
+                            ui.label(tr("border_grommet.safe"));
+                            let tip = crate::ui::tips::keyed("border_grommet.safe");
+                            length(ui, &mut st.safe_mm, 0.0, &tip);
+                        });
+                    });
+                    ui.checkbox(&mut st.dimensions, tr("border_grommet.dimensions"))
+                        .rich_tip(crate::ui::tips::keyed("border_grommet.dimensions"));
+                });
                 group(ui, &tr("border_grommet.grommet"), |ui| {
                     ui.checkbox(&mut st.grommets, tr("border_grommet.add_grommets"))
                         .rich_tip(crate::ui::tips::keyed("border_grommet.add_grommets"));
@@ -9884,6 +9999,52 @@ fn border_grommet_dialog(
                                 length(ui, &mut g.margin_mm, 0.0, &tip);
                             });
                             ui.end_row();
+                            ui.label("");
+                            ui.add_enabled_ui(!(g.use_border && st.add_border), |ui| {
+                                ui.checkbox(
+                                    &mut g.from_finished,
+                                    tr("border_grommet.from_finished"),
+                                )
+                                .rich_tip_always(crate::ui::tips::keyed(
+                                    "border_grommet.from_finished",
+                                ));
+                            });
+                            ui.end_row();
+                            // Rings round a printed dot (#4811).
+                            ui.label(tr("border_grommet.look"));
+                            crate::ui::keynav::ComboBox::from_id_salt("bg_look")
+                                .selected_text(tr(g.look.key()))
+                                .show_ui(ui, |ui| {
+                                    for k in GrommetLook::ALL {
+                                        ui.selectable_value(&mut g.look, k, tr(k.key()))
+                                            .rich_tip(crate::ui::tips::pair(
+                                                k.key(),
+                                                &format!("{}_desc", k.key()),
+                                            ));
+                                    }
+                                })
+                                .response
+                                .rich_tip_always(crate::ui::tips::pair(
+                                    g.look.key(),
+                                    &format!("{}_desc", g.look.key()),
+                                ));
+                            ui.end_row();
+                            if g.look == GrommetLook::Ring {
+                                ui.label(tr("border_grommet.hole"));
+                                let tip = crate::ui::tips::keyed("border_grommet.hole");
+                                length(ui, &mut g.hole_mm, 0.0, &tip);
+                                ui.end_row();
+                                ui.label(tr("border_grommet.dot"));
+                                ui.horizontal(|ui| {
+                                    let tip = crate::ui::tips::keyed("border_grommet.dot");
+                                    length(ui, &mut g.dot_mm, 0.1, &tip);
+                                    ui.checkbox(&mut g.dot_white, tr("border_grommet.dot_white"))
+                                        .rich_tip(crate::ui::tips::keyed(
+                                            "border_grommet.dot_white",
+                                        ));
+                                });
+                                ui.end_row();
+                            }
                         });
                         ui.separator();
                         ui.label(egui::RichText::new(tr("border_grommet.placement")).strong());
@@ -9924,6 +10085,10 @@ fn border_grommet_dialog(
                                 let tip = crate::ui::tips::keyed("border_grommet.spacing");
                                 length(ui, &mut g.spacing_mm, 1.0, &tip);
                             });
+                        });
+                        ui.add_enabled_ui(!g.by_count, |ui| {
+                            ui.checkbox(&mut g.at_most, tr("border_grommet.at_most"))
+                                .rich_tip_always(crate::ui::tips::keyed("border_grommet.at_most"));
                         });
                     });
                 });
@@ -10123,13 +10288,57 @@ fn border_grommet_preview(
             3.0,
         ));
     }
-    let radius = (st.grommet.diameter_mm as f32 * scale / 2.0).max(2.0);
-    for c in st.grommets_on(size) {
-        p.circle_stroke(
-            at(c.x, c.y),
-            radius,
-            egui::Stroke::new(1.0, egui::Color32::BLACK),
+    // The finished edge and the safe area (#4811).
+    if st.guides {
+        let (finished, safe) = st.finished_rects(size);
+        let frame = |r: Rect| egui::Rect::from_two_pos(at(r.x0, r.y0), at(r.x1, r.y1));
+        p.rect_stroke(
+            frame(finished),
+            0.0,
+            egui::Stroke::new(1.0, egui::Color32::from_rgb(0xE0, 0, 0x80)),
+            egui::StrokeKind::Middle,
         );
+        if let Some(safe) = safe {
+            let r = frame(safe);
+            for (a, c) in [
+                (r.left_top(), r.right_top()),
+                (r.right_top(), r.right_bottom()),
+                (r.right_bottom(), r.left_bottom()),
+                (r.left_bottom(), r.left_top()),
+            ] {
+                p.extend(egui::Shape::dashed_line(
+                    &[a, c],
+                    egui::Stroke::new(1.0, egui::Color32::from_rgb(0, 0x80, 0xE0)),
+                    4.0,
+                    3.0,
+                ));
+            }
+        }
+    }
+    let g = &st.grommet;
+    let radius = (g.diameter_mm as f32 * scale / 2.0).max(2.0);
+    let ring = g.look == crate::border_grommet::GrommetLook::Ring;
+    for c in st.grommets_on(size) {
+        let at_c = at(c.x, c.y);
+        if ring {
+            let (r, gr, bl) = crate::border_grommet::RING_COLOR;
+            p.circle(
+                at_c,
+                radius,
+                egui::Color32::from_rgb(r, gr, bl),
+                egui::Stroke::new(1.0, egui::Color32::BLACK),
+            );
+            let hole = (g.hole_mm.clamp(0.0, g.diameter_mm) as f32 * scale / 2.0).max(1.0);
+            p.circle(
+                at_c,
+                hole,
+                egui::Color32::WHITE,
+                egui::Stroke::new(1.0, egui::Color32::BLACK),
+            );
+            p.circle_filled(at_c, 1.5, egui::Color32::BLACK);
+        } else {
+            p.circle_stroke(at_c, radius, egui::Stroke::new(1.0, egui::Color32::BLACK));
+        }
     }
     let fmt = |mm: f64| format!("{:.2} {}", units.from_mm(mm), units.short());
     p.text(
