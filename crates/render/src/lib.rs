@@ -156,8 +156,14 @@ impl Reach {
 /// the transforms of the groups and clip frames holding it taken in,
 /// the same value [`Renderer::reach`] would compute for it, and each
 /// group's reach, the union of its objects' (#4157).
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(all(test, not(target_arch = "wasm32")))]
 fn page_bounds_cache(doc: &Document, page: PageId) -> PageBounds {
+    page_bounds_in(&doc.layers_drawn_for_page(page).unwrap_or_default())
+}
+
+/// [`page_bounds_cache`] of layers already resolved for painting.
+#[cfg(not(target_arch = "wasm32"))]
+fn page_bounds_in(layers: &[PaintLayer<'_>]) -> PageBounds {
     fn walk(s: &Shape, parent: Affine, map: &mut PageBounds) -> Reach {
         // An object drawn as the picture its bitmap effects make: the
         // picture's box, which the effects grow past the object (a blur
@@ -217,21 +223,23 @@ fn page_bounds_cache(doc: &Document, page: PageId) -> PageBounds {
         reach
     }
     let mut map = PageBounds::default();
-    if let Ok(layers) = doc.layers_drawn_for_page(page) {
-        for layer in layers {
-            let mut top = Vec::with_capacity(layer.shapes.len());
-            for s in &layer.shapes {
-                top.push(match walk(s, Affine::IDENTITY, &mut map) {
-                    Reach::Inside(r) => Some(r),
-                    // Hidden: [`Renderer::out_of_sight`] says so at once.
-                    Reach::Nothing | Reach::Anywhere => None,
-                });
-            }
-            map.top.insert(layer.id, top);
+    for layer in layers {
+        let mut top = Vec::with_capacity(layer.shapes.len());
+        for s in &layer.shapes {
+            top.push(match walk(s, Affine::IDENTITY, &mut map) {
+                Reach::Inside(r) => Some(r),
+                // Hidden: [`Renderer::out_of_sight`] says so at once.
+                Reach::Nothing | Reach::Anywhere => None,
+            });
         }
+        map.top.insert(layer.id, top);
     }
     map
 }
+
+/// A page's layer as it is painted: the document's own, or a copy with
+/// its page number and contents fields filled in.
+type PaintLayer<'d> = std::borrow::Cow<'d, tracedraw_core::Layer>;
 
 /// Runs bitmap effects over straight (not premultiplied) RGBA pixels of
 /// `width` x `height`, in place. The renderer has no bitmap effects of its
@@ -542,9 +550,13 @@ pub fn render_page_progressive_prepared(
         .unwrap_or(1)
         .min(16) as u32;
     let prepared = prepared.filter(|p| p.matches(doc, page) && opts.preview.is_none() && opts.focus.is_none());
+    // The page's layers resolved once for every band of this view (#4594).
+    let Ok(layers) = doc.layers_drawn_for_page(page) else {
+        return render_page_cancellable(doc, page, opts, cancel);
+    };
     let (lens, blur_mm) = prepared.map_or_else(
-        || page_reach(doc, page),
-        |p| *p.reach.get_or_init(|| page_reach(doc, page)),
+        || page_reach_in(doc, &layers),
+        |p| *p.reach.get_or_init(|| page_reach_in(doc, &layers)),
     );
     let bands = if cores < 2 || lens || (w as u64) * (h as u64) < 250_000 {
         None
@@ -562,9 +574,9 @@ pub fn render_page_progressive_prepared(
     // once here instead of once per band (#3559).
     let local;
     let boxes = if let Some(prepared) = prepared {
-        prepared.bounds.get_or_init(|| page_bounds_cache(doc, page))
+        prepared.bounds.get_or_init(|| page_bounds_in(&layers))
     } else {
-        local = page_bounds_cache(doc, page);
+        local = page_bounds_in(&layers);
         &local
     };
     let next = AtomicUsize::new(0);
@@ -586,7 +598,8 @@ pub fn render_page_progressive_prepared(
                 let mut o = opts.clone();
                 o.height = ry1 - ry0;
                 o.view.origin_y = opts.view.origin_y - ry0 as f64;
-                let Some(part) = render_page_whole_in(doc, page, &o, Some(cancel), Some(boxes))
+                let Some(part) =
+                    render_page_whole_layers(doc, page, &o, Some(cancel), Some(boxes), Some(&layers))
                 else {
                     return;
                 };
@@ -1112,12 +1125,15 @@ fn reach_walk_in(
 /// What on the page reaches past its own pixels: a lens (it samples what
 /// lies around it) and the widest drop shadow blur, mm.
 fn page_reach(doc: &Document, page: PageId) -> (bool, f64) {
+    page_reach_in(doc, &doc.layers_drawn_for_page(page).unwrap_or_default())
+}
+
+/// [`page_reach`] of layers already resolved for painting.
+fn page_reach_in(doc: &Document, layers: &[PaintLayer<'_>]) -> (bool, f64) {
     let (mut lens, mut blur) = (false, 0.0f64);
-    if let Ok(layers) = doc.layers_drawn_for_page(page) {
-        for l in layers {
-            for s in &l.shapes {
-                reach_walk(s, &doc.symbols, &mut lens, &mut blur);
-            }
+    for l in layers {
+        for s in &l.shapes {
+            reach_walk(s, &doc.symbols, &mut lens, &mut blur);
         }
     }
     (lens, blur)
@@ -1145,14 +1161,18 @@ fn render_page_in_bands(
     if cores < 2 || (w as u64) * (h as u64) < 250_000 || h < BAND_ALIGN * 4 {
         return None;
     }
-    let (lens, blur_mm) = page_reach(doc, page);
+    // The page's layers resolved once for the reach, the boxes and every
+    // band: resolving them looks through all their objects for fields to
+    // fill in (#4594).
+    let layers = doc.layers_drawn_for_page(page).ok()?;
+    let (lens, blur_mm) = page_reach_in(doc, &layers);
     if lens {
         return None;
     }
     let bands = band_layout(h, cores, blur_margin(blur_mm, opts.view.zoom))?;
     // Every band's culling asks every object's box: work the boxes out
     // once here instead of once per band (#3559).
-    let boxes = page_bounds_cache(doc, page);
+    let boxes = page_bounds_in(&layers);
     let parts: Vec<Option<Pixmap>> = std::thread::scope(|sc| {
         let handles: Vec<_> = bands
             .iter()
@@ -1160,8 +1180,8 @@ fn render_page_in_bands(
                 let mut o = opts.clone();
                 o.height = ry1 - ry0;
                 o.view.origin_y = opts.view.origin_y - ry0 as f64;
-                let boxes = &boxes;
-                sc.spawn(move || render_page_whole_in(doc, page, &o, cancel, Some(boxes)))
+                let (boxes, layers) = (&boxes, &layers[..]);
+                sc.spawn(move || render_page_whole_layers(doc, page, &o, cancel, Some(boxes), Some(layers)))
             })
             .collect();
         handles
@@ -1253,6 +1273,19 @@ fn render_page_whole_in(
     cancel: Option<&std::sync::atomic::AtomicBool>,
     bounds: Option<&PageBounds>,
 ) -> Option<Pixmap> {
+    render_page_whole_layers(doc, page, opts, cancel, bounds, None)
+}
+
+/// [`render_page_whole_in`] with the page's layers already resolved for
+/// painting (`layers`), shared by the bands of one render (#4594).
+fn render_page_whole_layers(
+    doc: &Document,
+    page: PageId,
+    opts: &RenderOptions,
+    cancel: Option<&std::sync::atomic::AtomicBool>,
+    bounds: Option<&PageBounds>,
+    layers: Option<&[PaintLayer<'_>]>,
+) -> Option<Pixmap> {
     let mut pixmap = Pixmap::new(opts.width.max(1), opts.height.max(1))?;
     let page = doc.page(page).ok()?;
     let screen = opts.view.affine();
@@ -1273,13 +1306,22 @@ fn render_page_whole_in(
     // the page and its layers are not drawn at all, as their faded
     // pixels would all be clear (#981).
     let rest_hidden = rest_hidden(opts);
-    let layers = doc.layers_drawn_for_page(page.id).ok()?;
+    let resolved;
+    let layers = match layers {
+        Some(l) => l,
+        None => {
+            #[cfg(test)]
+            PAINT_RESOLVES.with(|n| n.set(n.get() + 1));
+            resolved = doc.layers_drawn_for_page(page.id).ok()?;
+            &resolved[..]
+        }
+    };
     // A plain picture on top that covers the whole target opaquely: what
     // lies beneath it cannot show, so drawing starts with it (#4446).
     let cut = if rest_hidden {
         None
     } else {
-        covering_picture(&mut r, &layers, opts)
+        covering_picture(&mut r, layers, opts)
     };
     if let Some(bg) = page
         .background
@@ -1445,6 +1487,13 @@ thread_local! {
     // Makes a uniform transparency draw its whole mask, as before #4519,
     // for the tests that compare the two.
     static FULL_MASK: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+#[cfg(test)]
+thread_local! {
+    // How many band or whole renders on this thread resolved the page's
+    // layers themselves.
+    static PAINT_RESOLVES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 #[cfg(test)]
@@ -14293,6 +14342,50 @@ mod band_tests {
         let (doc, page) = page_of(small);
         let (_, cuts) = draw(&doc, page);
         assert_eq!(cuts, 0);
+    }
+
+    /// #4594: the bands of one render share the page's layers resolved
+    /// once: a band given them does not resolve them again, and draws the
+    /// same pixels as one that does.
+    #[test]
+    fn bands_share_the_layers_resolved_once() {
+        let mut doc = Document::new("t", tracedraw_core::geometry::Size::new(100.0, 100.0));
+        let page = doc.pages[0].id;
+        let mut a = Shape::new(
+            tracedraw_core::ShapeId(1),
+            ShapeKind::Rect {
+                rect: Rect::new(10.0, 10.0, 70.0, 60.0),
+                radius: 4.0,
+                corners: None,
+            },
+        );
+        a.fill = Fill::Solid(Color::rgb8(20, 120, 220));
+        let mut b = a.clone();
+        b.id = tracedraw_core::ShapeId(2);
+        b.transform = Affine::translate((20.0, 30.0));
+        b.fill = Fill::Solid(Color::rgb8(220, 120, 20));
+        doc.pages[0].layers[0].shapes = vec![a, b];
+        let opts = RenderOptions {
+            width: 100,
+            height: 40,
+            view: ViewTransform {
+                zoom: 1.0,
+                origin_x: 0.0,
+                origin_y: 70.0,
+                stretch_y: 1.0,
+            },
+            ..RenderOptions::default()
+        };
+        let layers = doc.layers_drawn_for_page(page).expect("layers");
+        let boxes = page_bounds_in(&layers);
+        PAINT_RESOLVES.with(|n| n.set(0));
+        let shared = render_page_whole_layers(&doc, page, &opts, None, Some(&boxes), Some(&layers))
+            .expect("drawn");
+        assert_eq!(PAINT_RESOLVES.with(|n| n.get()), 0, "not resolved again");
+        let own = render_page_whole_in(&doc, page, &opts, None, Some(&boxes)).expect("drawn");
+        assert_eq!(PAINT_RESOLVES.with(|n| n.get()), 1);
+        assert_eq!(shared.data(), own.data());
+        assert_eq!(page_reach_in(&doc, &layers), page_reach(&doc, page));
     }
 
     /// A picture shape of `w` x `h` pixels from `pm` over `rect`.

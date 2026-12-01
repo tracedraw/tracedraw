@@ -511,6 +511,52 @@ fn to_image(pixmap: &tiny_skia::Pixmap, lut: Option<&ProofLut>) -> ColorImage {
     }
 }
 
+/// A picture put together from its bands as they arrive, already
+/// converted for display (#4597): the final picture of a progressive
+/// render, when the bands covered every row of it.
+struct Converted {
+    size: (usize, usize),
+    pixels: Vec<egui::Color32>,
+    rows: usize,
+}
+
+impl Converted {
+    fn new(w: u32, h: u32) -> Self {
+        Self {
+            size: (w as usize, h as usize),
+            pixels: Vec::new(),
+            rows: 0,
+        }
+    }
+
+    /// Lays the band `part` in from row `y0`; one of another width, or
+    /// reaching past the last row, makes the whole fall back to a fresh
+    /// conversion.
+    fn put(&mut self, y0: u32, part: &ColorImage) {
+        let (w, h) = self.size;
+        let (y0, [pw, ph]) = (y0 as usize, part.size);
+        if pw != w || y0 + ph > h {
+            self.rows = usize::MAX;
+            return;
+        }
+        if self.pixels.is_empty() {
+            self.pixels = vec![egui::Color32::TRANSPARENT; w * h];
+        }
+        self.pixels[y0 * w..(y0 + ph) * w].copy_from_slice(&part.pixels);
+        self.rows = self.rows.saturating_add(ph);
+    }
+
+    /// The whole picture when the bands covered exactly every row.
+    fn finished(self) -> Option<ColorImage> {
+        let (w, h) = self.size;
+        (self.rows == h && !self.pixels.is_empty()).then(|| ColorImage {
+            size: [w, h],
+            source_size: egui::vec2(w as f32, h as f32),
+            pixels: self.pixels,
+        })
+    }
+}
+
 #[derive(PartialEq, Clone, Debug)]
 struct Key {
     revision: u64,
@@ -1149,16 +1195,26 @@ impl Raster {
                     Some(bands_tx) => {
                         let band_wake = wake.clone();
                         let lut = lut.as_deref();
-                        let band = move |y0: u32, rows: &tiny_skia::Pixmap| {
-                            if bands_tx.send((y0, to_image(rows, lut))).is_ok() {
+                        // Each band is converted once (proofed when asked)
+                        // and its pixels kept for the final picture, not
+                        // converted again from the whole page (#4597).
+                        let whole = std::sync::Mutex::new(Converted::new(w, h));
+                        let band = |y0: u32, rows: &tiny_skia::Pixmap| {
+                            let part = to_image(rows, lut);
+                            if let Ok(mut whole) = whole.lock() {
+                                whole.put(y0, &part);
+                            }
+                            if bands_tx.send((y0, part)).is_ok() {
                                 band_wake.request_repaint();
                             }
                         };
-                        render_page_progressive_prepared(&doc, page, &opts, &gives_up, first, &band, prepared.as_deref())
+                        let pm = render_page_progressive_prepared(&doc, page, &opts, &gives_up, first, &band, prepared.as_deref());
+                        let whole = whole.into_inner().ok().and_then(Converted::finished);
+                        pm.map(|pm| whole.unwrap_or_else(|| to_image(&pm, lut)))
                     }
-                    None => render_page_cancellable(&doc, page, &opts, &gives_up),
-                }
-                .map(|pm| to_image(&pm, lut.as_deref()));
+                    None => render_page_cancellable(&doc, page, &opts, &gives_up)
+                        .map(|pm| to_image(&pm, lut.as_deref())),
+                };
                 let _ = tx.send(image.map(|i| (i, t.elapsed().as_secs_f64())));
                 drop(doc);
                 drop(stale);
@@ -3557,6 +3613,39 @@ mod tests {
         }
         assert!(settled, "revision 5 rendered once job 2 aborted");
         assert_eq!(raster.render_count(), renders + 2);
+    }
+
+    /// #4597: the bands of a progressive render, converted once as they
+    /// arrive (in any order), make the same final picture as converting
+    /// the whole page again; bands that miss a row, or of another width,
+    /// leave the final picture to a fresh conversion.
+    #[test]
+    fn converted_bands_make_the_final_picture() {
+        let mut pm = tiny_skia::Pixmap::new(5, 6).unwrap();
+        for (i, p) in pm.pixels_mut().iter_mut().enumerate() {
+            let v = (i * 7 % 256) as u8;
+            *p = tiny_skia::PremultipliedColorU8::from_rgba(v / 2, v / 3, v / 4, v).unwrap();
+        }
+        let rows = |y0: u32, y1: u32| {
+            let mut part = tiny_skia::Pixmap::new(5, y1 - y0).unwrap();
+            let row = 5 * 4;
+            part.data_mut()
+                .copy_from_slice(&pm.data()[y0 as usize * row..y1 as usize * row]);
+            to_image(&part, None)
+        };
+        let mut whole = Converted::new(5, 6);
+        for (y0, y1) in [(4, 6), (0, 2), (2, 4)] {
+            whole.put(y0, &rows(y0, y1));
+        }
+        let made = whole.finished().expect("every row came");
+        assert_eq!(made.pixels, to_image(&pm, None).pixels);
+        assert_eq!(made.size, [5, 6]);
+        let mut short = Converted::new(5, 6);
+        short.put(0, &rows(0, 4));
+        assert!(short.finished().is_none(), "two rows missing");
+        let mut odd = Converted::new(4, 6);
+        odd.put(0, &rows(0, 6));
+        assert!(odd.finished().is_none(), "another width");
     }
 
     /// #4335: a render that had finished drawing when it was told to give

@@ -6,6 +6,8 @@ full, row-by-row status.
 
 ## Unreleased
 
+- Drawing in bands: the page's layers are resolved once for all the bands of a view, not once per band (#4594).
+- Progressive zoom: each band is converted for display once and reused for the final picture, also with proofing on (#4597).
 - Shape Builder: its right-click menu chooses the fill and outline colour of the shapes it builds next, takes both from the object under the click with an eyedropper, or goes back to the colours of the objects they come from (#4744).
 - Status bar: an eyedropper at the end of the fill part and of the outline part picks a colour and gives it to the fill, or the outline, of the objects clicked next (#4671).
 - Objects panel: a white object with no outline shows its thumbnail on the transparency grid, so it no longer looks empty (#4559).
