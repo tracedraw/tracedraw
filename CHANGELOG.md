@@ -6,6 +6,9 @@ full, row-by-row status.
 
 ## Unreleased
 
+- Drawing: a picture on top that covers the whole view with no see-through pixel hides what lies beneath it, so the pictures under it are no longer drawn for each band (#4446).
+- Very large pictures, bigger than the memory kept for pictures, stay decoded a moment after use while the machine has the memory, so the bands of a close zoom and the pan right after no longer decode them again each time (#4447).
+- Uniform transparency: its value is read from one pixel, not from a mask the size of the object, with the same picture (#4519).
 - Object > Insert > Serial Number: the first number can go in any corner of the grid (top left, top right, bottom left or bottom right) and the numbers can run along the rows or down the columns; they started at the bottom left (#4731, #4587).
 - Nudge: a list beside the Nudge field keeps the distances used most, one click each, and Layout > Nudge Distance opens a field focused at once, so a shortcut, a number and Enter set the distance (#4797, #4659).
 - Edit > Delete Unselected (Ctrl+Delete): every object of the page that is not selected goes in one step; locked and hidden objects stay (#4669).

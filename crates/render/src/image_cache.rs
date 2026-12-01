@@ -221,11 +221,33 @@ struct Cache {
     map: HashMap<u64, Entry>,
     bytes: usize,
     tick: u64,
+    /// One picture larger than the whole budget, kept a moment after its
+    /// last use while the machine has the memory for it (#4447): the
+    /// bands of a render, and the next render a pan or zoom makes soon
+    /// after, take it instead of decoding all of it again, which on a
+    /// picture of 20,000 pixels square took seconds each time.
+    #[cfg(not(target_arch = "wasm32"))]
+    oversized: Option<(u64, Slot, std::time::Instant)>,
 }
+
+/// How long the picture larger than the budget is kept after its last
+/// use ([`Cache::oversized`]).
+#[cfg(not(target_arch = "wasm32"))]
+const OVERSIZED_KEPT: std::time::Duration = std::time::Duration::from_millis(1500);
 
 impl Cache {
     /// The slot of `key`, a new empty one when it has none.
     fn slot(&mut self, key: u64) -> Slot {
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Some((k, slot, at)) = &mut self.oversized {
+            let now = std::time::Instant::now();
+            if now.duration_since(*at) >= OVERSIZED_KEPT {
+                self.oversized = None;
+            } else if *k == key {
+                *at = now;
+                return slot.clone();
+            }
+        }
         self.tick += 1;
         let tick = self.tick;
         let e = self.map.entry(key).or_insert_with(|| Entry {
@@ -240,20 +262,43 @@ impl Cache {
     /// Count the decoded picture of `slot` under `key`, dropping the least
     /// recently used pictures until the cache fits `budget`; a picture
     /// larger than the whole budget is not kept.
+    #[cfg(test)]
     fn decoded(&mut self, key: u64, slot: &Slot, budget: usize) {
+        self.decoded_with(key, slot, budget, None);
+    }
+
+    /// [`Self::decoded`]; a picture larger than the budget is kept a
+    /// moment as [`Cache::oversized`] when `headroom` (the free physical
+    /// and commit memory, read before the lock) has twice its size.
+    fn decoded_with(
+        &mut self,
+        key: u64,
+        slot: &Slot,
+        budget: usize,
+        headroom: Option<(usize, usize)>,
+    ) -> bool {
         let Some(e) = self.map.get_mut(&key) else {
-            return;
+            return false;
         };
         if !Arc::ptr_eq(&e.slot, slot) || e.size != 0 {
-            return;
+            return false;
         }
         let size = match slot.get() {
             Some(Some(img)) => img.data().len(),
-            _ => return,
+            _ => return false,
         };
         if size > budget {
             self.map.remove(&key);
-            return;
+            #[cfg(not(target_arch = "wasm32"))]
+            if let Some((phys, commit)) = headroom {
+                if size <= phys / 2 && size <= commit / 2 {
+                    self.oversized = Some((key, slot.clone(), std::time::Instant::now()));
+                    return true;
+                }
+            }
+            #[cfg(target_arch = "wasm32")]
+            let _ = headroom;
+            return false;
         }
         e.size = size;
         self.bytes += size;
@@ -269,7 +314,29 @@ impl Cache {
             };
             self.bytes -= gone.size;
         }
+        false
     }
+}
+
+/// Lets go of [`Cache::oversized`] once it has gone unused for
+/// [`OVERSIZED_KEPT`], also when nothing asks the cache for a picture
+/// meanwhile.
+#[cfg(not(target_arch = "wasm32"))]
+fn forget_oversized_later() {
+    let _ = std::thread::Builder::new()
+        .name("picture-keep".into())
+        .spawn(|| loop {
+            std::thread::sleep(OVERSIZED_KEPT);
+            let mut c = cache();
+            match &c.oversized {
+                Some((_, _, at)) if at.elapsed() < OVERSIZED_KEPT => continue,
+                Some(_) => {
+                    c.oversized = None;
+                    return;
+                }
+                None => return,
+            }
+        });
 }
 
 fn cache() -> std::sync::MutexGuard<'static, Cache> {
@@ -325,7 +392,15 @@ fn made_once(
     }
     // Made outside the lock; a thread that asks meanwhile waits here.
     let img = slot.get_or_init(make).clone();
-    cache().decoded(key, &slot, budget);
+    // The machine's free memory, read before the lock (it can block).
+    let headroom = match &img {
+        Some(i) if i.data().len() > budget => system_budget_recent().map(|(p, c, _)| (p, c)),
+        _ => None,
+    };
+    if cache().decoded_with(key, &slot, budget, headroom) {
+        #[cfg(not(target_arch = "wasm32"))]
+        forget_oversized_later();
+    }
     img
 }
 
@@ -613,5 +688,25 @@ mod tests {
         assert!(has(&mut c, 3));
         assert!(!has(&mut c, 1) && !has(&mut c, 2));
         assert_eq!(c.bytes, 512);
+    }
+
+    /// #4447: a picture larger than the whole budget is kept a moment
+    /// after its use, so the next band or render takes it without
+    /// decoding it again; unused for longer, it is let go.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn a_picture_past_the_budget_is_kept_a_moment() {
+        if system_budget_recent().is_none() {
+            return; // the free memory cannot be read here
+        }
+        let a = png(48, 40, 123);
+        let first = decode_in(&a, 16).expect("decoded");
+        let again = decode_in(&a, 16).expect("decoded");
+        assert!(Arc::ptr_eq(&first, &again));
+        assert_eq!(decodes_of(&a), 1);
+        std::thread::sleep(OVERSIZED_KEPT + std::time::Duration::from_millis(300));
+        let later = decode_in(&a, 16).expect("decoded");
+        assert_eq!(decodes_of(&a), 2, "let go after a moment unused");
+        drop(later);
     }
 }

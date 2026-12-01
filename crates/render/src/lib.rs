@@ -1273,7 +1273,19 @@ fn render_page_whole_in(
     // the page and its layers are not drawn at all, as their faded
     // pixels would all be clear (#981).
     let rest_hidden = rest_hidden(opts);
-    if let Some(bg) = page.background.as_ref().filter(|_| !rest_hidden) {
+    let layers = doc.layers_drawn_for_page(page.id).ok()?;
+    // A plain picture on top that covers the whole target opaquely: what
+    // lies beneath it cannot show, so drawing starts with it (#4446).
+    let cut = if rest_hidden {
+        None
+    } else {
+        covering_picture(&mut r, &layers, opts)
+    };
+    if let Some(bg) = page
+        .background
+        .as_ref()
+        .filter(|_| !rest_hidden && cut.is_none())
+    {
         let mut bg_shape = Shape::new(
             tracedraw_core::ShapeId(0),
             ShapeKind::Rect {
@@ -1287,11 +1299,16 @@ fn render_page_whole_in(
         r.draw_shape(&bg_shape, Affine::IDENTITY);
     }
     let visible = visible_page_rect(opts);
-    let layers = doc.layers_drawn_for_page(page.id).ok()?;
-    for layer in layers {
+    for (li, layer) in layers.iter().enumerate() {
         if !layer.visible || rest_hidden {
             continue;
         }
+        // Below the covering picture: nothing to draw (it is drawn).
+        let from = match cut {
+            Some((cl, _)) if li < cl => continue,
+            Some((cl, cs)) if li == cl => cs + 1,
+            _ => 0,
+        };
         // The objects' reach listed once for all bands (#4334): those
         // whose reach misses this band are passed over at once. Not while
         // something is dragged (the boxes were made where it stood), nor
@@ -1300,7 +1317,7 @@ fn render_page_whole_in(
             .filter(|_| opts.preview.is_none())
             .and_then(|b| b.top.get(&layer.id))
             .filter(|t| t.len() == layer.shapes.len());
-        for (i, shape) in layer.shapes.iter().enumerate() {
+        for (i, shape) in layer.shapes.iter().enumerate().skip(from) {
             if let Some(Some(b)) = top.map(|t| t[i]) {
                 if b.x1 < visible.x0 || b.x0 > visible.x1 || b.y1 < visible.y0 || b.y0 > visible.y1 {
                     continue;
@@ -1341,6 +1358,99 @@ fn render_page_whole_in(
         }
     }
     Some(pixmap)
+}
+
+/// The topmost object of `layers` when it is a plain picture (no effects,
+/// shadow, transparency, inks or outline) whose box covers the whole of
+/// the renderer's target, drawn on it alone and found to leave every pixel
+/// opaque: `(layer, index)`, the target holding it. Everything beneath
+/// such a picture is hidden, so a band of a page backed by large pictures
+/// drew all of them for the top one's pixels (#4446). Any doubt (a
+/// see-through pixel, a picture that did not decode, a preview, focus,
+/// wireframe or simulated overprints) leaves the target clear and `None`.
+fn covering_picture(
+    r: &mut Renderer<'_>,
+    layers: &[std::borrow::Cow<'_, tracedraw_core::Layer>],
+    opts: &RenderOptions,
+) -> Option<(usize, usize)> {
+    if r.flags.wireframe
+        || r.flags.simulate_overprints
+        || opts.preview.is_some()
+        || opts.focus.is_some()
+    {
+        return None;
+    }
+    let (li, si, shape) = layers
+        .iter()
+        .enumerate()
+        .rev()
+        .filter(|(_, l)| l.visible)
+        .find_map(|(li, l)| {
+            l.shapes
+                .iter()
+                .enumerate()
+                .rev()
+                .find(|(_, s)| s.visible)
+                .map(|(si, s)| (li, si, s))
+        })?;
+    let ShapeKind::Bitmap { rect, fx: None, .. } = &shape.kind else {
+        return None;
+    };
+    let plain = shape.opacity >= 1.0
+        && shape.effects.is_empty()
+        && shape.shadow.is_none()
+        && shape.raster_fx.is_none()
+        && shape.opacity_mask.is_none()
+        && shape.picture_inks.is_none()
+        && shape.stroke.is_none()
+        && shape.extra_fills.is_empty()
+        && shape.extra_strokes.is_empty()
+        && shape.fill_looks.is_none()
+        && !shape.bitmap_alpha_fill
+        && !shape.overprint_fill
+        && !shape.overprint_outline;
+    if !plain {
+        return None;
+    }
+    // Every corner of the target inside the picture's box, which is a
+    // parallelogram on the target: then all of the target is.
+    let m = r.screen * shape.transform;
+    let det = m.determinant();
+    if !det.is_finite() || det.abs() < 1e-12 {
+        return None;
+    }
+    let inv = m.inverse();
+    let (w, h) = (r.pixmap.width() as f64, r.pixmap.height() as f64);
+    let inside = [(0.0, 0.0), (w, 0.0), (0.0, h), (w, h)].iter().all(|&(x, y)| {
+        let q = inv * Point::new(x, y);
+        q.x > rect.x0 && q.x < rect.x1 && q.y > rect.y0 && q.y < rect.y1
+    });
+    if !inside {
+        return None;
+    }
+    let extra = r.child_transform(shape, Affine::IDENTITY);
+    r.draw_shape(shape, extra);
+    if r.pixmap.pixels().iter().all(|p| p.alpha() == 255) {
+        #[cfg(test)]
+        COVER_CUTS.with(|n| n.set(n.get() + 1));
+        Some((li, si))
+    } else {
+        r.pixmap.fill(tiny_skia::Color::TRANSPARENT);
+        None
+    }
+}
+
+#[cfg(test)]
+thread_local! {
+    // Makes a uniform transparency draw its whole mask, as before #4519,
+    // for the tests that compare the two.
+    static FULL_MASK: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+#[cfg(test)]
+thread_local! {
+    // How many renders on this thread started at a covering picture.
+    static COVER_CUTS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 /// Whether focus mode hides everything outside the focus: a visibility
@@ -3891,7 +4001,7 @@ impl Renderer<'_> {
             return;
         }
         note_scratch(w, h);
-        let (Some(mut layer), Some(mut mask_pm)) = (Pixmap::new(w, h), Pixmap::new(w, h)) else {
+        let Some(mut layer) = Pixmap::new(w, h) else {
             return;
         };
         let screen = Affine::translate((-(ox as f64), -(oy as f64))) * self.screen;
@@ -3906,15 +4016,50 @@ impl Renderer<'_> {
         let page_path = transform * shape.local_path();
         let bounds = page_path.bounding_box();
         let rect_path = tracedraw_core::geometry::rect_path(bounds, 0.0);
-        if let Some(sk) = to_sk_path(&(screen * rect_path.clone())) {
+        // The mask is drawn over the object's box; past it (where the
+        // outer half of an outline lies) it goes on as it is at the box's
+        // edge, the nearest pixel wholly inside the box. Taken as no
+        // transparency there, the outline of a rounded rectangle showed
+        // opaque outside the box and faded inside it, so most of it
+        // seemed to stay and its corners to vanish (live test of 0.41).
+        let sb = (screen * rect_path.clone()).bounding_box();
+        let inner = |lo: f64, hi: f64, n: u32| -> Option<(usize, usize)> {
+            let (a, b) = (lo.ceil().max(0.0), (hi.floor() - 1.0).min(n as f64 - 1.0));
+            (a.is_finite() && b.is_finite() && a <= b).then_some((a as usize, b as usize))
+        };
+        let inside = inner(sb.x0, sb.x1, w).zip(inner(sb.y0, sb.y1, h));
+        // A uniform transparency (a solid mask) is one value over the whole
+        // box, that of a pixel wholly inside it (#3761): drawn into that
+        // one pixel alone, not into a mask the size of the layer (#4519).
+        #[cfg(test)]
+        let whole_mask = FULL_MASK.with(|f| f.get());
+        #[cfg(not(test))]
+        let whole_mask = false;
+        let one_pixel = match (mask_fill, inside) {
+            (Fill::Solid(_), Some(((x0, _), (y0, _)))) if !whole_mask => Some((x0, y0)),
+            _ => None,
+        };
+        let (mw, mh, mscreen, morigin) = match one_pixel {
+            Some((x0, y0)) => (
+                1,
+                1,
+                Affine::translate((-(x0 as f64), -(y0 as f64))) * screen,
+                (origin.0 + x0 as i32, origin.1 + y0 as i32),
+            ),
+            None => (w, h, screen, origin),
+        };
+        let Some(mut mask_pm) = Pixmap::new(mw, mh) else {
+            return;
+        };
+        if let Some(sk) = to_sk_path(&(mscreen * rect_path.clone())) {
             let mut sub = self.sub(&mut mask_pm);
-            sub.screen = screen;
-            sub.origin = origin;
+            sub.screen = mscreen;
+            sub.origin = morigin;
             sub.flags.wireframe = false;
             match mask_fill {
                 // A shaped mask follows the object, over its whole bounds.
                 Fill::Fountain(f) if f.kind == tracedraw_core::FountainKind::Shaped => {
-                    if let Some(shape_sk) = to_sk_path(&(screen * page_path.clone())) {
+                    if let Some(shape_sk) = to_sk_path(&(mscreen * page_path.clone())) {
                         let rule = shape_fill_rule(shape, false);
                         sub.fill_shaped(f, &shape_sk, &sk, rule);
                     }
@@ -3939,20 +4084,8 @@ impl Renderer<'_> {
             }
         };
         let mask_px = mask_pm.pixels();
-        // The mask is drawn over the object's box; past it (where the
-        // outer half of an outline lies) it goes on as it is at the box's
-        // edge, the nearest pixel wholly inside the box. Taken as no
-        // transparency there, the outline of a rounded rectangle showed
-        // opaque outside the box and faded inside it, so most of it
-        // seemed to stay and its corners to vanish (live test of 0.41).
-        let sb = (screen * rect_path).bounding_box();
-        let inner = |lo: f64, hi: f64, n: u32| -> Option<(usize, usize)> {
-            let (a, b) = (lo.ceil().max(0.0), (hi.floor() - 1.0).min(n as f64 - 1.0));
-            (a.is_finite() && b.is_finite() && a <= b).then_some((a as usize, b as usize))
-        };
         // Each pixel's mask value is read as the layer is worked on, with
         // no third buffer of them.
-        let inside = inner(sb.x0, sb.x1, w).zip(inner(sb.y0, sb.y1, h));
         let mask_at = |i: usize| -> u8 {
             match inside {
                 Some(((x0, x1), (y0, y1))) => {
@@ -3963,10 +4096,10 @@ impl Renderer<'_> {
                 None => mask_px.get(i).map_or(255, lum),
             }
         };
-        // A uniform transparency (a solid mask) is one value over the whole
-        // box: read once, not once a pixel, and a wholly opaque one leaves
-        // the layer as it is (#3761).
+        // Read once, not once a pixel, and a wholly opaque one leaves the
+        // layer as it is (#3761).
         let constant = match (mask_fill, inside) {
+            _ if one_pixel.is_some() => Some(mask_px.first().map_or(255, lum)),
             (Fill::Solid(_), Some(((x0, _), (y0, _)))) => {
                 Some(mask_px.get(y0 * w as usize + x0).map_or(255, lum))
             }
@@ -7630,6 +7763,56 @@ mod tests {
     fn px(pm: &Pixmap, x: u32, y: u32) -> (u8, u8, u8) {
         let p = pm.pixel(x, y).unwrap().demultiply();
         (p.red(), p.green(), p.blue())
+    }
+
+    /// #4519: a uniform transparency (a solid mask) reads its one value
+    /// from a pixel drawn alone, with the same picture, byte for byte, as
+    /// from a mask the size of the object: at fractional places, rotated,
+    /// clipped by the target, and on an object too thin for a pixel wholly
+    /// inside it.
+    #[test]
+    fn a_uniform_transparency_matches_its_whole_mask() {
+        let faded = |id: u64, rect: Rect, turn: f64, merge| {
+            let mut s = Shape::new(
+                tracedraw_core::ShapeId(id),
+                ShapeKind::Rect {
+                    rect,
+                    radius: 0.0,
+                    corners: None,
+                },
+            );
+            s.fill = Fill::Solid(Color::rgb8(30, 90, 200));
+            s.stroke = Some(tracedraw_core::Stroke::new(Color::rgb8(250, 200, 0), 1.3));
+            s.transform = Affine::rotate_about(turn, rect.center());
+            s.effects.push(tracedraw_core::live::Effect::Transparency {
+                mask: Fill::Solid(Color::rgb8(140, 140, 140)),
+                merge,
+                target: 2,
+            });
+            s
+        };
+        let mut back = Shape::new(
+            tracedraw_core::ShapeId(1),
+            ShapeKind::Rect {
+                rect: Rect::new(0.0, 0.0, 100.0, 100.0),
+                radius: 0.0,
+                corners: None,
+            },
+        );
+        back.fill = Fill::Solid(Color::rgb8(220, 40, 40));
+        use tracedraw_core::live::MergeMode;
+        let (doc, page) = doc_with(vec![
+            back,
+            faded(2, Rect::new(10.3, 12.7, 47.9, 40.1), 0.0, MergeMode::Multiply),
+            faded(3, Rect::new(30.2, 50.6, 70.4, 90.9), 0.37, MergeMode::Normal),
+            faded(4, Rect::new(80.0, -20.0, 130.0, 20.0), 0.0, MergeMode::Multiply),
+            faded(5, Rect::new(5.1, 95.0, 60.0, 95.3), 0.0, MergeMode::Normal),
+        ]);
+        let one = render_page_image(&doc, page, 72.0).unwrap();
+        FULL_MASK.with(|f| f.set(true));
+        let whole = render_page_image(&doc, page, 72.0).unwrap();
+        FULL_MASK.with(|f| f.set(false));
+        assert!(one.data() == whole.data(), "the pictures differ");
     }
 
     /// An object with a fountain transparency casts the whole shadow
@@ -13987,6 +14170,70 @@ mod band_tests {
             (c.red() as i32 - 128).abs() <= 3 && c.green() <= 3,
             "red times grey: {c:?}"
         );
+    }
+
+    /// #4446: four opaque pictures stacked, the top one covering the
+    /// whole target: drawing starts at it, with the same pixels as the
+    /// top picture alone; a see-through pixel in the top one, or a
+    /// picture smaller than the target, draws everything as before.
+    #[test]
+    fn a_covering_opaque_picture_hides_what_lies_beneath() {
+        let solid = |r: u8, g: u8, b: u8, hole: bool| {
+            let mut pm = Pixmap::new(64, 64).unwrap();
+            pm.fill(tiny_skia::Color::from_rgba8(r, g, b, 255));
+            if hole {
+                pm.pixels_mut()[64 * 32 + 32] = tiny_skia::PremultipliedColorU8::TRANSPARENT;
+            }
+            pm
+        };
+        let page_of = |shapes: Vec<Shape>| {
+            let mut doc = Document::new("t", tracedraw_core::geometry::Size::new(100.0, 100.0));
+            let page = doc.pages[0].id;
+            doc.pages[0].layers[0].shapes = shapes;
+            (doc, page)
+        };
+        let all = Rect::new(-10.0, -10.0, 110.0, 110.0);
+        let opts = RenderOptions {
+            width: 100,
+            height: 100,
+            view: ViewTransform {
+                zoom: 1.0,
+                origin_x: 0.0,
+                origin_y: 100.0,
+                stretch_y: 1.0,
+            },
+            ..RenderOptions::default()
+        };
+        let draw = |doc: &Document, page| {
+            COVER_CUTS.with(|n| n.set(0));
+            let pm = render_page_whole_in(doc, page, &opts, None, None).expect("drawn");
+            (pm, COVER_CUTS.with(|n| n.get()))
+        };
+        let stack = |top_hole: bool| {
+            vec![
+                picture(1, &solid(200, 0, 0, false), all),
+                picture(2, &solid(0, 200, 0, false), all),
+                picture(3, &solid(0, 0, 200, false), all),
+                picture(4, &solid(90, 90, 90, top_hole), all),
+            ]
+        };
+        let (doc, page) = page_of(stack(false));
+        let (four, cuts) = draw(&doc, page);
+        assert_eq!(cuts, 1, "drawing started at the top picture");
+        let (doc, page) = page_of(vec![picture(4, &solid(90, 90, 90, false), all)]);
+        let (one, _) = draw(&doc, page);
+        assert_eq!(four.data(), one.data());
+        // A see-through pixel: everything beneath is drawn.
+        let (doc, page) = page_of(stack(true));
+        let (holed, cuts) = draw(&doc, page);
+        assert_eq!(cuts, 0);
+        assert!(holed.pixels().iter().all(|p| p.alpha() == 255));
+        // A picture not covering the target: as before.
+        let mut small = stack(false);
+        small[3] = picture(4, &solid(90, 90, 90, false), Rect::new(10.0, 10.0, 90.0, 90.0));
+        let (doc, page) = page_of(small);
+        let (_, cuts) = draw(&doc, page);
+        assert_eq!(cuts, 0);
     }
 
     /// A picture shape of `w` x `h` pixels from `pm` over `rect`.
