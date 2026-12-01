@@ -633,6 +633,19 @@ impl App {
         });
     }
 
+    /// The type (and `.cdr` version) a drawing was saved as is where Save
+    /// As starts the next time for a drawing without a file (#4195: a
+    /// `.cdr` version chosen went back to the default each time).
+    fn remember_save_type(&mut self, st: &SaveAsState) {
+        if st.selected_only && st.has_selection {
+            return;
+        }
+        self.settings.formats.save_new_as_cdr = st.cdr;
+        if st.cdr {
+            self.settings.formats.cdr_version = st.version;
+        }
+    }
+
     /// The dialog's Save: check the name and the folder, ask before
     /// replacing a file, keep the properties, then write. True when the
     /// dialog is done.
@@ -668,6 +681,7 @@ impl App {
         // a later frame, with the name and type chosen here.
         if files::ANDROID {
             self.apply_save_as_properties(st);
+            self.remember_save_type(st);
             let cdr = st.cdr;
             let version = st.version;
             let (embed_profile, embed_fonts) = (st.embed_profile, st.embed_fonts);
@@ -708,6 +722,7 @@ impl App {
             return false;
         }
         self.apply_save_as_properties(st);
+        self.remember_save_type(st);
         if !files::WEB {
             self.settings.last_dir = Some(st.dir.clone());
         }
@@ -2061,6 +2076,10 @@ mod tests {
         );
         assert_eq!(app.file.as_deref(), Some(path.as_path()));
         assert_eq!(app.settings.last_dir.as_deref(), Some(dir.as_path()));
+        // A new drawing's Save As starts at that type and version too
+        // (#4195).
+        assert!(app.settings.formats.save_new_as_cdr);
+        assert_eq!(app.settings.formats.cdr_version, 15);
         // The next Save As starts there, as .cdr, at the version the
         // drawing now has, as Save keeps it (#613).
         app.save_as_dialog();
