@@ -35,7 +35,7 @@ pub fn title() -> String {
 }
 
 /// Open the docker now, showing `title` (the one "Opening..." names)
-/// until a real window docks: like Corel's own docker, which shows
+/// until a real window docks: it shows
 /// empty until its program's window arrives, instead of nothing at all
 /// while the program starts (`native_plugins.rs`, launching).
 pub fn opening(app: &mut App, title: &str) {

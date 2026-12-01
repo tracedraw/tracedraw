@@ -2872,7 +2872,7 @@ impl DockerTab {
         DockerTab::PixelHistogram,
     ];
 
-    pub const ALL: [DockerTab; 53] = [
+    pub const ALL: [DockerTab; 54] = [
         DockerTab::Properties,
         DockerTab::Objects,
         DockerTab::Hints,

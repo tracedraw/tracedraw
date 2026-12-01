@@ -159,9 +159,13 @@ fn editable_dropdown(
     let background = ui.painter().add(egui::Shape::Noop);
     let row = ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = 0.0;
-        let text = text.frame(egui::Frame::NONE.inner_margin(egui::Margin::symmetric(4, 2)));
+        let field_w = (width - DROP_ARROW_W).max(8.0);
+        let text = text
+            .frame(egui::Frame::NONE.inner_margin(egui::Margin::symmetric(4, 2)))
+            .clip_text(true)
+            .desired_width(field_w - 8.0);
         let field = ui
-            .add_sized(vec2((width - DROP_ARROW_W).max(24.0), ROW_H), text)
+            .add_sized(vec2(field_w, ROW_H), text)
             .labelled_by(label);
         let arrow = ui
             .add_sized(vec2(DROP_ARROW_W, ROW_H), Button::new("").frame(false))
