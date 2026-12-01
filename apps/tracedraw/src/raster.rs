@@ -1091,6 +1091,9 @@ impl Raster {
             preview: preview.map(|(shapes, transform)| Preview {
                 shapes: shapes.into_iter().collect(),
                 transform,
+                // One revision of the drawing: the frames of a drag
+                // keep what lies beneath the moved objects (#4482).
+                scene: Some(revision),
             }),
             wireframe,
             simulate_overprints,

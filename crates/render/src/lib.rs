@@ -7,6 +7,7 @@
 pub mod accel;
 pub mod bitmap_effects;
 pub mod halftone;
+mod drag_dest;
 mod image_cache;
 
 use tiny_skia::{
@@ -93,6 +94,12 @@ impl ViewTransform {
 pub struct Preview {
     pub shapes: std::collections::HashSet<ShapeId>,
     pub transform: Affine,
+    /// The drawing the drag happens on, named by the caller: frames with
+    /// the same scene (and the same objects moved, page and view) are of
+    /// one drag over one unchanged drawing, so the pixels beneath the
+    /// moved objects are kept from one frame to the next (#4482). `None`
+    /// keeps nothing.
+    pub scene: Option<u64>,
 }
 
 /// The page-space box of every object of a page, worked out once for a
@@ -1165,14 +1172,36 @@ fn render_page_in_bands(
     // band: resolving them looks through all their objects for fields to
     // fill in (#4594).
     let layers = doc.layers_drawn_for_page(page).ok()?;
-    let (lens, blur_mm) = page_reach_in(doc, &layers);
+    // The frames of a drag on one drawing share its reach and boxes
+    // (#4518); other pictures work them out for themselves.
+    let shared = opts
+        .preview
+        .as_ref()
+        .and_then(|p| p.scene)
+        .filter(|_| opts.focus.is_none())
+        .map(|scene| {
+            drag_dest::prepared(doc, page, scene, || {
+                (page_reach_in(doc, &layers), page_bounds_in(&layers))
+            })
+        });
+    let (lens, blur_mm) = match &shared {
+        Some(p) => p.0,
+        None => page_reach_in(doc, &layers),
+    };
     if lens {
         return None;
     }
     let bands = band_layout(h, cores, blur_margin(blur_mm, opts.view.zoom))?;
     // Every band's culling asks every object's box: work the boxes out
     // once here instead of once per band (#3559).
-    let boxes = page_bounds_in(&layers);
+    let own;
+    let boxes = match &shared {
+        Some(p) => &p.1,
+        None => {
+            own = page_bounds_in(&layers);
+            &own
+        }
+    };
     let parts: Vec<Option<Pixmap>> = std::thread::scope(|sc| {
         let handles: Vec<_> = bands
             .iter()
@@ -1180,7 +1209,7 @@ fn render_page_in_bands(
                 let mut o = opts.clone();
                 o.height = ry1 - ry0;
                 o.view.origin_y = opts.view.origin_y - ry0 as f64;
-                let (boxes, layers) = (&boxes, &layers[..]);
+                let layers = &layers[..];
                 sc.spawn(move || render_page_whole_layers(doc, page, &o, cancel, Some(boxes), Some(layers)))
             })
             .collect();
@@ -1323,10 +1352,39 @@ fn render_page_whole_layers(
     } else {
         covering_picture(&mut r, layers, opts)
     };
+    // A frame of a live drag: what lies beneath the first moved object,
+    // kept by an earlier frame of the same drag, and drawing starts at
+    // that object (#4482, #4518); or, first, kept as this frame reaches
+    // it.
+    let drag = if rest_hidden {
+        None
+    } else if opts.preview.is_some() {
+        drag_dest::look(doc, page.id, opts, layers)
+    } else {
+        drag_dest::idle();
+        None
+    };
+    let resume = drag.as_ref().and_then(|d| {
+        let saved = d.saved.as_ref()?;
+        (saved.width() == r.pixmap.width() && saved.height() == r.pixmap.height()).then(|| {
+            r.pixmap.data_mut().copy_from_slice(saved.data());
+            #[cfg(test)]
+            drag_dest::RESTORED.with(|n| n.set(n.get() + 1));
+            d.cut
+        })
+    });
+    let mut keep_at = drag.as_ref().filter(|_| resume.is_none()).map(|d| d.cut);
+    let keep_now = |r: &Renderer<'_>, keep_at: &mut Option<(usize, usize)>| {
+        if let (Some(d), Some(_)) = (drag.as_ref(), keep_at.take()) {
+            if !r.cancel.is_some_and(|c| c.load(std::sync::atomic::Ordering::Relaxed)) {
+                d.keep(r.pixmap);
+            }
+        }
+    };
     if let Some(bg) = page
         .background
         .as_ref()
-        .filter(|_| !rest_hidden && cut.is_none())
+        .filter(|_| !rest_hidden && cut.is_none() && resume.is_none())
     {
         let mut bg_shape = Shape::new(
             tracedraw_core::ShapeId(0),
@@ -1345,10 +1403,11 @@ fn render_page_whole_layers(
         if !layer.visible || rest_hidden {
             continue;
         }
-        // Below the covering picture: nothing to draw (it is drawn).
-        let from = match cut {
+        // Below the covering picture (it is drawn), or beneath the
+        // first moved object (its pixels are restored): nothing to draw.
+        let from = match cut.map(|(l, s)| (l, s + 1)).or(resume) {
             Some((cl, _)) if li < cl => continue,
-            Some((cl, cs)) if li == cl => cs + 1,
+            Some((cl, cs)) if li == cl => cs,
             _ => 0,
         };
         // The objects' reach listed once for all bands (#4334): those
@@ -1360,6 +1419,9 @@ fn render_page_whole_layers(
             .and_then(|b| b.top.get(&layer.id))
             .filter(|t| t.len() == layer.shapes.len());
         for (i, shape) in layer.shapes.iter().enumerate().skip(from) {
+            if keep_at == Some((li, i)) {
+                keep_now(&r, &mut keep_at);
+            }
             if let Some(Some(b)) = top.map(|t| t[i]) {
                 if b.x1 < visible.x0 || b.x0 > visible.x1 || b.y1 < visible.y0 || b.y0 > visible.y1 {
                     continue;
@@ -1371,6 +1433,10 @@ fn render_page_whole_layers(
             let extra = r.child_transform(shape, Affine::IDENTITY);
             r.draw_shape(shape, extra);
         }
+    }
+    // No moved object drawn on this page: all of it is what lies beneath.
+    if keep_at.is_some_and(|(l, _)| l >= layers.len()) {
+        keep_now(&r, &mut keep_at);
     }
     // Focus mode: everything fades, then the objects in focus are drawn
     // again over it as they are.
@@ -8344,6 +8410,7 @@ mod tests {
             preview: Some(Preview {
                 shapes: (100..100 + n).map(tracedraw_core::ShapeId).collect(),
                 transform: Affine::translate((0.0, 1.0)),
+                scene: None,
             }),
             ..RenderOptions::default()
         };
@@ -8813,6 +8880,7 @@ mod tests {
         opts.preview = Some(Preview {
             shapes: [tracedraw_core::ShapeId(1)].into_iter().collect(),
             transform: Affine::translate((0.0, 40.0)),
+            scene: None,
         });
         let pm = render_page(&doc, page, &opts).unwrap();
         // The red square moved up by 40 mm; the blue one stayed.
@@ -14386,6 +14454,81 @@ mod band_tests {
         assert_eq!(PAINT_RESOLVES.with(|n| n.get()), 1);
         assert_eq!(shared.data(), own.data());
         assert_eq!(page_reach_in(&doc, &layers), page_reach(&doc, page));
+    }
+
+    /// #4482: the frames of a drag after the first start from the pixels
+    /// kept beneath the moved object, with the same picture, byte for
+    /// byte, as drawing the whole page: in bands and whole, with the
+    /// object moved each frame, a half-transparent object above it, and a
+    /// change of view drawing everything again.
+    #[test]
+    fn a_drag_keeps_what_lies_beneath_the_moved_object() {
+        drag_dest::forget();
+        let mut doc = Document::new("t", tracedraw_core::geometry::Size::new(400.0, 400.0));
+        let page = doc.pages[0].id;
+        let rect = |id: u64, r: Rect, c: Color| {
+            let mut s = Shape::new(
+                tracedraw_core::ShapeId(id),
+                ShapeKind::Rect {
+                    rect: r,
+                    radius: 3.0,
+                    corners: None,
+                },
+            );
+            s.fill = Fill::Solid(c);
+            s
+        };
+        let mut above = rect(4, Rect::new(50.0, 50.0, 350.0, 350.0), Color::rgb8(0, 0, 200));
+        above.opacity = 0.5;
+        doc.pages[0].layers[0].shapes = vec![
+            picture(1, &{
+                let mut pm = Pixmap::new(32, 32).unwrap();
+                pm.fill(tiny_skia::Color::from_rgba8(200, 30, 30, 255));
+                pm
+            }, Rect::new(0.0, 0.0, 400.0, 400.0)),
+            rect(2, Rect::new(20.0, 20.0, 380.0, 120.0), Color::rgb8(0, 160, 0)),
+            rect(3, Rect::new(100.0, 100.0, 200.0, 200.0), Color::rgb8(240, 200, 0)),
+            above,
+        ];
+        let frame = |dx: f64, zoom: f64, scene: Option<u64>| {
+            let opts = RenderOptions {
+                width: 600,
+                height: 600,
+                view: ViewTransform {
+                    zoom,
+                    origin_x: 0.0,
+                    origin_y: 600.0,
+                    stretch_y: 1.0,
+                },
+                preview: Some(Preview {
+                    shapes: [tracedraw_core::ShapeId(3)].into_iter().collect(),
+                    transform: Affine::translate((dx, dx / 2.0)),
+                    scene,
+                }),
+                ..RenderOptions::default()
+            };
+            let banded = render_page(&doc, page, &opts).expect("drawn");
+            let whole = render_page_whole(&doc, page, &opts, None).expect("drawn");
+            (banded, whole)
+        };
+        drag_dest::RESTORED.with(|n| n.set(0));
+        let (first, first_whole) = frame(0.0, 1.5, Some(7));
+        assert_eq!(drag_dest::RESTORED.with(|n| n.get()), 0, "nothing kept yet");
+        for (step, dx) in [10.0, 25.0, 40.0].into_iter().enumerate() {
+            let (kept, kept_whole) = frame(dx, 1.5, Some(7));
+            let (fresh, fresh_whole) = frame(dx, 1.5, None);
+            assert_eq!(kept.data(), fresh.data(), "banded frame {step}");
+            assert_eq!(kept_whole.data(), fresh_whole.data(), "whole frame {step}");
+        }
+        assert!(drag_dest::RESTORED.with(|n| n.get()) >= 3, "started from kept pixels");
+        // Another zoom: drawn whole again, the same as without keeping.
+        drag_dest::RESTORED.with(|n| n.set(0));
+        let (zoomed, _) = frame(10.0, 1.2, Some(7));
+        assert_eq!(drag_dest::RESTORED.with(|n| n.get()), 0);
+        assert_eq!(zoomed.data(), frame(10.0, 1.2, None).0.data());
+        assert_ne!(first.data(), zoomed.data());
+        drop(first_whole);
+        drag_dest::forget();
     }
 
     /// A picture shape of `w` x `h` pixels from `pm` over `rect`.
