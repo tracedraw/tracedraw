@@ -1164,18 +1164,34 @@ impl App {
     /// guideline can still be taken anywhere else along it (#4651). The
     /// rotation handles of a guideline in rotate mode win over everything.
     pub fn guide_wins_press(&self, p: Point) -> bool {
-        if self.guide_rotate.is_some() {
+        // Only the rotation handles and centre win: elsewhere a guideline
+        // in rotate mode is picked like any other, so a line lying on it
+        // can still be clicked (#4651: once the guideline showed its
+        // handles, every click went to it).
+        if self.guide_rotate.is_some() && (self.guide_rotate_handle_at(p) || self.guide_pivot_at(p)) {
             return true;
         }
         if self.over_selection(p) == Some(true) {
             return false;
         }
         let fill_open = self.doc().metadata.fill_open_curves;
-        let tol = self.object_pick_tol();
-        let on_outline = self
-            .hit_chain(p)
-            .last()
-            .and_then(|id| self.doc().find_shape(*id).map(|s| (*id, s)))
+        // As far from the outline as the guideline itself is picked: a
+        // line on a guideline is taken wherever the guideline would be
+        // (#4651: a click just beside a thin line took the guideline).
+        let tol = self.object_pick_tol().max(crate::guides::GUIDE_PICK_PX / self.view.zoom.max(1e-6) as f64);
+        let near = self.hit_chain(p).last().copied().or_else(|| {
+            self.page_layers()
+                .into_iter()
+                .rev()
+                .filter(|l| l.visible && !l.locked && self.layer_in_reach(l.id))
+                .flat_map(|l| l.shapes.iter().rev())
+                .find(|s| {
+                    !s.locked && s.visible && !self.outside_clip_edit(s.id) && self.shape_hit(s, p, tol)
+                })
+                .map(|s| s.id)
+        });
+        let on_outline = near
+            .and_then(|id| self.doc().find_shape(id).map(|s| (id, s)))
             .is_some_and(|(id, s)| {
                 let unfilled = (s.kind.is_open_curve() && !fill_open)
                     || (matches!(s.fill, Fill::None)
@@ -4986,7 +5002,7 @@ impl App {
             Drag::ZoomBox { start, current } => {
                 let r = Rect::from_points(start, current);
                 if r.width() > 0.5 && r.height() > 0.5 {
-                    self.view.fit(r, self.canvas_rect);
+                    self.view.fit_tight(r, self.canvas_rect);
                     self.end_zoom_one_shot();
                 }
             }

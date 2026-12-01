@@ -514,6 +514,7 @@ fn exact(key: &str) -> Option<Src> {
         }
         "tpl.more" => Src::Action(Action::Template),
         "welcome.remove_recent" => Src::B(B::Minus),
+        "dialog.remove_all_tabs" => Src::B(B::Clear),
         "dialog.rename_entry" => Src::B(B::Rename),
         // AI, scripts, macros.
         "ai.refresh_models" | "aiui.test" => Src::B(B::Refresh),

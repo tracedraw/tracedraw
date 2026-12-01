@@ -196,6 +196,22 @@ impl App {
         }
     }
 
+    /// The box of the clip frame whose contents are being edited.
+    pub(crate) fn edited_clip_frame_box(&self) -> Option<Rect> {
+        if !self.editing_clip_contents() {
+            return None;
+        }
+        let b = self
+            .clip_frame_edit
+            .as_ref()
+            .and_then(|(frame, _)| self.doc().find_shape(*frame))
+            .map(|f| f.bounds())?;
+        [b.x0, b.y0, b.x1, b.y1]
+            .iter()
+            .all(|v| v.is_finite())
+            .then_some(b)
+    }
+
     /// Align to the last-selected object; with one object, to the page
     /// (the menu, the L, R, T, B, E, C and P keys and scripts).
     pub fn align(&mut self, how: Align) {
@@ -216,7 +232,10 @@ impl App {
         if shapes.is_empty() {
             return;
         }
-        let page = self.page_rect();
+        // Inside a clip frame being edited, the frame takes the page's
+        // place: its contents line up with its box, as the page's
+        // objects do with the page (#4734).
+        let page = self.edited_clip_frame_box().unwrap_or_else(|| self.page_rect());
         let c = page.center();
         let target: Rect = match to {
             _ if how == Align::CenterPage => page,
@@ -1121,10 +1140,42 @@ impl App {
             .collect();
         let mut order = ids.clone();
         order.sort_by_key(|id| std::cmp::Reverse(self.doc().locate(*id).map_or(0, |(_, i)| i)));
-        let cmds: Vec<Command> = order
-            .iter()
-            .map(|id| Command::BreakApartKeepHoles { shape: *id })
-            .collect();
+        // A text (or other object that is not a curve yet) becomes curves
+        // first, in the same undo step: on a word not converted the
+        // command did nothing at all (#3700).
+        let symbols = self.doc().symbols.clone();
+        let mut cmds: Vec<Command> = Vec::new();
+        for id in &order {
+            let shape = self.doc().find_shape(*id).cloned();
+            if let Some(s) = shape.filter(|s| {
+                !matches!(
+                    s.kind,
+                    ShapeKind::Path { .. }
+                        | ShapeKind::ClipFrame { .. }
+                        | ShapeKind::Group { .. }
+                        | ShapeKind::Table(_)
+                        | ShapeKind::SymbolInstance { .. }
+                        | ShapeKind::Bitmap { .. }
+                ) && s.converts_to_curves()
+            }) {
+                let engine = &mut self.engine;
+                let mut next_id = || engine.new_shape_id();
+                if let Some(c) = s.converted_to_curves(&symbols, &mut next_id) {
+                    cmds.push(Command::SetShapeKind {
+                        shape: s.id,
+                        kind: c.kind,
+                    });
+                    if c.effects != s.effects || c.parked_effects != s.parked_effects {
+                        cmds.push(Command::SetEffectStack {
+                            shape: s.id,
+                            effects: c.effects,
+                            parked: c.parked_effects,
+                        });
+                    }
+                }
+            }
+            cmds.push(Command::BreakApartKeepHoles { shape: *id });
+        }
         if cmds.is_empty() {
             return;
         }
@@ -3586,6 +3637,24 @@ mod curves_and_target_tests {
         );
         app.select(vec![circle, frame]);
         (app, frame, circle)
+    }
+
+    /// #4734: inside a clip frame being edited, Align Left (L) and
+    /// Center to Page (P) line a content up with the frame, not the page.
+    #[test]
+    fn align_inside_an_edited_clip_frame_takes_the_frame() {
+        let (mut app, frame, _) = clip_frame_and_circle();
+        app.select(vec![frame]);
+        app.edit_clip_frame();
+        assert!(app.editing_clip_contents());
+        let inner = app.selection.clone();
+        assert_eq!(inner.len(), 1);
+        app.align(crate::ops::Align::Left);
+        let b = app.doc().find_shape(inner[0]).expect("content").bounds();
+        assert!((b.x0 - 10.0).abs() < 1e-6, "{b:?}");
+        app.align(crate::ops::Align::CenterPage);
+        let b = app.doc().find_shape(inner[0]).expect("content").bounds();
+        assert!((b.center().x - 30.0).abs() < 1e-6 && (b.center().y - 30.0).abs() < 1e-6, "{b:?}");
     }
 
     /// The clip frames on the page with what each holds.

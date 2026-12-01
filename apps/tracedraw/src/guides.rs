@@ -12,6 +12,8 @@ use tracedraw_core::{
 
 /// Screen distance (px) within which a click picks a guideline.
 const PICK_PX: f64 = 4.0;
+/// How near a guideline, in screen pixels, a click picks it.
+pub(crate) const GUIDE_PICK_PX: f64 = PICK_PX;
 /// Screen distance from the pivot to each rotation handle of a guideline
 /// in rotate mode (second click on a selected guideline).
 pub const ROTATE_HANDLE_PX: f64 = 70.0;
@@ -2051,6 +2053,17 @@ mod tests {
         assert_eq!(app.hit_test(on_line), Some(id));
         assert!(!app.guide_wins_press(on_line));
         assert!(app.guide_wins_press(Point::new(70.0, 50.0)));
+        // Just beside the line, where the guideline is still picked, the
+        // line wins too.
+        let tol = GUIDE_PICK_PX / app.view.zoom.max(1e-6) as f64;
+        assert!(!app.guide_wins_press(Point::new(25.0, 50.0 + tol * 0.9)));
+        // With the guideline in rotate mode, the line still takes a click
+        // away from the handles and centre.
+        app.select(Vec::new());
+        assert!(app.click_guide(Point::new(70.0, 50.0), false));
+        assert!(app.click_guide(Point::new(70.0, 50.0), false));
+        assert!(app.guide_rotate.is_some());
+        assert!(!app.guide_wins_press(on_line));
     }
 
     /// keeping its distance from it (#1850).

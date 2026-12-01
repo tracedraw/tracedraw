@@ -9381,6 +9381,15 @@ fn paragraph_dialog(app: &mut App, ctx: &Context, which: &Dialog, close: &mut bo
                     );
                 }
                 let mut remove = None;
+                // The list scrolls in a room of its own, so the window keeps
+                // its size as tabs are added or removed (#4551).
+                let row_h = ui.spacing().interact_size.y + ui.spacing().item_spacing.y;
+                egui::ScrollArea::vertical()
+                    .id_salt("tab_stops_list")
+                    .min_scrolled_height(row_h * 6.0)
+                    .max_height(row_h * 6.0)
+                    .auto_shrink([false, false])
+                    .show(ui, |ui| {
                 for (i, t) in p.tabs.iter_mut().enumerate() {
                     ui.horizontal(|ui| {
                         let tip = crate::ui::tips::pair("dialog.tab_stop", "dialog.tab_stop_desc");
@@ -9420,6 +9429,7 @@ fn paragraph_dialog(app: &mut App, ctx: &Context, which: &Dialog, close: &mut bo
                         }
                     });
                 }
+                    });
                 if let Some(i) = remove {
                     p.tabs.remove(i);
                     changed = true;
@@ -9446,6 +9456,18 @@ fn paragraph_dialog(app: &mut App, ctx: &Context, which: &Dialog, close: &mut bo
                     .clicked()
                 {
                     p.tabs.push(TabStop::left(next_tab_position(&p.tabs)));
+                    changed = true;
+                }
+                // Every tab stop at once (#4551).
+                if ui
+                    .add_enabled(
+                        !p.tabs.is_empty(),
+                        crate::ui::btn_icons::Ib::new("dialog.remove_all_tabs"),
+                    )
+                    .rich_tip(crate::ui::tips::keyed("dialog.remove_all_tabs"))
+                    .clicked()
+                {
+                    p.tabs.clear();
                     changed = true;
                 }
             }

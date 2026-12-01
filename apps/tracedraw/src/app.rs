@@ -11562,6 +11562,13 @@ impl App {
             st.selection_only = true;
         }
         let skip = self.settings.formats.skip_export_dialog && !show_options;
+        // With the options window turned off there is no Selected only box
+        // to tick: a selection is what goes (#4256: the toolbar's Export
+        // wrote the whole page with objects selected). Shift shows the
+        // window to choose otherwise.
+        if skip {
+            st.selection_only = !self.selection.is_empty();
+        }
         if EXPORT_FILE_FIRST {
             choose_export_file(self, st, skip);
         } else if skip {
@@ -12810,10 +12817,7 @@ impl App {
             self.fit_pending = true;
             return;
         };
-        self.view.fit(
-            b.inflate(b.width() * 0.05 + 1.0, b.height() * 0.05 + 1.0),
-            self.canvas_rect,
-        );
+        self.view.fit_tight(b, self.canvas_rect);
     }
 
     /// The bounds of what the current page draws: its objects with their
@@ -12841,10 +12845,7 @@ impl App {
     pub fn zoom_to_selection(&mut self) {
         self.note_view_step(crate::view_steps::ViewStep::FitSelection);
         if let Some(b) = self.selection_bounds() {
-            self.view.fit(
-                b.inflate(b.width() * 0.1 + 1.0, b.height() * 0.1 + 1.0),
-                self.canvas_rect,
-            );
+            self.view.fit_tight(b, self.canvas_rect);
         }
     }
 

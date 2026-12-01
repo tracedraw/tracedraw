@@ -468,16 +468,39 @@ impl App {
         let moved = if keep_from { ends.1 } else { ends.0 };
         let other = if keep_from { c.from } else { c.to };
         let tol = self.anchor_tolerance().max(0.5);
-        let target = self.doc().all_layers().flat_map(|l| l.shapes.iter()).find_map(|s| {
-            if s.id == id || s.id == other || Connection::of(s).is_some() {
-                return None;
-            }
-            let p = self
-                .anchors_of(s.id)
-                .into_iter()
-                .find(|p| (*p - moved).hypot() <= tol)?;
-            Some((s.id, p))
-        })?;
+        let target = self
+            .doc()
+            .all_layers()
+            .flat_map(|l| l.shapes.iter())
+            .find_map(|s| {
+                if s.id == id || s.id == other || Connection::of(s).is_some() {
+                    return None;
+                }
+                let p = self
+                    .anchors_of(s.id)
+                    .into_iter()
+                    .find(|p| (*p - moved).hypot() <= tol)?;
+                Some((s.id, p))
+            })
+            .or_else(|| {
+                // Dropped on an object away from its anchors: joined right
+                // where it was put, as a custom anchor (#3860: an end moved
+                // with the Shape tool to another place on an object let the
+                // connector go). The topmost object there wins.
+                let layers: Vec<_> = self.doc().all_layers().collect();
+                layers
+                    .iter()
+                    .rev()
+                    .flat_map(|l| l.shapes.iter().rev())
+                    .find(|s| {
+                        s.id != id
+                            && s.id != other
+                            && Connection::of(s).is_none()
+                            && s.visible
+                            && s.bounds().inflate(tol, tol).contains(moved)
+                    })
+                    .map(|s| (s.id, moved))
+            })?;
         let (obj, p) = target;
         let b = self.anchor_box(obj)?;
         let mut c2 = c.clone();
@@ -691,8 +714,9 @@ mod tests {
     }
 
     /// #3860: an end of a connector dragged onto another anchor (of the
-    /// same object or another one) joins it there and stays attached;
-    /// dropped away from any anchor it is let go, as before.
+    /// same object or another one) joins it there and stays attached, and
+    /// so does one dropped elsewhere on an object; dropped away from every
+    /// object it is let go, as before.
     #[test]
     fn a_connector_end_dragged_onto_an_anchor_joins_it_there() {
         let mut app = App::headless();
@@ -737,7 +761,12 @@ mod tests {
         drag_end(&mut app, left);
         let k = Connection::of(&app.doc().shape_on_page(c).expect("c")).expect("joined to d");
         assert_eq!((k.from, k.to), (a, d));
-        // Away from every anchor: let go.
+        // On d away from its anchors: joined right there.
+        drag_end(&mut app, Point::new(66.0, 73.0));
+        let k = Connection::of(&app.doc().shape_on_page(c).expect("c")).expect("joined inside d");
+        assert_eq!((k.from, k.to), (a, d));
+        assert!((ends(&app, c).1 - Point::new(66.0, 73.0)).hypot() < 1e-6);
+        // Away from every object: let go.
         drag_end(&mut app, Point::new(200.0, 200.0));
         assert!(Connection::of(&app.doc().shape_on_page(c).expect("c")).is_none());
     }

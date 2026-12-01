@@ -31404,8 +31404,8 @@ fn the_zoom_tool_brings_the_point_clicked_to_the_middle() {
     assert!(r.top() > app.canvas_rect.top(), "the top edge in view");
 }
 
-/// Zoom to fit (F4) leaves a margin round a drop shadow too, not only
-/// round the objects' own outlines (#2898).
+/// Zoom to fit (F4) keeps a drop shadow in view too, not only the
+/// objects' own outlines (#2898).
 #[test]
 fn zoom_to_fit_leaves_room_round_a_shadow() {
     let (_ctx, mut app, id) = setup();
@@ -31432,7 +31432,11 @@ fn zoom_to_fit_leaves_room_round_a_shadow() {
         canvas.right() - r.right(),
         canvas.bottom() - r.bottom(),
     ] {
-        assert!(gap >= 40.0, "{gap} px between the shadow and the edge");
+        // A thin edge, as Zoom to Selection (#4093).
+        assert!(
+            gap >= crate::view::TIGHT_FIT_MARGIN - 0.01,
+            "{gap} px between the shadow and the edge"
+        );
     }
 }
 
@@ -33187,4 +33191,30 @@ fn a_slow_resize_stops_on_guidelines_and_lines() {
         app.select(vec![id]);
         frame(&ctx, &mut app, Vec::new(), Modifiers::NONE);
     }
+}
+
+/// #3700: Break Apart Keeping Holes on a text not converted to curves
+/// converts it first, in the same undo step; it did nothing at all.
+#[test]
+fn break_apart_keeping_holes_converts_a_text_first() {
+    let mut app = App::headless();
+    let id = app
+        .new_shape(ShapeKind::Text {
+            spans: vec![tracedraw_core::TextSpan::new("ONE", "Arial", 48.0)],
+            origin: Point::new(20.0, 100.0),
+            frame: None,
+            align: tracedraw_core::TextAlign::Left,
+            para: Default::default(),
+            on_path: None,
+        })
+        .expect("a text");
+    app.select(vec![id]);
+    app.break_apart_keep_holes();
+    assert!(!app.selection.is_empty());
+    assert!(app
+        .selection
+        .iter()
+        .filter_map(|s| app.doc().find_shape(*s))
+        .all(|s| matches!(s.kind, ShapeKind::Path { .. })));
+    assert_eq!(app.engine.undo_label(), Some("Break Apart"));
 }
