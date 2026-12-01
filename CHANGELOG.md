@@ -4,7 +4,7 @@ Versions follow the tags of this repository; every push to `main` also
 publishes a nightly build. [`docs/features.md`](docs/features.md) has the
 full, row-by-row status.
 
-## Unreleased
+## 0.56.0 (2026-12-01)
 
 - Open .cdr version 16 and newer: the colours of a fountain fill keep their own transparency, so a gradient that fades out to clear shows what lies beneath; it opened opaque (#3866).
 - File > Publish to PDF asks for the file name first, in the folder a file was last exported to, as File > Export does; the PDF's settings follow, so several parts of a drawing go one after another to the same folder (#4237).
@@ -20,7 +20,7 @@ full, row-by-row status.
 - Drawing: a partly transparent object casts its drop shadow once (#4766); the frame background of a partly transparent paragraph text is laid down once (#4770); a lens follows its object's opacity, and at 0% leaves what lies beneath as it is (#4769); Blend If keeps the object's Gaussian blur, grain and feather (#4768); a simulated overprint at partial opacity multiplies with what lies beneath (#4767).
 - Drawing in bands: additional outlines, feather and lenses inside symbols count in the room each band takes, and pictures on half pixels round the same in a band as in the whole picture, so no part is cut off or moved at a band's edge (#4761, #4762, #4763, #4764).
 - Snapping: a moved object snaps a corner, its centre or the grabbed point onto the crossing of a slanted guideline with another guideline (#4751).
-- Shape Builder: with Use Grid on, an isometric or other angled grid from the Grid panel cuts along its own slanted lines (#4743).
+- Merging overlapping parts with a drag: with Use Grid on, an isometric or other angled grid from the Grid panel cuts along its own slanted lines (#4743).
 - Shape tool: Curve smoothness reduces the nodes of a clip frame's frame (#4732).
 - Quick Export panel (Window > Panels): exports the selection, the page or all pages to PNG, JPEG, BMP, TIFF, ICO, WebP, PDF, SVG or PSD in one click, each object on its own or together, with resolution, scale, CMYK for JPEG, TIFF and PDF, ICO sizes from 16 to 256 pixels and the last six output folders (PR #4530 by muchenkezhan).
 - Fit Objects to Path: presets keep a motif and its placement settings to use again in any drawing, in a searchable library with pictures; applying one is one undo step, and a live preset follows later edits of its path (#4304; PR #4305 by awd-studio).
@@ -35,8 +35,8 @@ full, row-by-row status.
 - Export with the options window turned off exports the selection when something is selected, as there is no Selected only box to tick; it wrote the whole page (#4256).
 - Options > Zoom, Pan, Same view on every page keeps the view where it was from the page's centre, so pages of another size show the same part at the same zoom (#4538).
 - Objects panel: while a row is dragged, the mouse wheel scrolls the list, and holding the row near the list's top or bottom edge scrolls it on, so an object can be taken far up or down a long list (#4782).
-- Shape Builder: a segment under the pointer is the only thing marked; the area beside it was lit as well (#4747).
-- Shape Builder: a clip frame's outline makes parts with the other selected objects; the clip frame, its frame and its contents are never cut (#4558).
+- Merging overlapping parts with a drag: a segment under the pointer is the only thing marked; the area beside it was lit as well (#4747).
+- Merging overlapping parts with a drag: a clip frame's outline makes parts with the other selected objects; the clip frame, its frame and its contents are never cut (#4558).
 - Line ends: the open arrow is two strokes at 45 degrees as wide as the line, joined in a sharp point; it was a wide, blunt chevron (#4176).
 - Drawing: a knockout group draws a member at full opacity once (#4774); selected linked text frames draw their chain's links once (#4775); the property bar works out the box being drawn once a frame (#4771).
 
