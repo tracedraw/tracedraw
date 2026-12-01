@@ -1704,8 +1704,14 @@ impl App {
         // read (#2514).
         // Cells a spreadsheet copied come with a metafile or PDF of them
         // too: the cells make a table, not that picture of them (#4633).
+        // One column of cells has no tab: with the metafile beside it, its
+        // lines each ended make cells too, in their own characters (#4555:
+        // Cyrillic cells came in as the metafile's question marks).
+        let had_vector = content.vector.is_some();
         let cells = content.text.as_deref().is_some_and(|t| {
-            crate::table_clipboard::looks_tabular(t) || t.contains('\t')
+            crate::table_clipboard::looks_tabular(t)
+                || t.contains('\t')
+                || (had_vector && crate::table_clipboard::spreadsheet_cells(t))
         });
         if content.files.is_empty() && !cells {
             if let Some(bytes) = content.vector.take() {
@@ -1784,7 +1790,7 @@ impl App {
         // With the picture, one row or one column of cells counts too
         // (cells, each line ended): a spreadsheet offers both, a picture
         // copied with a caption does not end its lines so (#4422).
-        let with_picture = content.image.is_some();
+        let with_picture = content.image.is_some() || content.vector.is_some();
         let cells = content.text.as_deref().is_some_and(|t| {
             crate::table_clipboard::looks_tabular(t)
                 || (with_picture && crate::table_clipboard::spreadsheet_cells(t))

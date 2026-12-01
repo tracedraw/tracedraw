@@ -418,6 +418,15 @@ mod tests {
             ..Default::default()
         });
         assert!(app.lone_selected_table().is_some(), "a table, not the drawing");
+        // One column of Cyrillic cells with only the metafile, no picture
+        // (#4555): the cells, in their own letters.
+        let mut app = App::headless();
+        app.paste_from(crate::clipboard::ClipboardContent {
+            text: Some("Привет\r\n\r\nмир\r\n".into()),
+            vector: Some(svg.to_vec()),
+            ..Default::default()
+        });
+        assert!(app.lone_selected_table().is_some(), "a table from one column");
         // A drawing with plain text is the drawing.
         let mut app = App::headless();
         app.paste_from(crate::clipboard::ClipboardContent {
