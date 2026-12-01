@@ -12140,7 +12140,14 @@ impl App {
         let library = is_symbol_library_path(&path);
         let read = Self::open_cdr(&path).map(|(doc, _)| doc);
         let carried = read.as_ref().ok().map(|d| d.cmyk_profile.clone());
-        self.import_document_with(read, library);
+        // Several pages: which, and where, asked as for a PDF (#4693).
+        let asked = match &read {
+            Ok(doc) if !library => self.ask_drawing_pages(&path, doc),
+            _ => false,
+        };
+        if !asked {
+            self.import_document_with(read, library);
+        }
         if let Some(carried) = carried {
             self.warn_import_profile(carried.as_ref());
         }
