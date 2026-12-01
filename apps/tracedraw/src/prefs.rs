@@ -1055,9 +1055,12 @@ impl FormatPrefs {
             } else {
                 d.bleed_mm
             },
-            pdf_compress: self.pdf_compress,
+            // Compress pictures and Target file size start off each time
+            // (#4749): a file compressed once stayed compressed in every
+            // export after. Their quality and size are kept.
+            pdf_compress: false,
             pdf_quality: self.pdf_quality.clamp(1, 100),
-            pdf_target: self.pdf_target,
+            pdf_target: false,
             pdf_target_mb: if self.pdf_target_mb.is_finite() && self.pdf_target_mb > 0.0 {
                 self.pdf_target_mb.min(10_000.0)
             } else {
@@ -1406,6 +1409,27 @@ impl CurvePrefs {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// #4749: Compress pictures and Target file size start off in every
+    /// export, whatever the last one chose; the quality and size chosen
+    /// are kept for when they are ticked again.
+    #[test]
+    fn pdf_compression_starts_off_in_each_export() {
+        let st = ExportState {
+            pdf_compress: true,
+            pdf_quality: 40,
+            pdf_target: true,
+            pdf_target_mb: 2.5,
+            ..ExportState::default()
+        };
+        let mut prefs = FormatPrefs::default();
+        prefs.remember(&st);
+        let next = prefs.state();
+        assert!(!next.pdf_compress);
+        assert!(!next.pdf_target);
+        assert_eq!(next.pdf_quality, 40);
+        assert_eq!(next.pdf_target_mb, 2.5);
+    }
 
     /// Export presets keep the format and its settings under a name;
     /// choosing one puts them back; they can be renamed and deleted, and

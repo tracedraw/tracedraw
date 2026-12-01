@@ -1815,6 +1815,29 @@ mod tests {
         assert!(fit <= plain / 8 + 1, "{fit} <= {}", plain / 8);
     }
 
+    /// #4748: the Export dialog's PDF size is written on a worker thread,
+    /// from a copy of the drawing taken on the interface's: the drawing
+    /// changed after the copy does not change the size made.
+    #[test]
+    fn the_pdf_estimate_is_made_on_a_worker_thread() {
+        let mut app = App::headless();
+        app.open_document(picture_doc(), None);
+        let st = crate::ui::dialogs::ExportState {
+            format: crate::ui::dialogs::EXPORT_FORMATS
+                .iter()
+                .position(|(_, e)| *e == "pdf")
+                .expect("pdf"),
+            pdf_compress: true,
+            pdf_quality: 30,
+            ..Default::default()
+        };
+        let here = crate::export::estimated_pdf_size(&app, &st).expect("a size");
+        let job = crate::export::pdf_size_job(&app, &st);
+        app.open_document(Document::new("Empty", Size::new(10.0, 10.0)), None);
+        let there = std::thread::spawn(job).join().expect("joined");
+        assert_eq!(there, Some(here));
+    }
+
     fn app_with_two_pages() -> App {
         let mut app = App::headless();
         let mut doc = Document::new("Leaflet", Size::new(100.0, 50.0));

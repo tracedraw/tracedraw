@@ -5327,21 +5327,78 @@ fn pdf_estimate_key(preview_key: u64, st: &ExportState) -> u64 {
     h.finish()
 }
 
+/// The Export dialog's PDF size: the one shown and the key it was made
+/// for, and the one being made on a worker thread.
+#[derive(Clone, Default)]
+struct PdfEstimate {
+    shown: Option<(u64, Option<usize>)>,
+    making: Option<(u64, PdfEstimateSlot)>,
+}
+
+type PdfEstimateSlot = std::sync::Arc<std::sync::Mutex<Option<Option<usize>>>>;
+
 /// The estimated size of the PDF export, made again when its settings
 /// change but not while a slider or field is being dragged, so the
-/// Compress pictures slider moves smoothly (#4452).
+/// Compress pictures slider moves smoothly (#4452). The PDF is written on
+/// a worker thread (#4748): with Compress pictures or a target size on a
+/// large drawing it took long enough for the system to call the window
+/// not responding. `None` until the size for the settings shown is
+/// known; one size is made at a time.
 fn pdf_estimate(app: &App, ui: &Ui, st: &ExportState, preview_key: u64) -> Option<usize> {
     let id = egui::Id::new("export_pdf_estimate");
     let key = pdf_estimate_key(preview_key, st);
-    let cached = ui.ctx().data(|d| d.get_temp::<(u64, Option<usize>)>(id));
-    if let Some((k, bytes)) = cached {
-        if k == key || ui.input(|i| i.pointer.any_down()) {
-            return bytes;
+    let mut est = ui
+        .ctx()
+        .data(|d| d.get_temp::<PdfEstimate>(id))
+        .unwrap_or_default();
+    if let Some((k, slot)) = est.making.clone() {
+        let done = slot.lock().ok().and_then(|mut s| s.take());
+        if let Some(bytes) = done {
+            est.shown = Some((k, bytes));
+            est.making = None;
         }
     }
-    let bytes = crate::export::estimated_pdf_size(app, st);
-    ui.ctx().data_mut(|d| d.insert_temp(id, (key, bytes)));
-    bytes
+    let answer = match est.shown {
+        Some((k, bytes)) if k == key => Some(bytes),
+        _ => None,
+    };
+    let dragging = ui.input(|i| i.pointer.any_down());
+    if answer.is_none() && est.making.is_none() && !dragging {
+        est.making = Some((key, start_pdf_estimate(app, st)));
+    }
+    if est.making.is_some() {
+        ui.ctx()
+            .request_repaint_after(std::time::Duration::from_millis(100));
+    }
+    ui.ctx().data_mut(|d| d.insert_temp(id, est));
+    answer.flatten()
+}
+
+/// The PDF size of `st` made on a worker thread, landing in the slot
+/// returned (on the browser, which has no threads, at once).
+fn start_pdf_estimate(app: &App, st: &ExportState) -> PdfEstimateSlot {
+    let slot: PdfEstimateSlot = Default::default();
+    let job = crate::export::pdf_size_job(app, st);
+    let out = slot.clone();
+    let put = move || {
+        let bytes = job();
+        if let Ok(mut s) = out.lock() {
+            *s = Some(bytes);
+        }
+    };
+    #[cfg(target_arch = "wasm32")]
+    put();
+    #[cfg(not(target_arch = "wasm32"))]
+    if let Err(e) = std::thread::Builder::new()
+        .name("pdf-estimate".into())
+        .spawn(put)
+    {
+        log::warn!("PDF size estimate: {e}");
+        if let Ok(mut s) = slot.lock() {
+            *s = Some(None);
+        }
+    }
+    slot
 }
 
 /// Draw the preview box (`size` points) and return the estimated size.

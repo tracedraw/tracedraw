@@ -455,8 +455,9 @@ pub struct TileFile {
 /// of its size when it has one (either way round), turns the paper for a
 /// wide sheet, and is drawn at its size from the paper's corner, the
 /// printer's unprintable edge taken off, as a PDF viewer prints a page at
-/// actual size, placed in the printer's own pixels (#4647). Tiles drawn at the printer's own resolution go pixel for
-/// pixel; others are smoothed, their edges never blended with the paper,
+/// actual size, placed in the printer's own pixels (#4647) and drawn by
+/// GDI, not GDI+ (#4754). Tiles drawn at the printer's own resolution go
+/// pixel for pixel; others are smoothed, their edges never blended with the paper,
 /// so strips meet with no seam (#1404). Exits with 2 when the printer is
 /// gone.
 #[cfg_attr(not(target_os = "windows"), allow(dead_code))]
@@ -493,6 +494,32 @@ pub fn windows_print_script(
         r#"$ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.Drawing
 try {{ Add-Type -Namespace TraceDrawPrint -Name Gdi -MemberDefinition '[DllImport("gdi32.dll")] public static extern int GetDeviceCaps(IntPtr hdc, int index);' }} catch {{ }}
+# The strips go to the printer through GDI in its own pixels (#4754):
+# GDI+ took a picture's source rectangle in its own units, 96 over the
+# resolution the picture file was given (the screen's, 110 dpi at 115%),
+# so only the top left 87% of each strip was spread over its place and a
+# 100 mm square printed 114.5 mm wide and 93.6 mm tall.
+try {{ Add-Type -Namespace TraceDrawPrint -Name Dib -ReferencedAssemblies System.Drawing -MemberDefinition '
+[DllImport("gdi32.dll")] public static extern int SetStretchBltMode(IntPtr hdc, int mode);
+[DllImport("gdi32.dll")] public static extern bool SetBrushOrgEx(IntPtr hdc, int x, int y, IntPtr pt);
+[DllImport("gdi32.dll")] public static extern int StretchDIBits(IntPtr hdc, int xDest, int yDest, int wDest, int hDest, int xSrc, int ySrc, int wSrc, int hSrc, IntPtr bits, byte[] info, uint usage, uint rop);
+public static int Draw(IntPtr hdc, string path, int x, int y, int w, int h, bool smooth) {{
+    using (System.Drawing.Bitmap bmp = new System.Drawing.Bitmap(path)) {{
+        System.Drawing.Rectangle r = new System.Drawing.Rectangle(0, 0, bmp.Width, bmp.Height);
+        System.Drawing.Imaging.BitmapData d = bmp.LockBits(r, System.Drawing.Imaging.ImageLockMode.ReadOnly, System.Drawing.Imaging.PixelFormat.Format24bppRgb);
+        try {{
+            byte[] info = new byte[40];
+            BitConverter.GetBytes(40).CopyTo(info, 0);
+            BitConverter.GetBytes(bmp.Width).CopyTo(info, 4);
+            BitConverter.GetBytes(d.Stride > 0 ? -bmp.Height : bmp.Height).CopyTo(info, 8);
+            BitConverter.GetBytes((short)1).CopyTo(info, 12);
+            BitConverter.GetBytes((short)24).CopyTo(info, 14);
+            SetStretchBltMode(hdc, smooth ? 4 : 3);
+            if (smooth) {{ SetBrushOrgEx(hdc, 0, 0, IntPtr.Zero); }}
+            return StretchDIBits(hdc, x, y, w, h, 0, 0, bmp.Width, bmp.Height, d.Scan0, info, 0, 0x00CC0020);
+        }} finally {{ bmp.UnlockBits(d); }}
+    }}
+}}' }} catch {{ }}
 $sheets = New-Object System.Collections.ArrayList
 {list}$doc = New-Object System.Drawing.Printing.PrintDocument
 $doc.PrinterSettings.PrinterName = {printer}
@@ -559,35 +586,52 @@ $doc.add_PrintPage({{
     if ([Math]::Abs($kx * 25.4 - $lx) -ge 1 -or [Math]::Abs($ky * 25.4 - $ly) -ge 1) {{
         [Console]::Out.WriteLine('page scaled ' + ($kx * 25.4 / $lx) + ' x ' + ($ky * 25.4 / $ly) + ' to the paper')
     }}
-    $g.ResetTransform()
-    $g.PageUnit = [System.Drawing.GraphicsUnit]::Pixel
-    $g.PageScale = 1.0
-    if ([Math]::Abs($kx * 25.4 - {dpi}) -lt 1 -and [Math]::Abs($ky * 25.4 - {dpi}) -lt 1) {{
-        $g.InterpolationMode = [System.Drawing.Drawing2D.InterpolationMode]::NearestNeighbor
-    }} else {{
-        $g.InterpolationMode = [System.Drawing.Drawing2D.InterpolationMode]::HighQualityBicubic
-    }}
-    $g.PixelOffsetMode = [System.Drawing.Drawing2D.PixelOffsetMode]::Half
-    $attr = New-Object System.Drawing.Imaging.ImageAttributes
-    $attr.SetWrapMode([System.Drawing.Drawing2D.WrapMode]::TileFlipXY)
-    $first = $true
+    $smooth = -not ([Math]::Abs($kx * 25.4 - {dpi}) -lt 1 -and [Math]::Abs($ky * 25.4 - {dpi}) -lt 1)
+    # Each strip's place, its edges rounded to whole printer pixels from
+    # the sheet's corner, so strips that meet in the drawing meet on paper.
+    $places = New-Object System.Collections.ArrayList
     foreach ($tile in $sheets[$state.i].tiles) {{
-        $img = New-Object System.Drawing.Bitmap($tile[0])
-        $res = $img.HorizontalResolution
-        $img.SetResolution({dpi}, {dpi})
-        # Edges rounded to whole printer pixels from the sheet's corner,
-        # so strips that meet in the drawing meet on paper.
         $x0 = [int][Math]::Round($tile[1] * $kx - $ox); $y0 = [int][Math]::Round($tile[2] * $ky - $oy)
         $x1 = [int][Math]::Round(($tile[1] + $tile[3]) * $kx - $ox); $y1 = [int][Math]::Round(($tile[2] + $tile[4]) * $ky - $oy)
-        $to = New-Object System.Drawing.Rectangle($x0, $y0, ($x1 - $x0), ($y1 - $y0))
-        if ($first) {{
-            [Console]::Out.WriteLine('strip ' + $img.Width + ' x ' + $img.Height + ' px (file ' + $res + ' dpi) to ' + $to.Width + ' x ' + $to.Height + ' px at ' + $x0 + ', ' + $y0)
-            $first = $false
-        }}
-        $g.DrawImage($img, $to, 0, 0, $img.Width, $img.Height, [System.Drawing.GraphicsUnit]::Pixel, $attr)
-        $img.Dispose()
+        [void]$places.Add(@($tile[0], $x0, $y0, ($x1 - $x0), ($y1 - $y0)))
     }}
-    $attr.Dispose()
+    $drawn = $false
+    try {{
+        $hdc = $g.GetHdc()
+        try {{
+            $drawn = $true
+            foreach ($p in $places) {{
+                if ([TraceDrawPrint.Dib]::Draw($hdc, $p[0], $p[1], $p[2], $p[3], $p[4], $smooth) -eq 0) {{ $drawn = $false; break }}
+            }}
+        }} finally {{ $g.ReleaseHdc($hdc) }}
+    }} catch {{ $drawn = $false }}
+    if ($places.Count -gt 0) {{
+        $p = $places[0]
+        [Console]::Out.WriteLine('strip to ' + $p[3] + ' x ' + $p[4] + ' px at ' + $p[1] + ', ' + $p[2] + $(if ($drawn) {{ ' (GDI)' }} else {{ ' (GDI+)' }}))
+    }}
+    if (-not $drawn) {{
+        # GDI+ when GDI could not: the picture told 96 dpi, the
+        # resolution at which its source rectangle is its own pixels.
+        $g.ResetTransform()
+        $g.PageUnit = [System.Drawing.GraphicsUnit]::Pixel
+        $g.PageScale = 1.0
+        if (-not $smooth) {{
+            $g.InterpolationMode = [System.Drawing.Drawing2D.InterpolationMode]::NearestNeighbor
+        }} else {{
+            $g.InterpolationMode = [System.Drawing.Drawing2D.InterpolationMode]::HighQualityBicubic
+        }}
+        $g.PixelOffsetMode = [System.Drawing.Drawing2D.PixelOffsetMode]::Half
+        $attr = New-Object System.Drawing.Imaging.ImageAttributes
+        $attr.SetWrapMode([System.Drawing.Drawing2D.WrapMode]::TileFlipXY)
+        foreach ($p in $places) {{
+            $img = New-Object System.Drawing.Bitmap($p[0])
+            $img.SetResolution(96, 96)
+            $to = New-Object System.Drawing.Rectangle($p[1], $p[2], $p[3], $p[4])
+            $g.DrawImage($img, $to, 0, 0, $img.Width, $img.Height, [System.Drawing.GraphicsUnit]::Pixel, $attr)
+            $img.Dispose()
+        }}
+        $attr.Dispose()
+    }}
     $state.i++
     [Console]::Out.WriteLine('sheet ' + $state.i)
     $e.HasMorePages = $state.i -lt $sheets.Count
@@ -1424,7 +1468,7 @@ mod tests {
         let s = windows_print_script("P", &sheets, 1200.0, 1, false, "");
         assert!(
             s.contains(
-                "if ([Math]::Abs($kx * 25.4 - 1200) -lt 1 -and [Math]::Abs($ky * 25.4 - 1200) -lt 1)"
+                "$smooth = -not ([Math]::Abs($kx * 25.4 - 1200) -lt 1 -and [Math]::Abs($ky * 25.4 - 1200) -lt 1)"
             ),
             "{s}"
         );
@@ -1496,7 +1540,7 @@ mod tests {
             "{s}"
         );
         assert!(!s.contains("GraphicsUnit]::Millimeter"), "{s}");
-        assert!(s.contains("$img.SetResolution(600, 600)"), "{s}");
+        assert!(s.contains("$img.SetResolution(96, 96)"), "{s}");
         assert!(
             s.contains("$x0 = [int][Math]::Round($tile[1] * $kx - $ox)"),
             "{s}"
@@ -1508,6 +1552,38 @@ mod tests {
         let unit = s.find("GraphicsUnit]::Pixel\n").expect("unit");
         let draw = s.find("$g.DrawImage").expect("draw");
         assert!(unit < draw);
+    }
+
+    /// #4754: the strips go to the printer through GDI's StretchDIBits on
+    /// the printer's own device context, in its pixels; GDI+ took a
+    /// picture's source rectangle at 96 over the resolution the file was
+    /// given (the screen's), so only the top left 87% of each strip was
+    /// spread over its place on a screen at 115%. GDI+ draws only when
+    /// GDI could not, its pictures told 96 dpi.
+    #[test]
+    fn windows_strips_are_drawn_by_gdi_in_device_pixels() {
+        let sheets = [(210.0, 297.0, vec![tile("a.png", 1.0, 2.0, 3.0, 4.0)])];
+        let s = windows_print_script("P", &sheets, 600.0, 1, false, "");
+        assert!(s.contains("-Name Dib -ReferencedAssemblies System.Drawing"), "{s}");
+        assert!(s.contains("public static extern int StretchDIBits("), "{s}");
+        // Top-down 24-bit rows, as GDI+ locks them.
+        assert!(s.contains("PixelFormat.Format24bppRgb"), "{s}");
+        assert!(s.contains("d.Stride > 0 ? -bmp.Height : bmp.Height"), "{s}");
+        // SRCCOPY; HALFTONE when smoothed, else COLORONCOLOR.
+        assert!(s.contains("0x00CC0020"), "{s}");
+        assert!(s.contains("SetStretchBltMode(hdc, smooth ? 4 : 3)"), "{s}");
+        // No single quote inside the C# text, which a PowerShell string
+        // in single quotes holds.
+        let start = s.find("-MemberDefinition '\n").expect("member definition") + 20;
+        let body = &s[start..start + s[start..].find("' }").expect("its end")];
+        assert!(body.contains("StretchDIBits(hdc, x, y, w, h"), "{body}");
+        assert!(!body.contains('\''), "{body}");
+        let gdi = s.find("[TraceDrawPrint.Dib]::Draw($hdc").expect("gdi");
+        let gdi_plus = s.find("$g.DrawImage").expect("gdi+");
+        assert!(gdi < gdi_plus);
+        assert!(s.contains("if (-not $drawn)"), "{s}");
+        // PowerShell sees no Rust escapes: braces are single.
+        assert!(!s.contains("{{"), "{s}");
     }
 
     /// The printer's resolution: its current setting, else the finest it

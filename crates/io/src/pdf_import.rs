@@ -211,8 +211,46 @@ pub fn parse_with_options(
     out.warnings.dedup();
     if options.text_as_paragraphs && !options.text_as_curves {
         crate::pdf_paragraphs::make_paragraphs(&mut out.pages, &line_widths, &char_xs);
+    } else if !options.text_as_curves {
+        for page in &mut out.pages {
+            narrow_wide_lines(&mut page.shapes, &line_widths);
+        }
     }
     Ok(out)
+}
+
+/// Each line of text that comes out wider than the file draws it (its
+/// font missing, or some of its letters, as the Hindi of a page mostly in
+/// English, drawn by another font) narrowed to the file's width with its
+/// character width (#4741): it ran on over the words after it on the
+/// line. A line as wide as the file's, or narrower, stays as it is.
+fn narrow_wide_lines(shapes: &mut [Shape], widths: &HashMap<ShapeId, f64>) {
+    for s in shapes {
+        match &mut s.kind {
+            ShapeKind::Group { children } => narrow_wide_lines(children, widths),
+            ShapeKind::ClipFrame { contents, .. } => narrow_wide_lines(contents, widths),
+            ShapeKind::Text { spans, frame: None, on_path: None, .. } if spans.len() == 1 => {
+                let Some(&want) = widths.get(&s.id) else {
+                    continue;
+                };
+                let span = &mut spans[0];
+                let text = span.text.trim_end().to_string();
+                let drawn = tracedraw_text::fonts().measure(span, &text);
+                if let Some(pct) = narrowed_width_pct(drawn, want) {
+                    span.width_pct = pct;
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+/// The character width that fits a line `drawn` mm wide into the `want`
+/// mm the file gives it: only when it is more than 4% too wide, and never
+/// below 40%.
+fn narrowed_width_pct(drawn: f64, want: f64) -> Option<f64> {
+    (drawn.is_finite() && want.is_finite() && want > 0.0 && drawn > want * 1.04)
+        .then(|| (want / drawn * 100.0).clamp(40.0, 100.0))
 }
 
 // ----- Protected files ---------------------------------------------------
@@ -6553,6 +6591,50 @@ mod tests {
             })
             .collect();
         assert_eq!(texts, vec!["\u{5E9}\u{5DC}\u{5D5}\u{5DD}".to_string()]);
+    }
+
+    /// #4741: a line whose font is missing comes in no wider than the
+    /// file draws it, its character width narrowed, so it does not run
+    /// over the words after it; a line that fits stays at 100%.
+    #[test]
+    fn a_line_in_a_missing_font_keeps_the_file_s_width() {
+        assert_eq!(narrowed_width_pct(10.3, 10.0), None);
+        assert_eq!(narrowed_width_pct(9.0, 10.0), None);
+        assert_eq!(narrowed_width_pct(20.0, 10.0), Some(50.0));
+        assert_eq!(narrowed_width_pct(100.0, 10.0), Some(40.0));
+        assert_eq!(narrowed_width_pct(f64::NAN, 10.0), None);
+        assert_eq!(narrowed_width_pct(12.0, 0.0), None);
+        // A font no system has, its letters half an em wide: "WWWW" in
+        // any stand-in is wider.
+        let font = "<< /Type /Font /Subtype /TrueType /BaseFont /NoSuchFontAnywhere /FirstChar 87 /LastChar 87 /Widths [500] >>".to_string();
+        let bytes = one_page(
+            "BT /F1 12 Tf 20 50 Td (WWWWWWWW) Tj ET",
+            "<< /Font << /F1 5 0 R >> >>",
+            &[font],
+        );
+        let mut ids = IdSource::default();
+        let imp = parse(&bytes, &mut ids).expect("parse");
+        let span = imp.pages[0]
+            .shapes
+            .iter()
+            .find_map(|s| match &s.kind {
+                ShapeKind::Text { spans, .. } => Some(spans[0].clone()),
+                _ => None,
+            })
+            .expect("a text");
+        let plain = TextSpan {
+            width_pct: 100.0,
+            ..span.clone()
+        };
+        let wide = tracedraw_text::fonts().measure(&plain, &plain.text);
+        if wide <= 0.0 {
+            return; // no font to draw it with here
+        }
+        // 8 letters of half an em at 12 pt, in mm.
+        let file = 8.0 * 0.5 * 12.0 * 25.4 / 72.0;
+        assert!(span.width_pct < 100.0, "{}", span.width_pct);
+        let now = tracedraw_text::fonts().measure(&span, &span.text);
+        assert!(now <= file * 1.05, "{now} <= {file}");
     }
 
     /// A simple font whose codes A to O stand for Devanagari glyphs the
