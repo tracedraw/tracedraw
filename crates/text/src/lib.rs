@@ -5291,6 +5291,11 @@ impl FontSystem {
             metrics,
         } = &*shaped;
         let total_chars = *total_chars;
+        // Each paragraph's bullet number (#1443).
+        let bullet_nums = tracedraw_core::bullet_numbers((0..paragraphs.len()).map(|pi| {
+            let (_, ps) = style_of(pi);
+            (ps.bullets, &ps.bullet)
+        }));
 
         // 2. Flow the paragraphs into lines: break them to the room each
         // line has (the column, less indents, drop caps and the objects the
@@ -5386,8 +5391,27 @@ impl FontSystem {
             // The text starts past the bullet's distance from the frame
             // and its indent; the lines after the first hang there too,
             // or go back under the bullet (#1443).
+            // A bullet wider than its indent (a large one, or a number
+            // of several digits) pushes the text on past it with a gap of
+            // a quarter of its size; the indent alone let them overlap
+            // (#4182).
             let bullet = if ps.bullets {
-                ps.bullet.lead() + ps.bullet_indent
+                let fit = glyphs
+                    .first()
+                    .and_then(|g| spans.get(g.span))
+                    .map_or(0.0, |span| {
+                        let bspan = bullet_span(span, ps);
+                        let label = ps
+                            .bullet
+                            .label(&ps.bullet_char, bullet_nums.get(pi).copied().unwrap_or(1));
+                        let w: f64 = self
+                            .shape_run(&bspan, 0, &label, size_scale, 0, ps, &[])
+                            .iter()
+                            .map(|g| g.advance)
+                            .sum();
+                        w + 0.25 * bspan.size_pt * PT_MM * size_scale
+                    });
+                ps.bullet.lead() + ps.bullet_indent.max(fit)
             } else {
                 0.0
             };
@@ -5693,11 +5717,6 @@ impl FontSystem {
         // room but are not drawn (a text drawn in parts, one per character
         // colour).
         let span_drawn = |span: usize| spans.get(span).is_none_or(|s| !s.layout_only);
-        // Each paragraph's bullet number (#1443).
-        let bullet_nums = tracedraw_core::bullet_numbers((0..paragraphs.len()).map(|pi| {
-            let (_, ps) = style_of(pi);
-            (ps.bullets, &ps.bullet)
-        }));
         let mut path = BezPath::new();
         let mut glyphs_out = GlyphLayout::default();
         let mut glyph_count = 0usize;
@@ -5851,23 +5870,7 @@ impl FontSystem {
                         &ps.bullet_char,
                         bullet_nums.get(line.para).copied().unwrap_or(1),
                     );
-                    let mut bspan = span.clone();
-                    if let Some(f) = ps.bullet.font.as_ref().filter(|f| !f.is_empty()) {
-                        bspan.font_family = f.clone();
-                    }
-                    if ps.bullet.size_pct.is_finite() && ps.bullet.size_pct > 0.0 {
-                        bspan.size_pt *= (ps.bullet.size_pct / 100.0).clamp(0.01, 100.0);
-                    }
-                    if ps.bullet.baseline_shift.is_finite() {
-                        bspan.baseline_shift_pt += ps.bullet.baseline_shift / PT_MM;
-                    }
-                    // Its own bold and italic (#3682).
-                    if let Some(b) = ps.bullet.bold {
-                        bspan.bold = b;
-                    }
-                    if let Some(i) = ps.bullet.italic {
-                        bspan.italic = i;
-                    }
+                    let bspan = bullet_span(span, ps);
                     let b = self.shape_run(&bspan, 0, &label, size_scale, 0, ps, &[]);
                     let mut bpen = bx;
                     for g in &b {
@@ -6851,6 +6854,28 @@ fn split_markers(piece: &str) -> Vec<(char, &str)> {
     }
     out.push((marker, &piece[from..]));
     out
+}
+
+/// The span a paragraph's bullet is drawn with: the first character's,
+/// in the bullet's own font, size, shift, bold and italic (#1443, #3682).
+fn bullet_span(span: &TextSpan, ps: &ParagraphStyle) -> TextSpan {
+    let mut bspan = span.clone();
+    if let Some(f) = ps.bullet.font.as_ref().filter(|f| !f.is_empty()) {
+        bspan.font_family = f.clone();
+    }
+    if ps.bullet.size_pct.is_finite() && ps.bullet.size_pct > 0.0 {
+        bspan.size_pt *= (ps.bullet.size_pct / 100.0).clamp(0.01, 100.0);
+    }
+    if ps.bullet.baseline_shift.is_finite() {
+        bspan.baseline_shift_pt += ps.bullet.baseline_shift / PT_MM;
+    }
+    if let Some(b) = ps.bullet.bold {
+        bspan.bold = b;
+    }
+    if let Some(i) = ps.bullet.italic {
+        bspan.italic = i;
+    }
+    bspan
 }
 
 /// A paragraph's glyphs cut into lines after each line break (the break
@@ -8340,6 +8365,36 @@ mod tests {
         deep.bullet.no_hanging = true;
         let back = lay(&long, &deep);
         assert!((back.lines[1].edges[0] - 10.0).abs() < 1e-6);
+    }
+
+    /// #4182: a bullet wider than its indent pushes the text past it, so
+    /// the two never overlap whatever the font and size.
+    #[test]
+    fn a_bullet_wider_than_its_indent_pushes_the_text_on() {
+        if !has_fonts() {
+            return;
+        }
+        let f = fonts();
+        let mut big = ParagraphStyle {
+            bullets: true,
+            bullet_indent: 1.0,
+            ..Default::default()
+        };
+        big.bullet.numbering = tracedraw_core::Numbering::Arabic;
+        big.bullet.start = 1000;
+        big.bullet.size_pct = 300.0;
+        let layout = f.glyph_layout(&TextRequest {
+            spans: &[span("a")],
+            frame: Some(Size::new(200.0, 200.0)),
+            align: TextAlign::Left,
+            para: &big,
+            on_path: None,
+        });
+        // "1000." then "a": the letter starts past the bullet's last glyph.
+        let n = layout.glyphs.len();
+        let x = |i: usize| layout.glyphs[i].transform.as_coeffs()[4];
+        assert!(n >= 2);
+        assert!(x(n - 1) > x(n - 2) + 1.0, "{} vs {}", x(n - 1), x(n - 2));
     }
 
     #[test]

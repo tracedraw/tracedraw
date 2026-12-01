@@ -1010,6 +1010,9 @@ pub struct Clipboard {
     /// Guidelines copied with no objects selected: pasted where they were
     /// (#376).
     pub guides: Vec<tracedraw_core::document::Guide>,
+    /// The centre of the page copied from: pasted on a page of another
+    /// size, the objects keep their place from the page's centre (#4755).
+    pub page_center: Option<Point>,
 }
 
 /// Centres of rotation the user moved. One object's is kept in the
@@ -8510,6 +8513,7 @@ impl App {
                 symbols: self.doc().symbols.clone(),
                 system: Default::default(),
                 guides: Vec::new(),
+                page_center: Some(self.page_rect().center()),
             });
             self.status = crate::i18n::trf(
                 "status.objects_copied",
@@ -8570,6 +8574,22 @@ impl App {
         // another drawing's ids may name other objects here.
         let connectors = self.pasted_connector_copies(&cb.shapes, &copies);
         let mut copies: Vec<Shape> = copies.into_iter().chain(connectors).collect();
+        // Copied from a page of another size: the same place from the
+        // page's centre, as a page of another size is laid out round its
+        // centre; kept from the corner, a copy from a small page landed
+        // off to one side of a large one (#4755).
+        if let Some(from) = cb.page_center {
+            let d = self.page_rect().center() - from;
+            if d.hypot() > 1e-9
+                && !self.editing_clip_contents()
+                && self.symmetry_edit.is_none()
+            {
+                let t = Affine::translate(d);
+                for s in &mut copies {
+                    s.transform = t * s.transform;
+                }
+            }
+        }
         self.bring_into_edited_frame(&mut copies);
         // Pasted wholly beside the page, with the desktop taking such
         // objects: onto the desktop layer (#3100).
@@ -15776,6 +15796,26 @@ mod tests {
         assert_eq!(app.hit_test(Point::new(50.0, 50.0)), Some(id));
         // The box corner is outside the circle.
         assert_eq!(app.hit_test(Point::new(3.0, 3.0)), None);
+    }
+
+    /// #4755: a copy pasted on a larger page keeps its place from the
+    /// page's centre, not from the corner.
+    #[test]
+    fn paste_on_a_larger_page_keeps_the_place_from_the_centre() {
+        let mut app = App::headless();
+        let small = app.page_size();
+        let c = app.page_rect().center();
+        let id = rect_shape(&mut app, Rect::new(c.x - 5.0, c.y - 5.0, c.x + 5.0, c.y + 5.0), true);
+        app.select(vec![id]);
+        app.copy();
+        app.add_page();
+        let page = app.page;
+        app.resize_pages_about_centre(&[page], Size::new(small.width * 2.0, small.height * 2.0), "Page Size");
+        app.paste();
+        let pasted = app.selection[0];
+        let b = app.doc().shape_on_page(pasted).expect("pasted").bounds();
+        let centre = app.page_rect().center();
+        assert!((b.center() - centre).hypot() < 1e-6, "{:?} vs {centre:?}", b.center());
     }
 
     #[test]

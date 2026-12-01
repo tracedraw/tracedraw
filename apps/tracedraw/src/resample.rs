@@ -84,6 +84,8 @@ pub struct ResampleState {
     pub quality: u8,
     pub target_kb: f64,
     pub estimate: Option<(EstimateKey, Option<u64>)>,
+    /// The paper last fitted to (mm), kept for the next opening (#4184).
+    pub paper: Option<(f64, f64)>,
 }
 
 /// What a file size estimate depends on.
@@ -273,6 +275,36 @@ impl ResampleState {
             quality: 85,
             target_kb: 0.0,
             estimate: None,
+            paper: None,
+        }
+    }
+
+    /// The settings to keep for the next opening (#4184).
+    pub fn last(&self) -> crate::settings::ResampleLast {
+        let place = |i: Option<usize>| i.unwrap_or(0) as u8;
+        crate::settings::ResampleLast {
+            method: place(Method::ALL.iter().position(|m| *m == self.method)),
+            format: place(FileFormat::ALL.iter().position(|f| *f == self.format)),
+            quality: self.quality,
+            target_kb: self.target_kb,
+            keep_aspect: self.keep_aspect,
+            paper: self.paper,
+        }
+    }
+
+    /// Start from the settings kept from the last time (#4184).
+    pub fn take_last(&mut self, last: &crate::settings::ResampleLast) {
+        if let Some(m) = Method::ALL.get(last.method as usize) {
+            self.method = *m;
+        }
+        if let Some(f) = FileFormat::ALL.get(last.format as usize) {
+            self.format = *f;
+        }
+        self.quality = last.quality.clamp(1, 100);
+        self.target_kb = last.target_kb.max(0.0);
+        self.keep_aspect = last.keep_aspect;
+        if let Some(paper) = last.paper.filter(|p| p.0 > 0.0 && p.1 > 0.0) {
+            self.fit_paper(paper);
         }
     }
 
@@ -354,6 +386,7 @@ impl ResampleState {
         let dpi = self.dpi();
         self.size_to = (sw * k, sh * k);
         self.set_dpi(dpi);
+        self.paper = Some(paper);
     }
 
     /// Memory of the new picture, bytes (4 per pixel).
@@ -375,6 +408,9 @@ impl App {
         };
         let mut st = ResampleState::new((w, h), (rect.width(), rect.height()));
         st.unit = self.units;
+        if let Some(last) = self.settings.resample_last {
+            st.take_last(&last);
+        }
         self.dialog = crate::ui::dialogs::Dialog::Resample(st);
     }
 
@@ -383,6 +419,7 @@ impl App {
     /// A new size on the page scales each bitmap about its centre by the
     /// same amount (#3138). One undo step per bitmap.
     pub fn resample_bitmaps(&mut self, st: &ResampleState) {
+        self.keep_resample_settings(st);
         let sx = st.w as f64 / st.orig.0 as f64;
         let sy = st.h as f64 / st.orig.1 as f64;
         let kx = st.size_to.0 / st.size_mm.0.max(1e-9);
@@ -457,7 +494,17 @@ impl App {
     }
 
     /// Save the resampled picture as a file where the user says.
+    /// Keep the dialog's settings for its next opening (#4184).
+    pub fn keep_resample_settings(&mut self, st: &ResampleState) {
+        let last = st.last();
+        if self.settings.resample_last != Some(last) {
+            self.settings.resample_last = Some(last);
+            self.settings.save();
+        }
+    }
+
     pub fn resample_save_as(&mut self, st: &ResampleState) {
+        self.keep_resample_settings(st);
         let Some(img) = self.resampled_first(st) else {
             return;
         };
@@ -536,6 +583,26 @@ pub fn size_text(bytes: u64) -> String {
 mod tests {
     use super::*;
     use image::Rgba;
+
+    /// #4184: the settings kept from one opening come back at the next,
+    /// the paper fitted to included.
+    #[test]
+    fn the_last_settings_come_back() {
+        let mut st = ResampleState::new((1000, 500), (100.0, 50.0));
+        st.method = Method::ALL[2];
+        st.format = FileFormat::Pdf;
+        st.quality = 60;
+        st.target_kb = 300.0;
+        st.fit_paper((210.0, 148.0));
+        let last = st.last();
+        let mut again = ResampleState::new((1000, 500), (100.0, 50.0));
+        again.take_last(&last);
+        assert_eq!(again.method, Method::ALL[2]);
+        assert_eq!(again.format, FileFormat::Pdf);
+        assert_eq!(again.quality, 60);
+        assert_eq!(again.target_kb, 300.0);
+        assert_eq!(again.size_to, st.size_to);
+    }
 
     /// A saved file always has the chosen format's extension, even when
     /// another was typed in the dialog, never taking the place of a file

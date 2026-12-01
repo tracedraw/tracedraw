@@ -2050,7 +2050,10 @@ pub fn more_button(app: &mut App, ui: &mut Ui) {
         "object",
         &[
             (MORE_NUDGE, "toolbar.nudge_tip", true),
-            (MORE_SHAPING, "menu.object.shaping", false),
+            // Ticked, the seven commands are buttons of their own; the box
+            // said "Combine Shapes", which read as "put them together" and
+            // so seemed to work the wrong way round (#4810).
+            (MORE_SHAPING, "bars.shaping_separate", false),
         ],
         |app, ui, id| {
             if id == MORE_NUDGE {

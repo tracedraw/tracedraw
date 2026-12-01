@@ -1147,7 +1147,38 @@ fn live_colour_region(app: &App, preview: Option<Affine>) -> Option<Rect> {
             pad = pad.max(sh.offset.hypot() + 4.0 * sh.blur.max(0.0));
         }
     }
-    Some(region?.inflate(pad, pad))
+    let mut region = region?.inflate(pad, pad);
+    // A lens over the region draws what lies under it again, displaced
+    // (a magnifying lens shows it larger): the whole lens is drawn anew,
+    // or the colour seen through it stayed as it was (#4765).
+    for l in app.page_layers().iter().filter(|l| l.visible) {
+        for s in l.shapes.iter().filter(|s| holds_a_lens(s)) {
+            let b = app.visual_bounds(s);
+            if b.is_finite() && b.intersect(region).area() > 0.0 {
+                region = region.union(b);
+            }
+        }
+    }
+    Some(region)
+}
+
+/// Whether `s` is a lens or holds one in its groups and clip frames
+/// (#4765).
+fn holds_a_lens(s: &tracedraw_core::Shape) -> bool {
+    if !s.visible {
+        return false;
+    }
+    if s.effects
+        .iter()
+        .any(|e| matches!(e, tracedraw_core::live::Effect::Lens(_)))
+    {
+        return true;
+    }
+    match &s.kind {
+        ShapeKind::Group { children } => children.iter().any(holds_a_lens),
+        ShapeKind::ClipFrame { contents, .. } => contents.iter().any(holds_a_lens),
+        _ => false,
+    }
 }
 
 /// The object, or one held in its groups and clip frames, is a symbol
@@ -5563,6 +5594,36 @@ mod tests {
             live_colour_region(&app, None).is_none(),
             "a symmetry's copies reach past the object's box"
         );
+    }
+
+    /// #4765: a magnifying lens over the selection is drawn anew with it,
+    /// so the colour seen through the lens follows the drag.
+    #[test]
+    fn a_colour_drag_region_takes_in_a_lens_over_the_selection() {
+        use tracedraw_core::live::{Effect, Lens};
+        use tracedraw_core::Command;
+        let mut app = App::headless();
+        let lens = app
+            .new_shape(ShapeKind::Ellipse {
+                rect: Rect::new(30.0, 30.0, 90.0, 90.0),
+                arc: None,
+            })
+            .expect("lens");
+        app.run(Command::SetEffects {
+            shape: lens,
+            effects: vec![Effect::Lens(Lens::Magnify { amount: 2.0 })],
+        });
+        let id = app
+            .new_shape(ShapeKind::Rect {
+                rect: Rect::new(0.0, 0.0, 50.0, 40.0),
+                radius: 0.0,
+                corners: None,
+            })
+            .expect("rect");
+        app.select(vec![id]);
+        app.live_fill = Some((0, Some(Color::rgb8(0, 0, 0))));
+        let region = live_colour_region(&app, None).expect("bounded");
+        assert!(region.x1 >= 90.0 && region.y1 >= 90.0, "{region:?}");
     }
 
     /// A symbol instance, alone or held in a group or a clip frame, is

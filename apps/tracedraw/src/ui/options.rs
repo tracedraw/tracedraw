@@ -1514,6 +1514,11 @@ fn display_page(app: &mut App, ui: &mut Ui) {
             "options.clip_contents_outline",
             "options.clip_contents_outline_tip",
         ));
+        ui.checkbox(&mut app.settings.auto_pan, tr("options.auto_pan"))
+            .rich_tip(crate::ui::tips::pair(
+                "options.auto_pan",
+                "options.auto_pan_tip",
+            ));
         ui.checkbox(&mut app.settings.touch_keys, tr("options.touch_keys"))
             .rich_tip(crate::ui::tips::pair(
                 "options.touch_keys",

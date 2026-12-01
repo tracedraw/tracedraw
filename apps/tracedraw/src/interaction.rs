@@ -2009,7 +2009,14 @@ impl App {
     /// Whether the drag running scrolls the view when the pointer nears
     /// the window's edge (#2051): moving and sizing objects, drawing,
     /// selecting, dragging nodes and handles, connectors and text frames.
+    /// Options > Display can turn it off (#4479).
     pub(crate) fn scrolls_at_edge(&self) -> bool {
+        self.settings.auto_pan && self.drag_goes_past_edge()
+    }
+
+    /// Whether the drag running goes on with the pointer past the
+    /// window's edge: the drags of [`Self::scrolls_at_edge`].
+    pub(crate) fn drag_goes_past_edge(&self) -> bool {
         matches!(
             self.drag,
             Drag::Box { .. }
@@ -2057,6 +2064,9 @@ impl App {
     /// the edge inside the window, so its far end can be put on a part of
     /// the drawing out of view.
     fn edge_scroll(&mut self, response: &Response) {
+        if !self.settings.auto_pan {
+            return;
+        }
         let dragging = self.scrolls_at_edge() || self.dimension_dragging;
         if !dragging && !self.placing_dimension() {
             return;
@@ -2164,7 +2174,7 @@ impl App {
         let hover = response.hover_pos().or_else(|| {
             let held = response.ctx.input(|i| i.pointer.primary_down());
             let boxing = matches!(self.drag, Drag::Box { .. })
-                || self.scrolls_at_edge()
+                || self.drag_goes_past_edge()
                 || self.dimension_dragging;
             if ((self.transforming() || boxing) && held) || self.curve_drag_running(response) {
                 self.pointer_screen

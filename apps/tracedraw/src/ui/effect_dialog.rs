@@ -989,7 +989,8 @@ pub fn effect_dialog(app: &mut App, ctx: &Context, st: &mut EffectState, close: 
     // Gaussian Blur has one value: its settings alone in a compact
     // window, the blur seen on the drawing, with no large preview panes
     // covering it (#4091).
-    let compact = compact_effect(spec.id);
+    // Its Values only box unticked brings the panes back (#4484).
+    let compact = compact_effect(spec.id) && !app.settings.fx_blur_previews;
     if app.settings.fx_settings_only || compact {
         // The settings alone in a small window: the effect is seen on the
         // drawing (#2799), which the wheel zooms meanwhile.
@@ -1289,7 +1290,12 @@ fn original_row(ui: &mut Ui, app: &mut App, st: &mut EffectState) {
                 "dialog.fx_show_original_desc",
             ));
         st.show_original = st.preview && held.is_pointer_button_down_on();
-        let mut only = app.settings.fx_settings_only;
+        // Gaussian Blur's small window counts as Values only, and its box
+        // turns the small window on and off for it alone (#4484): ticked
+        // while the window was small, unticking it did nothing.
+        let blur = compact_effect(&st.effect.id);
+        let mut only =
+            app.settings.fx_settings_only || (blur && !app.settings.fx_blur_previews);
         if ui
             .checkbox(&mut only, tr("dialog.fx_settings_only"))
             .rich_tip(crate::ui::tips::pair(
@@ -1298,7 +1304,14 @@ fn original_row(ui: &mut Ui, app: &mut App, st: &mut EffectState) {
             ))
             .changed()
         {
-            app.settings.fx_settings_only = only;
+            if blur {
+                app.settings.fx_blur_previews = !only;
+                if !only {
+                    app.settings.fx_settings_only = false;
+                }
+            } else {
+                app.settings.fx_settings_only = only;
+            }
             // The drawing is where the effect is seen now.
             if only {
                 st.preview = true;

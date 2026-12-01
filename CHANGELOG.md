@@ -29,6 +29,16 @@ full, row-by-row status.
 - Tables: borders of large tables are worked out with each cell found once, not by searching every cell for every grid position (#4793).
 - Import and open DOCX: each paragraph keeps its own alignment, indents, spacing, line spacing and tab stops, and the document's styles give fonts, sizes and colours, so a centred title no longer centres the whole text. A text longer than a page goes on over as many pages as it fills, in linked frames inside the document's own margins, and its page breaks start new pages; only the first page came in before (#4781, #4780).
 - Export to DXF: a Text as curves box writes text as the curves of its letters, for cutters and machines that read no text; text is written as DXF text as before when it is off (#4807).
+- Property bar: the box under "···" that puts the shaping commands on the bar as buttons of their own is called "Combine Shapes as separate buttons"; called "Combine Shapes", it seemed to work the wrong way round (#4810).
+- Smear, Smudge, Twirl, Attract and Repel, Roughen and Smooth reshape a clip frame's frame (a rectangle or ellipse becomes a curve first); the objects inside stay as they are. The brushes did nothing on a clip frame (#4801).
+- Snapping: the centre of a closed curve is the middle of its box, as for a rectangle; it was the centre of its area, which moved toward the side with more area on notched shapes (#4789).
+- Paste on a page of another size puts the objects in the same place from the page's centre; kept from the bottom left corner, a copy from a small page landed off to one side of a large one (#4755).
+- A colour dragged in a colour picker shows through a lens over the selection too; the lens kept the old colour until the drag ended (#4765).
+- Options > Display: Scroll the view when dragging near the edge, on at first; off, moving, sizing or drawing near the window's edge leaves the view where it is (#4479).
+- Gaussian Blur: its Values only box shows ticked while the window is small, and unticking it brings back the Before and After panes, as in the other effects; the box did nothing there (#4484).
+- Color eyedropper: on objects of CMYK colours, a reading the screen shows a level or two off an ink amount those objects use comes back as that amount, alone or as two of them overprinted: Y100 at the end of a gradient, C100 Y100 where cyan multiplies yellow (it read Y98 and C96 Y100) (#4784).
+- Bullets and numbering: a bullet wider than its indent (a large symbol, or a number of several digits) pushes the text on past it by a quarter of its size, so the two no longer overlap whatever the font and size (#4182).
+- Image > Resample opens with the method, file format, quality, target size, aspect choice and paper used last time; Reset goes back to the first settings (#4184).
 
 ## 0.56.0 (2026-12-01)
 

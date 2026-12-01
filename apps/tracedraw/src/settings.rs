@@ -680,6 +680,10 @@ pub struct Settings {
     /// of what it holds, past its edge too (#3804). Off hides them.
     #[serde(default = "default_true")]
     pub clip_contents_outline: bool,
+    /// Options > Display: a drag near the window's edge scrolls the view
+    /// (#2051). Off keeps the view still (#4479).
+    #[serde(default = "default_true")]
+    pub auto_pan: bool,
     /// Options > Display: Shift, Ctrl, Alt and Delete on the drawing,
     /// where there is a touch screen (#1996).
     #[serde(default = "default_true")]
@@ -1187,6 +1191,15 @@ pub struct Settings {
     /// seen on the drawing instead of in Before and After panes (#2799).
     #[serde(default)]
     pub fx_settings_only: bool,
+    /// Gaussian Blur's window shows the Before and After panes like the
+    /// other effects: its Values only box unticked (#4484). Off, it opens
+    /// small with its value alone (#4091).
+    #[serde(default)]
+    pub fx_blur_previews: bool,
+    /// Image > Resample's last settings, its next opening starts from
+    /// (#4184); none: the first defaults.
+    #[serde(default)]
+    pub resample_last: Option<ResampleLast>,
     /// A bitmap effect's settings open in the Effects docker beside the
     /// drawing, the effect seen on the drawing, instead of in a dialog
     /// (#4253). Off: the dialog, as before.
@@ -2880,6 +2893,7 @@ impl Default for Settings {
             live_transform_preview: false,
             transform_outline_over_objects: true,
             clip_contents_outline: true,
+            auto_pan: true,
             touch_keys: true,
             touch_selection_bar: true,
             selection_bar_mouse: false,
@@ -3049,6 +3063,8 @@ impl Default for Settings {
             outline_presets: Vec::new(),
             fx_presets: Vec::new(),
             fx_settings_only: false,
+            fx_blur_previews: false,
+            resample_last: None,
             fx_in_panel: false,
             shaping_live: false,
             object_apps: Vec::new(),
@@ -4613,4 +4629,18 @@ mod context_menu_preference_tests {
         assert!(prefs.is_default());
         assert_eq!(serde_json::to_string(&prefs).expect("preferences"), "{}");
     }
+}
+
+/// Image > Resample's settings kept for its next opening (#4184): the
+/// method and the file format by their place in their lists, the JPEG
+/// quality, the target size, whether the aspect is kept, and the paper
+/// last fitted to (mm), if any.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct ResampleLast {
+    pub method: u8,
+    pub format: u8,
+    pub quality: u8,
+    pub target_kb: f64,
+    pub keep_aspect: bool,
+    pub paper: Option<(f64, f64)>,
 }

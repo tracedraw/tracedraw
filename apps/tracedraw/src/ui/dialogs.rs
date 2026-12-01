@@ -4177,6 +4177,19 @@ pub fn show(app: &mut App, ctx: &Context) {
                         .response
                         .rich_tip(crate::ui::tips::keyed("resample.fit_to"));
                 });
+                // Back to the first settings; the ones kept from the last
+                // time are forgotten (#4184).
+                if ui
+                    .ibutton("dialog.reset")
+                    .rich_tip(crate::ui::tips::pair("dialog.reset", "resample.reset_tip"))
+                    .clicked()
+                {
+                    let mut fresh = crate::resample::ResampleState::new(st.orig, st.size_mm);
+                    fresh.unit = st.unit;
+                    *st = fresh;
+                    app.settings.resample_last = None;
+                    app.settings.save();
+                }
                 ui.checkbox(&mut st.keep_aspect, tr("resample.keep_aspect"))
                     .rich_tip(crate::ui::tips::pair(
                         "resample.keep_aspect",

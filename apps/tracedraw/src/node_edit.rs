@@ -642,6 +642,7 @@ impl App {
             symbols: self.doc().symbols.clone(),
             system: Default::default(),
             guides: Vec::new(),
+            page_center: None,
         });
         self.mark_system_clipboard(None);
         true
