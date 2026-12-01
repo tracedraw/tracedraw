@@ -1692,7 +1692,12 @@ impl App {
         // Vector data a drawing program copied with a picture of it:
         // objects, not the picture; the picture when the data cannot be
         // read (#2514).
-        if content.files.is_empty() {
+        // Cells a spreadsheet copied come with a metafile or PDF of them
+        // too: the cells make a table, not that picture of them (#4633).
+        let cells = content.text.as_deref().is_some_and(|t| {
+            crate::table_clipboard::looks_tabular(t) || t.contains('\t')
+        });
+        if content.files.is_empty() && !cells {
             if let Some(bytes) = content.vector.take() {
                 if self.paste_vector(&bytes) {
                     return;

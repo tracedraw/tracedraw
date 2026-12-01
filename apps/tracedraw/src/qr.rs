@@ -398,6 +398,24 @@ fn children(app: &mut App, qr: &QrCode, top_left: Point) -> Result<Vec<Shape>, S
     code_children(qr, top_left, &mut || app.engine.new_shape_id())
 }
 
+/// The settings of a merge field's QR code (#4628): `value` as text,
+/// black on clear, its pixels sized so the code with its quiet zone is
+/// `side` wide, at least `min_version`. A QR code object of these shows
+/// every QR setting in Properties, as one made with Object > Insert >
+/// QR Code. `None` when the value does not fit in a code.
+pub(crate) fn field_code(value: &str, side: f64, min_version: u8) -> Option<QrCode> {
+    let mut qr = QrCode {
+        kind: tracedraw_core::QrKind::Text,
+        fields: vec![value.trim().to_string()],
+        light: tracedraw_core::Fill::None,
+        min_version,
+        ..QrCode::default()
+    };
+    let g = code_modules(&qr).ok()?;
+    qr.pixel_mm = (side / (g.cols + 2 * QUIET) as f64).max(0.01);
+    Some(qr)
+}
+
 /// [`children`] with the new objects' ids from `new_id` (Print Merge
 /// makes each record's code with them, #4396).
 pub(crate) fn code_children(

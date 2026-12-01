@@ -206,20 +206,28 @@ impl App {
             at.y + h / 2.0,
         );
         let id = self.engine.new_shape_id();
-        // A QR code: a sample code (of the first record's value, else of
-        // the field's name) to paint, outline and Place Inside a frame;
-        // every record's code comes out in its colour, where it is
+        // A QR code: a QR code object (of the first record's value, else
+        // of the field's name) whose settings Properties shows, as for
+        // Object > Insert > QR Code (#4628); painted, outlined or placed
+        // inside a frame, every record's code comes out so, where it is
         // (#2796).
         let sample = (d.kind == 2)
             .then(|| self.merge_state.as_ref().map(|st| qr_sample(st, d.column)))
             .flatten()
-            .and_then(|t| crate::ui::dialogs::qr_path(&t, w.min(h)).ok());
+            .and_then(|t| crate::qr::field_code(&t, w.min(h), 0));
         let mut frame = match sample {
-            Some(path) => {
-                let path = tracedraw_core::geometry::Affine::translate((rect.x0, rect.y0)) * path;
-                let mut code = Shape::new(id, ShapeKind::Path { path, closed: true });
-                code.fill = Fill::Solid(tracedraw_core::Color::BLACK);
+            Some(qr) => {
+                let mut next = || self.engine.new_shape_id();
+                let kids = crate::qr::code_children(
+                    &qr,
+                    tracedraw_core::geometry::Point::new(rect.x0, rect.y1),
+                    &mut next,
+                )
+                .unwrap_or_default();
+                let mut code = Shape::new(id, ShapeKind::Group { children: kids });
+                code.fill = Fill::None;
                 code.stroke = None;
+                code.qr = Some(Box::new(qr));
                 code
             }
             None => {
@@ -1732,10 +1740,10 @@ mod tests {
             (b.x0 - area.x0).abs() < 1e-6 && (b.y1 - area.y1).abs() < 1e-6,
             "{b:?} {area:?}"
         );
-        // The QR square became the code.
-        assert!(first.iter().any(
-            |s| s.name.as_deref() == Some("<Code>") && matches!(s.kind, ShapeKind::Path { .. })
-        ));
+        // The QR sample became the record's code, a QR code object.
+        assert!(first
+            .iter()
+            .any(|s| s.name.as_deref() == Some("<Code>") && s.qr.is_some()));
         // The drawing it came from keeps its placeholders.
         app.switch_document(0);
         assert_eq!(app.doc(), &before);

@@ -407,6 +407,26 @@ mod tests {
             });
             assert!(app.lone_selected_table().is_some(), "a table for {text:?}");
         }
+        // With a drawing of them as well (a metafile or PDF on Windows
+        // and Linux, #4633): still the table, not the drawing.
+        let svg = br#"<svg xmlns="http://www.w3.org/2000/svg" width="40" height="20"><rect width="40" height="20"/></svg>"#;
+        let mut app = App::headless();
+        app.paste_from(crate::clipboard::ClipboardContent {
+            text: Some("Item\tQty\r\nPen\t3\r\n".into()),
+            image: Some(image::RgbaImage::new(40, 20)),
+            vector: Some(svg.to_vec()),
+            ..Default::default()
+        });
+        assert!(app.lone_selected_table().is_some(), "a table, not the drawing");
+        // A drawing with plain text is the drawing.
+        let mut app = App::headless();
+        app.paste_from(crate::clipboard::ClipboardContent {
+            text: Some("just words".into()),
+            vector: Some(svg.to_vec()),
+            ..Default::default()
+        });
+        assert!(app.lone_selected_table().is_none());
+        assert!(!app.selection.is_empty(), "the drawing");
         // A picture with plain text still pastes as the picture.
         let mut app = App::headless();
         app.paste_from(crate::clipboard::ClipboardContent {
