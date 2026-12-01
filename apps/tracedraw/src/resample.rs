@@ -513,19 +513,39 @@ impl App {
             return;
         };
         let format = st.format;
-        crate::files::Dialog::new()
-            .add_filter(format.name(), format.exts())
+        let (quality, size_to) = (st.quality, st.size_to);
+        // Every type the picture can be saved as is offered, the chosen
+        // one first, so the type can still change in the save dialog
+        // (#4185: the other types meant going back to Resample).
+        let mut dialog = crate::files::Dialog::new().add_filter(format.name(), format.exts());
+        for other in FileFormat::ALL.into_iter().filter(|f| *f != format) {
+            dialog = dialog.add_filter(other.name(), other.exts());
+        }
+        dialog
             .set_file_name(format!("picture.{}", format.exts()[0]))
             .save_file(self, move |app, path| {
-                // A name typed or picked from the dialog's suggestions
-                // with another extension ("540.jpg" with PDF chosen) kept
-                // it, so the file had the wrong type and would not open
-                // (#3711): it takes the chosen format's extension. The
-                // Android picker hands over a place of its own, kept.
+                // A new name ending in another type's extension (that
+                // type chosen in the dialog) is saved as that type. A
+                // file already there, picked from the dialog's
+                // suggestions ("540.jpg" with PDF chosen, #3711), or a
+                // name with no type's extension takes the chosen type's
+                // extension, or the file had the wrong type and would not
+                // open. The Android picker hands over a place of its own,
+                // kept.
+                let picked = picked_format(&path, format, |p| p.exists());
                 let path = if cfg!(target_os = "android") {
                     path
                 } else {
-                    path_for_format(&path, format, |p| p.exists())
+                    path_for_format(&path, picked, |p| p.exists())
+                };
+                let bytes = if picked == format {
+                    Some(bytes)
+                } else {
+                    encode_file(&img, picked, quality, size_to)
+                };
+                let Some(bytes) = bytes else {
+                    app.status = crate::i18n::tr("resample.save_failed");
+                    return;
                 };
                 app.status = match crate::files::write(&path, bytes) {
                     Ok(()) => crate::i18n::trf(
@@ -536,6 +556,28 @@ impl App {
                 };
             });
     }
+}
+
+/// The type a picture saved at `path` takes, `chosen` in Resample: the
+/// type whose extension a new name ends in (#4185, the type changed in
+/// the save dialog), else `chosen` (a file already there was picked from
+/// the dialog's suggestions, #3711).
+pub fn picked_format(
+    path: &std::path::Path,
+    chosen: FileFormat,
+    exists: impl Fn(&std::path::Path) -> bool,
+) -> FileFormat {
+    if exists(path) {
+        return chosen;
+    }
+    path.extension()
+        .and_then(|e| e.to_str())
+        .and_then(|ext| {
+            FileFormat::ALL
+                .into_iter()
+                .find(|f| f.exts().iter().any(|x| x.eq_ignore_ascii_case(ext)))
+        })
+        .unwrap_or(chosen)
 }
 
 /// `path` with the extension of `format`: kept when it already has one
@@ -632,6 +674,13 @@ mod tests {
             path_for_format(Path::new("/d/540.jpg"), FileFormat::Pdf, taken),
             PathBuf::from("/d/540 (3).pdf")
         );
+        // #4185: a new name with another type's extension is that type;
+        // a file there already (a suggestion picked, #3711) is not.
+        let there = |p: &Path| p == Path::new("/d/540.jpg");
+        assert_eq!(picked_format(Path::new("/d/new.PNG"), FileFormat::Jpeg, there), FileFormat::Png);
+        assert_eq!(picked_format(Path::new("/d/new.pdf"), FileFormat::Png, there), FileFormat::Pdf);
+        assert_eq!(picked_format(Path::new("/d/540.jpg"), FileFormat::Pdf, there), FileFormat::Pdf);
+        assert_eq!(picked_format(Path::new("/d/new.txt"), FileFormat::Png, there), FileFormat::Png);
     }
 
     #[test]
