@@ -170,8 +170,11 @@ mod imp {
         if let Some(old) = p.take() {
             give_back(&old);
         }
+        // The "Ptr" calls take and give an `i32` on 32-bit Windows, an
+        // `isize` on 64-bit: cast both ways so both builds compile.
+        #[allow(clippy::unnecessary_cast)]
         // SAFETY: as above.
-        let style = unsafe { GetWindowLongPtrW(hwnd, GWL_STYLE) };
+        let style = unsafe { GetWindowLongPtrW(hwnd, GWL_STYLE) } as isize;
         *p = Some(Panel {
             hwnd,
             title: title.to_string(),
@@ -217,7 +220,7 @@ mod imp {
             // SetParent asks.
             unsafe {
                 ShowWindow(p.hwnd, SW_HIDE);
-                SetWindowLongPtrW(p.hwnd, GWL_STYLE, child);
+                SetWindowLongPtrW(p.hwnd, GWL_STYLE, child as _);
                 SetParent(p.hwnd, parent);
             }
             p.parent = Some(parent);
@@ -279,7 +282,7 @@ mod imp {
             ShowWindow(p.hwnd, SW_HIDE);
             if p.parent.is_some() {
                 SetParent(p.hwnd, 0);
-                SetWindowLongPtrW(p.hwnd, GWL_STYLE, p.style & !(WS_VISIBLE as isize));
+                SetWindowLongPtrW(p.hwnd, GWL_STYLE, (p.style & !(WS_VISIBLE as isize)) as _);
             }
             PostMessageW(p.hwnd, WM_CLOSE, 0, 0);
         }

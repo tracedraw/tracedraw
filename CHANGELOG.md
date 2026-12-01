@@ -86,6 +86,7 @@ full, row-by-row status.
 - Objects dragged from the drawing and let go on a layer row of the Objects docker go to that layer, where they were on the page, in one undo step (#4838).
 - A symbol copy's right-click menu has Revert to Objects beside Edit Symbol (#4844).
 - An object with a contour selected with the Pick tool shows the contour's controls on the property bar, so its steps, offset and colours change without the Contour tool (#4836).
+- Windows 32-bit: the build compiles again (the docked outside-panel code passed a 64-bit window style where 32-bit Windows takes a 32-bit one), so the 32-bit setup and portable are back in the release.
 
 ## 0.56.0 (2026-12-01)
 
