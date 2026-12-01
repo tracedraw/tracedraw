@@ -1010,7 +1010,7 @@ mod tests {
         assert!(st
             .entries
             .iter()
-            .any(|f| f.key == "options.pan_inertia" && f.place == "Options > Tool Settings > Zoom/Pan"));
+            .any(|f| f.key == "options.pan_inertia" && f.place == "Options > Tools > Zoom/Pan"));
         assert!(st.entries.iter().any(|f| f.key == "options.spelling"
             && f.target
                 == Target::Setting {

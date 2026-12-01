@@ -4,6 +4,14 @@ Versions follow the tags of this repository; every push to `main` also
 publishes a nightly build. [`docs/features.md`](docs/features.md) has the
 full, row-by-row status.
 
+## 0.55.1 (2026-12-01)
+
+- The property bar is on one row again by default. Showing every control on more rows stays an option, and the bar then takes its own room: its rows no longer lie over the document tabs and the ruler.
+- Weld, Trim, Intersect, Simplify, Front Minus Back, Back Minus Front and Create Boundary are separate buttons on the property bar again, as are the other controls that had been put together under one button; putting them together stays an option in the bar's "···" menu.
+- The gear menu and Tools > Options name their pages TraceDraw, Global and Tools again.
+- Shape Generator: Update selected keeps the size, the place and the turn given to the pattern, and changes only the pattern.
+- Windows: Alt+Tab to another window and back no longer opens the menu bar (#4714).
+
 ## 0.55.0 (2026-12-01)
 
 - Transparency tool: two ways on its property bar, Uniform and Gradient. With Uniform, a click on an object makes the whole object evenly transparent by the amount on the bar (the amount can be set before clicking, with nothing selected); Gradient keeps the drag that lays a gradient transparency across the object.

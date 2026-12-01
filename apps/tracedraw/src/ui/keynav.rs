@@ -61,6 +61,10 @@ struct State {
     alt_down: bool,
     /// Nothing but Alt was pressed since Alt went down.
     alt_alone: bool,
+    /// The window's focus changed while Alt was held or in this frame: the
+    /// Alt held is the system's window switch (Alt+Tab), not a tap that
+    /// lights the menu bar (#4714).
+    alt_stale: bool,
     /// The menu bar has the keyboard (no menu open): the title highlighted.
     bar: Option<usize>,
     /// The pop-up whose first row takes the highlight once it is shown.
@@ -596,15 +600,17 @@ pub fn frame(ctx: &Context, alt_blocked: bool) {
 fn alt_alone(ctx: &Context, st: &mut State) -> bool {
     let events = ctx.input(|i| i.events.clone());
     let mut fired = false;
+    let mut lost_focus = false;
     for e in &events {
         match e {
             Event::ModifiersChanged(m) => {
                 let others = m.ctrl || m.shift || m.command || m.mac_cmd;
                 if m.alt && !st.alt_down {
-                    st.alt_alone = !others;
+                    st.alt_alone = !others && !st.alt_stale;
                 } else if !m.alt && st.alt_down {
                     fired ^= st.alt_alone && !others;
                     st.alt_alone = false;
+                    st.alt_stale = false;
                 } else if others {
                     st.alt_alone = false;
                 }
@@ -615,15 +621,26 @@ fn alt_alone(ctx: &Context, st: &mut State) -> bool {
             Event::Key {
                 key, pressed: true, ..
             } if crate::shortcuts::is_modifier(*key) => {}
+            // Alt+Tab (#4714): leaving, the window sees Alt let go as it
+            // loses the focus; coming back, it gets the focus with Alt
+            // still held. Neither is a tap of Alt.
+            Event::WindowFocused(focused) => {
+                st.alt_alone = false;
+                st.alt_stale = true;
+                lost_focus |= !*focused;
+            }
             Event::Key { pressed: true, .. }
             | Event::PointerButton { pressed: true, .. }
             | Event::MouseWheel { .. }
-            | Event::Text(_)
-            | Event::WindowFocused(_) => st.alt_alone = false,
+            | Event::Text(_) => st.alt_alone = false,
             _ => {}
         }
     }
-    fired
+    if !st.alt_down {
+        st.alt_stale = false;
+    }
+    let unfocused = ctx.input(|i| i.viewport().focused == Some(false));
+    fired && !lost_focus && !unfocused
 }
 
 /// The keys while the menu bar is highlighted and no menu is open.
@@ -1539,6 +1556,36 @@ mod tests {
             crate::ui::dialogs::Dialog::NewDocument(_)
         ));
         assert!(!egui::Popup::is_any_open(&ctx));
+    }
+
+    /// Alt+Tab to another program and back does not light the menu bar
+    /// (#4714): leaving, Alt is let go as the window loses the focus;
+    /// coming back, the window gets the focus with Alt held. A tap of Alt
+    /// afterwards still lights it.
+    #[test]
+    fn alt_tab_away_and_back_leaves_the_menu_bar_alone() {
+        let ctx = crate::theme::ui_context();
+        let mut app = app_with_shapes();
+        keys(&ctx, &mut app, Vec::new());
+        window(&ctx, &mut app, Vec::new(), Modifiers::ALT);
+        window(
+            &ctx,
+            &mut app,
+            vec![Event::WindowFocused(false)],
+            Modifiers::NONE,
+        );
+        assert_eq!(bar_focus(&ctx), None, "leaving with Alt+Tab");
+        window(
+            &ctx,
+            &mut app,
+            vec![Event::WindowFocused(true)],
+            Modifiers::ALT,
+        );
+        window(&ctx, &mut app, Vec::new(), Modifiers::NONE);
+        assert_eq!(bar_focus(&ctx), None, "coming back with Alt+Tab");
+        window(&ctx, &mut app, Vec::new(), Modifiers::ALT);
+        window(&ctx, &mut app, Vec::new(), Modifiers::NONE);
+        assert_eq!(bar_focus(&ctx), Some(0), "a tap of Alt");
     }
 
     /// Alt arrives as a key press of its own too, after the change of the
