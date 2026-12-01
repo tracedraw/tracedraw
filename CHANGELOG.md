@@ -7,6 +7,10 @@ full, row-by-row status.
 ## Unreleased
 
 - Open .cdr version 16 and newer: Latin letters and digits inside Chinese, Japanese or Korean text take the East Asian font's size, as the program that saved the file shows them; they could come out four times bigger than the letters around them (#4740).
+- Printing straight to a Windows printer: the page is drawn to the printer through GDI in the printer's own pixels. GDI+ read each strip of the page at 96 over the resolution given to its picture file (the screen's), so on a screen at 115% only the top left 87% of each strip was spread over its place and a 100 mm square came out 114.5 mm wide and 93.6 mm tall, the page's right edge cut off (#4754, #4647, #4138, #3697).
+- Export to PDF: the estimated file size is worked out on a worker thread, so ticking Compress pictures or Target file size on a large drawing no longer holds the window until the system calls it not responding (#4748).
+- PDF import as text: a line whose font is missing, or whose letters are partly drawn by another font (Hindi on an English page), is narrowed to the width the file gives it instead of running over the words after it (#4741).
+- Linux Flatpak: copy and paste work on KDE Plasma under Wayland; the package also gets the desktop's X server, whose clipboard is used when the compositor offers no data control protocol (#4730).
 - Move To Own Window: the drawing tools' pointers show in the drawing's own window; only the Pick tool's arrow showed there and the other tools left no pointer at all (#4713).
 - Corners panel: a frame with contents gets its corners cut too; the frame's outline is cut and the contents stay inside it (#4711).
 - Shape tool: the arrow keys move the chosen characters of a text, as dragging them does (#4542).

@@ -1288,10 +1288,25 @@ pub fn preview(app: &App, st: &ExportState, max_px: u32) -> Option<tiny_skia::Pi
 /// The size of the PDF the Export dialog writes, made as it will be:
 /// with Compress pictures and the target file size as chosen (#4452).
 pub fn estimated_pdf_size(app: &App, st: &ExportState) -> Option<usize> {
+    pdf_size_job(app, st)()
+}
+
+/// [`estimated_pdf_size`] made ready on the interface's thread and done
+/// wherever the returned work runs: the Export dialog writes the PDF on
+/// a worker thread (#4748), since compressing the pictures of a large
+/// drawing, and again for each step toward a target size, held the
+/// window until the system called it not responding.
+pub fn pdf_size_job(
+    app: &App,
+    st: &ExportState,
+) -> impl FnOnce() -> Option<usize> + Send + 'static {
     let (doc, _) = export_document(app, st);
-    document_file_with(&doc, "pdf", st, "", None, String::new())
-        .ok()
-        .map(|b| b.len())
+    let st = st.clone();
+    move || {
+        document_file_with(&doc, "pdf", &st, "", None, String::new())
+            .ok()
+            .map(|b| b.len())
+    }
 }
 
 /// About how many bytes the export of `st` takes: a vector format is
