@@ -13169,13 +13169,14 @@ impl App {
             self.sync_layer_ranges(None);
         }
         if self.settings.same_view_on_every_page {
-            // The same part of the page at the same zoom: the page's top
-            // left corner where the last page's was, so a page of another
-            // size shows the same corner.
+            // The same part of the page at the same zoom, the view kept
+            // where it was from the page's centre (#4538: it was kept from
+            // the top left corner, so a page of another size jumped).
             let r = self.page_rect();
             let z = self.view.zoom;
-            self.view.origin.x += (left.x0 - r.x0) as f32 * z;
-            self.view.origin.y -= (left.y1 - r.y1) as f32 * z;
+            let (lc, rc) = (left.center(), r.center());
+            self.view.origin.x += (lc.x - rc.x) as f32 * z;
+            self.view.origin.y -= (lc.y - rc.y) as f32 * z;
             return;
         }
         match self.page_views.get(&new).copied() {

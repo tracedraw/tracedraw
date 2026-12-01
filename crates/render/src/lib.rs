@@ -1611,13 +1611,22 @@ impl Renderer<'_> {
             }
             // The member as it paints, and where it lies: drawn solid, its
             // coverage hides what came before, see-through or not.
-            let (Some(mut paint), Some(mut cover)) = (Pixmap::new(w, h), Pixmap::new(w, h)) else {
+            let Some(mut paint) = Pixmap::new(w, h) else {
                 continue;
             };
             {
                 let mut sub = self.sub(&mut paint);
                 sub.draw_shape(c, t);
             }
+            // A member at full opacity already paints as it would solid:
+            // its paint is its coverage, drawn once (#4774).
+            if c.opacity >= 1.0 {
+                knock_out(&mut layer, &paint, &paint);
+                continue;
+            }
+            let Some(mut cover) = Pixmap::new(w, h) else {
+                continue;
+            };
             {
                 let mut solid = c.clone();
                 solid.opacity = 1.0;

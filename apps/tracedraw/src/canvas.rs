@@ -2366,8 +2366,16 @@ fn draw_frame_links(app: &App, painter: &Painter) {
         .filter(|s| matches!(s.kind, ShapeKind::Text { frame: Some(_), .. }) && !s.data.is_empty())
         .map(|s| s.id)
         .collect();
+    // Each chain once, however many of its frames are selected (#4775:
+    // its links were drawn again for each selected member).
+    let mut drawn: std::collections::HashSet<tracedraw_core::ShapeId> = Default::default();
     for id in &linked {
-        for pair in app.chain_of(*id).windows(2) {
+        if drawn.contains(id) {
+            continue;
+        }
+        let chain = app.chain_of(*id);
+        drawn.extend(chain.iter().copied());
+        for pair in chain.windows(2) {
             let (Some(a), Some(b)) = (app.doc().find_shape(pair[0]), app.doc().find_shape(pair[1]))
             else {
                 continue;

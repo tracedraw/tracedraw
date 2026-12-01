@@ -644,13 +644,22 @@ pub fn objects_docker(app: &mut App, ui: &mut Ui) {
     // The search field at the top of the panel (#4258).
     layer_search(ui);
     let content_h = (ui.available_height() - BAR_H - 4.0).max(40.0);
-    let out = egui::ScrollArea::vertical()
+    let mut scroll = egui::ScrollArea::vertical()
         .max_height(content_h)
-        .auto_shrink([false, false])
-        .show(ui, |ui| {
-            ui.set_width(ui.available_width());
-            objects(app, ui);
-        });
+        .auto_shrink([false, false]);
+    if let Some(offset) = drag_scroll_offset(ui) {
+        scroll = scroll.vertical_scroll_offset(offset);
+    }
+    let out = scroll.show(ui, |ui| {
+        ui.set_width(ui.available_width());
+        objects(app, ui);
+    });
+    ui.ctx().data_mut(|d| {
+        d.insert_temp(
+            egui::Id::new(LIST_SCROLL),
+            (out.state.offset.y, out.inner_rect, out.content_size.y),
+        )
+    });
     if ui.rect_contains_pointer(out.inner_rect) {
         app.objects_hover_frame = Some(ui.ctx().cumulative_frame_nr());
     }
@@ -662,6 +671,50 @@ pub fn objects_docker(app: &mut App, ui: &mut Ui) {
         zoom_thumbs(app, steps);
     }
     bottom_bar(app, ui);
+}
+
+/// The list's scroll offset, its rect and the height of its content,
+/// last frame (see [`drag_scroll_offset`]).
+const LIST_SCROLL: &str = "objects_list_scroll";
+
+/// How near the list's top or bottom edge, in points, a dragged row
+/// scrolls the list, and how far it scrolls a frame there.
+const DRAG_EDGE: f32 = 24.0;
+const DRAG_EDGE_STEP: f32 = 10.0;
+
+/// While a row is dragged with the mouse button held, the offset the list
+/// scrolls to: the wheel scrolls it, and holding the row near its top or
+/// bottom edge scrolls it on, so a row can be taken to a place far up or
+/// down a long list (#4782: the list stood still while a row was held).
+fn drag_scroll_offset(ui: &Ui) -> Option<f32> {
+    let dragging = ui.ctx().data(|d| d.get_temp::<RowDrag>(egui::Id::new(ROW_DRAG)).is_some());
+    let (down, pos, wheel) = ui.input(|i| {
+        (i.pointer.primary_down(), i.pointer.latest_pos(), i.smooth_scroll_delta.y)
+    });
+    if !dragging || !down {
+        return None;
+    }
+    let (offset, rect, content) = ui
+        .ctx()
+        .data(|d| d.get_temp::<(f32, Rect, f32)>(egui::Id::new(LIST_SCROLL)))?;
+    let pos = pos?;
+    if pos.x < rect.left() || pos.x > rect.right() {
+        return None;
+    }
+    let mut step = -wheel;
+    if pos.y < rect.top() + DRAG_EDGE {
+        step -= DRAG_EDGE_STEP;
+    } else if pos.y > rect.bottom() - DRAG_EDGE {
+        step += DRAG_EDGE_STEP;
+    }
+    if step == 0.0 {
+        return None;
+    }
+    // The wheel is taken here, so the list does not scroll twice.
+    ui.ctx().input_mut(|i| i.smooth_scroll_delta.y = 0.0);
+    ui.ctx().request_repaint();
+    let most = (content - rect.height()).max(0.0);
+    Some((offset + step).clamp(0.0, most))
 }
 
 /// The thumbnails `steps` steps larger (smaller when negative).

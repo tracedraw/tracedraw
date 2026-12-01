@@ -311,8 +311,16 @@ fn usable(s: &Shape) -> bool {
             ShapeKind::Path { closed, .. } => *closed,
             ShapeKind::Rect { .. } | ShapeKind::Polygon { .. } => true,
             ShapeKind::Ellipse { arc, .. } => arc.is_none(),
+            // A clip frame lends its frame's outline: parts can be made
+            // from it, but the clip frame itself is never cut (#4558).
+            ShapeKind::ClipFrame { frame, .. } => usable(frame),
             _ => false,
         }
+}
+
+/// A clip frame: its outline makes parts, it is left as it is (#4558).
+fn is_clip_frame(s: &Shape) -> bool {
+    matches!(s.kind, ShapeKind::ClipFrame { .. })
 }
 
 impl App {
@@ -771,6 +779,7 @@ impl App {
         let look = pieces
             .iter()
             .rev()
+            .filter(|q| !self.doc().find_shape(q.id).is_some_and(is_clip_frame))
             .find(|q| inside(&q.area, probe))
             .map(|q| q.id);
         let mut cmds = Vec::new();
@@ -781,7 +790,10 @@ impl App {
         // Keep Originals: a merge leaves the objects as they were (#3220).
         let keep = self.builder.keep_originals && !remove;
         for q in &pieces {
-            if keep {
+            // A clip frame keeps its frame and contents whatever Keep
+            // Originals says (#4558): its outline only lends parts.
+            let clip = self.doc().find_shape(q.id).is_some_and(is_clip_frame);
+            if keep || clip {
                 kept.push(q.id);
                 continue;
             }
@@ -1155,19 +1167,6 @@ pub fn draw(app: &App, painter: &Painter) {
             painter.add(run_shape(pts, closed, egui::Stroke::new(1.5, Color32::from_gray(96))));
         }
     }
-    let mut shown: Vec<BezPath> = app.builder.parts.clone();
-    if let Some(at) = painter.ctx().pointer_hover_pos() {
-        if painter.clip_rect().contains(at) {
-            if let Some(part) = app.builder_part_at(app.view.to_page(at)) {
-                if !shown.iter().any(|q| q == &part) {
-                    shown.push(part);
-                }
-            }
-        }
-    }
-    for part in &shown {
-        hatch(app, painter, part, color);
-    }
     // The stretches of lines Alt takes away, in red: those a drag has
     // crossed, or the one an Alt click under the pointer would (#4223).
     let scope = Some(&app.selection);
@@ -1186,6 +1185,21 @@ pub fn draw(app: &App, painter: &Painter) {
             .collect(),
         _ => Vec::new(),
     };
+    let mut shown: Vec<BezPath> = app.builder.parts.clone();
+    // A segment under the pointer is the only thing marked: the area
+    // beside it is not lit as well (#4747).
+    if let Some(at) = painter.ctx().pointer_hover_pos().filter(|_| doomed.is_empty()) {
+        if painter.clip_rect().contains(at) {
+            if let Some(part) = app.builder_part_at(app.view.to_page(at)) {
+                if !shown.iter().any(|q| q == &part) {
+                    shown.push(part);
+                }
+            }
+        }
+    }
+    for part in &shown {
+        hatch(app, painter, part, color);
+    }
     for path in &doomed {
         for (pts, closed) in screen_runs(app, path) {
             painter.add(run_shape(
@@ -1632,6 +1646,34 @@ mod tests {
         app.engine.undo().unwrap();
         assert!(app.doc().find_shape(a).is_some());
         assert!(app.doc().find_shape(made).is_none());
+    }
+
+    /// #4558: a clip frame's outline makes parts with the other objects;
+    /// a merge over it makes the new object and leaves the clip frame, its
+    /// frame and contents, as they were.
+    #[test]
+    fn a_clip_frame_lends_its_outline_and_stays_whole() {
+        let mut app = App::headless();
+        let frame = square(&mut app, 0.0, 0.0, 20.0, 20.0);
+        let inner = square(&mut app, 5.0, 5.0, 15.0, 15.0);
+        app.place_inside(vec![inner], frame);
+        let clip = app.selection.first().copied().unwrap_or(frame);
+        assert!(matches!(app.doc().find_shape(clip).map(|s| &s.kind), Some(ShapeKind::ClipFrame { .. })));
+        let b = square(&mut app, 10.0, 0.0, 30.0, 20.0);
+        app.select(vec![clip, b]);
+        app.tool = Tool::ShapeBuilder;
+        assert_eq!(app.builder_pieces().len(), 2);
+        let before = app.doc().find_shape(clip).cloned();
+        app.builder_take(Point::new(15.0, 10.0));
+        app.builder_finish(false);
+        assert_eq!(app.doc().find_shape(clip).cloned(), before, "the clip frame is untouched");
+        let made = app
+            .selection
+            .iter()
+            .copied()
+            .find(|id| *id != clip && *id != b)
+            .expect("a new object");
+        assert!((page_area(&app, made) - 200.0).abs() < 1e-6);
     }
 
     /// #4223: a group selected works as the objects in it; the part left

@@ -2264,8 +2264,33 @@ pub(crate) fn drawn_box(app: &App) -> Option<GeoRect> {
     else {
         return None;
     };
-    let b = app.creation_preview(start, current, from_center)?.bounding_box();
-    (b.width().is_finite() && b.height().is_finite()).then_some(b)
+    // The bars ask up to four times a frame for the same drag: the box is
+    // worked out once for it (#4771).
+    type Key = (u64, u64, u64, u64, bool, crate::tools::Tool, u64, u64);
+    thread_local! {
+        static LAST: std::cell::Cell<Option<(Key, Option<GeoRect>)>> = const { std::cell::Cell::new(None) };
+    }
+    let key: Key = (
+        start.x.to_bits(),
+        start.y.to_bits(),
+        current.x.to_bits(),
+        current.y.to_bits(),
+        from_center,
+        app.tool,
+        app.engine.revision(),
+        app.engine.instance(),
+    );
+    if let Some((k, b)) = LAST.with(|c| c.get()) {
+        if k == key {
+            return b;
+        }
+    }
+    let b = app
+        .creation_preview(start, current, from_center)
+        .map(|p| p.bounding_box())
+        .filter(|b| b.width().is_finite() && b.height().is_finite());
+    LAST.with(|c| c.set(Some((key, b))));
+    b
 }
 
 /// The box the property bar shows: the selection's, where the drag has

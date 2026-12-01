@@ -26,6 +26,12 @@ full, row-by-row status.
 - Connectors: an end moved with the Shape tool and dropped anywhere on an object joins it right there, not only on one of its anchors; dropped away from the anchors it let the connector go (#3860).
 - Zoom to Selection, Zoom to Fit and the Zoom tool's box fill the window with only a thin edge round what they show; they left a wide margin (#4093).
 - Export with the options window turned off exports the selection when something is selected, as there is no Selected only box to tick; it wrote the whole page (#4256).
+- Options > Zoom, Pan, Same view on every page keeps the view where it was from the page's centre, so pages of another size show the same part at the same zoom (#4538).
+- Objects panel: while a row is dragged, the mouse wheel scrolls the list, and holding the row near the list's top or bottom edge scrolls it on, so an object can be taken far up or down a long list (#4782).
+- Shape Builder: a segment under the pointer is the only thing marked; the area beside it was lit as well (#4747).
+- Shape Builder: a clip frame's outline makes parts with the other selected objects; the clip frame, its frame and its contents are never cut (#4558).
+- Line ends: the open arrow is two strokes at 45 degrees as wide as the line, joined in a sharp point; it was a wide, blunt chevron (#4176).
+- Drawing: a knockout group draws a member at full opacity once (#4774); selected linked text frames draw their chain's links once (#4775); the property bar works out the box being drawn once a frame (#4771).
 
 ## 0.55.1 (2026-12-01)
 

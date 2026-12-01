@@ -4507,13 +4507,19 @@ fn head_outline(kind: &Arrowhead, size: f64, w: f64) -> Option<crate::geometry::
             p.close_path();
         }
         Arrowhead::OpenArrow => {
+            // Two strokes at 45 degrees, each as wide as the line, joined
+            // in a sharp point at the tip (#4176: the wings were blunt and
+            // wide, their width taken straight down instead of across).
             let t = w.max(0.2);
+            let r = std::f64::consts::FRAC_1_SQRT_2;
+            let arm = size * 0.6;
+            let (ax, ay) = (-arm * r, arm * r);
             p.move_to((0.0, 0.0));
-            p.line_to((-size, size * 0.45));
-            p.line_to((-size - t, size * 0.45 - t));
-            p.line_to((-t * 1.4, 0.0));
-            p.line_to((-size - t, -size * 0.45 + t));
-            p.line_to((-size, -size * 0.45));
+            p.line_to((ax, ay));
+            p.line_to((ax - t * r, ay - t * r));
+            p.line_to((-t * std::f64::consts::SQRT_2, 0.0));
+            p.line_to((ax - t * r, -ay + t * r));
+            p.line_to((ax, -ay));
             p.close_path();
         }
         Arrowhead::Circle => {
@@ -4549,6 +4555,35 @@ fn head_outline(kind: &Arrowhead, size: f64, w: f64) -> Option<crate::geometry::
     Some(p)
 }
 
+#[cfg(test)]
+mod open_arrow_tests {
+    use super::*;
+
+    /// #4176: the open arrow is two strokes at 45 degrees as wide as the
+    /// line, with a sharp point at the tip.
+    #[test]
+    fn the_open_arrow_has_45_degree_strokes_of_the_line_width() {
+        let p = head_outline(&Arrowhead::OpenArrow, 10.0, 1.0).expect("a head");
+        let pts: Vec<crate::geometry::Point> = p
+            .elements()
+            .iter()
+            .filter_map(|e| match e {
+                crate::geometry::PathEl::MoveTo(q) | crate::geometry::PathEl::LineTo(q) => Some(*q),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(pts.len(), 6);
+        // The outer edge of each wing runs at 45 degrees from the tip.
+        let a = pts[1];
+        assert!((a.x + a.y).abs() < 1e-9 && a.x < 0.0, "{a:?}");
+        // The wing is one line width across.
+        let d = (pts[2] - pts[1]).hypot();
+        assert!((d - 1.0).abs() < 1e-9, "{d}");
+        // The inner corner lies on the line, one width across from the edges.
+        assert!(pts[3].y.abs() < 1e-9 && (pts[3].x + std::f64::consts::SQRT_2).abs() < 1e-9);
+    }
+}
+
 /// The preset head size in millimetres for an outline `width`:
 /// [`HEAD_SIZE_PER_WIDTH`] widths, hairlines counting as 0.25 mm, at least
 /// 1 mm. The second value is the width the thin parts of a head are
@@ -4574,7 +4609,7 @@ fn head_cover(kind: &Arrowhead, size: f64, w: f64) -> f64 {
     match kind {
         Arrowhead::None | Arrowhead::Custom { .. } => 0.0,
         Arrowhead::Arrow => size * 0.7,
-        Arrowhead::OpenArrow => t * 1.4,
+        Arrowhead::OpenArrow => t * std::f64::consts::SQRT_2,
         Arrowhead::Circle | Arrowhead::Square => size * 0.35,
         Arrowhead::Bar => t * 0.5,
         Arrowhead::Diamond => size * 0.5,
