@@ -6550,6 +6550,7 @@ impl<'a> Ctx<'a> {
         match kind_code {
             // Rectangle: width, height from (0,0), then corner radii.
             OBJ_RECT => {
+                let mut corner_kind = None;
                 let (w, h, radii) = if v < 15 {
                     let w = r.coord()?;
                     let h = r.coord()?;
@@ -6587,18 +6588,37 @@ impl<'a> Ctx<'a> {
                     r.skip(7);
                     let half = w.abs().min(h.abs()) / 2.0;
                     // Each radius is followed by 16 bytes of corner data
-                    // (corner type and unknown fields) except the last.
+                    // except the last (which has its first 4 at least):
+                    // the corner's kind as a 32-bit number, then fields
+                    // not read. The kind: 0 round, 1 scalloped, 2
+                    // chamfered, as a version 21 file of three equal
+                    // rectangles shows next to the PDF the program saved
+                    // of it (#4752).
                     let mut radii = Vec::new();
                     let mut lengths = Vec::new();
+                    let mut kinds = Vec::new();
                     for gap in [16usize, 16, 16, 0] {
                         let Some(raw) = r.f64() else { break };
+                        let kind = if r.remaining() >= 4 { r.u32() } else { None };
                         if raw.is_finite() {
                             let length = raw > RADIUS_LENGTH_FROM;
                             radii.push(if length { raw * UNIT_MM } else { raw * half });
                             lengths.push(if length { 1.0 } else { 0.0 });
+                            kinds.push(kind.unwrap_or(0));
                         }
-                        r.skip(gap);
+                        r.skip(gap.saturating_sub(4));
                     }
+                    // One kind for the rectangle: that of its first
+                    // corner with a size.
+                    corner_kind = radii
+                        .iter()
+                        .zip(&kinds)
+                        .find(|(r, _)| **r > 1e-9)
+                        .and_then(|(_, k)| match k {
+                            1 => Some(tracedraw_core::CornerKind::Scallop),
+                            2 => Some(tracedraw_core::CornerKind::Chamfer),
+                            _ => None,
+                        });
                     // A length is the corner's size on the page: a
                     // rectangle the file scales keeps it (#4126).
                     if lengths.contains(&1.0) {
@@ -6613,10 +6633,11 @@ impl<'a> Ctx<'a> {
                     0.0_f64.max(w),
                     0.0_f64.max(h),
                 );
-                Some(ShapeKind::rect_with_corners(
-                    rect,
-                    file_corners(&radii, w, h),
-                ))
+                let mut corners = file_corners(&radii, w, h);
+                if let Some(kind) = corner_kind {
+                    corners.kind = kind;
+                }
+                Some(ShapeKind::rect_with_corners(rect, corners))
             }
             // Ellipse: width, height, start/end angle, pie flag.
             OBJ_ELLIPSE => {
@@ -11100,6 +11121,40 @@ pub(crate) mod tests {
         // 20000 units are 2 mm, not 20000 times half the side (a capsule).
         assert!((read(15, 20000.0) - 2.0).abs() < 1e-9);
         assert!((read(22, 20000.0) - 2.0).abs() < 1e-9);
+    }
+
+    /// #4752: the number after each corner's radius is its kind, 0 round,
+    /// 1 scalloped, 2 chamfered (a version 21 file of three rectangles
+    /// alike but for it, drawn so in the PDF of it); they opened round.
+    #[test]
+    fn rectangle_corner_kinds_are_read() {
+        use tracedraw_core::CornerKind;
+        let read = |kind: u32| {
+            let mut c = f64s(&[254000.0, 127000.0]);
+            c.extend_from_slice(&f64s(&[1.0, 1.0]));
+            c.extend_from_slice(&[0, 0, 0, 0, 0x3b, 0x02, 0, 0]);
+            for _ in 0..4 {
+                c.extend_from_slice(&f64s(&[0.4]));
+                c.extend_from_slice(&u32s(&[kind, 0x23b, 0, 0x23b]));
+            }
+            let obj = list(
+                b"obj ",
+                &chunk(b"loda", &loda(OBJ_RECT, &[(ARG_COORDS, c)])),
+            );
+            let body = [
+                chunk(b"mcfg", &mcfg(21, 2_540_000, 2_540_000)),
+                list(b"page", &list(b"layr", &obj)),
+            ]
+            .concat();
+            let (doc, _) = parse(&riff(b"CDRL", &body), 21);
+            let s = first_shape(&doc).clone();
+            let c = s.page_corners().expect("a rectangle");
+            assert!(c.radii.iter().all(|r| (r - 2.54).abs() < 1e-9), "{c:?}");
+            c.kind
+        };
+        assert_eq!(read(0), CornerKind::Round);
+        assert_eq!(read(1), CornerKind::Scallop);
+        assert_eq!(read(2), CornerKind::Chamfer);
     }
 
     /// An object the file has paragraph text wrap round (arguments 13001
