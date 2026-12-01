@@ -30,6 +30,7 @@ full, row-by-row status.
 - Image > Trace > Quick Silhouette Trace: a black curve covering exactly what a picture with transparency shows, laid just above it (#4720).
 - Size by Capital Height: a text with no capitals is measured by its small letters without ascender, as Text Height does (#4667).
 - Font list: its corner drags it wider and taller, the size kept; Show the Selected Text draws the first words of the selected text in each font instead of the names, and the preview shows the selected text (#4791).
+- Open .cdr: cusp nodes of B-spline curves are passed through with a corner, as they were drawn; they opened smooth (#4825).
 - Color palettes: with the default palette's bar closed, Window > Color Palettes no longer ticks its palette, and choosing it (or Open as Palette Bar) shows that bar again; it gave the bar to the palette of another bar, so the same palette showed twice and the default one could not be brought back (#4827).
 - Canvas: a page render given up after it had finished drawing no longer replaces the picture shown with an older state of the drawing (#4335).
 - Facing pages in the Multipage View: the pages' placement is worked out once a frame, not again for each page (#4772).

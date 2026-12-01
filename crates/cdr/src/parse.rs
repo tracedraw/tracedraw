@@ -309,7 +309,52 @@ const OBJ_PATH: u32 = 0x25;
 /// Each piece between the knots is the Bezier curve from
 /// (a + 4b + c) / 6 to (b + 4c + d) / 6 with its handles at a third and
 /// two thirds of the way from b to c.
+#[cfg(test)]
 fn b_spline_path(points: &[Point], closed: bool) -> BezPath {
+    b_spline_path_with_cusps(points, &[], closed)
+}
+
+/// The B-spline of [`plain_b_spline`] with the points `cusps` marks (by index) as cusp
+/// nodes (#4825): the curve passes through each of them, with a corner
+/// there, each stretch between two of them an open B-spline from the one
+/// to the other.
+fn b_spline_path_with_cusps(points: &[Point], cusps: &[bool], closed: bool) -> BezPath {
+    let n = points.len();
+    let is_cusp = |i: usize| cusps.get(i).copied().unwrap_or(false);
+    let inner: Vec<usize> = (0..n)
+        .filter(|i| is_cusp(*i) && (closed || (*i > 0 && *i + 1 < n)))
+        .collect();
+    if n < 3 || inner.is_empty() {
+        return plain_b_spline(points, closed);
+    }
+    // The stretches from cusp to cusp (from the ends of an open one).
+    let mut stops: Vec<usize> = Vec::new();
+    if closed {
+        stops.extend(inner.iter().copied());
+        stops.push(inner[0] + n);
+    } else {
+        stops.push(0);
+        stops.extend(inner.iter().copied());
+        stops.push(n - 1);
+    }
+    let mut path = BezPath::new();
+    for w in stops.windows(2) {
+        let run: Vec<Point> = (w[0]..=w[1]).map(|i| points[i % n]).collect();
+        let part = plain_b_spline(&run, false);
+        // Each stretch starts where the one before ended: its move is
+        // left out but for the first.
+        let skip = usize::from(!path.elements().is_empty());
+        for el in part.elements().iter().skip(skip) {
+            path.push(*el);
+        }
+    }
+    if closed {
+        path.close_path();
+    }
+    path
+}
+
+fn plain_b_spline(points: &[Point], closed: bool) -> BezPath {
     let mut path = BezPath::new();
     let n = points.len();
     if n < 3 {
@@ -3435,8 +3480,10 @@ impl<'a> Ctx<'a> {
     ///   (the B-spline tool, #2723): the shape is the smooth uniform cubic
     ///   B-spline they steer, inside the polygon through them, not that
     ///   polygon. Seen too as the outlines of clip frames, closed outlines
-    ///   of some hundred points close together. The u32 a point is not
-    ///   read.
+    ///   of some hundred points close together. The u32 a point is taken
+    ///   as its node's kind, 1 a cusp node the curve passes through
+    ///   (#4825, assumed: the reporter's picture shows a cusp node of a
+    ///   B-spline opening as a smooth one; no file).
     fn read_connector(&mut self, oc: &Chunk) -> Option<ShapeKind> {
         let mut found = None;
         oc.walk(&mut |c, _| {
@@ -3458,7 +3505,8 @@ impl<'a> Ctx<'a> {
                 }
                 points.push(p);
             }
-            let path = b_spline_path(&points, closed);
+            let cusps: Vec<bool> = (0..n).map(|_| r.u32() == Some(1)).collect();
+            let path = b_spline_path_with_cusps(&points, &cusps, closed);
             return Some(ShapeKind::Path { path, closed });
         }
         let mut r = self.reader_at(d, 8);
@@ -17587,7 +17635,7 @@ pub(crate) mod tests {
         let mut ppdt = 4u16.to_le_bytes().to_vec();
         ppdt.extend_from_slice(&u32s(&[1]));
         ppdt.extend_from_slice(&i32s(&[0, 0, 254_000, 0, 254_000, 127_000, 0, 127_000]));
-        ppdt.extend_from_slice(&u32s(&[1, 0, 1, 0]));
+        ppdt.extend_from_slice(&u32s(&[0, 0, 0, 0]));
         let obj = list(
             b"obj ",
             &[
@@ -17628,6 +17676,45 @@ pub(crate) mod tests {
             }
             other => panic!("{other:?}"),
         }
+    }
+
+    /// #4825: a point whose u32 is 1 is a cusp node: the curve passes
+    /// through it with a corner; the others steer it smoothly.
+    #[test]
+    fn b_spline_cusp_nodes_are_passed_through() {
+        use tracedraw_core::geometry::PathEl;
+        let pts = [
+            Point::new(0.0, 0.0),
+            Point::new(20.0, 0.0),
+            Point::new(20.0, 10.0),
+            Point::new(0.0, 10.0),
+        ];
+        let ends = |path: &BezPath| -> Vec<Point> {
+            path.elements()
+                .iter()
+                .filter_map(|e| match e {
+                    PathEl::MoveTo(p) | PathEl::LineTo(p) | PathEl::CurveTo(_, _, p) => Some(*p),
+                    _ => None,
+                })
+                .collect()
+        };
+        let smooth = b_spline_path_with_cusps(&pts, &[false; 4], true);
+        assert!(!ends(&smooth).contains(&pts[1]));
+        let cusp = b_spline_path_with_cusps(&pts, &[false, true, false, false], true);
+        let e = ends(&cusp);
+        assert!(e.contains(&pts[1]), "{e:?}");
+        assert!(!e.contains(&pts[2]));
+        assert!(matches!(cusp.elements().last(), Some(PathEl::ClosePath)));
+        assert_eq!(
+            cusp.elements().iter().filter(|e| matches!(e, PathEl::MoveTo(_))).count(),
+            1
+        );
+        // Open: a cusp between the ends.
+        let open = b_spline_path_with_cusps(&pts, &[false, false, true, false], false);
+        let e = ends(&open);
+        assert_eq!(e.first(), Some(&pts[0]));
+        assert_eq!(e.last(), Some(&pts[3]));
+        assert!(e.contains(&pts[2]));
     }
 
     /// An open B-spline starts at its first point and ends at its last,
