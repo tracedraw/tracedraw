@@ -6,6 +6,7 @@ full, row-by-row status.
 
 ## Unreleased
 
+- Transparency tool: two ways on its property bar, Uniform and Gradient. With Uniform, a click on an object makes the whole object evenly transparent by the amount on the bar (the amount can be set before clicking, with nothing selected); Gradient keeps the drag that lays a gradient transparency across the object.
 - Undo and Redo select the objects the step changed or brought back, so you can go on editing them; Options > Undo has a box to turn this off (#4658).
 - Picture editing on tablets and big pictures: effect previews and moving a selection wait for the last preview to be drawn, so dragging a slider no longer freezes the editor, and the last setting is always shown (#4631).
 - Text to curves: letters of variable fonts (bold or slanted styles of Roboto, Montserrat and similar) no longer get holes where a letter's outline runs over itself (#4543).

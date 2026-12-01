@@ -2306,6 +2306,10 @@ pub struct App {
     /// frame (screen space), for the tests (#1202).
     pub crop_button_rects: Option<(egui::Rect, egui::Rect)>,
     pub transparency_default: crate::effects_ui::TransparencySettings,
+    /// The Transparency tool's way of working, picked on its bar: a click
+    /// makes the whole object evenly transparent (Uniform), or a drag
+    /// lays a gradient across it (the default).
+    pub transparency_uniform_mode: bool,
     /// The Glyphs docker's font and character range.
     pub glyph_font: String,
     pub glyph_range: usize,
@@ -3996,6 +4000,7 @@ impl App {
             crop_button_rects: None,
             crop_drag: None,
             transparency_default: Default::default(),
+            transparency_uniform_mode: false,
             glyph_font: String::new(),
             glyph_range: 0,
             glyph_search: String::new(),

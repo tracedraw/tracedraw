@@ -1979,9 +1979,40 @@ pub fn property_bar(app: &mut App, ui: &mut Ui) {
             }
             Tool::DropShadow => shadow_bar(app, ui, &shapes),
             Tool::Transparency => {
+                // The two ways of the tool: a click makes the whole object
+                // evenly transparent, or a drag lays a gradient.
+                if ui
+                    .iselectable(app.transparency_uniform_mode, "transparency.mode_uniform")
+                    .rich_tip(crate::ui::tips::keyed("transparency.mode_uniform"))
+                    .clicked()
+                {
+                    app.transparency_uniform_mode = true;
+                    // The selection takes it at once when it has none or
+                    // another kind; a uniform one keeps its amount.
+                    if !shapes.is_empty() {
+                        use crate::mixed::TransparencyField as F;
+                        let mut set = app.transparency_default.clone();
+                        set.set_kind(0);
+                        app.transparency_default = set.clone();
+                        app.patch_transparency(&set, &[F::Kind]);
+                    }
+                }
+                if ui
+                    .iselectable(!app.transparency_uniform_mode, "transparency.mode_gradient")
+                    .rich_tip(crate::ui::tips::keyed("transparency.mode_gradient"))
+                    .clicked()
+                {
+                    app.transparency_uniform_mode = false;
+                }
+                vsep(ui);
                 transparency_part(app, ui);
                 if shapes.is_empty() {
-                    crate::ui::propbar::bar_hint(ui, tr("transparency.hint"));
+                    let hint = if app.transparency_uniform_mode {
+                        "transparency.hint_uniform"
+                    } else {
+                        "transparency.hint"
+                    };
+                    crate::ui::propbar::bar_hint(ui, tr(hint));
                 }
             }
             Tool::FreeTransform => {
@@ -2935,6 +2966,15 @@ fn transparency_controls(app: &mut App, ui: &mut Ui, stacked: bool) {
         tr("transparency.texture"),
     ];
     let (mut set, current, mixed, has_selection) = transparency_state(app);
+    // The Transparency tool in its Uniform way, with nothing selected:
+    // the bar shows the amount the next click gives, ready to change.
+    let uniform_next =
+        !stacked && !has_selection && app.tool == crate::tools::Tool::Transparency
+            && app.transparency_uniform_mode;
+    if uniform_next {
+        set.set_kind(0);
+    }
+    let current = if uniform_next { Some(1) } else { current };
     // The gradient node whose transparency the bar shows: the one picked
     // on the object with the Transparency tool, else the first (#2737).
     let picked_node = if app.tool == crate::tools::Tool::Transparency {
@@ -3011,7 +3051,7 @@ fn transparency_controls(app: &mut App, ui: &mut Ui, stacked: bool) {
                 slider = slider.text(tr("docker.transparency_lc"));
             }
             if ui
-                .add_enabled(has_selection, slider)
+                .add_enabled(has_selection || uniform_next, slider)
                 .rich_tip(crate::ui::tips::keyed("toolbar.transparency_amount"))
                 .changed()
             {

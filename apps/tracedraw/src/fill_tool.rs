@@ -265,6 +265,18 @@ impl App {
         }
     }
 
+    /// The Transparency tool in its Uniform way: the selection becomes
+    /// evenly transparent by the amount on the bar, whatever transparency
+    /// it had (a gradient, pattern or texture mask is replaced); merge
+    /// mode and target come from the bar for an object that had none.
+    pub fn tool_uniform_transparency(&mut self) {
+        use crate::mixed::TransparencyField as F;
+        let mut set = self.transparency_default.clone();
+        set.set_kind(0);
+        self.transparency_default = set.clone();
+        self.patch_transparency(&set, &[F::Kind, F::Amount]);
+    }
+
     /// A drag with the Transparency tool across `ids` (the selection, or
     /// the object the drag picked, #1661): a linear mask from opaque where
     /// the drag began to clear where it ended (a gradient mask there
@@ -1174,6 +1186,34 @@ mod tests {
         assert!(app.add_fountain_stop(0.7).is_some());
         assert_eq!(app.selected_fountain().expect("mask").1.stops.len(), 3);
         assert_eq!(app.doc().find_shape(id).expect("square").fill, fill);
+    }
+
+    /// The Transparency tool's Uniform way: the selected object becomes
+    /// evenly transparent by the bar's amount, a gradient mask it had is
+    /// replaced, and its fill is left alone.
+    #[test]
+    fn the_uniform_way_makes_the_whole_object_evenly_transparent() {
+        let mut app = App::headless();
+        let id = square(&mut app);
+        let fill = app.doc().find_shape(id).expect("square").fill.clone();
+        app.tool = crate::tools::Tool::Transparency;
+        app.transparency_from_drag_on(&[id], Point::new(10.0, 20.0), Point::new(30.0, 20.0));
+        assert!(app.selected_fountain().is_some());
+        app.transparency_uniform_mode = true;
+        app.transparency_default.amount = 30.0;
+        app.select(vec![id]);
+        app.tool_uniform_transparency();
+        let t = app.selection_transparency();
+        assert_eq!(t.len(), 1);
+        assert_eq!(t[0].kind, 1, "uniform");
+        assert!(t[0].mask.is_none());
+        assert!((t[0].amount - 30.0).abs() < 1e-9, "{}", t[0].amount);
+        assert!(app.selected_fountain().is_none());
+        assert_eq!(app.doc().find_shape(id).expect("square").fill, fill);
+        // A new amount on the bar and another click: the new amount.
+        app.transparency_default.amount = 70.0;
+        app.tool_uniform_transparency();
+        assert!((app.selection_transparency()[0].amount - 70.0).abs() < 1e-9);
     }
 
     /// A transparency made radial on the bar is clear at its centre and

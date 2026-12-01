@@ -2700,6 +2700,10 @@ impl App {
                     }
                     // The selection takes the mask; an unselected object
                     // pressed outside it is picked and takes it (#1661).
+                    // In the Uniform way a drag lays no gradient.
+                    if self.transparency_uniform_mode {
+                        return;
+                    }
                     if let Some(shape) = self.transparency_drag_target(p) {
                         // The mask's start snaps (#2004).
                         let start = self.snap_point(p);
@@ -2730,6 +2734,12 @@ impl App {
                         Some(id) => {
                             if !self.selection.contains(&id) {
                                 self.select(vec![id]);
+                            }
+                            // The Uniform way: the click makes the whole
+                            // object (the selection it is in) evenly
+                            // transparent by the bar's amount.
+                            if self.transparency_uniform_mode {
+                                self.tool_uniform_transparency();
                             }
                         }
                         None => self.select(Vec::new()),

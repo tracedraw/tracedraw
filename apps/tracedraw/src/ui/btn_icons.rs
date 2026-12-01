@@ -283,8 +283,8 @@ fn exact(key: &str) -> Option<Src> {
         "connector.rounded" => Src::Tool(Tool::RoundedConnector),
         // The fill kinds.
         "docker.fill_none" => Src::Fill(0),
-        "docker.fill_uniform" => Src::Fill(1),
-        "docker.fill_fountain" => Src::Fill(2),
+        "docker.fill_uniform" | "transparency.mode_uniform" => Src::Fill(1),
+        "docker.fill_fountain" | "transparency.mode_gradient" => Src::Fill(2),
         "docker.fill_pattern" => Src::Fill(3),
         "docker.fill_texture" => Src::Fill(4),
         "docker.fill_mesh" => Src::Fill(5),
