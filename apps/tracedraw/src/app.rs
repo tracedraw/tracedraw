@@ -7382,6 +7382,36 @@ impl App {
     /// The user chose `tool` (a click on its button, its key): the tool
     /// becomes the active one and the Hints panel shows its page, even
     /// when it was already active (#1321).
+    /// The Transparency tool's way: Uniform (`true`, a click makes the
+    /// whole object evenly transparent) or Gradient (a drag lays a
+    /// gradient); the toolbox's Transparency button shows it.
+    pub fn set_transparency_way(&mut self, uniform: bool) {
+        self.transparency_uniform_mode = uniform;
+        let shown = if uniform {
+            Tool::UniformTransparency
+        } else {
+            Tool::Transparency
+        };
+        if let Some(gi) = crate::tools::GROUPS
+            .iter()
+            .position(|g| g.tools.contains(&shown))
+        {
+            if let Some(slot) = self.toolbox_last.get_mut(gi) {
+                *slot = shown;
+            }
+        }
+    }
+
+    /// The tool the toolbox shows as active: the Transparency tool in its
+    /// Uniform way shows as Uniform Transparency.
+    pub fn toolbox_tool(&self) -> Tool {
+        if self.tool == Tool::Transparency && self.transparency_uniform_mode {
+            Tool::UniformTransparency
+        } else {
+            self.tool
+        }
+    }
+
     pub fn choose_tool(&mut self, tool: Tool) {
         // An eyedropper chosen again (toolbox, its key, Space back to it)
         // starts out sampling, with the pipette: it stayed in Apply mode
@@ -7395,6 +7425,15 @@ impl App {
     }
 
     pub fn set_tool(&mut self, tool: Tool) {
+        // Uniform Transparency is the Transparency tool in its Uniform way
+        // (a click makes the whole object evenly transparent); its flyout
+        // in the toolbox keeps the way last chosen.
+        let tool = if matches!(tool, Tool::Transparency | Tool::UniformTransparency) {
+            self.set_transparency_way(tool == Tool::UniformTransparency);
+            Tool::Transparency
+        } else {
+            tool
+        };
         if self.tool != tool {
             self.zoom_one_shot = false;
             self.end_free_transform_group();

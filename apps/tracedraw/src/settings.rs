@@ -635,6 +635,11 @@ pub struct Settings {
     /// Options > Display.
     #[serde(default = "default_true")]
     pub show_tooltips: bool,
+    /// Options > Display: resting the pointer on a button with a list
+    /// (a toolbox flyout, a drop-down list, a menu button) opens it,
+    /// with no click. Off by default.
+    #[serde(default)]
+    pub hover_opens_lists: bool,
     /// The Font Manager's folders, installed files, Favorites and
     /// collections.
     #[serde(default)]
@@ -2846,6 +2851,7 @@ impl Default for Settings {
             undo_levels: default_undo_levels(),
             undo_selects_changed: true,
             show_tooltips: true,
+            hover_opens_lists: false,
             font_manager: Default::default(),
             tracecut: Default::default(),
             hide_bbox_curve_tools: false,

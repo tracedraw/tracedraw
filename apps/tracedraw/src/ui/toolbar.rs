@@ -1986,7 +1986,7 @@ pub fn property_bar(app: &mut App, ui: &mut Ui) {
                     .rich_tip(crate::ui::tips::keyed("transparency.mode_uniform"))
                     .clicked()
                 {
-                    app.transparency_uniform_mode = true;
+                    app.set_transparency_way(true);
                     // The selection takes it at once when it has none or
                     // another kind; a uniform one keeps its amount.
                     if !shapes.is_empty() {
@@ -2002,7 +2002,7 @@ pub fn property_bar(app: &mut App, ui: &mut Ui) {
                     .rich_tip(crate::ui::tips::keyed("transparency.mode_gradient"))
                     .clicked()
                 {
-                    app.transparency_uniform_mode = false;
+                    app.set_transparency_way(false);
                 }
                 vsep(ui);
                 transparency_part(app, ui);

@@ -922,7 +922,10 @@ impl IconUi for Ui {
         let (response, inner) = if egui::containers::menu::is_in_menu(self) {
             egui::containers::menu::SubMenuButton::new(atoms).ui(self, add)
         } else {
-            egui::containers::menu::MenuButton::new(atoms).ui(self, add)
+            let (response, inner) = egui::containers::menu::MenuButton::new(atoms).ui(self, add);
+            // Options > Display > Open lists on hover.
+            crate::ui::hover_open::button_list(&response);
+            (response, inner)
         };
         if has(key) {
             // The picture sits first, after the button's padding.

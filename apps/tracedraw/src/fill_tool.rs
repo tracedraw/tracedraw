@@ -1216,6 +1216,29 @@ mod tests {
         assert!((app.selection_transparency()[0].amount - 70.0).abs() < 1e-9);
     }
 
+    /// The toolbox's Transparency flyout: Uniform Transparency is the
+    /// Transparency tool in its Uniform way, and the button shows the way
+    /// chosen, from the flyout or the bar.
+    #[test]
+    fn the_transparency_flyout_picks_the_tools_way() {
+        use crate::tools::Tool;
+        let mut app = App::headless();
+        app.choose_tool(Tool::UniformTransparency);
+        assert_eq!(app.tool, Tool::Transparency);
+        assert!(app.transparency_uniform_mode);
+        assert_eq!(app.toolbox_tool(), Tool::UniformTransparency);
+        app.choose_tool(Tool::Transparency);
+        assert!(!app.transparency_uniform_mode);
+        assert_eq!(app.toolbox_tool(), Tool::Transparency);
+        app.set_transparency_way(true);
+        app.choose_tool(Tool::Pick);
+        let gi = crate::tools::GROUPS
+            .iter()
+            .position(|g| g.tools.contains(&Tool::Transparency))
+            .expect("group");
+        assert_eq!(app.toolbox_last[gi], Tool::UniformTransparency);
+    }
+
     /// A transparency made radial on the bar is clear at its centre and
     /// opaque at its edge, its centre node black (#2377); dragging its end
     /// node sizes it as a circle still (the skew node keeps the ratio);

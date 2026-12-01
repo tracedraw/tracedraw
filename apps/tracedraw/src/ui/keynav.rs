@@ -1265,6 +1265,8 @@ impl ComboBox {
             r
         });
         combo_keys(ui.ctx(), &ir.response, shown);
+        // Options > Display > Open lists on hover.
+        crate::ui::hover_open::button_list(&ir.response);
         ir
     }
 }

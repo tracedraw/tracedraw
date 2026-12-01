@@ -4,6 +4,11 @@ Versions follow the tags of this repository; every push to `main` also
 publishes a nightly build. [`docs/features.md`](docs/features.md) has the
 full, row-by-row status.
 
+## Unreleased
+
+- Toolbox: the Transparency button has a flyout with Uniform transparency (a click makes the whole object evenly transparent by the amount on the bar) and the gradient Transparency tool; the button shows the way last chosen, from the flyout or the property bar.
+- Options > Display > Open lists on hover (off by default): resting the pointer on a button with a list, such as a toolbox flyout, a drop-down list or a menu button, opens the list with no click; moving away closes it.
+
 ## 0.55.0 (2026-12-01)
 
 - Transparency tool: two ways on its property bar, Uniform and Gradient. With Uniform, a click on an object makes the whole object evenly transparent by the amount on the bar (the amount can be set before clicking, with nothing selected); Gradient keeps the drag that lays a gradient transparency across the object.

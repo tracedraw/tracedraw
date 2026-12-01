@@ -352,7 +352,7 @@ pub fn tool_topic(t: Tool) -> &'static str {
         Tool::Extrude => "effects/extrude",
         Tool::BlockShadow => "effects/block-shadow",
         Tool::InnerShadow => "effects/drop-shadow",
-        Tool::Transparency => "color/transparency",
+        Tool::Transparency | Tool::UniformTransparency => "color/transparency",
         Tool::ColorEyedropper => "color/eyedroppers#color-eyedropper",
         Tool::AttributesEyedropper => "color/eyedroppers#attributes-eyedropper",
         Tool::InteractiveFill => "color/fills#interactive-fill",

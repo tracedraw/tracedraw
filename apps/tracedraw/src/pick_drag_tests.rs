@@ -13574,10 +13574,17 @@ fn the_hints_panel_follows_every_tool_choice() {
     frame(&ctx, &mut app, Vec::new(), Modifiers::NONE);
     assert_eq!(app.hints.current(), HintPage::Tool(Tool::Rectangle));
     // Every tool, chosen as the toolbox chooses it, shows its own page.
+    // Uniform Transparency is the Transparency tool in its Uniform way:
+    // that tool's page.
     for t in Tool::ALL {
         app.choose_tool(t);
         frame(&ctx, &mut app, Vec::new(), Modifiers::NONE);
-        assert_eq!(app.hints.current(), HintPage::Tool(t), "{t:?}");
+        let page = if t == Tool::UniformTransparency {
+            Tool::Transparency
+        } else {
+            t
+        };
+        assert_eq!(app.hints.current(), HintPage::Tool(page), "{t:?}");
     }
     // The Contour tool picks the rectangle first: its steps stay.
     app.choose_tool(Tool::Contour);

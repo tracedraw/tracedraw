@@ -568,7 +568,7 @@ pub(crate) fn commands(
         // A toggle command (Snap To Objects, Page Border) shows pushed in
         // while it is on, picture or not (#4208).
         let on = match tool {
-            Some(t) => app.tool == t,
+            Some(t) => app.toolbox_tool() == t,
             None => crate::ui::menus::command_on(app, ui.ctx(), id).unwrap_or(false),
         };
         crate::theme::paint_icon_button(ui.painter(), rect, resp.hovered(), on);
@@ -744,8 +744,9 @@ fn tool_button(
     // The button shows the tool last used in this group, even while a
     // tool of another group is active.
     let listed = shown_tools(app, gi);
-    let shown = if group.tools.contains(&app.tool) {
-        app.tool
+    let tool_now = app.toolbox_tool();
+    let shown = if group.tools.contains(&tool_now) {
+        tool_now
     } else {
         app.toolbox_last
             .get(gi)
@@ -753,7 +754,7 @@ fn tool_button(
             .filter(|t| listed.contains(t))
             .unwrap_or(listed[0])
     };
-    let active = group.tools.contains(&app.tool);
+    let active = group.tools.contains(&tool_now);
     let (rect, resp) = ui.allocate_exact_size(size, Sense::click_and_drag());
     let has_flyout = listed.len() > 1;
     let arrow_zone = Rect::from_min_max(rect.right_bottom() - Vec2::splat(10.0), rect.max);
@@ -864,7 +865,10 @@ fn tool_button(
         if pressed {
             ui.ctx().data_mut(|d| d.insert_temp(flyout_press_id, true));
         }
-        if (resp.clicked() && on_arrow) || pressed || switch {
+        // Options > Display > Open lists on hover: a rest on the button
+        // opens its list.
+        let rested = app.flyout_open.is_none() && crate::ui::hover_open::rested(&resp);
+        if (resp.clicked() && on_arrow) || pressed || switch || rested {
             app.flyout_open = Some(gi);
         }
     }
@@ -986,8 +990,9 @@ fn flyout(app: &mut App, ui: &mut Ui, gi: usize, button: Rect, dock: crate::ui::
                     for (i, t) in listed.iter().enumerate() {
                         let (r, rr) =
                             ui.allocate_exact_size(Vec2::new(row_w, fly_row), Sense::click());
+                        let tool_now = app.toolbox_tool();
                         let current =
-                            *t == app.tool || (*t == shown && !group.tools.contains(&app.tool));
+                            *t == tool_now || (*t == shown && !group.tools.contains(&tool_now));
                         if rr.hovered() {
                             ui.painter().rect_filled(r, 0.0, Tokens::tool_hover());
                         }

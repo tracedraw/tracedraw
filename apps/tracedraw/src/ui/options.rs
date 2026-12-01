@@ -1466,6 +1466,14 @@ fn display_page(app: &mut App, ui: &mut Ui) {
                 "options.show_tooltips_tip",
             ));
         ui.checkbox(
+            &mut app.settings.hover_opens_lists,
+            tr("options.hover_opens_lists"),
+        )
+        .rich_tip(crate::ui::tips::pair(
+            "options.hover_opens_lists",
+            "options.hover_opens_lists_tip",
+        ));
+        ui.checkbox(
             &mut app.settings.hide_bbox_curve_tools,
             tr("options.hide_bbox_curve_tools"),
         )
