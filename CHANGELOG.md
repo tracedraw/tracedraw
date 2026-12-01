@@ -9,6 +9,12 @@ full, row-by-row status.
 - Move To Own Window: the drawing tools' pointers show in the drawing's own window; only the Pick tool's arrow showed there and the other tools left no pointer at all (#4713).
 - Corners panel: a frame with contents gets its corners cut too; the frame's outline is cut and the contents stay inside it (#4711).
 - Shape tool: the arrow keys move the chosen characters of a text, as dragging them does (#4542).
+- Drawing: a partly transparent object casts its drop shadow once (#4766); the frame background of a partly transparent paragraph text is laid down once (#4770); a lens follows its object's opacity, and at 0% leaves what lies beneath as it is (#4769); Blend If keeps the object's Gaussian blur, grain and feather (#4768); a simulated overprint at partial opacity multiplies with what lies beneath (#4767).
+- Drawing in bands: additional outlines, feather and lenses inside symbols count in the room each band takes, and pictures on half pixels round the same in a band as in the whole picture, so no part is cut off or moved at a band's edge (#4761, #4762, #4763, #4764).
+- Snapping: a moved object snaps a corner, its centre or the grabbed point onto the crossing of a slanted guideline with another guideline (#4751).
+- Shape Builder: with Use Grid on, an isometric or other angled grid from the Grid panel cuts along its own slanted lines (#4743).
+- Shape tool: Curve smoothness reduces the nodes of a clip frame's frame (#4732).
+- Export to PDF: Compress pictures and Target file size start off at each export; the quality and size chosen are kept (#4749).
 
 ## 0.55.1 (2026-12-01)
 

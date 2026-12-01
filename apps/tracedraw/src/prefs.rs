@@ -1055,9 +1055,13 @@ impl FormatPrefs {
             } else {
                 d.bleed_mm
             },
-            pdf_compress: self.pdf_compress,
+            // Compress pictures and the target file size start off at
+            // each export, whatever the last one used: a compression
+            // left on from before shrank the pictures of the next PDF
+            // unasked (#4749). Their quality and size are kept.
+            pdf_compress: false,
             pdf_quality: self.pdf_quality.clamp(1, 100),
-            pdf_target: self.pdf_target,
+            pdf_target: false,
             pdf_target_mb: if self.pdf_target_mb.is_finite() && self.pdf_target_mb > 0.0 {
                 self.pdf_target_mb.min(10_000.0)
             } else {

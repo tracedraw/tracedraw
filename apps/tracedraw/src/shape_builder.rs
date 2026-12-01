@@ -433,6 +433,13 @@ impl App {
                 r = r.union(b);
             }
         }
+        // An angled grid (isometric and the like, from the Grid panel):
+        // its own lines, slanted, and its third direction. Only the
+        // straight lines of the plain grid cut before (#4743).
+        let geom = self.grid_geom();
+        if !geom.rectilinear() {
+            return angled_grid_lines(&geom, r);
+        }
         let steps = |lo: f64, hi: f64, step: f64, from: f64| -> Option<Vec<f64>> {
             if !(step.is_finite() && step > 1e-6) {
                 return None;
@@ -1446,6 +1453,58 @@ fn clip_line(part: &BezPath, a: Point, z: Point) -> Vec<(Point, Point)> {
         .collect()
 }
 
+/// The lines of the angled grid `geom` across `r`, as guidelines: both
+/// families with their subdivisions, and the third direction when the
+/// grid has it. None past 400 lines a family.
+fn angled_grid_lines(
+    geom: &crate::grid_geom::GridGeom,
+    r: tracedraw_core::geometry::Rect,
+) -> Vec<tracedraw_core::document::GuideLine> {
+    use tracedraw_core::document::GuideLine;
+    use tracedraw_core::geometry::{Point, Vec2};
+    let corners = [
+        Point::new(r.x0, r.y0),
+        Point::new(r.x1, r.y0),
+        Point::new(r.x0, r.y1),
+        Point::new(r.x1, r.y1),
+    ];
+    let uv: Vec<(f64, f64)> = corners.iter().map(|c| geom.to_uv(*c)).collect();
+    let span = |f: &dyn Fn(&(f64, f64)) -> f64| {
+        uv.iter()
+            .map(f)
+            .fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), v| (lo.min(v), hi.max(v)))
+    };
+    let line = |at: Point, dir: Vec2| GuideLine::Angled {
+        x: at.x,
+        y: at.y,
+        angle: dir.y.atan2(dir.x).to_degrees(),
+    };
+    let [a, b] = geom.axes;
+    let (u0, u1) = span(&|p| p.0);
+    let (v0, v1) = span(&|p| p.1);
+    let mut out: Vec<GuideLine> = a
+        .lines_between(u0, u1, 1.0, true, 400)
+        .into_iter()
+        .map(|(u, _)| line(geom.from_uv(u, 0.0), b.dir))
+        .collect();
+    out.extend(
+        b.lines_between(v0, v1, 1.0, true, 400)
+            .into_iter()
+            .map(|(v, _)| line(geom.from_uv(0.0, v), a.dir)),
+    );
+    if geom.third && a.spacing > 1e-6 && b.spacing > 1e-6 {
+        let (k0, k1) = span(&|p| p.0 / a.spacing - p.1 / b.spacing);
+        let (k0, k1) = (k0.floor() as i64, k1.ceil() as i64);
+        if k1 - k0 <= 400 {
+            let dir = a.dir * a.spacing + b.dir * b.spacing;
+            for k in k0..=k1 {
+                out.push(line(geom.from_uv(k as f64 * a.spacing, 0.0), dir));
+            }
+        }
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1801,6 +1860,33 @@ mod tests {
         let corner = part_at_cut(&areas, &lines, &[], Point::new(15.0, 5.0)).unwrap();
         assert!((area(&corner) - 187.5).abs() < 1e-6, "{}", area(&corner));
         assert!(part_at_cut(&areas, &lines, &[], Point::new(5.0, 10.0)).is_none(), "on a line");
+    }
+
+    /// #4743: an angled grid (here 30 and 150 degrees, with the third
+    /// direction) cuts along its own slanted lines.
+    #[test]
+    fn an_angled_grid_gives_slanted_cutting_lines() {
+        use tracedraw_core::document::{GridKind, GridMode, GridSettings, GuideLine};
+        let g = GridSettings {
+            mode: GridMode::Advanced,
+            kind: GridKind::Isometric,
+            third_axis: true,
+            ..Default::default()
+        };
+        let geom = crate::grid_geom::GridGeom::of(&g, Point::ZERO, 1.0, 1.0);
+        assert!(!geom.rectilinear());
+        let lines = angled_grid_lines(&geom, tracedraw_core::geometry::Rect::new(0.0, 0.0, 100.0, 100.0));
+        let angles: Vec<f64> = lines
+            .iter()
+            .filter_map(|l| match l {
+                GuideLine::Angled { angle, .. } => Some(angle.rem_euclid(180.0).round()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(angles.len(), lines.len());
+        for want in [30.0, 150.0, 90.0] {
+            assert!(angles.contains(&want), "{want} in {angles:?}");
+        }
     }
 
     /// #4390: with Use Grid on, the grid's lines cut the selected object

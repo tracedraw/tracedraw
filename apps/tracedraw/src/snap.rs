@@ -998,6 +998,15 @@ impl App {
         best.map(|b| b.1)
     }
 
+    /// Mark a snap onto a crossing of guidelines at `q`.
+    fn mark_guide_crossing(&self, q: Point) {
+        self.snap_mark.set(Some(crate::snap_points::Target {
+            point: q,
+            mode: crate::snap_points::SnapMode::Guideline,
+            edge: None,
+        }));
+    }
+
     /// The pointer at `p` snapped to `q` along the axes: mark it, with its
     /// screen tip, when a guideline or the grid took it (guidelines first);
     /// the page's and objects' bounds are not marked.
@@ -1229,6 +1238,12 @@ impl App {
                 self.acquire_anchor(t);
                 self.snap_mark.set(Some(t));
                 return t.point - src;
+            }
+            // The grabbed point onto where a slanted guideline crosses
+            // another: found for drawing, not for a move (#4751).
+            if let Some(q) = self.guide_crossing_near(src + d) {
+                self.mark_guide_crossing(q);
+                return q - src;
             }
         }
         let (mut snapped, mut caught) = if enabled {
@@ -1617,6 +1632,28 @@ impl App {
     /// there).
     fn snap_move_caught(&self, bounds: Rect, d: Vec2) -> (Vec2, bool) {
         let moved = bounds + d;
+        // A corner or the centre of the moved box onto where a slanted
+        // guideline crosses another guideline: a point, before either
+        // line alone takes the box (#4751).
+        let mut crossing: Option<(f64, Vec2)> = None;
+        for c in [
+            Point::new(moved.x0, moved.y0),
+            Point::new(moved.x1, moved.y0),
+            Point::new(moved.x0, moved.y1),
+            Point::new(moved.x1, moved.y1),
+            moved.center(),
+        ] {
+            if let Some(q) = self.guide_crossing_near(c) {
+                let off = q - c;
+                if crossing.is_none_or(|b| off.hypot() < b.0) {
+                    crossing = Some((off.hypot(), off));
+                }
+            }
+        }
+        if let Some((_, off)) = crossing {
+            self.mark_guide_crossing(moved.center() + off);
+            return (d + off, true);
+        }
         let (xs, ys) = self.snap_candidates_near(&self.selection, true, true, Some(moved));
         let mut best_dx: Option<f64> = None;
         for edge in [moved.x0, moved.x1, moved.center().x] {
@@ -1960,6 +1997,27 @@ mod tests {
         let q = app.guide_crossing_near(Point::new(50.4, 49.7)).expect("crossing");
         assert!((q - Point::new(50.0, 50.0)).hypot() < 1e-9, "{q:?}");
         assert!(app.guide_crossing_near(Point::new(80.0, 20.0)).is_none());
+    }
+
+    /// #4751: a moved box puts a corner on the crossing of a slanted
+    /// guideline with a vertical one.
+    #[test]
+    fn a_moved_box_snaps_its_corner_to_a_guideline_crossing() {
+        let mut app = app();
+        let page = app.page;
+        for line in [
+            GuideLine::Vertical { x: 50.0 },
+            GuideLine::Angled { x: 0.0, y: 0.0, angle: 45.0 },
+        ] {
+            app.run(Command::AddGuide { page, guide: line.into() });
+        }
+        let b = Rect::new(0.0, 0.0, 10.0, 10.0);
+        let d = app.snap_move(b, Vec2::new(48.5, 51.2));
+        let moved = b + d;
+        assert!(
+            (moved.x0 - 50.0).abs() < 1e-9 && (moved.y0 - 50.0).abs() < 1e-9,
+            "{moved:?}"
+        );
     }
 
     /// #4383: a moved object comes onto a slanted guideline it nears,
