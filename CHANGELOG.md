@@ -14,6 +14,9 @@ full, row-by-row status.
 - Snapping: a moved object snaps a corner, its centre or the grabbed point onto the crossing of a slanted guideline with another guideline (#4751).
 - Shape Builder: with Use Grid on, an isometric or other angled grid from the Grid panel cuts along its own slanted lines (#4743).
 - Shape tool: Curve smoothness reduces the nodes of a clip frame's frame (#4732).
+- Quick Export panel (Window > Panels): exports the selection, the page or all pages to PNG, JPEG, BMP, TIFF, ICO, WebP, PDF, SVG or PSD in one click, each object on its own or together, with resolution, scale, CMYK for JPEG, TIFF and PDF, ICO sizes from 16 to 256 pixels and the last six output folders (PR #4530 by muchenkezhan).
+- Fit Objects to Path: presets keep a motif and its placement settings to use again in any drawing, in a searchable library with pictures; applying one is one undo step, and a live preset follows later edits of its path (#4304; PR #4305 by awd-studio).
+- Windows: another program can show one of its windows as a TraceDraw panel through the drawing's MCP link (dock_window and undock_window), for tools that work beside the drawing (PR #4286 by SnakyWarrior).
 - Export to PDF: Compress pictures and Target file size start off at each export; the quality and size chosen are kept (#4749).
 
 ## 0.55.1 (2026-12-01)
