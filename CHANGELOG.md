@@ -6,6 +6,8 @@ full, row-by-row status.
 
 ## Unreleased
 
+- Drawing: each object's outline is no longer copied on its way to the screen, in every band (#4414).
+- An envelope or other warp on a group or clip frame is worked out once and kept, not again for every band of every redraw (#4799).
 - Dragging with objects shown while transforming: the drawing beneath the moved objects is kept from one frame to the next, so each frame draws only from the first moved object up (#4482).
 - Dragging: the page's object boxes and reach are worked out once for the whole drag, not for every frame (#4518).
 - Print > Layout: several pages per sheet now goes up to 108 a sheet. A list beside the grid offers 2, 4, 8, 16, 32, 64 or 108 up and picks the columns and rows that print the pages largest on the sheet, or "Most that fit at their own size"; "Repeat the pages to fill the sheet" goes on with the first page after the last until every place is taken, with nothing copied in the drawing (#4735, #4806).

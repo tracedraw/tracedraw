@@ -2578,9 +2578,15 @@ impl Renderer<'_> {
                 .then(|| text_stroke_outline(&shape.kind, &page_path))
                 .flatten()
                 .and_then(|m| to_sk_path(&(self.screen * m.clone())).map(|k| (m, k)));
+            // The object's own path when its outline follows it, not a
+            // copy of it (#4414).
+            let merged_paths;
             let (page_path, sk) = match merged {
-                Some((m, k)) => (m, k),
-                None => (page_path.clone(), sk.clone()),
+                Some(m) => {
+                    merged_paths = m;
+                    (&merged_paths.0, &merged_paths.1)
+                }
+                None => (&page_path, &sk),
             };
             let (mut paint, sk_stroke) = self.stroke_paint(stroke, transform);
             paint.blend_mode = self.blend_for(shape.overprint_outline);
@@ -2596,7 +2602,7 @@ impl Renderer<'_> {
                 // A pen's pressure along the stroke sets the marks' width
                 // (#883).
                 for mark in tracedraw_core::painterly::marks_along(
-                    &page_path,
+                    page_path,
                     stroke.width * scale,
                     brush,
                     &stroke.widths,
@@ -2625,7 +2631,7 @@ impl Renderer<'_> {
             if let Some(pieces) = (!self.flags.wireframe)
                 .then(|| {
                     tracedraw_core::shaping::along_slices(
-                        &page_path,
+                        page_path,
                         stroke,
                         stroke.width * object_scale,
                     )
@@ -2650,7 +2656,7 @@ impl Renderer<'_> {
                 return;
             }
             if let Some(band) =
-                tracedraw_core::shaping::outline_band(&page_path, stroke, object_scale)
+                tracedraw_core::shaping::outline_band(page_path, stroke, object_scale)
             {
                 // Calligraphic nib or variable width: fill the band instead
                 // of stroking, with the outline's own fill when it has one.
@@ -2675,20 +2681,20 @@ impl Renderer<'_> {
             {
                 // A filled outline: the stroke's area painted with the fill,
                 // spread over the outline's bounds.
-                let sk = headed_line(&page_path, stroke, self.screen).unwrap_or_else(|| sk.clone());
+                let sk = headed_line(page_path, stroke, self.screen).unwrap_or_else(|| sk.clone());
                 if let Some(band) = sk.stroke(&sk_stroke, 1.0) {
                     use tracedraw_core::geometry::Shape as _;
                     let pad = (sk_stroke.width as f64 / self.zoom.max(1e-9)) / 2.0;
-                    let b = bbox(&page_path).inflate(pad, pad);
+                    let b = bbox(page_path).inflate(pad, pad);
                     self.draw_fill(&fill, &b.to_path(0.01), &band, FillRule::Winding);
                 }
             } else {
                 // Cut back under its arrowheads (#2981).
-                let sk = headed_line(&page_path, stroke, self.screen).unwrap_or_else(|| sk.clone());
+                let sk = headed_line(page_path, stroke, self.screen).unwrap_or_else(|| sk.clone());
                 self.pixmap
                     .stroke_path(&sk, &paint, &sk_stroke, Transform::identity(), None);
             }
-            for head in tracedraw_core::style::arrowhead_paths(&page_path, stroke) {
+            for head in tracedraw_core::style::arrowhead_paths(page_path, stroke) {
                 if let Some(hp) = to_sk_path(&(self.screen * head)) {
                     self.pixmap.fill_path(
                         &hp,
@@ -7011,10 +7017,14 @@ const MAX_REACH: f64 = (1u32 << 20) as f64;
 
 pub fn to_sk_path(path: &BezPath) -> Option<SkPath> {
     let b = bbox(path);
-    let path = &if b.x0 < -MAX_REACH || b.y0 < -MAX_REACH || b.x1 > MAX_REACH || b.y1 > MAX_REACH {
-        cut_to_reach(path)
+    // The path as it is when it lies within reach, not a copy of it: every
+    // object drawn, in every band, went through a copy here (#4414).
+    let cut;
+    let path = if b.x0 < -MAX_REACH || b.y0 < -MAX_REACH || b.x1 > MAX_REACH || b.y1 > MAX_REACH {
+        cut = cut_to_reach(path);
+        &cut
     } else {
-        path.clone()
+        path
     };
     let mut pb = PathBuilder::new();
     for el in path.elements() {

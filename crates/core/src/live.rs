@@ -1957,7 +1957,16 @@ static EVALUATED: std::sync::LazyLock<std::sync::Mutex<Evaluations>> =
 /// it to draw, to measure and to pick: the evaluations of the latest
 /// shapes are kept, so the same shape is worked out once (#897).
 pub fn evaluate(shape: &Shape) -> Evaluated {
-    if !shape.effects.iter().any(|e| e.draws_from_outline() || e.costly_warp()) {
+    // A warp of a group or clip frame bends every object inside it, each
+    // path of each nested level: an envelope on a clip frame holding
+    // layers of groups was worked out again for every band of every frame
+    // (#4799). Kept too.
+    let container = matches!(shape.kind, ShapeKind::Group { .. } | ShapeKind::ClipFrame { .. });
+    if !shape
+        .effects
+        .iter()
+        .any(|e| e.draws_from_outline() || e.costly_warp() || (container && e.warps_outline()))
+    {
         return evaluate_now(shape);
     }
     if let Some(ev) = EVALUATED.lock().ok().and_then(|mut k| k.get(shape)) {
@@ -2205,7 +2214,16 @@ fn warp_pictures(
     }
 }
 
+#[cfg(test)]
+thread_local! {
+    // How many evaluations this thread worked out (not taken from those
+    // kept).
+    static WORKED_OUT: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 fn evaluate_now(shape: &Shape) -> Evaluated {
+    #[cfg(test)]
+    WORKED_OUT.with(|n| n.set(n.get() + 1));
     let mut main = shape.clone();
     let mut below: Vec<Shape> = Vec::new();
     let mut above: Vec<Shape> = Vec::new();
@@ -6468,6 +6486,48 @@ mod tests {
             evaluate(&s);
         }
         assert_eq!(evaluate(&first).below[0].bounds(), made.below[0].bounds());
+    }
+
+    /// #4799: an envelope on a clip frame holding nested groups is worked
+    /// out once and then taken from those kept, as the bands and frames
+    /// of a render ask for it again; a changed clip frame is worked out
+    /// anew.
+    #[test]
+    fn an_envelope_on_a_clip_frame_is_worked_out_once() {
+        let nested = |id: u64| {
+            let mut inner = rect_shape();
+            inner.id = crate::ShapeId(id);
+            let mut g = Shape::new(
+                crate::ShapeId(id + 1),
+                ShapeKind::Group {
+                    children: vec![inner],
+                },
+            );
+            g = Shape::new(crate::ShapeId(id + 2), ShapeKind::Group { children: vec![g] });
+            g
+        };
+        let mut frame = rect_shape();
+        frame.id = crate::ShapeId(48_000);
+        let mut clip = Shape::new(
+            crate::ShapeId(48_010),
+            ShapeKind::ClipFrame {
+                frame: Box::new(frame),
+                contents: vec![nested(48_020), nested(48_030)],
+            },
+        );
+        let mut env = crate::envelope::Frame::around(Rect::new(0.0, 0.0, 20.0, 20.0));
+        env.move_node(1, Vec2::new(0.0, 6.0), crate::envelope::Mode::default());
+        clip.effects
+            .push(Effect::from_envelope(&env, false, crate::envelope::Mapping::default()));
+        WORKED_OUT.with(|n| n.set(0));
+        let first = evaluate(&clip);
+        let again = evaluate(&clip);
+        assert_eq!(WORKED_OUT.with(|n| n.get()), 1, "taken from those kept");
+        assert_eq!(first.main.bounds(), again.main.bounds());
+        let mut moved = clip.clone();
+        moved.transform = Affine::translate((5.0, 0.0));
+        evaluate(&moved);
+        assert_eq!(WORKED_OUT.with(|n| n.get()), 2, "a changed one anew");
     }
 
     /// #4193: hundreds of objects keep their evaluations; past the limit
