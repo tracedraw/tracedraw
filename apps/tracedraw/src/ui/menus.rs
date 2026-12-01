@@ -6367,7 +6367,7 @@ fn window_menu(app: &mut App, ui: &mut Ui) {
                     i,
                     p.name_key().to_string(),
                     app.palette_name(i),
-                    app.visible_palettes.contains(&i),
+                    app.palette_on_screen(i),
                 )
             })
             .collect();

@@ -5074,6 +5074,15 @@ impl App {
             return;
         };
         let id = crate::settings::palette_id(p);
+        // The default bar closed: its palette is not on screen, so the
+        // tick shows it again rather than giving the bar to the next
+        // palette (#4827: the default palette closed, a tick on it put
+        // the other palette in its place).
+        if self.visible_palettes.first() == Some(&i) && !self.settings.palette.show_palette {
+            self.settings.palette.show_palette = true;
+            self.settings.save();
+            return;
+        }
         if self.visible_palettes.first() == Some(&i) {
             let Some(k) = self
                 .settings
@@ -5104,12 +5113,19 @@ impl App {
     /// the default palette is docked (at the bottom while that floats),
     /// with its swatch size. A palette shown already is not opened twice.
     pub fn open_palette_bar(&mut self, id: &str) {
-        let shown = self.settings.palette_bars.iter().any(|b| b.palette == id)
-            || self
-                .visible_palettes
-                .first()
-                .and_then(|i| self.palettes.get(*i))
-                .is_some_and(|p| crate::settings::palette_id(p) == id);
+        let in_default_bar = self
+            .visible_palettes
+            .first()
+            .and_then(|i| self.palettes.get(*i))
+            .is_some_and(|p| crate::settings::palette_id(p) == id);
+        // The default bar's palette while that bar is closed: the bar
+        // opens again (#4827).
+        if in_default_bar && !self.settings.palette.show_palette {
+            self.settings.palette.show_palette = true;
+            self.settings.save();
+            return;
+        }
+        let shown = self.settings.palette_bars.iter().any(|b| b.palette == id) || in_default_bar;
         if shown || id.is_empty() {
             return;
         }
@@ -5128,6 +5144,18 @@ impl App {
                 ..Default::default()
             });
         self.rebuild_palette();
+    }
+
+    /// Whether palette `i` shows in a bar: in a palette bar of its own,
+    /// or in the default bar while that bar is open (#4827: the default
+    /// bar closed, its palette was still ticked in Window > Color
+    /// Palettes and could not be opened as a bar).
+    pub fn palette_on_screen(&self, i: usize) -> bool {
+        match self.visible_palettes.iter().position(|k| *k == i) {
+            Some(0) => self.settings.palette.show_palette,
+            Some(_) => true,
+            None => false,
+        }
     }
 
     /// The palette with `id`, its index in [`Self::palettes`]; a palette
