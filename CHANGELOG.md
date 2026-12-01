@@ -6,6 +6,11 @@ full, row-by-row status.
 
 ## Unreleased
 
+- Effects > Pattern Along Path: one or more objects laid along a path and bent with it, live: single or repeated copies, at their own length or stretched to fill the path, width, spacing, normal and tangential offsets (in lengths or pattern units), vertical, flip and reverse; a closed path is followed round with no seam, the pattern object stays linked so its changes reach every copy, and a warning shows where the path bends tighter than the pattern is wide. The path and pattern can be two selected objects or a path and the clipboard (#4586).
+- Grid effect: a Mosaic section with random gaps, the row shift in % of a cell, every other copy mirrored across or up and down by columns or rows, size and rotation changing from top to bottom, left to right, across the diagonal or at random, minimize gaps, and gradient or pattern fills spread over the whole mosaic; a diamond handle drags the row shift (#4624).
+- Bend with Pins: Rigid, Flexible and Distort modes, a mesh in the preview that bends with the selection, and bitmaps bend too; in the image editor the warp tool can bend a layer with pins instead of a grid (#4804).
+- Palette Generator panel: palettes of 3 to 10 colours from a base colour by eight harmony rules, locked colours kept while Generate (or Space) makes the rest again, one colour or the whole palette moved in hue, saturation and lightness, and a gallery of saved palettes with names, tags and collections; a palette goes onto the selection (lightest on the largest object, darkest on text), into the document palette, My Palettes or colour styles, to a palette file or to the clipboard as hex (#4564).
+- Shape Builder: Segments only on the property bar works on the outline segments between crossings, never on areas: a click or a drag makes them new open lines with their object's outline, and Alt deletes them (#4746).
 - Drawing: each object's outline is no longer copied on its way to the screen, in every band (#4414).
 - An envelope or other warp on a group or clip frame is worked out once and kept, not again for every band of every redraw (#4799).
 - Dragging with objects shown while transforming: the drawing beneath the moved objects is kept from one frame to the next, so each frame draws only from the first moved object up (#4482).

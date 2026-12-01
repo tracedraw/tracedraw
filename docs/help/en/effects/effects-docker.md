@@ -70,6 +70,18 @@ square past the last corner drags out more or fewer cells. Draw one tile,
 color its faces with the Shape Builder, then give it a grid: the tile stays
 editable and the whole pattern follows it.
 
+The **Mosaic** section under the grid settings turns a grid into a mosaic.
+**Random gap** loosens the spacing, and **Offset in %** gives the row
+shift as a share of a cell. **Mirror every other** flips every other
+column or row, across or up and down, so tiles meet edge to edge. **Size**
+and **Rotation** change the copies from the first one to the values beside
+them: the same for all, from top to bottom, from left to right, across the
+diagonal or at random (**New random** draws again). **Minimize gaps** packs
+rows or columns closer as their copies shrink, and **Link fills** spreads
+a gradient or pattern over the whole mosaic instead of repeating it in
+every copy. The diamond handle on the second row drags its shift. To edit
+the copies one by one, choose **Effects > Flatten Effects**.
+
 Under the list, the built-in looks give the selected objects a finished
 look with one click: chrome, liquid metal, gold, liquid glass (which blurs
 what lies beneath it) and clear glass. Each picture shows the selected object

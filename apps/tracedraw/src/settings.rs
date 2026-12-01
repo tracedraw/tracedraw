@@ -327,6 +327,9 @@ pub struct Settings {
     /// widths and opacity may be, 0 to 100 %.
     pub similar_tolerance: u32,
     pub language: String,
+    /// The Palette Generator's gallery of saved palettes (#4564).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub saved_palettes: Vec<crate::palette_gen::SavedPalette>,
     pub recent_files: Vec<PathBuf>,
     /// Options > General: how many documents the recent list keeps, 1 to
     /// `RECENT_DOCUMENTS_MAX` (#4608); the Welcome Screen shows them all,
@@ -2318,6 +2321,9 @@ pub struct ToolPrefs {
     pub builder_grid: bool,
     pub builder_page: bool,
     pub builder_leftovers: bool,
+    /// The Shape Builder's Segments only (#4746).
+    #[serde(default)]
+    pub builder_segments: bool,
     pub complex_points: u32,
     pub complex_sharpness: u32,
     pub rect_corners: tracedraw_core::Corners,
@@ -2473,6 +2479,7 @@ impl Default for ToolPrefs {
             builder_grid: false,
             builder_page: false,
             builder_leftovers: false,
+            builder_segments: false,
             complex_points: 9,
             complex_sharpness: 2,
             rect_corners: tracedraw_core::Corners::tool_default(),
@@ -2827,6 +2834,7 @@ impl Default for Settings {
             macros_keep_going: true,
             similar_tolerance: 10,
             language: String::new(),
+            saved_palettes: Vec::new(),
             recent_files: Vec::new(),
             recent_documents: default_recent_documents(),
             workspace: "default".into(),
@@ -3139,6 +3147,7 @@ impl Settings {
     /// folders and the window's size.
     pub fn reset_keeping_history(&self) -> Settings {
         Settings {
+            saved_palettes: self.saved_palettes.clone(),
             recent_files: self.recent_files.clone(),
             last_dir: self.last_dir.clone(),
             pattern_folder: self.pattern_folder.clone(),

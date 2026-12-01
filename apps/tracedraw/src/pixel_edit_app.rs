@@ -141,6 +141,10 @@ pub struct PixelEdit {
     pub warp: Option<crate::pixel_warp::Warp>,
     pub warp_box: Dirty,
     pub warp_grid: usize,
+    /// Warp with pins (Puppet Warp, #4804) instead of the grid, and how
+    /// the pixels between the pins give.
+    pub warp_puppet: bool,
+    pub warp_how: crate::pins::Stiffness,
     /// The picture as it was when the editing began (Restore paints it
     /// back).
     pub original: std::rc::Rc<image::RgbaImage>,
@@ -753,12 +757,11 @@ impl PixelEdit {
         }
         .unwrap_or([0, 0, w, h]);
         self.warp_box = b;
-        self.warp = Some(crate::pixel_warp::Warp::new(
-            self.pi.img.clone(),
-            b,
-            self.warp_grid,
-            self.warp_grid,
-        ));
+        self.warp = Some(if self.warp_puppet {
+            crate::pixel_warp::Warp::new_puppet(self.pi.img.clone(), b, self.warp_how)
+        } else {
+            crate::pixel_warp::Warp::new(self.pi.img.clone(), b, self.warp_grid, self.warp_grid)
+        });
         self.effect = None;
         self.preview = None;
     }
@@ -1060,6 +1063,8 @@ impl App {
             warp: None,
             warp_box: [0, 0, 0, 0],
             warp_grid: 4,
+            warp_puppet: false,
+            warp_how: crate::pins::Stiffness::Rigid,
             clone_src: None,
             clone_offset: None,
             changed: false,
@@ -1463,8 +1468,20 @@ impl App {
             // was first noticed, so a quick drag still takes it (#4116).
             let grab = crate::pixel_warp::GRAB_RADIUS / screen_per_px.max(1e-6);
             if let Some(w) = pe.warp.as_mut() {
+                // Puppet: a press away from every pin sticks a new one;
+                // Alt or a right click takes a pin out (#4804).
+                let remove = w.puppet
+                    && (response.secondary_clicked() || (pressed && mods.alt));
+                if remove {
+                    if w.remove_pin(x, y, grab) {
+                        pe.refresh_warp();
+                    }
+                    return;
+                }
                 if pressed {
-                    w.take(x, y, grab);
+                    if !w.take(x, y, grab) && w.puppet {
+                        w.add_pin(x, y);
+                    }
                 } else if dragged {
                     w.drag_to(x, y);
                 }
@@ -2455,15 +2472,24 @@ pub fn draw_mapped(
         // The point the pointer would take shows larger and filled.
         let hot = wp.drag.or_else(|| {
             let ptr = to_screen(pointer?);
-            wp.pts
-                .iter()
+            let pins: Vec<(f32, f32)> = if wp.puppet {
+                wp.pins.iter().map(|p| (p.to.x as f32, p.to.y as f32)).collect()
+            } else {
+                wp.pts.clone()
+            };
+            pins.into_iter()
                 .enumerate()
-                .map(|(k, p)| (k, to_screen(*p).distance(ptr)))
+                .map(|(k, p)| (k, to_screen(p).distance(ptr)))
                 .filter(|(_, d)| *d <= crate::pixel_warp::GRAB_RADIUS)
                 .min_by(|a, b| a.1.total_cmp(&b.1))
                 .map(|(k, _)| k)
         });
-        for (k, p) in wp.pts.iter().enumerate() {
+        let handles: Vec<(f32, f32)> = if wp.puppet {
+            wp.pins.iter().map(|p| (p.to.x as f32, p.to.y as f32)).collect()
+        } else {
+            wp.pts.clone()
+        };
+        for (k, p) in handles.iter().enumerate() {
             let c = to_screen(*p);
             if hot == Some(k) {
                 painter.circle(c, 6.0, line.color, egui::Stroke::new(1.5, egui::Color32::WHITE));

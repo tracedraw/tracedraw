@@ -367,6 +367,15 @@ keeps its scale on the page and its top left corner.
   or Apply keeps it as one undo step, Reset puts the points back, Esc or
   Cancel drops it, and changing tool applies it. A mask on the layer
   keeps its shape.
+- Pins (#4804): with **Pins** ticked in the Distort panel, Start puts no
+  grid: a click on the layer sticks a pin and takes it to drag, a drag of
+  a pin bends the layer the way Bend with Pins bends objects (one pin
+  moves it, two turn it, more bend it), and a right click or Alt+click on
+  a pin takes it out. The **Mode** list (Rigid, Flexible, Distort) sets
+  how the parts between the pins give, as in Bend with Pins. The bend is
+  worked out on a 10 by 10 mesh over the box and the pixels follow it
+  smoothly; Enter, Apply, Reset, Esc and Cancel work as for the grid
+  (`pixel_warp::tests::puppet_pins_move_and_hold_the_layer`).
 
 ## Undo
 
@@ -593,7 +602,8 @@ beneath as it is.
   `pixel_view::tests`; `every_image_tool_draws_an_icon_in_its_box`.
 - Stretch and warp: `stretch_repeats_the_selections_edge_to_the_picture_edge`,
   `an_untouched_warp_leaves_the_layer_as_it_was`,
-  `dragging_a_point_moves_the_pixels_with_it` in `pixel_warp::tests`.
+  `dragging_a_point_moves_the_pixels_with_it`,
+  `puppet_pins_move_and_hold_the_layer` in `pixel_warp::tests`.
 - Clone, heal, dodge, burn, sponge, blur, sharpen, smudge, red eye,
   bucket, gradient, content fill, feather, grow and history each have a
   test in `pixel_edit::tests`; the light effects in `fx::light::tests`.

@@ -1176,10 +1176,37 @@ pub(crate) fn distort_section(ui: &mut egui::Ui, pe: &mut crate::pixel_edit_app:
     });
     ui.horizontal_wrapped(|ui| {
         let busy = pe.warp.is_some();
-        ui.add_enabled(
-            !busy,
-            egui::Slider::new(&mut pe.warp_grid, 2..=8).text(tr("pixel.warp.grid")),
-        );
+        // Pins (Puppet Warp, #4804) or the grid.
+        ui.add_enabled(!busy, egui::Checkbox::new(&mut pe.warp_puppet, tr("pixel.warp.puppet")))
+            .rich_tip(crate::ui::tips::keyed("pixel.warp.puppet"));
+        if pe.warp_puppet {
+            ui.label(tr("pins.mode"));
+            let mut how = pe.warp_how;
+            crate::ui::keynav::ComboBox::from_id_salt("pixel_warp_how")
+                .selected_text(tr(how.key()))
+                .width(100.0)
+                .show_ui(ui, |ui| {
+                    for h in crate::pins::Stiffness::ALL {
+                        if ui.selectable_label(how == h, tr(h.key())).clicked() {
+                            how = h;
+                        }
+                    }
+                })
+                .response
+                .rich_tip(crate::ui::tips::keyed("pins.mode"));
+            if how != pe.warp_how {
+                pe.warp_how = how;
+                if let Some(w) = pe.warp.as_mut() {
+                    w.how = how;
+                }
+                pe.refresh_warp();
+            }
+        } else {
+            ui.add_enabled(
+                !busy,
+                egui::Slider::new(&mut pe.warp_grid, 2..=8).text(tr("pixel.warp.grid")),
+            );
+        }
         if !busy {
             if ui
                 .ibutton("pixel.warp.start")

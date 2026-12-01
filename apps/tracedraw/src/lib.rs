@@ -119,6 +119,8 @@ mod pattern_fill_tool;
 mod sprayer_presets;
 mod fit_live;
 mod fit_path;
+mod palette_gen;
+mod path_pattern_app;
 mod focus;
 mod chart;
 mod formula;
@@ -1378,6 +1380,8 @@ impl eframe::App for Shell {
         app.refresh_blends();
         // Live fits follow their paths and objects.
         app.refresh_live_fits();
+        // Patterns along paths follow their pattern objects (#4586).
+        app.refresh_path_patterns();
         // Texts set to follow their paths are fitted again (#3571).
         app.refresh_text_follow();
         // Objects of the facing page selected with the current page's go

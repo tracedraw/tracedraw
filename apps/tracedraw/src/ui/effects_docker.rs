@@ -41,6 +41,7 @@ pub fn effect_key(e: &Effect) -> &'static str {
         Effect::Symmetry { .. } => "effect.symmetry",
         Effect::Transform { .. } => "effect.transform",
         Effect::Grid { .. } => "effect.grid",
+        Effect::PathPattern { .. } => "effect.path_pattern",
         Effect::Spray { .. } => "media.sprayer",
         Effect::Tiles { .. } => "media.tiles",
         Effect::LivePaint { .. } => "effect.live_paint",
@@ -280,6 +281,7 @@ pub fn edit_docker(e: &Effect) -> crate::app::DockerTab {
         Effect::Extrude { .. } => D::Extrude,
         Effect::Bevel { .. } => D::Bevel,
         Effect::Lens(_) => D::Lens,
+        Effect::PathPattern { .. } => D::PathPattern,
         _ => D::Effects,
     }
 }

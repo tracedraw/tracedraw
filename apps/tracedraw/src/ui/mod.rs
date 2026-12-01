@@ -169,6 +169,8 @@ pub mod transform_docker;
 pub mod transform_each;
 pub mod transparency_docker;
 pub mod shape_gen_docker;
+pub mod path_pattern_docker;
+pub mod palette_gen_docker;
 pub mod fill_gallery;
 pub mod grid_docker;
 pub mod math_shapes_docker;

@@ -1227,6 +1227,46 @@ pub(crate) fn tab_icon(tab: DockerTab) -> Option<TabIcon> {
         DockerTab::VectorMosaic | DockerTab::PictureMosaic | DockerTab::SymbolScatter => {
             Some(|p, r| glyph_pic(p, r, Glyph::Mosaic))
         }
+        // A wavy path with small diamonds bent along it (#4586).
+        DockerTab::PathPattern => Some(|p, r| {
+            let c = r.center();
+            let s = egui::Stroke::new(1.1, Tokens::icon());
+            let wave = |x: f32| c + egui::vec2(x, -3.0 * (x / 7.5 * std::f32::consts::PI).sin());
+            let pts: Vec<egui::Pos2> = (0..=16).map(|i| wave(-7.5 + 15.0 * i as f32 / 16.0)).collect();
+            p.add(egui::Shape::line(pts, s));
+            for x in [-5.0f32, 0.0, 5.0] {
+                let q = wave(x);
+                p.add(egui::Shape::convex_polygon(
+                    vec![
+                        q + egui::vec2(0.0, -2.6),
+                        q + egui::vec2(2.0, 0.0),
+                        q + egui::vec2(0.0, 2.6),
+                        q + egui::vec2(-2.0, 0.0),
+                    ],
+                    Tokens::icon(),
+                    egui::Stroke::NONE,
+                ));
+            }
+        }),
+        // Five colour stripes side by side: a generated palette (#4564).
+        DockerTab::PaletteGenerator => Some(|p, r| {
+            let c = r.center();
+            let cols = [
+                egui::Color32::from_rgb(0x26, 0x46, 0x53),
+                egui::Color32::from_rgb(0x2A, 0x9D, 0x8F),
+                egui::Color32::from_rgb(0xE9, 0xC4, 0x6A),
+                egui::Color32::from_rgb(0xF4, 0xA2, 0x61),
+                egui::Color32::from_rgb(0xE7, 0x6F, 0x51),
+            ];
+            for (k, col) in cols.into_iter().enumerate() {
+                let x = c.x - 7.5 + 3.0 * k as f32;
+                p.rect_filled(
+                    egui::Rect::from_min_size(egui::pos2(x, c.y - 7.0), egui::vec2(3.0, 14.0)),
+                    0.0,
+                    col,
+                );
+            }
+        }),
         // The Graph Paper tool's picture, reused until the panel gets its
         // own (a new picture waits for the maintainer's choice).
         DockerTab::ShapeGenerator => {

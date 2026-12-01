@@ -5248,8 +5248,22 @@ fn effects_menu(app: &mut App, ui: &mut Ui) {
     if item(ui, "menu.effects.merge_shapes", "", can_merge) {
         app.merge_shapes();
     }
-    // Pins stuck in the selection and dragged bend it.
-    if item(ui, "menu.effects.bend_pins", "", has && !has_bitmap) {
+    // A pattern laid along a path and bent with it, live (#4586).
+    if item(
+        ui,
+        "menu.effects.path_pattern",
+        "",
+        app.selected_path_pattern().is_some() || app.path_pattern_roles().is_some(),
+    ) {
+        if app.selected_path_pattern().is_some() {
+            app.open_docker(crate::app::DockerTab::PathPattern);
+        } else {
+            app.apply_path_pattern();
+        }
+    }
+    // Pins stuck in the selection and dragged bend it, pictures too
+    // (#4804).
+    if item(ui, "menu.effects.bend_pins", "", has) {
         app.open_pins_dialog();
     }
     sep(ui);

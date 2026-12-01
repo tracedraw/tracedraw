@@ -41,6 +41,7 @@ pub mod painterly;
 pub mod paragraphs;
 pub mod parallel;
 pub mod patch;
+pub mod path_pattern;
 pub mod picture_inks;
 mod press;
 pub mod procedural;

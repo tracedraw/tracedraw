@@ -944,6 +944,48 @@ impl App {
         out
     }
 
+    /// The virtual segments a stroke through `points` crosses, as page
+    /// paths, each with the object it is a stretch of: the Shape
+    /// Builder's segment mode copies them into lines of their own
+    /// (#4746).
+    pub fn virtual_segments_with_source_along(
+        &self,
+        points: &[Point],
+        scope: Option<&Vec<ShapeId>>,
+    ) -> Vec<(Shape, BezPath)> {
+        let mut out = Vec::new();
+        for (s, subs, cut) in self.segments_along(points, scope) {
+            for (sub, c) in subs.iter().zip(&cut) {
+                let n = sub.segs.len() as f64;
+                for &(a, b) in c {
+                    let runs = if a <= b { vec![(a, b)] } else { vec![(a, n), (0.0, b)] };
+                    let mut piece = BezPath::new();
+                    for (a, b) in runs {
+                        let mut p = BezPath::new();
+                        stretch(&sub.segs, a, b, &mut p);
+                        join_runs(&mut piece, &p);
+                    }
+                    if piece.elements().len() > 1 {
+                        out.push((s.clone(), piece));
+                    }
+                }
+            }
+        }
+        out
+    }
+
+    /// The virtual segment under `p`, as a page path, and the object it
+    /// is a stretch of (#4746).
+    pub fn virtual_segment_with_source_at(
+        &self,
+        p: Point,
+        scope: Option<&Vec<ShapeId>>,
+    ) -> Option<(Shape, BezPath)> {
+        let (s, _, _, _) = self.virtual_segment_under(p, scope)?;
+        let path = self.virtual_segment_at(p, scope)?;
+        Some((s, path))
+    }
+
     /// The objects a stroke through `points` crosses, each with its
     /// subpaths and the stretches of them it removes.
     #[allow(clippy::type_complexity)]
@@ -1735,5 +1777,22 @@ mod tests {
         // The whole loop removed: nothing left.
         assert!(without(&sub, &[(0.0, 3.0)]).expect("changed").is_empty());
         assert!(without(&sub, &[]).is_none());
+    }
+}
+
+/// `more` added to the end of `path`, as one run when it starts where
+/// `path` ends (the two halves of a segment across a closed outline's
+/// start make one line).
+fn join_runs(path: &mut BezPath, more: &BezPath) {
+    let end = path.elements().last().and_then(|e| match *e {
+        PathEl::MoveTo(p) | PathEl::LineTo(p) => Some(p),
+        PathEl::QuadTo(_, p) | PathEl::CurveTo(_, _, p) => Some(p),
+        PathEl::ClosePath => None,
+    });
+    for (i, el) in more.elements().iter().enumerate() {
+        match (i, el, end) {
+            (0, PathEl::MoveTo(q), Some(e)) if (*q - e).hypot() < 1e-9 => {}
+            _ => path.push(*el),
+        }
     }
 }

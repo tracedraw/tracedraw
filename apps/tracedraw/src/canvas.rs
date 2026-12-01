@@ -2159,7 +2159,7 @@ fn draw_live_fit_handles(app: &App, painter: &Painter) {
 /// the object's middle and the square at its end (#1280), filled while it
 /// is dragged.
 /// The handles of the selected object's Grid effect: round ones for the
-/// gaps, a square one for how many cells.
+/// gaps, a diamond for the row shift, a square one for how many cells.
 fn draw_grid_handles(app: &App, painter: &Painter) {
     use crate::grid_handles::GridHandle;
     let view = &app.view;
@@ -2172,6 +2172,16 @@ fn draw_grid_handles(app: &App, painter: &Painter) {
             GridHandle::GapX | GridHandle::GapY => {
                 painter.circle_filled(q, 4.5, fill);
                 painter.circle_stroke(q, 4.5, line);
+            }
+            // The row shift: a diamond, apart from the gaps (#4624).
+            GridHandle::Shift => {
+                let pts = vec![
+                    q + egui::vec2(0.0, -5.5),
+                    q + egui::vec2(5.5, 0.0),
+                    q + egui::vec2(0.0, 5.5),
+                    q + egui::vec2(-5.5, 0.0),
+                ];
+                painter.add(egui::Shape::convex_polygon(pts, fill, line));
             }
             GridHandle::Count => {
                 let r = ERect::from_center_size(q, egui::vec2(8.0, 8.0));

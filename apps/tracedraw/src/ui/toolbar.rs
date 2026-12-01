@@ -1270,6 +1270,10 @@ fn shape_builder_bar(app: &mut App, ui: &mut Ui) {
     {
         app.builder.delete_mode = true;
     }
+    // Segments only: drags and clicks take segments, never areas
+    // (#4746).
+    ui.checkbox(&mut app.builder.segment_mode, tr("toolbar.builder_segments"))
+        .rich_tip(crate::ui::tips::keyed("toolbar.builder_segments"));
     vsep(ui);
     ui.checkbox(&mut app.builder.keep_originals, tr("toolbar.builder_keep"))
         .rich_tip(crate::ui::tips::keyed("toolbar.builder_keep"));

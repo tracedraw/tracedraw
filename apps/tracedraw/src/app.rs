@@ -2513,6 +2513,14 @@ pub struct App {
     /// The document revision blends were last brought up to date with
     /// their end objects (see [`App::refresh_blends`]).
     pub blends_checked: u64,
+    /// The drawing's revision when the patterns along paths last
+    /// followed their pattern objects (see
+    /// [`App::refresh_path_patterns`]), and the object and revision of the
+    /// last settings change made in the panel (#4586).
+    pub path_patterns_checked: u64,
+    pub path_pattern_step: Option<(ShapeId, u64)>,
+    /// The Palette Generator panel's palette (#4564).
+    pub palette_gen: crate::palette_gen::Generator,
     /// The drawing's revision when the live fits last followed their
     /// paths and objects (see [`App::refresh_live_fits`]).
     pub live_fits_checked: u64,
@@ -2839,6 +2847,10 @@ pub enum DockerTab {
     VectorMosaic,
     PictureMosaic,
     ShapeGenerator,
+    /// Pattern Along Path (#4586).
+    PathPattern,
+    /// Palette Generator (#4564).
+    PaletteGenerator,
     MathShapes,
     SymbolScatter,
     FrameGenerator,
@@ -2881,7 +2893,7 @@ impl DockerTab {
         DockerTab::PixelHistogram,
     ];
 
-    pub const ALL: [DockerTab; 54] = [
+    pub const ALL: [DockerTab; 56] = [
         DockerTab::Properties,
         DockerTab::Objects,
         DockerTab::Hints,
@@ -2904,9 +2916,11 @@ impl DockerTab {
         DockerTab::Comments,
         DockerTab::Scripts,
         DockerTab::Palettes,
+        DockerTab::PaletteGenerator,
         DockerTab::Lens,
         DockerTab::Blend,
         DockerTab::Contour,
+        DockerTab::PathPattern,
         DockerTab::Envelope,
         DockerTab::Extrude,
         DockerTab::Bevel,
@@ -2980,6 +2994,7 @@ impl DockerTab {
         &[
             DockerTab::Color,
             DockerTab::Palettes,
+            DockerTab::PaletteGenerator,
             DockerTab::ColorStyles,
             DockerTab::FillGallery,
         ],
@@ -2993,10 +3008,11 @@ impl DockerTab {
     ];
 
     /// Window > Panels > Effects.
-    pub const EFFECTS_MENU: [DockerTab; 15] = [
+    pub const EFFECTS_MENU: [DockerTab; 16] = [
         DockerTab::Effects,
         DockerTab::Blend,
         DockerTab::Contour,
+        DockerTab::PathPattern,
         DockerTab::Envelope,
         DockerTab::Extrude,
         DockerTab::Bevel,
@@ -3055,6 +3071,8 @@ impl DockerTab {
             DockerTab::VectorMosaic => "docker.vector_mosaic",
             DockerTab::PictureMosaic => "docker.picture_mosaic",
             DockerTab::ShapeGenerator => "docker.shape_generator",
+            DockerTab::PathPattern => "docker.path_pattern",
+            DockerTab::PaletteGenerator => "docker.palette_generator",
             DockerTab::MathShapes => "docker.math_shapes",
             DockerTab::SymbolScatter => "docker.symbol_scatter",
             DockerTab::FrameGenerator => "docker.frame_generator",
@@ -4100,6 +4118,9 @@ impl App {
             callout_style: Default::default(),
             callouts_checked: 0,
             blends_checked: 0,
+            path_patterns_checked: 0,
+            path_pattern_step: None,
+            palette_gen: crate::palette_gen::Generator::default(),
             live_fits_checked: 0,
             live_handle_cache: Default::default(),
             text_follow_checked: 0,
@@ -4772,6 +4793,7 @@ impl App {
             builder_grid: self.builder.use_grid,
             builder_page: self.builder.use_page,
             builder_leftovers: self.builder.remove_leftovers,
+            builder_segments: self.builder.segment_mode,
             complex_points: self.complex_points,
             complex_sharpness: self.complex_sharpness,
             rect_corners: self.rect_corners,
@@ -4878,6 +4900,7 @@ impl App {
         self.builder.use_grid = t.builder_grid;
         self.builder.use_page = t.builder_page;
         self.builder.remove_leftovers = t.builder_leftovers;
+        self.builder.segment_mode = t.builder_segments;
         use tracedraw_core::geometry::{complex_star_max_sharpness, COMPLEX_STAR_MIN_POINTS};
         self.complex_points = t.complex_points.clamp(COMPLEX_STAR_MIN_POINTS, 500);
         self.complex_sharpness = t
