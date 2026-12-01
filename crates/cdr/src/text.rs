@@ -351,6 +351,13 @@ impl ScriptFont {
     }
 }
 
+/// Whether a version 16+ run language (`CHS`, `CHT`, `CHC`, `JPN`,
+/// `KOR`...) is an East Asian one.
+fn is_east_asian_locale(locale: &str) -> bool {
+    let l = locale.trim_end_matches('\0').to_ascii_uppercase();
+    l.starts_with("CH") || l == "JPN" || l == "KOR" || l == "ZHH" || l == "ZHM" || l == "ZHI"
+}
+
 /// Whether a character is set in the East Asian font of a style: the
 /// ideographs, kana, hangul, bopomofo, the CJK symbols and punctuation,
 /// the enclosed and compatibility forms and the full-width forms.
@@ -1820,6 +1827,7 @@ fn read_txsm_16(d: &[u8], v: u16, charset: u8, warn: &mut dyn FnMut(String)) -> 
             return finish(out, warn, "style record count");
         }
         let mut records: Vec<RunStyle> = Vec::with_capacity(nr);
+        let mut east_asian: Vec<bool> = Vec::with_capacity(nr);
         for _ in 0..nr {
             let _st1 = r.u16()?;
             let st2 = r.u16()?;
@@ -1842,8 +1850,14 @@ fn read_txsm_16(d: &[u8], v: u16, charset: u8, warn: &mut dyn FnMut(String)) -> 
                 let len = r.u32()? as usize;
                 r.skip(if v >= 17 { len } else { len.saturating_mul(2) });
             }
+            // Bit 2: the run's language (UTF-16 letters such as `ENU` or
+            // `CHC`).
+            let mut locale = String::new();
             if st3 & 0x04 != 0 {
                 let len = r.u32()? as usize;
+                if let Some(b) = d.get(r.pos..r.pos.saturating_add(len.saturating_mul(2))) {
+                    locale = decode_utf16le(b);
+                }
                 r.skip(len.saturating_mul(2));
             }
             // Bit 3: the run is a print merge field. A word (0 in the
@@ -1869,6 +1883,7 @@ fn read_txsm_16(d: &[u8], v: u16, charset: u8, warn: &mut dyn FnMut(String)) -> 
                 out.inert_styles += 1;
             }
             records.push(style);
+            east_asian.push(is_east_asian_locale(&locale));
         }
         let nc = r.u32()? as usize;
         if nc > MAX_CHARS || nc > r.remaining() / 8 {
@@ -1933,6 +1948,18 @@ fn read_txsm_16(d: &[u8], v: u16, charset: u8, warn: &mut dyn FnMut(String)) -> 
                 Some(s) => s.over(&default),
                 None => default.clone(),
             };
+            // Letters of a run in an East Asian language take the size
+            // of the style's East Asian font, also the Latin letters and
+            // digits among them: a version 22 file's Chinese captions hold
+            // 148.8 pt in the Latin font and 37.1 pt in the East Asian
+            // one, and the file's preview shows "3MM" and "UV" at 37.1 pt
+            // beside the Chinese letters, while its all-English caption
+            // takes its Latin size (#4740).
+            if east_asian.get(idx).copied().unwrap_or(false) {
+                if let Some(pt) = style.asian.as_ref().and_then(|a| a.size_pt) {
+                    style.size_pt = Some(pt);
+                }
+            }
             if turned {
                 if let Some(c) = style.char_shift.as_mut() {
                     c.angle_deg = half_turned(c.angle_deg);
@@ -4011,6 +4038,75 @@ mod tests {
         for cut in 0..d.len() {
             let _ = read_txsm(&d[..cut], 24, 0, &mut |_| {});
         }
+    }
+
+    /// #4740: a version 22 caption whose own look is in Chinese (its plain
+    /// record's language `CHC`) sets its Latin letters at the East Asian
+    /// font's size, as the file's preview shows them; a run in English
+    /// keeps the Latin size, and so does a whole text in English.
+    #[test]
+    fn letters_of_an_east_asian_language_run_take_the_east_asian_size() {
+        fn style(b: &mut Vec<u8>, s: &str) {
+            b.extend_from_slice(&(s.len() as u32).to_le_bytes());
+            b.extend_from_slice(s.as_bytes());
+        }
+        fn txsm(own: &str, text: &[u8], marks: &[u8]) -> Vec<u8> {
+            let mut b = Vec::new();
+            b.extend_from_slice(&u32::MAX.to_le_bytes()); // frame layout
+            b.extend_from_slice(&[0; 32]);
+            b.extend_from_slice(&1800u16.to_le_bytes());
+            b.extend_from_slice(&[0; 3]);
+            b.extend_from_slice(&1u32.to_le_bytes()); // one frame
+            b.extend_from_slice(&32u32.to_le_bytes());
+            b.extend_from_slice(&[0; 48]);
+            b.extend_from_slice(&0u32.to_le_bytes()); // not on a path
+            b.extend_from_slice(&[0; 8]);
+            b.extend_from_slice(&1u32.to_le_bytes()); // one paragraph
+            b.extend_from_slice(&13u32.to_le_bytes());
+            b.extend_from_slice(&[0, 0]);
+            style(
+                &mut b,
+                r#"{"character":{"farEast":{"font":"Hei","size":"131025"},"latin":{"font":"Hei","size":"525004"}}}"#,
+            );
+            b.extend_from_slice(&2u32.to_le_bytes()); // two records
+            for (st, locale, s) in [
+                ([7u16, 0, 0x04], own, r#"{"character":{}}"#),
+                ([2, 0x3fff, 0x14], "ENU", r#"{"character":{"latin":{"size":"131025"}}}"#),
+            ] {
+                for w in st {
+                    b.extend_from_slice(&w.to_le_bytes());
+                }
+                b.extend_from_slice(&3u32.to_le_bytes());
+                for u in locale.encode_utf16() {
+                    b.extend_from_slice(&u.to_le_bytes());
+                }
+                style(&mut b, s);
+            }
+            b.extend_from_slice(&(marks.len() as u32).to_le_bytes());
+            for m in marks {
+                b.extend_from_slice(&[0, 0, m << 1, 0, 0, 0, 0, 0]);
+            }
+            b.extend_from_slice(&(text.len() as u32).to_le_bytes());
+            b.extend_from_slice(text);
+            b.push(0); // no letter positions
+            b
+        }
+        let sizes = |own: &str| -> Vec<(String, f64)> {
+            let d = txsm(own, b"3MMx25", &[0, 0, 0, 0, 1, 1]);
+            let t = read_txsm(&d, 22, 0, &mut |w| panic!("{w}")).expect("txsm");
+            t.paragraphs[0]
+                .runs
+                .iter()
+                .map(|r| (r.text.clone(), (r.style.size_pt.unwrap_or(0.0) * 10.0).round() / 10.0))
+                .collect()
+        };
+        assert_eq!(sizes("CHC"), [("3MMx25".to_string(), 37.1)]);
+        assert_eq!(
+            sizes("ENU"),
+            [("3MMx".to_string(), 148.8), ("25".to_string(), 37.1)]
+        );
+        assert!(is_east_asian_locale("CHS") && is_east_asian_locale("JPN"));
+        assert!(!is_east_asian_locale("ENU") && !is_east_asian_locale(""));
     }
 
     /// A version 18 artistic text whose second style record is a graphic

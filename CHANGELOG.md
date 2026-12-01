@@ -6,6 +6,7 @@ full, row-by-row status.
 
 ## Unreleased
 
+- Open .cdr version 16 and newer: Latin letters and digits inside Chinese, Japanese or Korean text take the East Asian font's size, as the program that saved the file shows them; they could come out four times bigger than the letters around them (#4740).
 - Move To Own Window: the drawing tools' pointers show in the drawing's own window; only the Pick tool's arrow showed there and the other tools left no pointer at all (#4713).
 - Corners panel: a frame with contents gets its corners cut too; the frame's outline is cut and the contents stay inside it (#4711).
 - Shape tool: the arrow keys move the chosen characters of a text, as dragging them does (#4542).
