@@ -10328,14 +10328,30 @@ impl App {
                     log::warn!("text: {w}");
                 }
                 let n = imported.text().chars().count();
-                let mut doc = App::localized_document(title, tracedraw_core::document::paper::A4);
+                // The file's page and margins (DOCX), else A4 with 20 mm
+                // margins; a page for each page the text fills (#4780).
+                let (size, place) = match imported.page {
+                    Some(setup) => (setup.size, setup.placement()),
+                    None => (
+                        tracedraw_core::document::paper::A4,
+                        tracedraw_io::text_import::Placement::a4(),
+                    ),
+                };
+                let mut doc = App::localized_document(title, size);
                 let mut ids = doc.ids().clone();
-                let mut shape =
-                    imported.to_shape(tracedraw_io::text_import::Placement::a4(), &mut ids);
-                shape.id = ids.shape();
-                shape.fill = Fill::Solid(Color::BLACK);
-                shape.stroke = None;
-                doc.pages[0].layers[0].shapes.push(shape);
+                let frames = crate::textflow::paginate_text(imported, place, || ids.shape());
+                for (k, frame) in frames.into_iter().enumerate() {
+                    if k > 0 {
+                        let mut page = doc.pages[0].clone();
+                        page.id = ids.page();
+                        page.name = crate::i18n::trf("doc.page_n", &[("n", &(k + 1).to_string())]);
+                        page.layers.truncate(1);
+                        page.layers[0].id = ids.layer();
+                        page.layers[0].shapes.clear();
+                        doc.pages.push(page);
+                    }
+                    doc.pages[k].layers[0].shapes.push(frame);
+                }
                 doc.set_ids(ids);
                 (doc, format!("Text: {n} character(s)"))
             })
@@ -12530,7 +12546,11 @@ impl App {
     }
 
     /// Import a text document (TXT, RTF, DOCX) as a paragraph text frame
-    /// filling the page inside 20 mm margins.
+    /// filling the page inside 20 mm margins, or the document's own
+    /// margins when it gives them (DOCX). A text longer than the page
+    /// goes on over new pages after the current one, of its size, in
+    /// frames linked one to the next; a page break of the file starts a
+    /// new page (#4780). One undo step.
     pub fn import_text_file(&mut self, path: &std::path::Path) {
         let Some(layer) = self.active_layer() else {
             return;
@@ -12542,19 +12562,64 @@ impl App {
                 }
                 let page = self.page_rect();
                 let margin = 20.0_f64.min(page.width() / 4.0).min(page.height() / 4.0);
-                let place = tracedraw_io::text_import::Placement {
-                    origin_top_left: Point::new(page.x0 + margin, page.y1 - margin),
-                    size: Size::new(page.width() - 2.0 * margin, page.height() - 2.0 * margin),
+                let place = match imported.page {
+                    // The file's margins, on this page.
+                    Some(setup) => {
+                        let fits = setup.left + setup.right < page.width() - 10.0
+                            && setup.top + setup.bottom < page.height() - 10.0;
+                        let (l, t, r, b) = if fits {
+                            (setup.left, setup.top, setup.right, setup.bottom)
+                        } else {
+                            (margin, margin, margin, margin)
+                        };
+                        tracedraw_io::text_import::Placement {
+                            origin_top_left: Point::new(page.x0 + l, page.y1 - t),
+                            size: Size::new(page.width() - l - r, page.height() - t - b),
+                        }
+                    }
+                    None => tracedraw_io::text_import::Placement {
+                        origin_top_left: Point::new(page.x0 + margin, page.y1 - margin),
+                        size: Size::new(page.width() - 2.0 * margin, page.height() - 2.0 * margin),
+                    },
                 };
-                let mut ids = tracedraw_core::id::IdSource::default();
-                let shape = imported.to_shape(place, &mut ids);
-                let id = self.engine.new_shape_id();
-                let mut shape = reid(shape, id, &mut self.engine);
-                shape.fill = Fill::Solid(Color::BLACK);
-                shape.stroke = None;
-                shape.name = path.file_stem().map(|s| s.to_string_lossy().to_string());
-                self.run(Command::AddShape { layer, shape });
-                self.select(vec![id]);
+                let name = path.file_stem().map(|s| s.to_string_lossy().to_string());
+                let mut frames = {
+                    let engine = &mut self.engine;
+                    crate::textflow::paginate_text(imported, place, || engine.new_shape_id())
+                };
+                for f in &mut frames {
+                    f.name = name.clone();
+                }
+                let first = frames.remove(0);
+                let first_id = first.id;
+                let mut cmds = vec![Command::AddShape {
+                    layer,
+                    shape: first,
+                }];
+                let at = self.page_index() + 1;
+                let size = self.doc().pages.get(self.page_index()).map(|p| p.size);
+                let base = self.doc().pages.len();
+                for (k, frame) in frames.into_iter().enumerate() {
+                    cmds.push(Command::InsertPage {
+                        at: at + k,
+                        name: Some(crate::i18n::trf(
+                            "doc.page_n",
+                            &[("n", &(base + k + 1).to_string())],
+                        )),
+                        size: size.unwrap_or(tracedraw_core::document::paper::A4),
+                        layer: Some(crate::i18n::trf("docker.layer_n", &[("n", "1")])),
+                        shapes: vec![frame],
+                    });
+                }
+                let added_pages = cmds.len() > 1;
+                if let Err(e) = self.engine.run_batch("Import", &cmds) {
+                    self.status = e.to_string();
+                    return;
+                }
+                if added_pages {
+                    self.renumber_default_pages();
+                }
+                self.select(vec![first_id]);
                 self.check_missing_fonts();
             }
             Err(e) => self.status = crate::i18n::trf("status.import_failed", &[("e", &e)]),

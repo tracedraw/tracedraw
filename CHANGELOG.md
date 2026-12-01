@@ -15,6 +15,9 @@ full, row-by-row status.
 - Drawing: an object with uniform transparency and no drop shadow prepares its outline once (#4777).
 - Drawing in bands: the objects out of a band's reach are passed over from a list made once for the page (#4334).
 - Tables: borders of large tables are worked out with each cell found once, not by searching every cell for every grid position (#4793).
+- Import and open DOCX: each paragraph keeps its own alignment, indents, spacing, line spacing and tab stops, and the document's styles give fonts, sizes and colours, so a centred title no longer centres the whole text. A text longer than a page goes on over as many pages as it fills, in linked frames inside the document's own margins, and its page breaks start new pages; only the first page came in before (#4781, #4780).
+- Export to DXF: a Text as curves box writes text as the curves of its letters, for cutters and machines that read no text; text is written as DXF text as before when it is off (#4807).
+
 ## 0.56.0 (2026-12-01)
 
 - Open .cdr version 16 and newer: the colours of a fountain fill keep their own transparency, so a gradient that fades out to clear shows what lies beneath; it opened opaque (#3866).

@@ -437,6 +437,7 @@ impl ExportState {
                 .get(self.dxf_curves)
                 .copied()
                 .unwrap_or_default(),
+            text_as_curves: self.text_as_curves,
         }
     }
 
@@ -6438,6 +6439,13 @@ fn dxf_export_fields(ui: &mut Ui, st: &mut ExportState) {
             .response
             .rich_tip(crate::ui::tips::keyed("export.dxf_curves"));
     });
+    // Text as its letters' curves, for machines that read no text
+    // (#4807).
+    ui.checkbox(&mut st.text_as_curves, tr("publish.text_as_curves"))
+        .rich_tip(crate::ui::tips::pair(
+            "publish.text_as_curves",
+            "dialog.export_text_as_curves_desc",
+        ));
 }
 
 /// The PLT export's choices in the Export dialog (#2652): the scale,
