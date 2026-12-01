@@ -534,17 +534,52 @@ impl std::fmt::Debug for PublishState {
     }
 }
 
+/// The Save dialog for a PDF at `file`: its folder and name offered.
+pub fn pdf_save_dialog(file: &Path) -> crate::files::Dialog {
+    let name = file
+        .file_name()
+        .map(|n| n.to_string_lossy().to_string())
+        .unwrap_or_else(|| "Graphic1.pdf".into());
+    let mut d = crate::files::Dialog::new()
+        .add_filter("PDF (*.pdf)", &["pdf"])
+        .set_file_name(name);
+    if let Some(dir) = file.parent().filter(|d| !d.as_os_str().is_empty()) {
+        d = d.set_directory(dir);
+    }
+    d
+}
+
+/// `path` ending in ".pdf", which it gets when typed without it.
+pub fn with_pdf_extension(path: PathBuf) -> PathBuf {
+    let is_pdf = path
+        .extension()
+        .and_then(|e| e.to_str())
+        .is_some_and(|e| e.eq_ignore_ascii_case("pdf"));
+    if is_pdf {
+        path
+    } else {
+        let mut s = path.into_os_string();
+        s.push(".pdf");
+        PathBuf::from(s)
+    }
+}
+
 impl PublishState {
     /// The dialog for the active drawing: its name, its properties and
     /// bleed, and the choices used last time.
     pub fn new(app: &App) -> PublishState {
         let m = &app.doc().metadata;
         let stem = app.document_name();
+        // The folder exported to last, as File > Export opens in, so
+        // several parts of a drawing go one after another to the same
+        // place (#4237); else the drawing's own folder, else the last one
+        // used.
         let dir = app
-            .file
-            .as_ref()
-            .and_then(|f| f.parent())
-            .map(Path::to_path_buf)
+            .settings
+            .last_export_dir
+            .clone()
+            .filter(|d| d.is_dir())
+            .or_else(|| app.file.as_ref().and_then(|f| f.parent()).map(Path::to_path_buf))
             .or_else(|| app.settings.last_dir.clone())
             .unwrap_or_default();
         let file = if crate::files::WEB {
@@ -1170,6 +1205,7 @@ pub fn dialog(app: &mut App, ctx: &Context, st: &mut PublishState, close: &mut b
         if !crate::files::WEB {
             if let Some(dir) = st.file.parent() {
                 app.settings.last_dir = Some(dir.to_path_buf());
+                app.settings.last_export_dir = Some(dir.to_path_buf());
             }
         }
         app.status = match publish(app, st, &st.file) {
@@ -1837,6 +1873,29 @@ mod tests {
         app.open_document(Document::new("Empty", Size::new(10.0, 10.0)), None);
         let there = std::thread::spawn(job).join().expect("joined");
         assert_eq!(there, Some(here));
+    }
+
+    /// #4237: Publish to PDF asks for the file first, in the folder
+    /// exported to last; a name typed without ".pdf" gets it.
+    #[test]
+    fn publish_to_pdf_offers_the_folder_exported_to_last() {
+        let dir = std::env::temp_dir();
+        let mut app = App::headless();
+        app.settings.last_export_dir = Some(dir.clone());
+        let st = PublishState::new(&app);
+        assert_eq!(st.file.parent(), Some(dir.as_path()));
+        assert_eq!(
+            with_pdf_extension(PathBuf::from("/a/part 2")),
+            PathBuf::from("/a/part 2.pdf")
+        );
+        assert_eq!(
+            with_pdf_extension(PathBuf::from("/a/b.PDF")),
+            PathBuf::from("/a/b.PDF")
+        );
+        // A folder that is gone is not offered.
+        app.settings.last_export_dir = Some(dir.join("no-such-folder-4237"));
+        let st = PublishState::new(&app);
+        assert_ne!(st.file.parent(), Some(dir.join("no-such-folder-4237").as_path()));
     }
 
     fn app_with_two_pages() -> App {

@@ -6566,7 +6566,7 @@ fn pdf_compression_rows(ui: &mut Ui, st: &mut ExportState) {
 /// dialog in its place, writing to the file the Export dialog chose and
 /// keeping its text as curves, standard and bleed.
 pub fn open_pdf_settings(app: &mut App, st: &ExportState) {
-    app.publish_pdf();
+    app.publish_pdf_dialog();
     if let Dialog::PublishPdf(p) = &mut app.dialog {
         if let Some(t) = &st.target {
             p.file = t.with_extension("pdf");

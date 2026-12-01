@@ -7,6 +7,7 @@ full, row-by-row status.
 ## Unreleased
 
 - Open .cdr version 16 and newer: the colours of a fountain fill keep their own transparency, so a gradient that fades out to clear shows what lies beneath; it opened opaque (#3866).
+- File > Publish to PDF asks for the file name first, in the folder a file was last exported to, as File > Export does; the PDF's settings follow, so several parts of a drawing go one after another to the same folder (#4237).
 - Open .cdr version 16 and newer: Latin letters and digits inside Chinese, Japanese or Korean text take the East Asian font's size, as the program that saved the file shows them; they could come out four times bigger than the letters around them (#4740).
 - Printing straight to a Windows printer: the page is drawn to the printer through GDI in the printer's own pixels. GDI+ read each strip of the page at 96 over the resolution given to its picture file (the screen's), so on a screen at 115% only the top left 87% of each strip was spread over its place and a 100 mm square came out 114.5 mm wide and 93.6 mm tall, the page's right edge cut off (#4754, #4647, #4138, #3697).
 - Export to PDF: the estimated file size is worked out on a worker thread, so ticking Compress pictures or Target file size on a large drawing no longer holds the window until the system calls it not responding (#4748).

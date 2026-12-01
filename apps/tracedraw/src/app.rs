@@ -12691,7 +12691,27 @@ impl App {
             crate::ui::dialogs::Dialog::Package(crate::ui::package_dialog::PackageState::new(self));
     }
 
+    /// File > Publish to PDF. On the desktop the Save dialog comes first,
+    /// in the folder a PDF was last written to, as File > Export does
+    /// (#4237): the name, then the PDF's settings, which are kept from
+    /// the last time, and OK writes it. In the browser and on Android the
+    /// settings come first (see `EXPORT_FILE_FIRST`).
     pub fn publish_pdf(&mut self) {
+        let st = crate::ui::publish_pdf::PublishState::new(self);
+        if !crate::ui::dialogs::EXPORT_FILE_FIRST {
+            self.dialog = crate::ui::dialogs::Dialog::PublishPdf(Box::new(st));
+            return;
+        }
+        crate::ui::publish_pdf::pdf_save_dialog(&st.file).save_file(self, move |app, path| {
+            let mut st = st;
+            st.file = crate::ui::publish_pdf::with_pdf_extension(path);
+            app.dialog = crate::ui::dialogs::Dialog::PublishPdf(Box::new(st));
+        });
+    }
+
+    /// The Publish to PDF dialog at once, its file chosen in it: the
+    /// Export dialog's PDF Settings button, which has its file.
+    pub fn publish_pdf_dialog(&mut self) {
         self.dialog = crate::ui::dialogs::Dialog::PublishPdf(Box::new(
             crate::ui::publish_pdf::PublishState::new(self),
         ));
