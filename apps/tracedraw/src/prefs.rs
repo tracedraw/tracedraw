@@ -698,7 +698,7 @@ impl LayoutPreset {
         }
         st.booklet_binding = self.booklet_binding.min(1);
         st.signature_sheets = self.signature_sheets.clamp(1, 32);
-        st.booklet_up = self.booklet_up.min(3);
+        st.booklet_up = self.booklet_up.min(5);
         st.creep = num(self.creep, 0.0, 20.0, 0.0);
         st.booklet_gap = num(self.booklet_gap, 0.0, 100.0, 0.0);
         st.booklet_top = self.booklet_top;

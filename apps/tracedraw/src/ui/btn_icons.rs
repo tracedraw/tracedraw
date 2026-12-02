@@ -597,7 +597,7 @@ fn exact(key: &str) -> Option<Src> {
         "shapes.all" | "shapes.mine" => Src::Tool(Tool::CommonShapes),
         "shapes.mine_remove" | "shelf.remove" => Src::B(B::Minus),
         "shapes.mine_rename" => Src::B(B::Rename),
-        "shelf.place" | "writing.insert" => Src::B(B::MoveTo),
+        "shelf.place" | "shelf.place_original" | "writing.insert" => Src::B(B::MoveTo),
         "pdf_import.size_as_file" => Src::Pic(Pic::SizeBox),
         "newdoc.preset_custom" => Src::B(B::Custom),
         "coords.create" => Src::B(B::Plus),

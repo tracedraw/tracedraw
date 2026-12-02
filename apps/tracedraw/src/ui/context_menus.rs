@@ -678,7 +678,7 @@ pub(crate) const CATALOG: &[MenuDefinition] = &[
     MenuDefinition {
         id: "shelf",
         key: "context_menu.shelf",
-        items: &["shelf.place", "shelf.rename", "shelf.move_to_folder", "shelf.no_folder", "shelf.remove"],
+        items: &["shelf.place", "shelf.place_original", "shelf.rename", "shelf.move_to_folder", "shelf.no_folder", "shelf.remove"],
     },
     MenuDefinition {
         id: "my_shapes",

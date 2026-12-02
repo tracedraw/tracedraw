@@ -189,8 +189,9 @@ pub struct Booklet {
     /// The space between the two pages of a spread, mm, centred on the
     /// fold.
     pub gap: f64,
-    /// Pages on each side of a sheet: 2 (one fold), 4, 8 or 16 (a large
-    /// sheet folded into a signature of 8, 16 or 32 pages, #3380, #4279).
+    /// Pages on each side of a sheet: 2 (one fold), 4, 8, 16, 32 or 64 (a
+    /// large sheet folded into a signature of 8 to 128 pages, #3380,
+    /// #4279, #4877).
     pub up: u32,
     /// Bound at the top instead of the side (#4515): the pages of a
     /// spread one above the other, the fold across the sheet, as a
@@ -235,12 +236,14 @@ impl Booklet {
         Self::safe(self.creep, 20.0)
     }
 
-    /// Pages on each side of a sheet: 2, 4, 8 or 16.
+    /// Pages on each side of a sheet: 2, 4, 8, 16, 32 or 64.
     pub fn pages_per_side(&self) -> usize {
         match self.up {
             4 => 4,
             8 => 8,
             16 => 16,
+            32 => 32,
+            64 => 64,
             _ => 2,
         }
     }
@@ -250,6 +253,8 @@ impl Booklet {
     /// across the rows), the last one the spine.
     fn folds(&self) -> &'static [u8] {
         match self.pages_per_side() {
+            64 => b"hvhvhv",
+            32 => b"vhvhv",
             16 => b"hvhv",
             8 => b"vhv",
             _ => b"hv",
@@ -262,6 +267,8 @@ impl Booklet {
             4 => (2, 2),
             8 => (4, 2),
             16 => (4, 4),
+            32 => (8, 4),
+            64 => (8, 8),
             _ => (2, 1),
         }
     }
@@ -2284,6 +2291,41 @@ mod tests {
             let (a, b) = (f.0.unwrap_or(0), behind.unwrap_or(0));
             assert_eq!(a.min(b) % 2, 0);
             assert_eq!(a.abs_diff(b), 1, "{a} behind {b}");
+        }
+    }
+
+    /// Sheets 32 and 64 pages a side (#4877: A8 pages on an A0 sheet)
+    /// fold into signatures of 64 and 128: every page once, the first and
+    /// last side by side at the spine, each leaf's pages back to back.
+    #[test]
+    fn thirty_two_and_sixty_four_a_side_fold_into_signatures() {
+        for (up, grid) in [(32u32, (8u32, 4u32)), (64, (8, 8))] {
+            let b = Booklet {
+                up,
+                ..Default::default()
+            };
+            assert_eq!(b.pages_per_side(), up as usize);
+            assert_eq!(b.grid(), grid);
+            let per = 2 * up as usize;
+            let sides = folded_sides(per, &b);
+            assert_eq!(sides.len(), 2);
+            let mut all: Vec<usize> = sides.iter().flatten().filter_map(|p| p.0).collect();
+            all.sort_unstable();
+            assert_eq!(all, (0..per).collect::<Vec<_>>(), "up {up}");
+            let cols = grid.0 as usize;
+            let front = &sides[0];
+            let at = |p: usize| front.iter().position(|c| c.0 == Some(p));
+            let (first, last) = (at(0).unwrap_or(999), at(per - 1).unwrap_or(999));
+            assert_eq!(first / cols, last / cols, "up {up}: same row");
+            assert_eq!(first, last + 1, "up {up}: {front:?}");
+            for (f, k) in sides[0].iter().zip(0..) {
+                let behind = sides[1][(k / cols) * cols + cols - 1 - k % cols].0;
+                let (a, b) = (f.0.unwrap_or(0), behind.unwrap_or(0));
+                assert_eq!(a.min(b) % 2, 0, "up {up}");
+                assert_eq!(a.abs_diff(b), 1, "up {up}: {a} behind {b}");
+            }
+            let creep = folded_creep(per, &Booklet { creep: 2.0, ..b });
+            assert_eq!(creep.len(), 2);
         }
     }
 

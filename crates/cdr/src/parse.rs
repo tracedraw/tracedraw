@@ -77,6 +77,17 @@ pub fn set_free_ram(bytes: u64) {
     FREE_RAM.store(bytes, Ordering::Relaxed);
 }
 
+/// Bytes the pictures of one file may take once decoded. `free_ram` 0
+/// means unknown (2 GiB is assumed, a small desktop). Pictures together
+/// may take 35% of free RAM, at most 1536 MiB, and at least 96 MiB, but
+/// never more than half of what is free: less free memory never gives a
+/// larger budget.
+fn bitmap_budget(free_ram: u64) -> u64 {
+    let free = if free_ram == 0 { 2 << 30 } else { free_ram };
+    let floor = (96u64 << 20).min(free / 2);
+    (free * 35 / 100).clamp(floor, 1536 << 20)
+}
+
 /// How much the file's pictures may shrink so they fit the RAM the caller
 /// saw and the 32 768 px pixmap side. 1.0 = draw as stored.
 fn plan_bitmap_scale(datas: &[&[u8]], v: u16, free_ram: u64) -> f64 {
@@ -93,15 +104,8 @@ fn plan_bitmap_scale(datas: &[&[u8]], v: u16, free_ram: u64) -> f64 {
     if px == 0 {
         return 1.0;
     }
-    // Unknown RAM: assume 2 GiB free (a small desktop).
-    let free = if free_ram >= 512 << 20 {
-        free_ram
-    } else {
-        2 << 30
-    };
-    // Pictures together may take 35% of free RAM, 96 MiB at least,
-    // 1536 MiB at most.
-    let budget = (free * 35 / 100).clamp(96 << 20, 1536 << 20);
+    let free = if free_ram == 0 { 2 << 30 } else { free_ram };
+    let budget = bitmap_budget(free_ram);
     let rgba = px.saturating_mul(4);
     let mut k = if rgba > budget {
         (budget as f64 / rgba as f64).sqrt()
@@ -6258,13 +6262,43 @@ impl<'a> Ctx<'a> {
         let body = self.lens_body(d, arg)?;
         match body.get(5).copied()? {
             3 => Some(tracedraw_core::live::Lens::Invert),
+            // A tinted grayscale lens (#4252: the reporter's version 22
+            // file, a green rectangle over a black and white drawing that
+            // shows it in shades of that green): its colour in the first
+            // slot.
+            5 => match self.lens_colour(body) {
+                Some(color) => Some(tracedraw_core::live::Lens::TintedGrayscale { color }),
+                None => {
+                    self.report
+                        .warn("tinted grayscale lens without its colour; drawn without its lens");
+                    None
+                }
+            },
             other => {
+                log::debug!("lens type {other}: {body:02x?}");
                 self.report.warn(format!(
                     "lens type {other} not read; drawn without its lens"
                 ));
                 None
             }
         }
+    }
+
+    /// The first colour slot of a lens record: after the type, two bytes
+    /// and the slot's head (1, then its length 12 as a u32), a colour
+    /// record of 12 bytes.
+    fn lens_colour(&mut self, body: &'a [u8]) -> Option<Color> {
+        let head = [1u8, 12, 0, 0, 0];
+        let at = body
+            .get(6..)?
+            .windows(head.len())
+            .take(4)
+            .position(|w| w == head)?
+            + 6
+            + head.len();
+        body.get(at..at + 12)?;
+        let mut r = self.reader_at(body, at);
+        self.read_color(&mut r)
     }
 
     /// Whether the transparency argument holds a lens (of any type).
@@ -7854,6 +7888,32 @@ fn nearest_on(b: &tracedraw_core::document::Baseline, p: Point) -> Option<(f64, 
     best
 }
 
+/// A fitted text's transform without stretch or slant (#4818): the
+/// letters follow the curve on the page at the height the transform
+/// gives them, upright to the baseline, not stretched sideways with the
+/// curve. Rotation, mirroring and the place are kept; the scale is the
+/// one the transform gives the letters' height.
+fn upright(m: Affine) -> Affine {
+    let [a, b, c, d, e, f] = m.as_coeffs();
+    let height = c.hypot(d);
+    let similar = (a - d).abs() < 1e-6 * height.max(1.0) && (b + c).abs() < 1e-6 * height.max(1.0)
+        || (a + d).abs() < 1e-6 * height.max(1.0) && (b - c).abs() < 1e-6 * height.max(1.0);
+    if similar || !height.is_finite() || height < 1e-12 || a.hypot(b) < 1e-12 {
+        return m;
+    }
+    let angle = b.atan2(a);
+    let flip = if a * d - b * c < 0.0 { -1.0 } else { 1.0 };
+    let (sn, cs) = angle.sin_cos();
+    Affine::new([
+        height * cs,
+        height * sn,
+        -flip * height * sn,
+        flip * height * cs,
+        e,
+        f,
+    ])
+}
+
 /// Place text `t` on `curve` centred at the anchor's target, its letters
 /// standing away from the curve's middle: a version 12 disc label's line
 /// along the bottom of its circle has its box reach a capital's height
@@ -7872,6 +7932,7 @@ fn fit_text_at(t: &mut Shape, curve: &Shape, anchor: Anchor) -> bool {
     if !det.is_finite() || det.abs() < 1e-12 {
         return false;
     }
+    t.transform = upright(t.transform);
     let to_local = Affine::translate(-origin.to_vec2()) * t.transform.inverse();
     let path = to_local * text_path_of(curve);
     let target = to_local * anchor.target;
@@ -7930,6 +7991,8 @@ fn fit_text(t: &mut Shape, curve: &Shape, fitted: &OnPathText) -> bool {
     if !det.is_finite() || det.abs() < 1e-12 {
         return false;
     }
+    t.transform = upright(t.transform);
+    let det = t.transform.determinant();
     let to_local = Affine::translate(-origin.to_vec2()) * t.transform.inverse();
     let on_page = text_path_of(curve);
     let from_start = text_starts_at_offset(on_page.clone(), fitted);
@@ -9365,6 +9428,25 @@ fn grey_mask(f: &tracedraw_core::Fountain) -> Fill {
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
+
+    /// #4899: a known low reading of free RAM is used as it is (only 0
+    /// means unknown), and less free RAM never gives a larger budget.
+    #[test]
+    fn bitmap_budget_never_grows_when_free_ram_drops() {
+        const MIB: u64 = 1 << 20;
+        let b = |m: u64| bitmap_budget(m * MIB);
+        assert_eq!(bitmap_budget(0), (2u64 << 30) * 35 / 100);
+        assert_eq!(b(512), 512 * MIB * 35 / 100);
+        assert!(b(511) <= b(512), "{} > {}", b(511), b(512));
+        assert_eq!(b(100), 50 * MIB);
+        assert!(b(100) <= 100 * MIB / 2);
+        let mut last = 0;
+        for m in (1..=8192).step_by(7) {
+            assert!(b(m) >= last, "budget fell at {m} MiB");
+            last = b(m);
+        }
+        assert_eq!(b(64 * 1024), 1536 * MIB);
+    }
 
     /// A version 16+ radial fountain of 1.0 by 1.0 runs from the centre
     /// to the object's edges, its half axes on the box's half sides, as
@@ -16288,6 +16370,22 @@ pub(crate) mod tests {
         assert_eq!(s.opacity, 1.0);
         assert!(rep.warnings.is_empty(), "{:?}", rep.warnings);
 
+        // Type 5, a tinted grayscale lens (#4252), its colour in the first
+        // slot: CMYK 255 (model 3) 100 % cyan and yellow, a green.
+        let mut tint = vec![1u8, 1, 0, 0, 0, 5, 0, 0];
+        tint.extend_from_slice(&[1, 12, 0, 0, 0, 3, 0, 5, 0, 0, 0, 0, 0, 255, 0, 255, 0]);
+        tint.resize(126, 0);
+        let (doc, rep) = rect_with_transparency_record(&tint);
+        assert_eq!(rep.shapes, 1, "{:?}", rep.warnings);
+        let s = first_shape(&doc);
+        let [Effect::Lens(Lens::TintedGrayscale { color })] = s.effects.as_slice() else {
+            panic!("{:?}", s.effects);
+        };
+        let [r, g, b] = color.to_rgb8();
+        assert!(r < 80 && g > 120 && b < 120, "{color:?}");
+        assert_eq!(s.opacity, 1.0);
+        assert!(rep.warnings.is_empty(), "{:?}", rep.warnings);
+
         // Another lens type: reported, the object read as before.
         lens[5] = 7;
         let (doc, rep) = rect_with_transparency_record(&lens);
@@ -17140,6 +17238,75 @@ pub(crate) mod tests {
             page_box: Some(Rect::new(400.0, 400.0, 420.0, 410.0)),
         };
         assert!(anchored_path_for_text(&shapes, &curves, &far, cap).is_none());
+    }
+
+    /// #4818: a text stretched sideways and fitted to a circle keeps its
+    /// letters upright at their height; the circle stays the circle on
+    /// the page, not one squeezed through the stretch.
+    #[test]
+    fn a_stretched_fitted_text_follows_the_curve_unstretched() {
+        use tracedraw_core::document::{ParagraphStyle, TextSpan};
+        use tracedraw_core::geometry::Shape as _;
+        use tracedraw_core::ShapeId;
+        let circle = Shape::new(
+            ShapeId(1),
+            ShapeKind::Ellipse {
+                rect: Rect::new(200.0, 200.0, 400.0, 400.0),
+                arc: None,
+            },
+        );
+        let mut t = Shape::new(
+            ShapeId(2),
+            ShapeKind::Text {
+                spans: vec![TextSpan::new("ALONG THE TOP", "Arial", 40.0)],
+                origin: Point::ZERO,
+                frame: None,
+                align: TextAlign::Left,
+                para: ParagraphStyle::default(),
+                on_path: None,
+            },
+        );
+        t.transform = Affine::new([1.5, 0.0, 0.0, 1.0, -100.0, 380.0]);
+        let fitted = OnPathText {
+            settings: Some(text::PathSettings {
+                placement: 4,
+                offset: 0,
+                distance: 0,
+                mirror_h: false,
+                mirror_v: false,
+            }),
+            page_box: None,
+        };
+        assert!(fit_text(&mut t, &circle, &fitted));
+        let [a, b, c, d, e, f] = t.transform.as_coeffs();
+        assert!((a - 1.0).abs() < 1e-9 && (d - 1.0).abs() < 1e-9, "{:?}", t.transform);
+        assert!(b.abs() < 1e-9 && c.abs() < 1e-9, "{:?}", t.transform);
+        assert!((e + 100.0).abs() < 1e-9 && (f - 380.0).abs() < 1e-9);
+        let ShapeKind::Text {
+            on_path: Some(tp), ..
+        } = &t.kind
+        else {
+            panic!("{:?}", t.kind);
+        };
+        let on_page = (t.transform * tp.path.clone()).bounding_box();
+        for (got, want) in [
+            (on_page.x0, 200.0),
+            (on_page.y0, 200.0),
+            (on_page.x1, 400.0),
+            (on_page.y1, 400.0),
+        ] {
+            assert!((got - want).abs() < 1e-6, "{on_page:?}");
+        }
+        // An unstretched text keeps its transform as it was.
+        let turned = Affine::rotate(0.3).then_scale(2.0).then_translate((5.0, 7.0).into());
+        assert_eq!(upright(turned), turned);
+        let mirrored = Affine::new([-2.0, 0.0, 0.0, 2.0, 1.0, 1.0]);
+        assert_eq!(upright(mirrored), mirrored);
+        // A slanted one loses the slant and keeps its height and turn.
+        let slanted = upright(Affine::new([1.0, 0.0, 0.5, 2.0, 0.0, 0.0]));
+        let [a, b, c, d, _, _] = slanted.as_coeffs();
+        assert!((c.hypot(d) - 0.5f64.hypot(2.0)).abs() < 1e-9 && b.abs() < 1e-9 && c.abs() < 1e-9);
+        assert!((a - d).abs() < 1e-9);
     }
 
     /// Symbols (#2177), as a version 15 file holds them (the test writes

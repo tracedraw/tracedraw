@@ -17,6 +17,9 @@ use tracedraw_core::Document;
 /// and what was last built from them.
 pub struct PrintPreview {
     pub st: PrintState,
+    /// Opened from the Print dialog: Close goes back to it, with the
+    /// choices made here (#4531), not straight to the drawing.
+    pub back_to_print: bool,
     /// How far the drawing runs past its pages (#4071), worked out for
     /// the drawing's revision it holds.
     pub overhang: Option<(u64, f64)>,
@@ -119,6 +122,7 @@ impl PrintPreview {
     pub fn new(st: PrintState) -> Self {
         PrintPreview {
             st,
+            back_to_print: false,
             overhang: None,
             sheet: 0,
             plate: 0,
@@ -1814,6 +1818,9 @@ pub fn show(app: &mut App, ui: &mut Ui) {
     }
     if !close {
         app.print_preview = Some(pv);
+    } else if pv.back_to_print && !print_close {
+        // Back to the Print dialog it was opened from (#4531).
+        app.dialog = crate::ui::dialogs::Dialog::Print(pv.st);
     }
 }
 
@@ -3668,6 +3675,51 @@ mod tests {
         app.print_preview(Some(PrintState::default()));
         let pv = app.print_preview.as_ref().expect("and again");
         assert!(pv.strip && !pv.rulers);
+    }
+
+    /// Print Preview opened from the Print dialog goes back to it when
+    /// closed, with the choices made in the preview (#4531); opened from
+    /// the menu it goes back to the drawing.
+    #[test]
+    fn closing_a_preview_opened_from_print_goes_back_to_print() {
+        let ctx = crate::theme::ui_context();
+        let mut app = App::headless();
+        let esc = |app: &mut App| {
+            let mut out = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(1400.0, 900.0),
+                    )),
+                    events: vec![egui::Event::Key {
+                        key: egui::Key::Escape,
+                        physical_key: None,
+                        pressed: true,
+                        repeat: false,
+                        modifiers: egui::Modifiers::NONE,
+                    }],
+                    ..Default::default()
+                },
+                |ui| show(app, ui),
+            );
+            out.textures_delta.clear();
+        };
+        app.print_preview(Some(PrintState::default()));
+        if let Some(pv) = app.print_preview.as_mut() {
+            pv.back_to_print = true;
+            pv.st.copies = 3;
+        }
+        esc(&mut app);
+        assert!(app.print_preview.is_none());
+        match &app.dialog {
+            crate::ui::dialogs::Dialog::Print(st) => assert_eq!(st.copies, 3),
+            _ => panic!("the Print dialog is back"),
+        }
+        app.dialog = crate::ui::dialogs::Dialog::None;
+        app.print_preview(Some(PrintState::default()));
+        esc(&mut app);
+        assert!(app.print_preview.is_none());
+        assert!(matches!(app.dialog, crate::ui::dialogs::Dialog::None));
     }
 
     /// A zoom keeps the sheet point under the pointer where it is, and a

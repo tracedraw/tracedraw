@@ -6035,6 +6035,39 @@ impl<'a> Writer<'a> {
         }
     }
 
+    /// Name paragraph text `s` written as its lines (not as the files'
+    /// paragraph frame, see [`Self::writes_frame`]) in the package's own
+    /// member by the static id they took, so it opens here as the frame
+    /// it was, linked to the frames before and after it (#4716, #3324).
+    /// An entry upright text written for a slant made for it (#1733)
+    /// gives way: the frame holds the slant too.
+    fn keep_frame(&mut self, s: &Shape, usdn_before: u32) {
+        if !self.v.zip()
+            || self.drawing_effects > 0
+            || self.clip_depth > 0
+            || self.clip_container.is_some()
+            || self.next_usdn <= usdn_before
+            || !matches!(&s.kind, ShapeKind::Text { frame: Some(_), on_path: None, .. })
+            || self.writes_frame(s)
+        {
+            return;
+        }
+        let usdn = self.next_usdn - 1;
+        if self
+            .effects
+            .last()
+            .is_some_and(|e| e.objects == [usdn] && e.source.id == s.id)
+        {
+            self.effects.pop();
+        }
+        self.effects.push(crate::kept_effects::Written {
+            objects: vec![usdn],
+            main: 0,
+            bounds: drawn_bounds(s),
+            source: s.clone(),
+        });
+    }
+
     /// The envelope artistic text `s` keeps as the files' own (#2432):
     /// from version 16, for text under one envelope and nothing else,
     /// mapped as putty without keeping lines straight (as files' envelopes
@@ -6293,7 +6326,16 @@ impl<'a> Writer<'a> {
                     ..s.clone()
                 },
             };
-            return self.object(&group, centre, depth);
+            let usdn_before = self.next_usdn;
+            let kept_before = self.effects.len();
+            let placed = self.object(&group, centre, depth);
+            if placed.nodes.len() == 1 {
+                // An entry its lines made (upright text written for a
+                // slant, #1733) gives way to the frame's.
+                self.effects.truncate(kept_before);
+                self.keep_frame(s, usdn_before);
+            }
+            return placed;
         }
         let v = self.v;
         match &s.kind {

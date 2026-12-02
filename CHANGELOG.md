@@ -6,6 +6,15 @@ full, row-by-row status.
 
 ## Unreleased
 
+- .cdr: text fitted to a curve and stretched sideways follows the curve on the page with its letters unstretched, sitting where the file has them (#4818).
+- .cdr: a tinted grayscale lens opens as that lens, in its colour, instead of a solid object over the drawing (#4252).
+- .cdr: an empty line takes the size set for it, not the size of the letters before it; the same goes for an empty last line in any text (#4907).
+- .cdr: paragraph text frames saved by TraceDraw open in TraceDraw again as frames, still linked from frame to frame; other programs see the text lines as before (#4716, #3324).
+- .cdr import: less free memory never lets a file's pictures decode larger; only an unknown reading counts as 2 GiB free (#4899).
+- Print: booklets with 32 and 64 pages on each side of the sheet, folded into signatures of 64 and 128 pages (#4877).
+- Print Preview opened from the Print dialog goes back to it on Close, with the choices made in the preview (#4531).
+- Import: while placing, Enter centers the import on the page and Space keeps it where the file has it; the Shelf's item menu and Alt+double click place an item where it was when it went on the Shelf (#4532).
+- Export: "Export pages to separate files" writes each page of a PDF, PostScript or other multi-page format to a file of its own, numbered by page (#4875).
 - Canvas: objects let go after a move draw again only the part of the page they left and the part they cover now, when nothing else changed and each paints inside its box, instead of the whole page (#4556).
 - Canvas: each frame of a live drag of small objects draws only the part they covered in the frame shown and the part they cover now, objects above them included, instead of the whole frame (#4483).
 - Canvas: the picture reaches a little past the canvas on every side, so the edge a short pan uncovers is sharp at once instead of the small backdrop (#4291).

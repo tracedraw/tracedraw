@@ -329,7 +329,22 @@ impl ExportWork {
         let many = doc.pages.len() > 1;
         let mut written = Vec::with_capacity(doc.pages.len());
         for k in 0..doc.pages.len() {
-            let bytes = page_file(doc, k, ext, st, self.icc.as_deref())?;
+            // A format that holds every page, asked for a file a page
+            // (#4875): the drawing with that page alone.
+            let bytes = if st.one_file_can_hold_the_pages(ext) {
+                let mut one = doc.clone();
+                one.pages = doc.pages.get(k).cloned().into_iter().collect();
+                document_file_with(
+                    &one,
+                    ext,
+                    st,
+                    &self.title,
+                    self.profile.clone(),
+                    self.condition.clone(),
+                )?
+            } else {
+                page_file(doc, k, ext, st, self.icc.as_deref())?
+            };
             let target = if many {
                 numbered_path(path, self.numbers.get(k).copied().unwrap_or(k + 1), ext)
             } else {
@@ -5368,6 +5383,27 @@ mod tests {
         app.wait_for_exporting();
         assert!(app.exporting.is_none());
         assert!(std::fs::read(dir.join("c.pdf")).expect("pdf").starts_with(b"%PDF"));
+        // Asked for a file a page (#4875): three PDFs of one page each.
+        let apart = ExportState {
+            separate_pages: true,
+            ..pdf.clone()
+        };
+        assert_eq!(prepare_export(&mut app, &dir.join("d.pdf"), &apart).steps(), 3);
+        crate::ui::dialogs::write_export(&mut app, &dir.join("d.pdf"), &apart, false);
+        app.wait_for_exporting();
+        for name in ["d-1.pdf", "d-2.pdf", "d-3.pdf"] {
+            let bytes = std::fs::read(dir.join(name)).expect(name);
+            assert!(bytes.starts_with(b"%PDF"), "{name}");
+            let text = String::from_utf8_lossy(&bytes);
+            let pages = text.matches("/Type /Page").count() - text.matches("/Type /Pages").count();
+            let pages = if pages == 0 {
+                text.matches("/Type/Page").count() - text.matches("/Type/Pages").count()
+            } else {
+                pages
+            };
+            assert_eq!(pages, 1, "{name}");
+        }
+        assert!(!dir.join("d.pdf").exists());
         // An export that fails says so.
         crate::ui::dialogs::write_export(&mut app, &dir.join("no").join("x.pdf"), &pdf, false);
         app.wait_for_exporting();

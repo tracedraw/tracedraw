@@ -725,6 +725,21 @@ impl App {
         }
     }
 
+    /// Place item `uid` where its objects were when they went on the
+    /// Shelf, as in the drawing they came from (#4532).
+    pub fn shelf_place_original(&mut self, uid: u64) -> bool {
+        let at = self
+            .shelf
+            .item(uid)
+            .filter(|i| !i.is_colors())
+            .and_then(|i| i.bounds())
+            .map(|b| b.center());
+        match at {
+            Some(at) => self.shelf_place(uid, Some(at)),
+            None => self.shelf_place(uid, None),
+        }
+    }
+
     /// Place copies of the item's objects on the active layer, centred
     /// on `at` (page millimetres) or on the middle of the view, selected,
     /// as one undo step; false when there is nothing to place or no layer

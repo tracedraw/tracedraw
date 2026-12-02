@@ -1772,6 +1772,10 @@ const SHAPED_GLYPHS: usize = 30_000;
 struct Shaped {
     paragraphs: Vec<Vec<Glyph>>,
     para_starts: Vec<usize>,
+    /// The span of each paragraph's end mark (its newline; the last
+    /// paragraph's is the span it starts in): an empty paragraph takes
+    /// that span's size, as the line it is typed on (#4907).
+    para_spans: Vec<usize>,
     total_chars: usize,
     metrics: Vec<Metrics>,
 }
@@ -5097,6 +5101,7 @@ impl FontSystem {
         // tabs included, so lines can report where they start.
         let mut paragraphs: Vec<Vec<Glyph>> = vec![Vec::new()];
         let mut para_starts: Vec<usize> = vec![0];
+        let mut para_spans: Vec<usize> = vec![0];
         let mut char_idx = 0usize;
         // A syllable a span boundary cuts (a vowel sign or the second half
         // of a conjunct in another colour) is shaped whole, in the style
@@ -5114,8 +5119,12 @@ impl FontSystem {
                 if !first {
                     // The newline itself.
                     char_idx += 1;
+                    if let Some(s) = para_spans.last_mut() {
+                        *s = si;
+                    }
                     paragraphs.push(Vec::new());
                     para_starts.push(char_idx);
+                    para_spans.push(si);
                 }
                 first = false;
                 // Tabs are kept as glyph-less markers so the line breaker can
@@ -5226,10 +5235,18 @@ impl FontSystem {
                 }
             }
         }
+        // An empty last paragraph is sized by the (empty) span ending
+        // the text, the size set for the line typed on.
+        if paragraphs.last().is_some_and(Vec::is_empty) {
+            if let Some(s) = para_spans.last_mut() {
+                *s = (*s).max(spans.len().saturating_sub(1));
+            }
+        }
         let total_chars = char_idx;
         Shaped {
             paragraphs,
             para_starts,
+            para_spans,
             total_chars,
             metrics,
         }
@@ -5287,6 +5304,7 @@ impl FontSystem {
         let Shaped {
             paragraphs,
             para_starts,
+            para_spans,
             total_chars,
             metrics,
         } = &*shaped;
@@ -5387,6 +5405,7 @@ impl FontSystem {
             let m_para = glyphs
                 .first()
                 .map(|g| metrics[g.span])
+                .or_else(|| para_spans.get(pi).and_then(|&s| metrics.get(s)).copied())
                 .unwrap_or_else(|| metrics[0]);
             // The text starts past the bullet's distance from the frame
             // and its indent; the lines after the first hang there too,
@@ -5493,7 +5512,8 @@ impl FontSystem {
                 metrics,
                 pi,
                 para_start,
-            );
+            )
+            .with_empty(m_para);
             if cap_below.is_some_and(|(_, _, c, _)| c != col) {
                 cap_below = None;
             }
@@ -6920,6 +6940,9 @@ struct Breaker<'a> {
     tabs: &'a [TabStop],
     tab_step: f64,
     metrics: &'a [Metrics],
+    /// The size of an empty line (an empty paragraph, or the one after
+    /// a line break ending its paragraph).
+    empty: Metrics,
     pi: usize,
     para_start: usize,
 }
@@ -6962,9 +6985,16 @@ impl<'a> Breaker<'a> {
             tabs,
             tab_step,
             metrics,
+            empty: metrics.first().copied().unwrap_or_default(),
             pi,
             para_start,
         }
+    }
+
+    /// Empty lines take `m` (the paragraph's own size, #4907).
+    fn with_empty(mut self, m: Metrics) -> Self {
+        self.empty = m;
+        self
     }
 
     /// After the line break ending `line`: the paragraph's last word
@@ -7001,7 +7031,7 @@ impl<'a> Breaker<'a> {
             trailing.extend(glyphs.pop());
         }
         trailing.reverse();
-        let fallback = self.metrics.first().copied().unwrap_or_default();
+        let fallback = self.empty;
         Line {
             metrics: line_metrics(&glyphs, self.metrics, fallback),
             glyphs,
@@ -8045,6 +8075,64 @@ mod tests {
         assert!(line.edges[0] > line.edges[5], "{:?}", line.edges);
         assert!(line.edges[6].abs() < 1e-6, "{:?}", line.edges);
         assert!(line.starts[5] >= line.ends[10] - 1e-6, "{:?}", line);
+    }
+
+    /// #4907: an empty line takes the size of its own newline's span,
+    /// not that of the text before it.
+    #[test]
+    fn empty_line_takes_its_own_size() {
+        if !has_fonts() {
+            return;
+        }
+        let sized = |t: &str, pt: f64| TextSpan {
+            size_pt: pt,
+            ..span(t)
+        };
+        let lay = |mid: f64| {
+            fonts().layout(&TextRequest {
+                spans: &[sized("ab\n", 40.0), sized("\n", mid), sized("cd", 40.0)],
+                frame: Some(Size::new(200.0, 200.0)),
+                align: TextAlign::Left,
+                para: &ParagraphStyle::default(),
+                on_path: None,
+            })
+        };
+        let small = lay(8.0);
+        let big = lay(40.0);
+        if small.glyphs == 0 {
+            return;
+        }
+        assert_eq!(small.baselines.len(), 3);
+        let gap = |l: &TextLayout| l.baselines[0].1 - l.baselines[2].1;
+        assert!(
+            gap(&small) < gap(&big) - 5.0,
+            "small empty line {} vs big {}",
+            gap(&small),
+            gap(&big)
+        );
+        // A frame-less (artistic) text too.
+        let art = |mid: f64| {
+            fonts().layout(&TextRequest {
+                spans: &[sized("ab\n", 40.0), sized("\n", mid), sized("cd", 40.0)],
+                frame: None,
+                align: TextAlign::Left,
+                para: &ParagraphStyle::default(),
+                on_path: None,
+            })
+        };
+        assert!(gap(&art(8.0)) < gap(&art(40.0)) - 5.0);
+        // An empty last line takes the empty span ending the text.
+        let last = |pt: f64| {
+            fonts().layout(&TextRequest {
+                spans: &[sized("ab\n", 40.0), sized("", pt)],
+                frame: Some(Size::new(200.0, 200.0)),
+                align: TextAlign::Left,
+                para: &ParagraphStyle::default(),
+                on_path: None,
+            })
+        };
+        let step = |l: &TextLayout| l.baselines[0].1 - l.baselines[1].1;
+        assert!(step(&last(8.0)) < step(&last(40.0)) - 5.0);
     }
 
     fn span(text: &str) -> TextSpan {

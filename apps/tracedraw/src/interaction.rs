@@ -5672,8 +5672,9 @@ impl App {
             }
             return;
         }
-        // An import waiting for its place: Space or Enter centres it on
-        // the page, Esc calls it off (#1936).
+        // An import waiting for its place: Enter centres it on the page,
+        // Space puts it where the file has it (#4532), Esc calls it off
+        // (#1936).
         if self.import_placement_keys(ctx) {
             return;
         }

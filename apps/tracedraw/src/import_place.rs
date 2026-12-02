@@ -2,8 +2,8 @@
 //! chosen nothing comes in yet; the pointer becomes a corner bracket and
 //! a click puts the top left corner of what the file holds there at its
 //! own size, a drag gives the box it is fitted in (its proportions kept),
-//! Space or Enter centres it on the page, and Esc or a right click calls
-//! the import off.
+//! Enter centres it on the page, Space puts it where the file has it
+//! (#4532), and Esc or a right click calls the import off.
 //!
 //! Several files picked at once (discussion #2695) come in one after
 //! another, each placed in turn, and end up selected together; Esc calls
@@ -35,6 +35,8 @@ pub enum Placement {
     Fit(Rect),
     /// In the middle of the page, at its own size.
     PageCenter,
+    /// Where the file has it, at its own size (#4532).
+    AsInFile,
     /// Fitted in this box, its proportions kept, in the middle of it.
     Cell(Rect),
 }
@@ -89,6 +91,7 @@ pub fn placement_transform(b: Rect, placement: Placement, page: Rect) -> Option<
     let t = match placement {
         Placement::Corner(p) => Affine::translate(p - top_left),
         Placement::PageCenter => Affine::translate(page.center() - b.center()),
+        Placement::AsInFile => Affine::IDENTITY,
         Placement::Fit(r) => {
             let (w, h) = (b.width(), b.height());
             let s = match (w > 1e-9, h > 1e-9) {
@@ -393,8 +396,12 @@ impl App {
             self.cancel_import_placement();
             return true;
         }
-        if key(Key::Space) || key(Key::Enter) {
+        if key(Key::Enter) {
             self.place_import(Placement::PageCenter);
+            return true;
+        }
+        if key(Key::Space) {
+            self.place_import(Placement::AsInFile);
             return true;
         }
         // While the drag placing several files lasts: the arrows change

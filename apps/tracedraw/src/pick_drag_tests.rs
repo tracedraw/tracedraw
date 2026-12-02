@@ -27032,7 +27032,8 @@ fn an_imported_picture_waits_with_a_tag_and_comes_in_on_the_click() {
 }
 
 /// A drag gives the box the import is fitted in, its proportions kept;
-/// Space centres it on the page; Esc and a right click call it off.
+/// Enter centres it on the page, Space puts it where the file has it
+/// (#4532); Esc and a right click call it off.
 #[test]
 fn an_import_is_sized_by_a_drag_centred_by_space_or_called_off() {
     let (ctx, mut app, _id) = setup();
@@ -27053,22 +27054,35 @@ fn an_import_is_sized_by_a_drag_centred_by_space_or_called_off() {
         "{b:?}"
     );
 
-    // Space: in the middle of the page.
+    // Enter: in the middle of the page.
     app.import_picked(&svg);
-    let space = Event::Key {
-        key: egui::Key::Space,
+    let press = |k: egui::Key| Event::Key {
+        key: k,
         physical_key: None,
         pressed: true,
         repeat: false,
         modifiers: Modifiers::NONE,
     };
-    frame(&ctx, &mut app, vec![space], Modifiers::NONE);
+    frame(&ctx, &mut app, vec![press(egui::Key::Enter)], Modifiers::NONE);
     frame(&ctx, &mut app, Vec::new(), Modifiers::NONE);
     assert!(app.import_placing.is_none());
     assert_eq!(shape_count(&app), n + 2);
     let b = app.selection_bounds().expect("selected");
     let c = app.page_rect().center();
     assert!((b.center() - c).hypot() < 0.2, "{b:?} {c:?}");
+
+    // Space: where the file has it, as an import that does not wait.
+    app.import_path_as_in_file(&svg);
+    let as_in_file = app.selection_bounds().expect("selected");
+    assert!((as_in_file.center() - c).hypot() > 1.0, "{as_in_file:?}");
+    app.undo();
+    app.import_picked(&svg);
+    frame(&ctx, &mut app, vec![press(egui::Key::Space)], Modifiers::NONE);
+    frame(&ctx, &mut app, Vec::new(), Modifiers::NONE);
+    assert!(app.import_placing.is_none());
+    assert_eq!(shape_count(&app), n + 3);
+    let b = app.selection_bounds().expect("selected");
+    assert!((b.center() - as_in_file.center()).hypot() < 0.2, "{b:?} {as_in_file:?}");
 
     // Esc: nothing comes in.
     app.import_picked(&svg);
@@ -27079,7 +27093,7 @@ fn an_import_is_sized_by_a_drag_centred_by_space_or_called_off() {
         Modifiers::NONE,
     );
     assert!(app.import_placing.is_none());
-    assert_eq!(shape_count(&app), n + 2);
+    assert_eq!(shape_count(&app), n + 3);
 
     // A right click: nothing comes in and no menu opens.
     app.import_picked(&svg);
@@ -27104,7 +27118,7 @@ fn an_import_is_sized_by_a_drag_centred_by_space_or_called_off() {
     );
     assert!(app.import_placing.is_none());
     assert!(app.context_menu.is_none());
-    assert_eq!(shape_count(&app), n + 2);
+    assert_eq!(shape_count(&app), n + 3);
 }
 
 /// The drawing's right-click menu has Import (#1931).

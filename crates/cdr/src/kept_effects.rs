@@ -114,6 +114,7 @@ pub(crate) fn decode(bytes: &[u8]) -> Vec<KeptEffect> {
                         || k.source.shadow.is_some()
                         || italic_text(&k.source)
                         || not_held(&k.source)
+                        || paragraph_frame(&k.source)
                         || matches!(&k.source.kind, ShapeKind::ClipFrame { contents, .. }
                             if clip_contents_kept(contents)))
             })
@@ -183,6 +184,20 @@ pub(crate) fn restore(
         n += 1;
     }
     n
+}
+
+/// Whether `s` is paragraph text in a frame, which the writer writes as
+/// its lines unless the files' paragraph frames hold it (#4716, #3324):
+/// it opens here as the frame it was, its links to other frames kept.
+pub(crate) fn paragraph_frame(s: &Shape) -> bool {
+    matches!(
+        &s.kind,
+        ShapeKind::Text {
+            frame: Some(_),
+            on_path: None,
+            ..
+        }
+    )
 }
 
 /// Whether any of a clip frame's `contents` (inside groups and nested
