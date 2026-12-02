@@ -114,6 +114,7 @@ pub fn dialog_topic(d: &Dialog, options: OptionsPage) -> &'static str {
         Dialog::TransformEach(_) => "objects/transforming#transform-each",
         Dialog::Flare(_) => "objects/light-flare",
         Dialog::Calendar(_) => "objects/tables",
+        Dialog::Impact(_) => "objects/shape-generator",
         Dialog::Serials(_) => "objects/serial-numbers",
         Dialog::Chart(_) => "objects/charts",
         Dialog::Pins(_) => "effects/bend-with-pins",

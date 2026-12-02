@@ -49,6 +49,7 @@ pub const HIDDEN_MENU_ROWS: &[&str] = &[
     // Object
     "menu.object.insert_flare",
     "menu.object.insert_calendar",
+    "menu.object.insert_impact",
     "menu.object.insert_serials",
     "menu.object.insert_table_shapes",
     "menu.object.insert_object",

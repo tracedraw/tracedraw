@@ -65,6 +65,7 @@ pub mod extrude_bar;
 pub mod field;
 pub mod calendar;
 pub mod flare;
+pub mod impact;
 pub mod serials;
 pub mod fill_tool_bars;
 pub mod focus_bar;

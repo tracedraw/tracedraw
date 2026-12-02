@@ -451,6 +451,7 @@ pub const TRACEDRAW_ONLY: &[&str] = &[
     "menu.object.insert_formula",
     "menu.object.insert_flare",
     "menu.object.insert_calendar",
+    "menu.object.insert_impact",
     "menu.object.insert_serials",
     "menu.object.insert_chart",
     "menu.object.insert_table_shapes",
@@ -4512,6 +4513,10 @@ fn object_menu(app: &mut App, ui: &mut Ui) {
         // A year or a month of days as tables (#4662).
         if item(ui, "menu.object.insert_calendar", "", true) {
             app.open_calendar_dialog();
+        }
+        // Burst or speed lines as one curve (#4850).
+        if item(ui, "menu.object.insert_impact", "", true) {
+            app.open_impact_dialog();
         }
         // Numbered or random codes on optional shapes (#4445).
         if item(ui, "menu.object.insert_serials", "", true) {

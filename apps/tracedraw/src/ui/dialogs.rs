@@ -1733,6 +1733,8 @@ pub enum Dialog {
     Flare(crate::ui::flare::Flare),
     /// Object > Insert > Calendar (#4662).
     Calendar(Box<crate::ui::calendar::Calendar>),
+    /// Object > Insert > Impact Lines (#4850).
+    Impact(crate::ui::impact::Impact),
     /// Object > Insert > Serial Numbers.
     Serials(Box<crate::ui::serials::Serials>),
     /// Object > Insert > Chart from Data.
@@ -4000,6 +4002,7 @@ pub fn show(app: &mut App, ctx: &Context) {
         Dialog::TransformEach(st) => crate::ui::transform_each::dialog(app, ctx, st, &mut close),
         Dialog::Flare(st) => crate::ui::flare::dialog(app, ctx, st, &mut close),
         Dialog::Calendar(st) => crate::ui::calendar::dialog(app, ctx, st, &mut close),
+        Dialog::Impact(st) => crate::ui::impact::dialog(app, ctx, st, &mut close),
         Dialog::Serials(st) => crate::ui::serials::dialog(app, ctx, st, &mut close),
         Dialog::Chart(st) => crate::ui::chart_dialog::dialog(app, ctx, st, &mut close),
         Dialog::Pins(st) => crate::ui::pins_dialog::dialog(app, ctx, st, &mut close),
@@ -10833,6 +10836,7 @@ pub(crate) mod tests {
             Dialog::TransformEach(Default::default()),
             Dialog::Flare(Default::default()),
             Dialog::Calendar(Default::default()),
+            Dialog::Impact(Default::default()),
             Dialog::Serials(Default::default()),
             Dialog::Chart(Default::default()),
             Dialog::Pins(Default::default()),

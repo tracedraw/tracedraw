@@ -6,6 +6,7 @@ full, row-by-row status.
 
 ## Unreleased
 
+- Object > Insert > Impact Lines: rays round an empty middle or parallel speed lines as one filled curve, with the number of rays, size, width, random length and width variation, tapered or even rays, rotation and colour (#4850).
 - .cdr: text fitted to a curve and stretched sideways follows the curve on the page with its letters unstretched, sitting where the file has them (#4818).
 - .cdr: a tinted grayscale lens opens as that lens, in its colour, instead of a solid object over the drawing (#4252).
 - .cdr: an empty line takes the size set for it, not the size of the letters before it; the same goes for an empty last line in any text (#4907).
