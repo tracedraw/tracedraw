@@ -15,6 +15,7 @@
 use crate::app::App;
 use crate::i18n::tr;
 use egui::{PointerButton, Response};
+use std::path::Path;
 use tracedraw_core::geometry::{Affine, Point, Rect};
 use tracedraw_core::{Command, ShapeId};
 
@@ -31,6 +32,8 @@ pub struct ImportPlacing {
 pub enum Placement {
     /// Its top left corner here, at its own size.
     Corner(Point),
+    /// Its centre here, at its own size.
+    Center(Point),
     /// Fitted in this box, its proportions kept, from the box's top left.
     Fit(Rect),
     /// In the middle of the page, at its own size.
@@ -90,6 +93,7 @@ pub fn placement_transform(b: Rect, placement: Placement, page: Rect) -> Option<
     let top_left = Point::new(b.x0, b.y1);
     let t = match placement {
         Placement::Corner(p) => Affine::translate(p - top_left),
+        Placement::Center(p) => Affine::translate(p - b.center()),
         Placement::PageCenter => Affine::translate(page.center() - b.center()),
         Placement::AsInFile => Affine::IDENTITY,
         Placement::Fit(r) => {
@@ -264,11 +268,20 @@ impl App {
             return;
         };
         self.status.clear();
+        self.import_at_placement(&placing.path, placement);
+    }
+
+    /// Import at a known place, retaining it if this file opens a dialog.
+    pub(crate) fn import_at_placement(&mut self, path: &Path, placement: Placement) {
         let before = self.selection.clone();
-        self.import_path_as_in_file(&placing.path);
+        self.import_path_as_in_file(path);
         if self.selection != before && !self.selection.is_empty() {
             self.apply_import_placement(placement);
-        } else if self.import_question_open() {
+            // Another file dropped at the same time may be awaiting an answer.
+            if let Some(waiting) = &mut self.import_place_waiting {
+                waiting.before.clone_from(&self.selection);
+            }
+        } else if self.import_question_path() == Some(path) {
             // The import comes once the question is answered.
             self.import_place_waiting = Some(WaitingPlacement { placement, before });
         }
@@ -289,14 +302,14 @@ impl App {
             }
     }
 
-    /// Whether an import is asking a question before it reads the file.
-    fn import_question_open(&self) -> bool {
+    /// The import that waits for an answer before adding any objects.
+    fn import_question_path(&self) -> Option<&Path> {
         use crate::ui::dialogs::Dialog;
         match &self.dialog {
-            Dialog::PdfText(st) => st.import,
-            Dialog::PdfPassword(st) => st.import,
-            Dialog::PdfPages(_) => true,
-            _ => false,
+            Dialog::PdfText(st) if st.import => Some(&st.path),
+            Dialog::PdfPassword(st) if st.import => Some(&st.path),
+            Dialog::PdfPages(st) => Some(&st.path),
+            _ => None,
         }
     }
 
@@ -304,7 +317,7 @@ impl App {
     /// was placed once it came; called off with the question, nothing
     /// moves.
     pub fn finish_waiting_import_placement(&mut self) {
-        if self.import_place_waiting.is_none() || self.import_question_open() {
+        if self.import_place_waiting.is_none() || self.import_question_path().is_some() {
             return;
         }
         let Some(w) = self.import_place_waiting.take() else {
