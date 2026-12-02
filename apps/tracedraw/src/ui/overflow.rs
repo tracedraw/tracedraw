@@ -707,6 +707,13 @@ fn strip(
     };
     let lead = if long { BUTTON } else { 0.0 };
     let shown = if long { view(room) } else { room };
+    // At the start no « shows, so the first item, slid into its place,
+    // is not cut by the room kept for it.
+    let clip_lead = if long && st.offset <= START + 0.5 {
+        0.0
+    } else {
+        lead
+    };
     // Laid out as the bar was, slid by the offset, clipped to the room
     // left between the buttons across the whole panel.
     let panel = ui.clip_rect();
@@ -715,7 +722,7 @@ fn strip(
             Pos2::new(full.min.x + lead - st.offset, full.min.y),
             Vec2::new(100_000.0, full.height().max(1.0)),
             Rect::from_min_max(
-                Pos2::new(full.min.x + lead, panel.min.y),
+                Pos2::new(full.min.x + clip_lead, panel.min.y),
                 Pos2::new(full.min.x + lead + shown, panel.max.y),
             ),
             Layout::left_to_right(Align::Min),
@@ -725,7 +732,7 @@ fn strip(
             Pos2::new(full.min.x, full.min.y + lead - st.offset),
             Vec2::new(full.width().max(1.0), 100_000.0),
             Rect::from_min_max(
-                Pos2::new(panel.min.x, full.min.y + lead),
+                Pos2::new(panel.min.x, full.min.y + clip_lead),
                 Pos2::new(panel.max.x, full.min.y + lead + shown),
             ),
             Layout::top_down(Align::Center),
@@ -1070,7 +1077,8 @@ mod tests {
         // #4759: the first item of a bar longer than its room starts at
         // the edge of the room, as on a bar that fits, until it is slid.
         let ctx = crate::theme::ui_context();
-        let first = |n: usize| {
+        let mut w = f32::NAN;
+        let mut first = |n: usize| {
             let mut x = f32::NAN;
             for i in 0..3 {
                 let input = egui::RawInput {
@@ -1084,6 +1092,10 @@ mod tests {
                             let r = ui.add_sized([40.0, 40.0], egui::Button::new(format!("{i}")));
                             if i == 0 {
                                 x = r.rect.min.x;
+                                // Not cut by the room of the hidden «.
+                                if n > 4 {
+                                    w = r.interact_rect.width();
+                                }
                             }
                         }
                     });
@@ -1095,6 +1107,7 @@ mod tests {
         let short = first(4);
         let long = first(12);
         assert!((short - long).abs() < 0.5, "short bar at {short}, long one at {long}");
+        assert!(w > 39.5, "the first item of a long bar is cut to {w}");
     }
 
     #[test]

@@ -4,6 +4,10 @@ Versions follow the tags of this repository; every push to `main` also
 publishes a nightly build. [`docs/features.md`](docs/features.md) has the
 full, row-by-row status.
 
+## Unreleased
+
+- Property bar and toolbox: a bar longer than the window shows its first item whole again; since 0.57.0 its start was cut by the width of the hidden back button (#4885).
+
 ## 0.57.0 (2026-12-02)
 
 - Copy on Windows: the copy also goes as an old metafile of our own, fine-grained; programs that paste that kind got one Windows made at the screen's pixels, and curves came in as steps (#4835).
