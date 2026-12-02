@@ -3534,11 +3534,14 @@ fn crosses_itself(contour: &BezPath) -> bool {
     false
 }
 
-/// The subpaths of a curve put together as islands: each closed part
-/// that lies inside an odd number of others is a hole and joins the
-/// smallest part around it, so a letter keeps its counter; parts inside
-/// a hole are islands again. Open parts stay on their own. The order of
-/// the islands follows their outer parts (#3700).
+/// The subpaths of a curve put together as islands. The parts nest:
+/// each closed part lies in the smallest one around it. A nest two
+/// levels deep at most (a letter and its counter) stays one island; in a
+/// deeper one the outer part stands alone and each part inside it is
+/// taken the same way: the letters cut out of a rectangle come apart
+/// from the rectangle, each keeping its counter, as the word alone
+/// does. Open parts stay on their own. The order of the islands follows
+/// the parts (#3700).
 pub fn islands_with_holes(parts: Vec<BezPath>) -> Vec<BezPath> {
     use kurbo::Shape as _;
     let closed: Vec<bool> = parts
@@ -3553,40 +3556,48 @@ pub fn islands_with_holes(parts: Vec<BezPath>) -> Vec<BezPath> {
         .map(|p| p.segments().next().map(|seg| seg.eval(0.5)))
         .collect();
     let n = parts.len();
-    // The parts around each part, the smallest first.
-    let around: Vec<Vec<usize>> = (0..n)
+    // The smallest closed part around each closed part.
+    let parent: Vec<Option<usize>> = (0..n)
         .map(|i| {
-            let Some(pt) = probe[i] else {
-                return Vec::new();
-            };
-            let mut outer: Vec<usize> = (0..n)
+            let pt = probe[i].filter(|_| closed[i])?;
+            (0..n)
                 .filter(|&j| j != i && closed[j] && areas[j] > areas[i] && parts[j].winding(pt) != 0)
-                .collect();
-            outer.sort_by(|a, b| areas[*a].partial_cmp(&areas[*b]).unwrap_or(std::cmp::Ordering::Equal));
-            outer
+                .min_by(|a, b| areas[*a].partial_cmp(&areas[*b]).unwrap_or(std::cmp::Ordering::Equal))
         })
         .collect();
-    let hole = |i: usize| closed[i] && around[i].len() % 2 == 1;
-    let mut owner: Vec<usize> = (0..n).collect();
-    for i in 0..n {
-        if hole(i) {
-            if let Some(&j) = around[i].first() {
-                owner[i] = j;
-            }
+    let mut children: Vec<Vec<usize>> = vec![Vec::new(); n];
+    for (i, p) in parent.iter().enumerate() {
+        if let Some(j) = p {
+            children[*j].push(i);
         }
     }
+    // How many levels lie inside each part.
+    fn height(i: usize, children: &[Vec<usize>], memo: &mut [Option<usize>]) -> usize {
+        if let Some(h) = memo[i] {
+            return h;
+        }
+        let h = children[i]
+            .iter()
+            .map(|&c| 1 + height(c, children, memo))
+            .max()
+            .unwrap_or(0);
+        memo[i] = Some(h);
+        h
+    }
+    let mut memo = vec![None; n];
     let mut out = Vec::new();
-    for i in 0..n {
-        if owner[i] != i {
-            continue;
-        }
-        let mut path = parts[i].clone();
-        for (k, part) in parts.iter().enumerate() {
-            if k != i && owner[k] == i {
-                path.extend(part.elements().iter().copied());
+    let mut stack: Vec<usize> = (0..n).filter(|&i| parent[i].is_none()).rev().collect();
+    while let Some(i) = stack.pop() {
+        if height(i, &children, &mut memo) <= 1 {
+            let mut path = parts[i].clone();
+            for &c in &children[i] {
+                path.extend(parts[c].elements().iter().copied());
             }
+            out.push(path);
+        } else {
+            out.push(parts[i].clone());
+            stack.extend(children[i].iter().rev().copied());
         }
-        out.push(path);
     }
     out
 }
@@ -3622,9 +3633,32 @@ mod tests {
                 .filter(|e| matches!(e, PathEl::MoveTo(_)))
                 .count()
         };
-        assert_eq!(subpaths(&out[0]), 2, "the O and its counter");
-        assert_eq!(subpaths(&out[1]), 1, "the dot inside the counter");
+        // Three levels: the frame alone, the inner square with the dot.
+        assert_eq!(subpaths(&out[0]), 1, "the frame");
+        assert_eq!(subpaths(&out[1]), 2, "the inner square and its hole");
         assert_eq!(subpaths(&out[2]), 1, "the part beside");
+        // A word cut out of a rectangle: the rectangle alone, the letters
+        // apart from it, an A and an O each keeping its counter, as the
+        // word alone breaks (the user's sample on #3700).
+        let parts = vec![
+            sq(0.0, 0.0, 100.0, 40.0),
+            sq(10.0, 10.0, 20.0, 30.0),
+            sq(13.0, 13.0, 17.0, 17.0),
+            sq(30.0, 10.0, 40.0, 30.0),
+            sq(50.0, 10.0, 60.0, 30.0),
+            sq(53.0, 13.0, 57.0, 27.0),
+        ];
+        let out = super::islands_with_holes(parts);
+        let counts: Vec<usize> = out.iter().map(subpaths).collect();
+        assert_eq!(counts, vec![1, 2, 1, 2], "{counts:?}");
+        // The word alone: each letter with its counter.
+        let parts = vec![
+            sq(10.0, 10.0, 20.0, 30.0),
+            sq(13.0, 13.0, 17.0, 17.0),
+            sq(30.0, 10.0, 40.0, 30.0),
+        ];
+        let counts: Vec<usize> = super::islands_with_holes(parts).iter().map(subpaths).collect();
+        assert_eq!(counts, vec![2, 1]);
     }
 
     #[test]
