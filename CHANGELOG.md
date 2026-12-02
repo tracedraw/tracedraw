@@ -4,7 +4,7 @@ Versions follow the tags of this repository; every push to `main` also
 publishes a nightly build. [`docs/features.md`](docs/features.md) has the
 full, row-by-row status.
 
-## Unreleased
+## 0.57.0 (2026-12-02)
 
 - Copy on Windows: the copy also goes as an old metafile of our own, fine-grained; programs that paste that kind got one Windows made at the screen's pixels, and curves came in as steps (#4835).
 - Master pages: Layout > Master Pages and the top of the Pages panel make A, B, C... master pages, each with a picture of it (the left and the right page side by side with facing pages). A master page goes on every page at first and is applied to the current page, to pages typed such as 1-4, 7, or from the page's right-click menu; whatever is drawn on it shows at once on all its pages, and a page added after another takes its master page (#4733).
@@ -19,7 +19,7 @@ full, row-by-row status.
 - Grid effect: a Mosaic section with random gaps, the row shift in % of a cell, every other copy mirrored across or up and down by columns or rows, size and rotation changing from top to bottom, left to right, across the diagonal or at random, minimize gaps, and gradient or pattern fills spread over the whole mosaic; a diamond handle drags the row shift (#4624).
 - Bend with Pins: Rigid, Flexible and Distort modes, a mesh in the preview that bends with the selection, and bitmaps bend too; in the image editor the warp tool can bend a layer with pins instead of a grid (#4804).
 - Palette Generator panel: palettes of 3 to 10 colours from a base colour by eight harmony rules, locked colours kept while Generate (or Space) makes the rest again, one colour or the whole palette moved in hue, saturation and lightness, and a gallery of saved palettes with names, tags and collections; a palette goes onto the selection (lightest on the largest object, darkest on text), into the document palette, My Palettes or colour styles, to a palette file or to the clipboard as hex (#4564).
-- Shape Builder: Segments only on the property bar works on the outline segments between crossings, never on areas: a click or a drag makes them new open lines with their object's outline, and Alt deletes them (#4746).
+- Merging overlapping parts with a drag: Segments only on the property bar works on the outline segments between crossings, never on areas: a click or a drag makes them new open lines with their object's outline, and Alt deletes them (#4746).
 - Drawing: each object's outline is no longer copied on its way to the screen, in every band (#4414).
 - An envelope or other warp on a group or clip frame is worked out once and kept, not again for every band of every redraw (#4799).
 - Dragging with objects shown while transforming: the drawing beneath the moved objects is kept from one frame to the next, so each frame draws only from the first moved object up (#4482).
@@ -29,7 +29,7 @@ full, row-by-row status.
 - Banner Hems and Eyelets: "Set up a banner" fills in a 1 in hem and 3/4 in eyelets 1/2 in from the finished edge at most 24 in apart; the finished size can be typed in, and an optional guides layer that does not print holds the named hem, finished and safe rectangles, the eyelet rings and dimensions, while a named centre dot (black or white) prints in each eyelet (#4811).
 - Drawing in bands: the page's layers are resolved once for all the bands of a view, not once per band (#4594).
 - Progressive zoom: each band is converted for display once and reused for the final picture, also with proofing on (#4597).
-- Shape Builder: its right-click menu chooses the fill and outline colour of the shapes it builds next, takes both from the object under the click with an eyedropper, or goes back to the colours of the objects they come from (#4744).
+- Merging overlapping parts with a drag: its right-click menu chooses the fill and outline colour of the shapes it builds next, takes both from the object under the click with an eyedropper, or goes back to the colours of the objects they come from (#4744).
 - Status bar: an eyedropper at the end of the fill part and of the outline part picks a colour and gives it to the fill, or the outline, of the objects clicked next (#4671).
 - Objects panel: a white object with no outline shows its thumbnail on the transparency grid, so it no longer looks empty (#4559).
 - Wireframe view: a picture shows what it holds, pale and in greys, inside its outline, instead of a grey box with a cross; the box stays for a picture that cannot be read (#4642).
@@ -82,12 +82,12 @@ full, row-by-row status.
 - Text: a font, size or style chosen on the property bar with the caret alone in a text (nothing selected) goes to the characters typed next at that place; it went to the whole text, so an initial in another font could not be typed before a word (#4822).
 - Break Shadow Apart: the curves of a block shadow on an object with a contour are those the shadow draws, cast by the contour too; they came out as the shadow of the object alone and lost the contour's shape (#4828).
 - Transparency merge modes mix with the white page: a red object set to Screen is white where the page is beneath it and red over black; it stayed red all over, mixing with nothing, on screen and in pictures exported on white (#4787).
-- Objects docker: an object with effects has an "fx" mark before its eye; its tip lists the effects, and a click switches them all off or back on (with several objects selected, theirs too, in one undo step). Switched off they stay in the object's effect stack and come back as they were (#4680).
+- Objects panel: an object with effects has an "fx" mark before its eye; its tip lists the effects, and a click switches them all off or back on (with several objects selected, theirs too, in one undo step). Switched off they stay in the object's effect stack and come back as they were (#4680).
 - A toolbar you made is listed once in the toolbars' right-click menu and in Window > Toolbars; it came after each of the built-in bars, ten times (#4847).
 - Create Boundary goes round what an object's contour, block shadow or extrusion draws too, not only round the object itself (#4831).
 - Drop shadows: the feathering fades the shadow over about the width set. It spread over three and a half times that, so the shadow of a small object or of thin letters came out so pale it could hardly be seen, at any opacity (#4848).
 - Undo keeps room for a third of the computer's memory (at least 1 GB, as before): each step holds a copy of the drawing, and in a drawing of hundreds of thousands of objects only the newest step fitted, so Undo went back once and no further (#4845, #4815).
-- Objects dragged from the drawing and let go on a layer row of the Objects docker go to that layer, where they were on the page, in one undo step (#4838).
+- Objects dragged from the drawing and let go on a layer row of the Objects panel go to that layer, where they were on the page, in one undo step (#4838).
 - A symbol copy's right-click menu has Revert to Objects beside Edit Symbol (#4844).
 - An object with a contour selected with the Pick tool shows the contour's controls on the property bar, so its steps, offset and colours change without the Contour tool (#4836).
 - Windows 32-bit: the build compiles again (the docked outside-panel code passed a 64-bit window style where 32-bit Windows takes a 32-bit one), so the 32-bit setup and portable are back in the release.
