@@ -123,6 +123,9 @@ pub struct ExportState {
     pub tags: String,
     /// WebP without loss (else lossy at the quality, #592).
     pub webp_lossless: bool,
+    /// TIFF: how the pixels are compressed, an index (0 none, 1 LZW,
+    /// 2 ZIP; #4802).
+    pub tiff_compression: usize,
     /// The export preset chosen (its name), empty for none (#547).
     pub preset: String,
     /// A name being typed for a new preset (false) or for renaming the
@@ -210,6 +213,7 @@ impl Default for ExportState {
             title: String::new(),
             tags: String::new(),
             webp_lossless: false,
+            tiff_compression: 1,
             preset: String::new(),
             preset_name: None,
             preset_delete: None,
@@ -282,6 +286,13 @@ impl ExportColorMode {
     /// The bitmap formats (by extension) that take a colour mode.
     pub fn applies_to(ext: &str) -> bool {
         matches!(ext, "jpg" | "tif" | "png")
+    }
+}
+
+impl ExportState {
+    /// TIFF: the compression and the resolution the file records (#4802).
+    pub fn tiff(&self) -> (usize, f64) {
+        (self.tiff_compression, self.dpi)
     }
 }
 
@@ -1720,6 +1731,8 @@ pub enum Dialog {
     TransformEach(crate::ui::transform_each::TransformEach),
     /// Object > Insert > Light Flare.
     Flare(crate::ui::flare::Flare),
+    /// Object > Insert > Calendar (#4662).
+    Calendar(Box<crate::ui::calendar::Calendar>),
     /// Object > Insert > Serial Numbers.
     Serials(Box<crate::ui::serials::Serials>),
     /// Object > Insert > Chart from Data.
@@ -3986,6 +3999,7 @@ pub fn show(app: &mut App, ctx: &Context) {
         Dialog::Formula(st) => crate::ui::formula_dialog::dialog(app, ctx, st, &mut close),
         Dialog::TransformEach(st) => crate::ui::transform_each::dialog(app, ctx, st, &mut close),
         Dialog::Flare(st) => crate::ui::flare::dialog(app, ctx, st, &mut close),
+        Dialog::Calendar(st) => crate::ui::calendar::dialog(app, ctx, st, &mut close),
         Dialog::Serials(st) => crate::ui::serials::dialog(app, ctx, st, &mut close),
         Dialog::Chart(st) => crate::ui::chart_dialog::dialog(app, ctx, st, &mut close),
         Dialog::Pins(st) => crate::ui::pins_dialog::dialog(app, ctx, st, &mut close),
@@ -5406,6 +5420,7 @@ fn export_preview_key(app: &App, st: &ExportState) -> u64 {
     st.ico_size.hash(&mut h);
     st.scale_or_one().to_bits().hash(&mut h);
     st.webp_lossless.hash(&mut h);
+    st.tiff_compression.hash(&mut h);
     st.color_mode.hash(&mut h);
     format!("{:?}", st.plt_options()).hash(&mut h);
     if st.selection_only {
@@ -6169,7 +6184,8 @@ fn export_dialog(app: &mut App, ctx: &Context, st: &mut ExportState, close: &mut
                                 "dialog.export_anti_alias_desc",
                             ));
                     }
-                    if st.format == 2 || st.format == 6 || st.format == 7 {
+                    // TIFF keeps transparency too (#4802).
+                    if st.format == 2 || st.format == 5 || st.format == 6 || st.format == 7 {
                         ui.checkbox(&mut st.transparent, tr("dialog.transparent_background"))
                             .rich_tip(crate::ui::tips::pair(
                                 "dialog.transparent_background",
@@ -6179,6 +6195,24 @@ fn export_dialog(app: &mut App, ctx: &Context, st: &mut ExportState, close: &mut
                     if st.format == 6 {
                         ui.checkbox(&mut st.webp_lossless, tr("dialog.webp_lossless"))
                             .rich_tip(crate::ui::tips::keyed("dialog.webp_lossless"));
+                    }
+                    if st.format == 5 {
+                        // TIFF compression (#4802).
+                        ui.horizontal(|ui| {
+                            ui.label(tr("dialog.tiff_compression"))
+                                .rich_tip(crate::ui::tips::keyed("dialog.tiff_compression"));
+                            crate::ui::keynav::ComboBox::from_id_salt("exp_tiff_compression")
+                                .selected_text(crate::export::tiff_compression_label(st.tiff_compression))
+                                .show_ui(ui, |ui| {
+                                    for i in 0..crate::export::TIFF_COMPRESSIONS {
+                                        ui.selectable_value(
+                                            &mut st.tiff_compression,
+                                            i,
+                                            crate::export::tiff_compression_label(i),
+                                        );
+                                    }
+                                });
+                        });
                     }
                     if st.format == 3 || st.format == 6 {
                         ui.add(
@@ -10798,6 +10832,7 @@ pub(crate) mod tests {
             Dialog::Formula(Default::default()),
             Dialog::TransformEach(Default::default()),
             Dialog::Flare(Default::default()),
+            Dialog::Calendar(Default::default()),
             Dialog::Serials(Default::default()),
             Dialog::Chart(Default::default()),
             Dialog::Pins(Default::default()),

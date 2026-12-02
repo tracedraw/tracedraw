@@ -1506,6 +1506,8 @@ pub struct App {
     pub last_transform_each: crate::ui::transform_each::TransformEach,
     /// The Light Flare settings used last.
     pub last_flare: crate::ui::flare::Flare,
+    /// Object > Insert > Calendar's settings, for the next one (#4662).
+    pub last_calendar: crate::ui::calendar::Calendar,
     /// The Serial Numbers settings used last.
     pub last_serials: crate::ui::serials::Serials,
     /// The settings of the chart inserted last.
@@ -3716,6 +3718,7 @@ impl App {
             last_formula: None,
             last_transform_each: Default::default(),
             last_flare: Default::default(),
+            last_calendar: Default::default(),
             last_serials: Default::default(),
             last_chart: None,
             blend_steps: 20,

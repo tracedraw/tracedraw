@@ -63,6 +63,7 @@ pub mod export_docker;
 pub mod quick_export_docker;
 pub mod extrude_bar;
 pub mod field;
+pub mod calendar;
 pub mod flare;
 pub mod serials;
 pub mod fill_tool_bars;

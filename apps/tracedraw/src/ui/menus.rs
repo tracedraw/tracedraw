@@ -450,6 +450,7 @@ pub const TRACEDRAW_ONLY: &[&str] = &[
     "menu.object.math_shapes",
     "menu.object.insert_formula",
     "menu.object.insert_flare",
+    "menu.object.insert_calendar",
     "menu.object.insert_serials",
     "menu.object.insert_chart",
     "menu.object.insert_table_shapes",
@@ -4507,6 +4508,10 @@ fn object_menu(app: &mut App, ui: &mut Ui) {
         }
         if item(ui, "menu.object.insert_flare", "", true) {
             app.open_flare_dialog();
+        }
+        // A year or a month of days as tables (#4662).
+        if item(ui, "menu.object.insert_calendar", "", true) {
+            app.open_calendar_dialog();
         }
         // Numbered or random codes on optional shapes (#4445).
         if item(ui, "menu.object.insert_serials", "", true) {

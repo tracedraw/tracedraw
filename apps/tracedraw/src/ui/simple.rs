@@ -48,6 +48,7 @@ pub const HIDDEN_MENU_ROWS: &[&str] = &[
     "menu.layout.facing_start",
     // Object
     "menu.object.insert_flare",
+    "menu.object.insert_calendar",
     "menu.object.insert_serials",
     "menu.object.insert_table_shapes",
     "menu.object.insert_object",

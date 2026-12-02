@@ -74,6 +74,26 @@ fn builtin(code: &str) -> Option<&'static str> {
     FILES.iter().find(|(c, _)| *c == code).map(|(_, s)| *s)
 }
 
+/// `key` in the language `code` when its file is built in (every one on
+/// the desktop), else in the interface's language; "" is the
+/// interface's (a calendar's month names, #4662).
+pub fn tr_in(code: &str, key: &str) -> String {
+    if code.is_empty() || code == language() {
+        return tr(key);
+    }
+    static TABLES: std::sync::OnceLock<std::sync::Mutex<HashMap<String, HashMap<String, String>>>> =
+        std::sync::OnceLock::new();
+    let Some(src) = builtin(code) else {
+        return tr(key);
+    };
+    let found = TABLES
+        .get_or_init(Default::default)
+        .lock()
+        .ok()
+        .and_then(|mut t| t.entry(code.to_string()).or_insert_with(|| parse(src)).get(key).cloned());
+    found.unwrap_or_else(|| tr(key))
+}
+
 /// Where the browser build fetches a language's file from, relative to
 /// the page; `None` for English (always built in) and unknown codes.
 pub fn file_url(code: &str) -> Option<String> {

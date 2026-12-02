@@ -15,6 +15,8 @@ full, row-by-row status.
 - Print Preview opened from the Print dialog goes back to it on Close, with the choices made in the preview (#4531).
 - Import: while placing, Enter centers the import on the page and Space keeps it where the file has it; the Shelf's item menu and Alt+double click place an item where it was when it went on the Shelf (#4532).
 - Export: "Export pages to separate files" writes each page of a PDF, PostScript or other multi-page format to a file of its own, numbered by page (#4875).
+- TIFF export: a Compression choice (None, LZW, ZIP; LZW at first), the export resolution recorded in the file, and Transparent background offered for TIFF too (#4802).
+- Object > Insert > Calendar: a year or a single month made of tables, with the months across, the first day of the week, the language of the names, the cell and text size, the font and the colour of Sundays (and Saturdays) (#4662).
 - Canvas: objects let go after a move draw again only the part of the page they left and the part they cover now, when nothing else changed and each paints inside its box, instead of the whole page (#4556).
 - Canvas: each frame of a live drag of small objects draws only the part they covered in the frame shown and the part they cover now, objects above them included, instead of the whole frame (#4483).
 - Canvas: the picture reaches a little past the canvas on every side, so the edge a short pan uncovers is sharp at once instead of the small backdrop (#4291).

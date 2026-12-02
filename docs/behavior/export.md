@@ -302,6 +302,18 @@ lossless, and below 100 the colours are first rounded to fewer levels
 A picture larger than WebP allows (16383 pixels a side) is written the
 lossless way in the browser.
 
+## TIFF
+
+TIFF (`.tif`) has a Compression list: None, LZW (at first) and ZIP
+(Deflate). The file records the export resolution in dots per inch, so
+another program opens it at the same size. Transparent background is
+offered for TIFF too: on, the picture is written RGBA with the empty
+parts see-through; off, or when every pixel is opaque, it is RGB.
+Grayscale is written with one channel and CMYK with four, the colour
+profile kept; the choice is remembered with the other export settings
+and in presets (#4802,
+`export::tests::tiff_exports_compress_record_dpi_and_keep_transparency`).
+
 ## Starting choices
 
 File > Export > Export starts with the choices of the last export of the session
