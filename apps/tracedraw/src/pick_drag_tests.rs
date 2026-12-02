@@ -33283,3 +33283,49 @@ fn an_own_alt_shortcut_runs_while_typing_and_types_nothing() {
         app.dialog
     );
 }
+
+/// "Pick text only on its letters": a click in the counter of an O picks
+/// the object under the text seen through it; off, the text is picked
+/// anywhere in its box as before (#4956).
+#[test]
+fn text_on_letters_picks_through_the_hole_of_an_o() {
+    const SELAWIK: &[u8] = include_bytes!("../assets/fonts/Selawik-Regular.ttf");
+    tracedraw_text::install();
+    let _ = tracedraw_text::fonts().add_fonts(vec![SELAWIK.to_vec()]);
+    let mut app = App::headless();
+    let text = app
+        .new_shape(ShapeKind::Text {
+            spans: vec![tracedraw_core::TextSpan::new("O", "Selawik", 144.0)],
+            origin: Point::new(40.0, 100.0),
+            frame: None,
+            align: tracedraw_core::TextAlign::Left,
+            para: Default::default(),
+            on_path: None,
+        })
+        .expect("text");
+    let b = app.doc().find_shape(text).expect("text").bounds();
+    let c = b.center();
+    let dot = app
+        .new_shape(ShapeKind::Rect {
+            rect: Rect::new(c.x - 1.0, c.y - 1.0, c.x + 1.0, c.y + 1.0),
+            radius: 0.0,
+            corners: None,
+        })
+        .expect("dot");
+    app.run(tracedraw_core::Command::SetFill {
+        shapes: vec![dot],
+        fill: tracedraw_core::Fill::Solid(tracedraw_core::Color::BLACK),
+    });
+    // The dot below the text.
+    app.run(tracedraw_core::Command::OrderRelative {
+        shapes: vec![dot],
+        reference: text,
+        in_front: false,
+    });
+    assert_eq!(app.hit_test(c), Some(text), "off: anywhere in the box");
+    app.settings.text_on_letters = true;
+    assert_eq!(app.hit_test(c), Some(dot), "on: through the counter");
+    // On the left stroke of the O the text is still picked.
+    let stroke = Point::new(b.x0 + b.width() * 0.06, c.y);
+    assert_eq!(app.hit_test(stroke), Some(text));
+}

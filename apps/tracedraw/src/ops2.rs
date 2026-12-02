@@ -1054,6 +1054,8 @@ impl App {
 
     fn flatten_effects_with(&mut self, group_steps: bool) {
         let shapes = self.selected_shapes();
+        let selected: std::collections::HashSet<tracedraw_core::ShapeId> =
+            shapes.iter().map(|s| s.id).collect();
         let mut cmds = Vec::new();
         let mut new_sel = Vec::new();
         let mut grouped = Vec::new();
@@ -1178,16 +1180,35 @@ impl App {
                 continue;
             };
             let layer = layer.id;
+            // The nearest object above it that stays where it is: the
+            // pieces go back right behind it, in the object's place in the
+            // stack, instead of on top of the layer (#4948).
+            let above = self.doc().locate(s.id).ok().and_then(|(l, i)| {
+                let shapes = &self.doc().layer(l).ok()?.shapes;
+                shapes[i + 1..]
+                    .iter()
+                    .map(|o| o.id)
+                    .find(|id| !selected.contains(id))
+            });
             let parts = tracedraw_core::live::break_apart(&s, || self.engine.new_shape_id());
             cmds.push(Command::DeleteShapes { shapes: vec![s.id] });
             let mut steps = Vec::new();
+            let mut added = Vec::new();
             for p in parts {
                 if p.id == s.id {
                     new_sel.push(p.id);
                 } else {
                     steps.push(p.id);
                 }
+                added.push(p.id);
                 cmds.push(Command::AddShape { layer, shape: p });
+            }
+            if let Some(reference) = above {
+                cmds.push(Command::OrderRelative {
+                    shapes: added,
+                    reference,
+                    in_front: false,
+                });
             }
             // The steps (contour rings, blend steps, extrusion faces) come
             // out as one group beside the object, so they move together

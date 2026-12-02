@@ -771,6 +771,11 @@ pub struct Settings {
     /// by default).
     #[serde(default = "default_true")]
     pub treat_all_filled: bool,
+    /// Options > Tools > Pick: text is picked only on its letters, not
+    /// anywhere in its box, so objects seen through the letters' holes
+    /// and gaps can be clicked (#4956). Off by default.
+    #[serde(default)]
+    pub text_on_letters: bool,
     /// Options > TraceDraw > Edit: how visible the objects outside the
     /// one in focus stay, in percent.
     #[serde(default = "default_focus_visibility")]
@@ -2924,6 +2929,7 @@ impl Default for Settings {
             text_increment_pt: default_text_increment(),
             default_tab_mm: default_tab_spacing(),
             treat_all_filled: true,
+            text_on_letters: false,
             focus_visibility: default_focus_visibility(),
             focus_double_click: true,
             comment_author: String::new(),

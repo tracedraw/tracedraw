@@ -886,6 +886,30 @@ mod tests {
         }
     }
 
+    /// Break Contour Group Apart keeps the object's place in the stack:
+    /// an object that was above it stays above the object and its rings
+    /// (#4948).
+    #[test]
+    fn break_apart_keeps_the_contour_below_an_object_above_it() {
+        for steps in [1u32, 3] {
+            let mut app = App::headless();
+            let below = square(&mut app);
+            let above = square(&mut app);
+            app.select(vec![below]);
+            app.contour.direction = ContourDirection::Outside;
+            app.contour.steps = steps;
+            app.add_contour();
+            app.break_apart();
+            let (layer, top) = app.doc().locate(above).expect("above");
+            let shapes = &app.doc().layer(layer).expect("layer").shapes;
+            assert_eq!(top, shapes.len() - 1, "the object above stays on top");
+            for id in &app.selection {
+                let (_, i) = app.doc().locate(*id).expect("piece");
+                assert!(i < top, "a piece went above the other object");
+            }
+        }
+    }
+
     /// The offset handle sets the distance, the steps handle the number
     /// of steps with the last step kept; each drag is one undo step and
     /// the contour follows every move (#1265).

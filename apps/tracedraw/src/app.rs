@@ -1641,6 +1641,11 @@ pub struct App {
     /// plain objects' geometric bounds measured once per change of the
     /// drawing share it (see [`App::plain_bounds_cached`], #3559).
     pub visual_cache: std::cell::RefCell<(u64, std::collections::HashMap<ShapeId, Rect>)>,
+    /// The letters of each text clicked at, as curves in page space,
+    /// for "Pick text only on its letters" (#4956); kept until the
+    /// drawing changes.
+    pub letters_cache:
+        std::cell::RefCell<(u64, std::collections::HashMap<ShapeId, tracedraw_core::geometry::BezPath>)>,
     /// The Edit Fill dialog's fill is shown on the selection as an engine
     /// preview (#436).
     pub fill_preview: bool,
@@ -3788,6 +3793,7 @@ impl App {
             effect_preview: Default::default(),
             node_drag_shown: None,
             visual_cache: std::cell::RefCell::new((u64::MAX, Default::default())),
+            letters_cache: std::cell::RefCell::new((u64::MAX, Default::default())),
             fill_preview: false,
             outline_preview: false,
             recolor_preview: false,

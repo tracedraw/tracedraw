@@ -1033,6 +1033,15 @@ pub fn guidelines_page(app: &mut App, ui: &mut Ui) {
     set_metadata(app, meta);
 
     section(ui, "options.guide_presets");
+    guide_presets_form(app, ui);
+
+    section(ui, "options.guidelines_list");
+    guide_list(app, ui, None, 220.0);
+}
+
+/// The presets and user defined guidelines (margins, columns, a grid),
+/// shared by Document Setup and the Guides panel (#4939).
+fn guide_presets_form(app: &mut App, ui: &mut Ui) {
     let mut form = std::mem::take(&mut app.guide_presets);
     ui.horizontal(|ui| {
         ui.radio_value(&mut form.user_defined, false, tr("guides.presets"))
@@ -1227,9 +1236,6 @@ pub fn guidelines_page(app: &mut App, ui: &mut Ui) {
         apply_presets(app, &form);
     }
     app.guide_presets = form;
-
-    section(ui, "options.guidelines_list");
-    guide_list(app, ui, None, 220.0);
 }
 
 /// The guidelines a preset form describes for a page of `size` with
@@ -1821,6 +1827,18 @@ pub fn guidelines_docker(app: &mut App, ui: &mut Ui) {
             });
             ui.end_row();
         });
+    ui.add_space(4.0);
+    // Several guidelines at once: margins, columns and a grid, from the
+    // presets or by measures (#4939).
+    egui::CollapsingHeader::new(tr("options.guide_presets"))
+        .id_salt("guides_docker_presets")
+        .default_open(false)
+        .show(ui, |ui| guide_presets_form(app, ui))
+        .header_response
+        .rich_tip(crate::ui::tips::pair(
+            "options.guide_presets",
+            "guides.presets_tip",
+        ));
 }
 
 fn style_key(s: GuideStyle) -> &'static str {

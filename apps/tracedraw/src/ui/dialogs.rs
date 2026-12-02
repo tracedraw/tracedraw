@@ -80,6 +80,10 @@ pub struct ExportState {
     /// A format one file holds every page in (PDF, PostScript...): each
     /// page to a file of its own instead, numbered (#4875).
     pub separate_pages: bool,
+    /// One file per page: each file named with its page's name, where
+    /// the page has one, instead of the drawing's name and the page's
+    /// number (#4674).
+    pub page_names: bool,
     pub selection_only: bool,
     /// Plain PDF: convert process colours to CMYK for print.
     pub pdf_cmyk: bool,
@@ -189,6 +193,7 @@ impl Default for ExportState {
             pages: String::new(),
             spreads: false,
             separate_pages: false,
+            page_names: false,
             selection_only: false,
             pdf_cmyk: false,
             transparent: true,
@@ -6819,6 +6824,10 @@ fn export_range_fields(app: &App, ui: &mut Ui, st: &mut ExportState) {
         ui.label(
             egui::RichText::new(trf(key, &[("count", &n.to_string())])).color(Tokens::text_dim()),
         );
+        if !st.one_file_holds_the_pages(ext) {
+            ui.checkbox(&mut st.page_names, tr("dialog.export_page_names"))
+                .rich_tip(pair("dialog.export_page_names", "dialog.export_page_names_desc"));
+        }
     }
 }
 

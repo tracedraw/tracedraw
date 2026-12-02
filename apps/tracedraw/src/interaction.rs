@@ -874,6 +874,12 @@ impl App {
         if crate::dimensions::is_dimension(s) {
             return self.dimension_hit(s, p, tol);
         }
+        // "Pick text only on its letters": on a letter or near its
+        // outline, so what shows through the counter of an O or between
+        // the letters is picked there instead (#4956).
+        if matches!(s.kind, ShapeKind::Text { .. }) && self.settings.text_on_letters {
+            return self.letters_hit(s, p, tol);
+        }
         if matches!(
             s.kind,
             ShapeKind::Text { .. } | ShapeKind::Table(_) | ShapeKind::Bitmap { .. }
@@ -917,6 +923,25 @@ impl App {
             return true;
         }
         crate::canvas::path_within(&path, p, (tol * 1.5).max(half + tol))
+    }
+
+    /// The text `s` (in page space) has a letter at `p`, or a letter's
+    /// outline within `tol`. The letters as curves are worked out once per
+    /// change of the drawing.
+    fn letters_hit(&self, s: &tracedraw_core::Shape, p: Point, tol: f64) -> bool {
+        let revision = self.engine.revision();
+        let Ok(mut cache) = self.letters_cache.try_borrow_mut() else {
+            return true;
+        };
+        if cache.0 != revision {
+            cache.0 = revision;
+            cache.1.clear();
+        }
+        let path = cache.1.entry(s.id).or_insert_with(|| letters_path(self, s));
+        if path.elements().is_empty() {
+            return true;
+        }
+        path.contains(p) || crate::canvas::distance_to_path(path, p) <= tol
     }
 
     /// A part of the group, clip frame or symbol `s` (in page space) is
@@ -7207,3 +7232,35 @@ pub fn marquee_touches(settings: &crate::settings::Settings, start: Point, curre
         settings.marquee_touching
     }
 }
+
+/// The letters of the text `s` (in page space) as one path: its curves as
+/// Convert To Curves makes them, in page space.
+fn letters_path(app: &App, s: &tracedraw_core::Shape) -> tracedraw_core::geometry::BezPath {
+    fn add(sh: &tracedraw_core::Shape, out: &mut tracedraw_core::geometry::BezPath) {
+        match &sh.kind {
+            ShapeKind::Group { children } => {
+                for c in children {
+                    let mut c = c.clone();
+                    c.transform_by(sh.transform);
+                    add(&c, out);
+                }
+            }
+            _ => out.extend(sh.page_path()),
+        }
+    }
+    let mut n = 0u64;
+    let mut next = || {
+        n += 1;
+        tracedraw_core::ShapeId(u64::MAX - n)
+    };
+    let mut out = tracedraw_core::geometry::BezPath::new();
+    if let Some(kind) = s.curves_kind(&app.doc().symbols, &mut next) {
+        let c = tracedraw_core::Shape {
+            kind,
+            ..s.clone()
+        };
+        add(&c, &mut out);
+    }
+    out
+}
+

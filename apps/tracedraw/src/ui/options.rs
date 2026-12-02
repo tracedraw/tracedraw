@@ -5102,6 +5102,11 @@ fn pick_page(app: &mut App, ui: &mut Ui) {
     )
     .rich_tip(crate::ui::tips::keyed("options.treat_all_filled"));
     ui.checkbox(
+        &mut app.settings.text_on_letters,
+        tr("options.text_on_letters"),
+    )
+    .rich_tip(crate::ui::tips::keyed("options.text_on_letters"));
+    ui.checkbox(
         &mut app.settings.marquee_touching,
         tr("options.marquee_touching"),
     )

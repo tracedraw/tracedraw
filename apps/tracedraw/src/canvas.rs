@@ -839,6 +839,15 @@ fn draw_page_margins(app: &App, painter: &Painter) {
 
 /// The page border and the bleed line: those drawn under the drawing
 /// (`above` false), or those Options asks over it (`above` true, #4527).
+/// Whether the current page has a background of its own, drawn in the
+/// page's picture.
+pub(crate) fn page_has_background(app: &App) -> bool {
+    app.doc()
+        .pages
+        .get(app.page_index())
+        .is_some_and(|p| p.background.is_some())
+}
+
 fn paint_border_and_bleed(app: &App, painter: &Painter, paper: ERect, shown: Rect, above: bool) {
     if app.show_page_border && app.settings.page_border_above == above {
         page_frame(painter, paper, page_border_stroke(app));
@@ -1114,7 +1123,11 @@ fn draw_page(app: &App, painter: &Painter, rect: ERect, preview: Option<Affine>)
         painter.line_segment([o + egui::vec2(0.0, -6.0), o + egui::vec2(0.0, 6.0)], mark);
     }
 
-    if app.show_grid {
+    // A page with a background (Document Setup) has it drawn in the
+    // page's picture, which covered the grid inside the page: there the
+    // grid goes over the picture instead (#4914).
+    let grid_over = !clean_sheet && page_has_background(app);
+    if app.show_grid && !grid_over {
         draw_grid(app, painter, rect);
     }
     if !clean_sheet && app.show_baseline_grid {
@@ -1169,6 +1182,9 @@ fn draw_page(app: &App, painter: &Painter, rect: ERect, preview: Option<Affine>)
     // the page's picture shows the drag's latest state (D#4226).
     let shown_rev = app.raster.borrow().shown_revision();
     crate::effect_drag_preview::paint(app, painter, revision, shown_rev);
+    if app.show_grid && grid_over {
+        draw_grid(app, painter, rect);
+    }
 
     if !clean_sheet {
         // The page border and the bleed over the drawing, when Options
@@ -7215,6 +7231,21 @@ mod tests {
     /// with the view's preferences.
     /// The page border's top band over `paper` (see [`page_frame`]), as
     /// the stroke it stands for.
+    /// A page background is drawn in the page's picture, which hid the
+    /// grid inside the page; with one the grid goes over the picture
+    /// (#4914).
+    #[test]
+    fn a_page_background_puts_the_grid_over_the_picture() {
+        let mut app = App::headless();
+        assert!(!page_has_background(&app));
+        let page = app.doc().pages[0].id;
+        app.run(tracedraw_core::Command::SetPageBackground {
+            page,
+            background: Some(tracedraw_core::Fill::Solid(tracedraw_core::Color::WHITE)),
+        });
+        assert!(page_has_background(&app));
+    }
+
     fn border_band(r: &epaint::RectShape, paper: ERect) -> Option<EStroke> {
         let w = paper.min.y - r.rect.min.y;
         (w > 0.0

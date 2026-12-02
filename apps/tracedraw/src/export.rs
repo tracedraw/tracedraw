@@ -207,6 +207,48 @@ pub fn numbered_path(path: &Path, number: usize, ext: &str) -> std::path::PathBu
     path.with_file_name(format!("{stem}-{number}.{ext}"))
 }
 
+/// Where a page goes in an export that names each file with its page's
+/// name (#4674): "Cover.png" for a page named Cover, in the folder of
+/// `path`. A page without a name, or whose name is just its number
+/// ("Page 2"), keeps the numbered name; a name used already gets the
+/// page's number after it, so no file is written over another.
+pub fn page_named_path(
+    path: &Path,
+    name: &str,
+    number: usize,
+    ext: &str,
+    used: &mut std::collections::HashSet<String>,
+) -> std::path::PathBuf {
+    let ext = path
+        .extension()
+        .map_or(ext.to_string(), |e| e.to_string_lossy().to_string());
+    let clean: String = name
+        .trim()
+        .chars()
+        .map(|c| match c {
+            '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|' => '_',
+            c if c.is_control() => '_',
+            c => c,
+        })
+        .collect();
+    let clean = clean.trim_matches(|c: char| c == '.' || c.is_whitespace());
+    // "Page 2" on page 2: the name the page has from its number.
+    let numbered = clean.split_whitespace().count() == 2
+        && clean
+            .rsplit_once(' ')
+            .is_some_and(|(_, n)| n.parse::<usize>().is_ok_and(|n| n == number));
+    let plain = clean.is_empty() || numbered;
+    if plain {
+        return numbered_path(path, number, &ext);
+    }
+    let mut stem = clean.to_string();
+    if !used.insert(stem.to_lowercase()) {
+        stem = format!("{clean}-{number}");
+        used.insert(stem.to_lowercase());
+    }
+    path.with_file_name(format!("{stem}.{ext}"))
+}
+
 pub fn export(app: &mut App, path: &Path, st: &ExportState) -> Result<String, String> {
     prepare_export(app, path, st).run(&std::sync::atomic::AtomicUsize::new(0))
 }
@@ -328,6 +370,7 @@ impl ExportWork {
         }
         let many = doc.pages.len() > 1;
         let mut written = Vec::with_capacity(doc.pages.len());
+        let mut used = std::collections::HashSet::new();
         for k in 0..doc.pages.len() {
             // A format that holds every page, asked for a file a page
             // (#4875): the drawing with that page alone.
@@ -345,8 +388,11 @@ impl ExportWork {
             } else {
                 page_file(doc, k, ext, st, self.icc.as_deref())?
             };
-            let target = if many {
-                numbered_path(path, self.numbers.get(k).copied().unwrap_or(k + 1), ext)
+            let number = self.numbers.get(k).copied().unwrap_or(k + 1);
+            let target = if many && st.page_names {
+                page_named_path(path, &doc.pages[k].name, number, ext, &mut used)
+            } else if many {
+                numbered_path(path, number, ext)
             } else {
                 path.to_path_buf()
             };
@@ -5702,7 +5748,22 @@ mod tests {
     /// The pages an export takes: the current one, every page, or the
     /// list in its order (every page when it names none); the selection
     /// comes from the current page (#1382).
+    /// Files named with their pages' names (#4674): a name of its own
+    /// gives the file name, a page with none or with its number only
+    /// keeps the numbered name, and a name used twice gets the number.
     #[test]
+    fn page_named_paths_take_the_pages_names() {
+        let mut used = std::collections::HashSet::new();
+        let p = Path::new("/x/drawing.png");
+        let mut go = |name: &str, n: usize| page_named_path(p, name, n, "png", &mut used);
+        assert_eq!(go("Cover", 1), Path::new("/x/Cover.png"));
+        assert_eq!(go("", 2), Path::new("/x/drawing-2.png"));
+        assert_eq!(go("Page 3", 3), Path::new("/x/drawing-3.png"));
+        assert_eq!(go("Back/Inside", 4), Path::new("/x/Back_Inside.png"));
+        assert_eq!(go("cover", 5), Path::new("/x/cover-5.png"));
+    }
+
+#[test]
     fn export_page_choices_pick_pages() {
         let mut st = ExportState::default();
         assert_eq!(st.page_indexes(4, 2), vec![2]);
