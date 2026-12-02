@@ -958,6 +958,79 @@ fn read_row_cached(
     r
 }
 
+// ----- curves read back as text ------------------------------------------------
+
+/// What [`read_curves`] found: the face that draws the curves and the
+/// letters they are.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct CurvesRead {
+    pub family: String,
+    pub weight: u16,
+    pub text: String,
+    /// How near the face draws them: 0 exactly; at most
+    /// [`MAX_ROW_ERROR`].
+    pub error: f64,
+}
+
+/// Capitals drawn this tall (pixels) when curves are read.
+const READ_CAP: f64 = 28.0;
+
+/// Reads a row of capitals and figures drawn as curves (`path`, y up, as
+/// a page has it): the face, among the bundled and installed fonts, that
+/// draws it, and the letters (#4712). `None` when no face draws it well.
+pub(crate) fn read_curves(path: &BezPath) -> Option<CurvesRead> {
+    let b = path.bounding_box();
+    if !(b.width() > 0.0 && b.height() > 0.0) || !b.is_finite() {
+        return None;
+    }
+    // The row's tallest letters as tall as READ_CAP pixels, y down.
+    let s = READ_CAP / b.height();
+    let pad = 10.0;
+    let (w, h) = ((b.width() * s + 2.0 * pad).ceil(), (READ_CAP + 2.0 * pad).ceil());
+    if w > 8000.0 {
+        return None;
+    }
+    let to = Affine::new([s, 0.0, 0.0, -s, pad - b.x0 * s, pad + b.y1 * s]);
+    // Drawn four times larger and reduced, as a picture of it would be.
+    let (bw, bh) = (w as u32 * 4, h as u32 * 4);
+    let mut pm = tiny_skia::Pixmap::new(bw, bh)?;
+    pm.fill(tiny_skia::Color::WHITE);
+    let mut pb = tiny_skia::PathBuilder::new();
+    for el in (Affine::scale(4.0) * to * path.clone()).elements() {
+        match *el {
+            PathEl::MoveTo(p) => pb.move_to(p.x as f32, p.y as f32),
+            PathEl::LineTo(p) => pb.line_to(p.x as f32, p.y as f32),
+            PathEl::QuadTo(a, p) => pb.quad_to(a.x as f32, a.y as f32, p.x as f32, p.y as f32),
+            PathEl::CurveTo(a, c, p) => {
+                pb.cubic_to(a.x as f32, a.y as f32, c.x as f32, c.y as f32, p.x as f32, p.y as f32)
+            }
+            PathEl::ClosePath => pb.close(),
+        }
+    }
+    let mut paint = tiny_skia::Paint::default();
+    paint.set_color_rgba8(0, 0, 0, 255);
+    pm.fill_path(
+        &pb.finish()?,
+        &paint,
+        tiny_skia::FillRule::Winding,
+        tiny_skia::Transform::identity(),
+        None,
+    );
+    let big = RgbaImage::from_raw(bw, bh, pm.data().to_vec())?;
+    let img = image::imageops::resize(&big, w as u32, h as u32, image::imageops::FilterType::Triangle);
+    let fit = read_row(&img, (0, 0, w as usize, h as usize), None)?;
+    if fit.error > MAX_ROW_ERROR || fit.worst > MAX_LETTER_ERROR {
+        return None;
+    }
+    let (family, weight) = fit.face.rsplit_once(' ')?;
+    Some(CurvesRead {
+        family: family.to_string(),
+        weight: weight.parse().ok()?,
+        text: fit.text,
+        error: fit.error,
+    })
+}
+
 // ----- rows of letters among the traced curves ------------------------------
 
 /// A closed contour of a traced curve.
@@ -1330,6 +1403,38 @@ mod tests {
         let big = RgbaImage::from_raw(w * 4, h * 4, pm.data().to_vec()).unwrap();
         let small = image::imageops::resize(&big, w, h, image::imageops::FilterType::Triangle);
         image::imageops::blur(&small, 0.5)
+    }
+
+    /// #4712: a row of capitals drawn as curves reads back as its
+    /// letters and the face that draws them.
+    #[test]
+    fn curves_read_back_as_text() {
+        let f = bundled_faces().iter().find(|f| f.name == "Montserrat 700").unwrap();
+        let mut path = BezPath::new();
+        let mut x = 0.0;
+        // At 20 units tall, y up, as on a page.
+        let s = 20.0 / f.cap;
+        for ch in "SALE 2026".chars() {
+            if ch == ' ' {
+                x += 24.0;
+                continue;
+            }
+            let g = f.glyphs.iter().find(|g| g.ch == ch).unwrap();
+            let tr = Affine::new([s, 0.0, 0.0, s, x - g.bbox.x0 * s, 100.0]);
+            path.extend((tr * g.path.clone()).elements().iter().copied());
+            x += g.bbox.width() * s + 2.0;
+        }
+        let read = read_curves(&path).expect("read");
+        assert_eq!(read.text.replace(' ', ""), "SALE2026");
+        assert_eq!(read.family, "Montserrat");
+        assert!((600..=800).contains(&read.weight), "{read:?}");
+        // A shape that is no letters reads as nothing.
+        let mut blob = BezPath::new();
+        blob.move_to((0.0, 0.0));
+        blob.curve_to((40.0, 30.0), (10.0, 60.0), (70.0, 20.0));
+        blob.close_path();
+        assert!(read_curves(&blob).is_none());
+        assert!(read_curves(&BezPath::new()).is_none());
     }
 
     fn traced_with_text(img: &RgbaImage) -> (Vec<Traced>, Vec<RowFit>) {

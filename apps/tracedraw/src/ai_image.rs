@@ -909,6 +909,14 @@ pub(crate) enum Job {
     Sketch { source: ShapeId },
     /// Remove Object (`ai_photo.rs`).
     RemoveObject { shape: ShapeId },
+    /// Edit Selection with AI (`ai_photo.rs`, #4171): the part sent, the
+    /// picture's size and the selection.
+    EditArea {
+        shape: ShapeId,
+        area: [u32; 4],
+        size: (u32, u32),
+        sel: Box<image::GrayImage>,
+    },
 }
 
 /// A request on its way, with its further tries while the service is
@@ -1539,6 +1547,16 @@ impl App {
                 Job::RemoveObject { shape } => {
                     if let Some(img) = images.into_iter().next() {
                         self.ai_receive_removed(shape, img);
+                    }
+                }
+                Job::EditArea {
+                    shape,
+                    area,
+                    size,
+                    sel,
+                } => {
+                    if let Some(img) = images.into_iter().next() {
+                        self.ai_receive_area(shape, area, size, &sel, img);
                     }
                 }
                 Job::Models | Job::Svg => {}

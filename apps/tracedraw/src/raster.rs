@@ -897,6 +897,10 @@ impl Raster {
     /// proofed colours, which the colour settings decide).
     pub fn invalidate(&mut self) {
         self.key = None;
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            self.draft_fills = None;
+        }
         self.levels.clear();
         self.proof = None;
         self.settle = None;

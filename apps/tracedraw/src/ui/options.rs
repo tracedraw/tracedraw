@@ -5205,6 +5205,18 @@ fn zoom_pan_page(app: &mut App, ui: &mut Ui) {
             "options.light_zoom",
             "options.light_zoom_tip",
         ));
+    // Small print in pictures shown smaller kept legible (#4923).
+    ui.checkbox(&mut app.settings.sharpen_reduced, tr("options.sharpen_reduced"))
+        .rich_tip(crate::ui::tips::pair(
+            "options.sharpen_reduced",
+            "options.sharpen_reduced_tip",
+        ));
+    // Tiny text as lines while the view moves (#4949).
+    ui.checkbox(&mut app.settings.tiny_text_strips, tr("options.tiny_text_strips"))
+        .rich_tip(crate::ui::tips::pair(
+            "options.tiny_text_strips",
+            "options.tiny_text_strips_tip",
+        ));
     ui.horizontal(|ui| {
         ui.label(tr("options.wheel_zoom_step"));
         ui.add(

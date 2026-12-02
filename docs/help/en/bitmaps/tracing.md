@@ -106,7 +106,9 @@ done, its result is left out.
 
 The [[dialog.trace_tab_colors]] tab sets the [[dialog.color_mode]] (RGB,
 grayscale, or black and white) and the [[dialog.trace_number_of_colors]]
-(2 to 256), and lists the colors of the trace with the number of curves of
+(2 to 256). [[dialog.trace_color_tolerance]] (0 to 50%, 0 at first)
+traces colors closer than that as one color, such as the shades the
+noise of a JPEG splits one flat color into. The trace then lists the colors of the trace with the number of curves of
 each. Tick two or more colors and click [[dialog.trace_merge_colors]] to
 join them into the first one; click a color's swatch to draw its curves in
 another color. Changing a setting that traces the picture again forgets

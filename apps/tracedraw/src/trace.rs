@@ -101,6 +101,7 @@ impl Preset {
             pixel_scale: 1.0,
             clean_sketch: false,
             geometric: false,
+            color_tolerance: 0.0,
         }
     }
 }
@@ -201,6 +202,11 @@ pub struct Settings {
     /// ellipses and rounded rectangles drawn as such (see
     /// [`crate::trace_shapes`]). Off, the trace is as before.
     pub geometric: bool,
+    /// Colours nearer each other than this share of the widest colour
+    /// difference (percent, 0 to 50) are one colour, solid or not: the
+    /// shades the noise of a compressed picture splits a flat colour
+    /// into (#4661). 0: only the shades the detail joins by itself.
+    pub color_tolerance: f64,
 }
 
 impl Settings {
@@ -232,6 +238,7 @@ impl Settings {
         }
         if t.mode == ColorMode::BlackWhite {
             t.colors = 2;
+            t.color_tolerance = 0.0;
         }
         if t.centerline {
             // A centreline trace reads the detail and the smoothing only.
@@ -245,6 +252,7 @@ impl Settings {
             t.merged.clear();
             t.optimize = false;
             t.geometric = false;
+            t.color_tolerance = 0.0;
         }
         t
     }
@@ -876,6 +884,9 @@ fn outline(img: &RgbaImage, s: &Settings, cancel: Option<&Cancel>) -> Option<Vec
             if labels == before || cancelled(cancel) {
                 break;
             }
+        }
+        if s.color_tolerance > 0.0 {
+            palette = merge_within(&mut labels, palette, &colors, tolerance_reach(s.color_tolerance));
         }
         snap_to_commonest(&labels, &colors, &mut palette);
     }
@@ -3182,6 +3193,87 @@ fn near_reach(detail: f64) -> f64 {
     } else {
         10.0 + (100.0 - detail.clamp(0.0, 100.0)) * 0.5
     }
+}
+
+/// The RGB distance of a colour tolerance (percent of the widest
+/// difference, black to white).
+fn tolerance_reach(percent: f64) -> f64 {
+    if percent.is_finite() {
+        percent.clamp(0.0, 50.0) / 100.0 * (3.0f64 * 255.0 * 255.0).sqrt()
+    } else {
+        0.0
+    }
+}
+
+/// Join every two palette colours nearer each other than `reach` (RGB
+/// distance), solid or not, nearest pairs first, while the means of the
+/// groups' pixels stay within `reach` so a gradient does not chain into
+/// one colour. Each group takes the colour of its commonest member.
+fn merge_within(labels: &mut [usize], palette: Vec<[u8; 3]>, colors: &[[u8; 3]], reach: f64) -> Vec<[u8; 3]> {
+    let n = palette.len();
+    if labels.len() != colors.len() || n < 2 || reach <= 0.0 {
+        return palette;
+    }
+    let mut total = vec![(0f64, [0f64; 3]); n];
+    for (l, c) in labels.iter().zip(colors) {
+        if let Some(t) = total.get_mut(*l) {
+            t.0 += 1.0;
+            for (sum, v) in t.1.iter_mut().zip(c) {
+                *sum += *v as f64;
+            }
+        }
+    }
+    let mut pairs: Vec<(f64, usize, usize)> = Vec::new();
+    for a in 0..n {
+        for b in a + 1..n {
+            let d = (distance2(palette[a], palette[b]) as f64).sqrt();
+            if d < reach && total[a].0 > 0.0 && total[b].0 > 0.0 {
+                pairs.push((d, a, b));
+            }
+        }
+    }
+    if pairs.is_empty() {
+        return palette;
+    }
+    pairs.sort_by(|p, q| p.0.total_cmp(&q.0));
+    let mut root: Vec<usize> = (0..n).collect();
+    fn find(root: &mut [usize], mut i: usize) -> usize {
+        while root[i] != i {
+            root[i] = root[root[i]];
+            i = root[i];
+        }
+        i
+    }
+    // The commonest colour of each group, and its pixel count.
+    let mut lead: Vec<(usize, f64)> = (0..n).map(|i| (i, total[i].0)).collect();
+    let mean = |t: &(f64, [f64; 3])| -> [f64; 3] { std::array::from_fn(|d| t.1[d] / t.0) };
+    for (_, a, b) in pairs {
+        let (ra, rb) = (find(&mut root, a), find(&mut root, b));
+        if ra == rb {
+            continue;
+        }
+        let (ma, mb) = (mean(&total[ra]), mean(&total[rb]));
+        let d2: f64 = (0..3).map(|d| (ma[d] - mb[d]).powi(2)).sum();
+        if d2 >= reach * reach {
+            continue;
+        }
+        root[rb] = ra;
+        let t = total[rb];
+        total[ra].0 += t.0;
+        for d in 0..3 {
+            total[ra].1[d] += t.1[d];
+        }
+        if lead[rb].1 > lead[ra].1 {
+            lead[ra] = lead[rb];
+        }
+    }
+    for l in labels.iter_mut() {
+        if *l < n {
+            let r = find(&mut root, *l);
+            *l = lead[r].0;
+        }
+    }
+    palette
 }
 
 /// `palette` without the colours no label uses, the labels renumbered to
@@ -7800,5 +7892,55 @@ mod page_gaps_tests {
                 .expect("the blue ground");
             assert_eq!(ground, 0, "the ground goes under everything");
         }
+    }
+}
+
+/// #4661: a colour tolerance joins near colours into one.
+#[cfg(test)]
+mod color_tolerance_tests {
+    use super::*;
+
+    /// Two greys a little apart, each a solid half, saved as a JPEG.
+    fn two_greys() -> RgbaImage {
+        let img = RgbaImage::from_fn(160, 120, |x, _| {
+            let g = if x < 80 { 118 } else { 134 };
+            Rgba([g, g, g + 2, 255])
+        });
+        let mut jpeg = Vec::new();
+        image::codecs::jpeg::JpegEncoder::new_with_quality(&mut jpeg, 60)
+            .encode_image(&image::DynamicImage::ImageRgba8(img).to_rgb8())
+            .unwrap();
+        image::load_from_memory(&jpeg).unwrap().to_rgba8()
+    }
+
+    fn colors_of(t: &[Traced]) -> usize {
+        let mut c: Vec<[u8; 3]> = t.iter().map(|t| t.color.to_rgb8()).collect();
+        c.sort_unstable();
+        c.dedup();
+        c.len()
+    }
+
+    #[test]
+    fn a_tolerance_makes_near_colours_one() {
+        let img = two_greys();
+        let mut s = Preset::Logo.settings();
+        s.remove = Remove::None;
+        let plain = trace(&img, &s);
+        assert_eq!(colors_of(&plain), 2, "two solid greys are both meant");
+        s.color_tolerance = 8.0;
+        let joined = trace(&img, &s);
+        assert_eq!(colors_of(&joined), 1);
+        // A colour far beyond the tolerance stays apart.
+        let far = RgbaImage::from_fn(160, 120, |x, _| {
+            if x < 80 {
+                Rgba([20, 20, 20, 255])
+            } else {
+                Rgba([230, 230, 230, 255])
+            }
+        });
+        assert_eq!(colors_of(&trace(&far, &s)), 2);
+        assert_eq!(tolerance_reach(0.0), 0.0);
+        assert!((tolerance_reach(10.0) - 44.17).abs() < 0.01);
+        assert_eq!(tolerance_reach(f64::NAN), 0.0);
     }
 }

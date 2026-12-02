@@ -459,6 +459,98 @@ fn decode_level_in(png: &[u8], level: u32, budget: usize) -> Option<Arc<Pixmap>>
     })
 }
 
+/// Options > Display > Sharpen pictures shown smaller (#4923): off at
+/// first. On, a picture drawn from a reduced level on screen is lightly
+/// sharpened, so small print and fine lines in it stay legible.
+static SHARPEN_REDUCED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Turn the light sharpening of reduced pictures on screen on or off.
+pub fn set_sharpen_reduced(on: bool) {
+    SHARPEN_REDUCED.store(on, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// Whether reduced pictures are sharpened on screen.
+pub fn sharpen_reduced() -> bool {
+    SHARPEN_REDUCED.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+/// [`decode_level`] for the screen: a reduced level lightly sharpened
+/// while [`sharpen_reduced`] is on (kept apart from the plain levels,
+/// which the next levels are made from and exports draw).
+pub(crate) fn decode_level_shown(png: &[u8], level: u32, screen: bool) -> Option<Arc<Pixmap>> {
+    decode_level_sharpened(png, level, screen && sharpen_reduced())
+}
+
+/// [`decode_level_shown`] with the choice made.
+fn decode_level_sharpened(png: &[u8], level: u32, sharpened: bool) -> Option<Arc<Pixmap>> {
+    let level = level.min(MAX_LEVEL);
+    if level == 0 || !sharpened {
+        return decode_level(png, level);
+    }
+    let budget = budget();
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    (fingerprint(png), level, "sharpened").hash(&mut h);
+    made_once(h.finish(), budget, || {
+        let plain = decode_level_in(png, level, budget)?;
+        Some(Arc::new(sharpen(&plain)))
+    })
+}
+
+/// How much [`sharpen`] adds of a pixel's difference from its
+/// neighbours.
+const SHARPEN_AMOUNT: i32 = 3; // of 8
+
+/// `src` lightly sharpened: each colour moved away from the mean of its
+/// four neighbours by 3/8 of the difference (edge pixels use the
+/// neighbours they have), colours kept within their alpha so the
+/// premultiplied picture stays valid and no halo shows on a clear ground.
+pub(crate) fn sharpen(src: &Pixmap) -> Pixmap {
+    let (w, h) = (src.width() as usize, src.height() as usize);
+    let mut out = src.clone();
+    let from = src.data();
+    let to = out.data_mut();
+    let at = |x: usize, y: usize, c: usize| from[(y * w + x) * 4 + c] as i32;
+    for y in 0..h {
+        for x in 0..w {
+            let mut near = [(x, y); 4];
+            let mut n = 0;
+            if x > 0 {
+                near[n] = (x - 1, y);
+                n += 1;
+            }
+            if x + 1 < w {
+                near[n] = (x + 1, y);
+                n += 1;
+            }
+            if y > 0 {
+                near[n] = (x, y - 1);
+                n += 1;
+            }
+            if y + 1 < h {
+                near[n] = (x, y + 1);
+                n += 1;
+            }
+            if n == 0 {
+                continue;
+            }
+            let o = (y * w + x) * 4;
+            let mut px = [0i32; 4];
+            for c in [3, 0, 1, 2] {
+                let own = at(x, y, c);
+                let sum: i32 = near[..n].iter().map(|&(a, b)| at(a, b, c)).sum();
+                let d = own * n as i32 - sum;
+                let v = own + (d * SHARPEN_AMOUNT) / (8 * n as i32);
+                let top = if c == 3 { 255 } else { px[3] };
+                px[c] = v.clamp(0, top);
+            }
+            for c in 0..4 {
+                to[o + c] = px[c] as u8;
+            }
+        }
+    }
+    out
+}
+
 /// `src` at half its width and height (rounded up), each pixel the
 /// average of the (up to) four beneath it. Premultiplied colours average
 /// to premultiplied colours.
@@ -608,6 +700,43 @@ mod tests {
         assert_eq!(all.len(), 8);
         assert_eq!(decodes_of(&a), 1);
         assert!(all.iter().all(|p| Arc::ptr_eq(p, &all[0])));
+    }
+
+    /// #4923: sharpening is off at first and on screen only; on, a
+    /// reduced picture's edges get steeper, flat areas and the colours'
+    /// alpha stay valid.
+    #[test]
+    fn reduced_pictures_sharpen_only_when_asked() {
+        // A grey bar on white, 64 wide, made of a 1-pixel stripe pattern
+        // that reduces to an edge.
+        let mut pm = Pixmap::new(16, 4).expect("pixmap");
+        for (i, px) in pm.data_mut().chunks_mut(4).enumerate() {
+            let x = i % 16;
+            let v = if x < 8 { 255 } else { 60 };
+            px.copy_from_slice(&[v, v, v, 255]);
+        }
+        let sharp = sharpen(&pm);
+        let row = |p: &Pixmap, x: usize| p.data()[(16 + x) * 4];
+        assert_eq!(row(&sharp, 2), 255, "flat stays");
+        assert_eq!(row(&sharp, 12), 60, "flat stays");
+        assert!(row(&sharp, 8) < 60 && row(&sharp, 7) == 255, "the edge steeper");
+        // Premultiplied: no colour above its alpha.
+        let mut half = Pixmap::new(4, 4).expect("pixmap");
+        for (i, px) in half.data_mut().chunks_mut(4).enumerate() {
+            let a = if i % 4 < 2 { 128 } else { 0 };
+            px.copy_from_slice(&[a, a, a, a]);
+        }
+        for px in sharpen(&half).data().chunks(4) {
+            assert!(px[0] <= px[3] && px[1] <= px[3] && px[2] <= px[3], "{px:?}");
+        }
+        let png = png(64, 64, 200);
+        assert!(!sharpen_reduced(), "off at first");
+        let plain = decode_level_sharpened(&png, 1, false).expect("level");
+        assert!(Arc::ptr_eq(&plain, &decode_level(&png, 1).expect("level")));
+        let shown = decode_level_sharpened(&png, 1, true).expect("level");
+        assert!(!Arc::ptr_eq(&shown, &plain), "sharpened apart");
+        assert!(Arc::ptr_eq(&shown, &decode_level_sharpened(&png, 1, true).expect("level")), "kept");
+        assert!(Arc::ptr_eq(&decode_level_shown(&png, 1, false).expect("level"), &plain), "exports draw the plain level");
     }
 
     /// Each level halves the sides (rounded up) and averages the pixels:

@@ -9,6 +9,9 @@ pub mod bitmap_effects;
 pub mod halftone;
 mod drag_dest;
 mod image_cache;
+mod text_strips;
+pub use text_strips::{set_tiny_text_strips, tiny_text_strips, with_tiny_text_strips_here};
+pub use image_cache::{set_sharpen_reduced, sharpen_reduced};
 
 use tiny_skia::{
     Color as SkColor, FillRule, GradientStop, LineCap, LineJoin, LinearGradient, Paint,
@@ -682,6 +685,11 @@ pub fn page_has_draft_fills(doc: &Document, page: PageId) -> bool {
     }
     fn walk(s: &Shape, symbols: &[tracedraw_core::Symbol], depth: u32) -> bool {
         if coarse(&s.fill) || s.extra_fills.iter().any(coarse) {
+            return true;
+        }
+        // Tiny text drawn as strips (#4949): the full pass draws its
+        // letters once the view rests.
+        if text_strips::tiny_text_strips() && matches!(s.kind, ShapeKind::Text { .. }) {
             return true;
         }
         match &s.kind {
@@ -2143,6 +2151,42 @@ impl Renderer<'_> {
         }
     }
 
+    /// [`text_strips`]: `shape` drawn as the strips of its lines when it
+    /// is plain text under [`text_strips::STRIP_BELOW_PX`] tall on screen
+    /// and the strips are on; false (nothing drawn) otherwise.
+    fn draw_tiny_text_strips(&mut self, shape: &Shape, parent: Affine) -> bool {
+        if !text_strips::tiny_text_strips() || !matches!(shape.kind, ShapeKind::Text { .. }) {
+            return false;
+        }
+        let t = self.screen * parent * shape.transform;
+        let Some(scale) = text_strips::level_scale(t) else {
+            return false;
+        };
+        let Some(color) = text_strips::plain_text_color(shape) else {
+            return false;
+        };
+        let Some(strips) = text_strips::strips(&shape.kind) else {
+            return false;
+        };
+        if strips.line * scale >= text_strips::STRIP_BELOW_PX {
+            return false;
+        }
+        if strips.path.elements().is_empty() {
+            return true;
+        }
+        let Some(sk) = to_sk_path_in(t, &strips.path) else {
+            return true;
+        };
+        let mut c = sk_color(color);
+        c.apply_opacity(text_strips::STRIP_OPACITY);
+        let mut paint = Paint::default();
+        paint.set_color(c);
+        paint.anti_alias = self.flags.anti_alias;
+        self.pixmap
+            .fill_path(&sk, &paint, tiny_skia::FillRule::Winding, Transform::identity(), None);
+        true
+    }
+
     fn draw_shape(&mut self, shape: &Shape, parent: Affine) {
         if self
             .cancel
@@ -2155,6 +2199,11 @@ impl Renderer<'_> {
             return self.draw_shape(&pic, parent);
         }
         if !shape.visible {
+            return;
+        }
+        // Tiny plain text on screen drawn as faint strips when Options
+        // asks (#4949).
+        if self.flags.draft && !self.flags.wireframe && self.draw_tiny_text_strips(shape, parent) {
             return;
         }
         // Halftone: the object as drawn with all its other effects, on a
@@ -2676,7 +2725,7 @@ impl Renderer<'_> {
                 // Drawn much smaller than its pixels: from a reduced level
                 // of the picture near the size drawn (#853).
                 let level = bitmap_level(full);
-                if let Some(img) = image_cache::decode_level(png, level) {
+                if let Some(img) = image_cache::decode_level_shown(png, level, self.flags.draft) {
                     let m = if level == 0 {
                         full.as_coeffs()
                     } else {
@@ -6463,10 +6512,15 @@ fn blur_pass(src: &[u8], dst: &mut [u8], w: usize, h: usize, r: usize, horizonta
                 acc[c] += src[p + c] as u32;
             }
         }
+        // Rounded to the nearest level, not down: six passes rounding
+        // down took up to three levels off every colour and the alpha, so
+        // a blurred object came out darker and thinner at its soft edge,
+        // in steps (#4666).
+        let half = span / 2;
         for i in 0..inner {
             let d = idx(o, i);
             for c in 0..4 {
-                dst[d + c] = (acc[c] / span) as u8;
+                dst[d + c] = ((acc[c] + half) / span) as u8;
             }
             let add = idx(o, (i + r + 1).min(inner - 1));
             let sub = idx(o, i.saturating_sub(r));
@@ -8533,6 +8587,28 @@ mod tests {
         assert_eq!(at(&warped, 60.0, 66.0), (0, 0, 255));
         assert_eq!(at(&warped, 8.0, 23.0), (255, 0, 0));
         assert_eq!(at(&warped, 92.0, 23.0), (0, 0, 255));
+    }
+
+    /// #4666: the blur keeps the amount of colour and coverage: a white
+    /// square on nothing, blurred, adds up to the same alpha and stays
+    /// white where it spreads (rounding down took levels off each pass).
+    #[test]
+    fn a_blur_keeps_coverage_and_colour() {
+        let mut pm = Pixmap::new(80, 80).expect("pixmap");
+        pm.fill_rect(
+            tiny_skia::Rect::from_xywh(30.0, 30.0, 20.0, 20.0).expect("rect"),
+            &Paint { shader: tiny_skia::Shader::SolidColor(tiny_skia::Color::WHITE), ..Default::default() },
+            Transform::identity(),
+            None,
+        );
+        let mass = |pm: &Pixmap| pm.data().chunks(4).map(|p| u64::from(p[3])).sum::<u64>();
+        let before = mass(&pm);
+        box_blur_passes(&mut pm, 6, 3);
+        let after = mass(&pm);
+        let lost = before.abs_diff(after) as f64 / before as f64;
+        assert!(lost < 0.005, "{before} {after}");
+        // Premultiplied white: colour equals alpha wherever it spreads.
+        assert!(pm.data().chunks(4).all(|p| p[0].abs_diff(p[3]) <= 1));
     }
 
     /// #4947: moving the points as they go to the rasterizer gives the

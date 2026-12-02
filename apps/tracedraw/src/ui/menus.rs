@@ -5834,6 +5834,10 @@ fn text_menu(app: &mut App, ui: &mut Ui) {
     if item(ui, "menu.text.join_lines", "", joinable) {
         app.join_text_lines();
     }
+    // Lettering drawn as curves read back as text in its font (#4712).
+    if item(ui, "menu.text.curves_to_text", "", app.curves_to_text_ready()) {
+        app.curves_to_text();
+    }
     if check(ui, "menu.text.show_non_printing", "", app.show_non_printing) {
         app.show_non_printing = !app.show_non_printing;
     }

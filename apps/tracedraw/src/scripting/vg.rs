@@ -1409,6 +1409,9 @@ impl HostInner {
                 if let Some(v) = a.get("remove_background").and_then(|v| v.as_bool()) {
                     st.remove = if v { Remove::Background } else { Remove::None };
                 }
+                if let Some(v) = a.get("color_tolerance").and_then(|v| v.as_f64()) {
+                    st.color_tolerance = v.clamp(0.0, 50.0);
+                }
                 if let Some(v) = a.get("merge_adjacent").and_then(|v| v.as_bool()) {
                     st.merge_adjacent = v;
                 }

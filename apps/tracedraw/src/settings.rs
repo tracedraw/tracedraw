@@ -901,6 +901,18 @@ pub struct Settings {
     /// when the score is low (`benchmark.rs`).
     #[serde(default)]
     pub light_zoom: bool,
+    /// Options > Tools > Zoom/Pan > Sharpen pictures shown smaller
+    /// (#4923): off at first. On, a picture drawn much smaller than its
+    /// pixels is lightly sharpened on screen, so small print and fine
+    /// lines in it stay legible; exports are not changed.
+    #[serde(default)]
+    pub sharpen_reduced: bool,
+    /// Options > Tools > Zoom/Pan > Draw tiny text as lines (#4949): off
+    /// at first. On, while the view moves plain text under 3 pixels tall
+    /// is drawn as a faint line per line of text; its letters are drawn
+    /// once the view rests. Exports are not changed.
+    #[serde(default)]
+    pub tiny_text_strips: bool,
     /// The last Help > Benchmark results, one with hardware acceleration
     /// on and one with it off, to compare them.
     #[serde(default)]
@@ -2960,6 +2972,8 @@ impl Default for Settings {
             // Going to another page keeps the view (#4878, #4538).
             same_view_on_every_page: true,
             light_zoom: false,
+            sharpen_reduced: false,
+            tiny_text_strips: false,
             benchmarks: Vec::new(),
             benchmark_resume: None,
             wheel_zoom_step: default_wheel_zoom_step(),

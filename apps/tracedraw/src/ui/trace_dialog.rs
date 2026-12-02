@@ -960,6 +960,24 @@ fn colors_tab(app: &mut App, ui: &mut Ui, st: &mut TraceState) {
                     },
                 );
                 ui.end_row();
+                // Near colours joined into one (#4661); 0: as before.
+                ui.label(tr("dialog.trace_color_tolerance"));
+                crate::ui::tips::tip_over(
+                    ui,
+                    crate::ui::tips::pair(
+                        "dialog.trace_color_tolerance",
+                        "dialog.trace_color_tolerance_desc",
+                    ),
+                    |ui| {
+                        let r = ui.add(
+                            crate::ui::field::NumField::new(&mut st.settings.color_tolerance)
+                                .range(0.0..=50.0)
+                                .suffix("%"),
+                        );
+                        mark(ui, "color_tolerance", r.rect);
+                    },
+                );
+                ui.end_row();
             }
         });
     ui.separator();

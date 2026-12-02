@@ -6,6 +6,11 @@ full, row-by-row status.
 
 ## Unreleased
 
+- Image Adjustments: new Exposure, Vibrance, Texture, Clarity, Dehaze, Vignette and Grain sliders, and large blurs change smoothly with the radius instead of in steps, without banding in flat areas (#4666).
+- Photo editor: Edit > Edit Selection with AI (shown while AI features are on) changes what is inside the selection as asked in words; only the selected area with a margin is sent, and only the selected pixels change, in one undo step (#4171).
+- Trace: a Color tolerance on the Colors tab joins colors closer than it into one, such as the shades the noise of a JPEG splits one flat color into (#4661).
+- Text: Text > Curves to Text turns lettering drawn as curves (capitals and figures) back into editable text in the installed font that draws it, at its place and size (#4712).
+- Options > Tools > Zoom/Pan: Sharpen pictures shown smaller keeps small print in reduced pictures legible on screen (#4923), and Draw tiny text as lines while moving draws plain text under 3 pixels tall as faint lines until the view rests, about three times faster on pages of thousands of small labels (#4949). Both are off at first.
 - Print: the Tile box of the Print dialog can show the poster's tiles on the page in the drawing window, dashed and named (A1, A2...), so where the cuts fall shows while drawing; they stay after the dialog closes until turned off there (#4562).
 - Fonts: old Type 1 fonts (.pfb with .pfm) in the font folders no longer slow the start: each folder is read once, the fonts are converted on all cores and kept converted for the next starts (#4025).
 - Export: when a picture is too large for JPEG, GIF or WebP, the Export dialog says so before exporting, with the highest resolution the format holds; PNG and TIFF export it at any resolution (#3039, #3803).

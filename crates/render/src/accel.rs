@@ -14,7 +14,7 @@ use std::sync::{Arc, RwLock};
 pub trait BlurAccelerator: Send + Sync {
     /// Box blur premultiplied RGBA `data` (`w` x `h` pixels, 4 bytes each)
     /// in place: `passes` times a horizontal then a vertical pass of
-    /// `radius`, each pixel the average (rounded down) of the
+    /// `radius`, each pixel the average (rounded to the nearest level) of the
     /// `2 * radius + 1` pixels about it with the edge pixels repeated, as
     /// [`crate::box_blur_passes`] does. False when it was not done; `data`
     /// is then unchanged.

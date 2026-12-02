@@ -289,6 +289,13 @@ pub fn menu_bar(app: &mut App, ui: &mut Ui) {
                 cmd(app, ui, PixelCmd::Delete);
                 cmd(app, ui, PixelCmd::Fill);
                 cmd(app, ui, PixelCmd::ContentFill);
+                // Shown only while AI features are on (#4171).
+                if app.ai_photo_shown() {
+                    let tip = app.ai_image_tip();
+                    if crate::ui::menus::item_tip(ui, "pixel.ai_edit_area", "", app.ai_photo_enabled(), tip.as_deref()) {
+                        app.open_ai_edit_area();
+                    }
+                }
             });
             menu(ui, "menu.view", &mut |ui| {
                 cmd(app, ui, PixelCmd::ZoomIn);

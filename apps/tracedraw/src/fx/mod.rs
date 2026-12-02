@@ -956,6 +956,56 @@ mod tests {
         apply_effect(src, &e)
     }
 
+    /// #4666: the photo settings of Image Adjustments each do what their
+    /// name says, and left at 0 change nothing.
+    #[test]
+    fn photo_adjustments_do_what_they_say() {
+        // A soft, hazy scene: a grey-lifted gradient with a little detail.
+        let src: RgbaImage = ImageBuffer::from_fn(120, 80, |x, y| {
+            let base = 90.0 + x as f32 * 0.6 + if (x / 3 + y / 3) % 2 == 0 { 6.0 } else { 0.0 };
+            let v = |k: f32| util::clamp8(base * k + 40.0);
+            Rgba([v(1.0), v(0.9), v(0.7), 255])
+        });
+        let at = |i: &RgbaImage, x: u32, y: u32| util::luma(i.get_pixel(x, y));
+        let zero = run(&src, "image_adjustments", &[("exposure", 0.0), ("clarity", 0.0)]);
+        assert_eq!(diff(&zero, &src), 0);
+        // Exposure: a stop more light brightens every pixel.
+        let ex = run(&src, "image_adjustments", &[("exposure", 50.0)]);
+        assert!(ex.pixels().zip(src.pixels()).all(|(a, b)| util::luma(a) + 0.5 >= util::luma(b)));
+        assert!(at(&ex, 60, 40) > at(&src, 60, 40) + 20.0);
+        // Vibrance lifts the weak colours more than saturation would
+        // lift them less: the pixel's spread of channels grows.
+        let spread = |p: &Rgba<u8>| p[0].max(p[1]).max(p[2]) - p[0].min(p[1]).min(p[2]);
+        let vib = run(&src, "image_adjustments", &[("vibrance", 80.0)]);
+        assert!(spread(vib.get_pixel(60, 40)) > spread(src.get_pixel(60, 40)));
+        // Texture and clarity raise the local contrast of the detail.
+        let local = |i: &RgbaImage| (at(i, 60, 40) - at(i, 63, 40)).abs();
+        for k in ["texture", "clarity"] {
+            let more = run(&src, "image_adjustments", &[(k, 100.0)]);
+            assert!(local(&more) > local(&src) + 1.0, "{k}");
+            let less = run(&src, "image_adjustments", &[(k, -100.0)]);
+            assert!(local(&less) < local(&src), "{k}");
+        }
+        // Dehaze deepens the lifted darks and widens the range.
+        let range = |i: &RgbaImage| {
+            let l: Vec<f32> = i.pixels().map(util::luma).collect();
+            l.iter().cloned().fold(0.0, f32::max) - l.iter().cloned().fold(255.0, f32::min)
+        };
+        let clear = run(&src, "image_adjustments", &[("dehaze", 80.0)]);
+        assert!(range(&clear) > range(&src) + 10.0);
+        assert!(at(&clear, 0, 40) < at(&src, 0, 40));
+        let hazier = run(&src, "image_adjustments", &[("dehaze", -80.0)]);
+        assert!(range(&hazier) < range(&src));
+        // A dark vignette darkens the corners, not the middle.
+        let vig = run(&src, "image_adjustments", &[("vignette", -80.0)]);
+        assert!(at(&vig, 1, 1) < at(&src, 1, 1) - 20.0);
+        assert!((at(&vig, 60, 40) - at(&src, 60, 40)).abs() < 1.0);
+        // Grain adds fine noise to a flat area.
+        let flat: RgbaImage = ImageBuffer::from_pixel(40, 40, Rgba([128, 128, 128, 255]));
+        let g = run(&flat, "image_adjustments", &[("grain", 60.0)]);
+        assert!(variance(&g) > 4.0);
+    }
+
     #[test]
     fn neutral_settings_leave_the_image_alone() {
         let src = img();
