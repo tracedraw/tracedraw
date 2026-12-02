@@ -504,6 +504,25 @@ pub fn axis_stops(
         .map(|(p, m)| (along(p), p, m))
         .collect();
     for g in geo {
+        // A text's baseline running along the line holds it, as a
+        // straight side does: a guideline lands on the baseline (#4967).
+        if let Geo::Baseline(a, b) = *g {
+            let tilt = (along(a) - along(b)).abs();
+            if modes.text_baseline && tilt <= 1e-6 * (a - b).hypot().max(1.0) {
+                let (s0, s1) = (across(a).min(across(b)), across(a).max(across(b)));
+                if s1 >= lo && s0 <= hi {
+                    let mid = ((s0.max(lo) + s1.min(hi)) / 2.0).clamp(s0, s1);
+                    let at = (along(a) + along(b)) / 2.0;
+                    let p = if x_axis {
+                        Point::new(at, mid)
+                    } else {
+                        Point::new(mid, at)
+                    };
+                    out.push((at, p, SnapMode::TextBaseline));
+                }
+            }
+            continue;
+        }
         let Geo::Outline { path, points: true } = g else {
             continue;
         };

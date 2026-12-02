@@ -33329,3 +33329,50 @@ fn text_on_letters_picks_through_the_hole_of_an_o() {
     let stroke = Point::new(b.x0 + b.width() * 0.06, c.y);
     assert_eq!(app.hit_test(stroke), Some(text));
 }
+
+/// A filled curve with a hole (an inner contour turning the same way as
+/// the outer one, even-odd) lets what shows through the hole be picked
+/// there, with "Treat all objects as filled" on (#4956).
+#[test]
+fn a_hole_in_a_filled_curve_picks_the_object_below() {
+    use tracedraw_core::geometry::BezPath;
+    let mut app = App::headless();
+    assert!(app.settings.treat_all_filled);
+    let mut path = BezPath::new();
+    for (a, b) in [(0.0, 100.0), (30.0, 70.0)] {
+        path.move_to(Point::new(a, a));
+        path.line_to(Point::new(b, a));
+        path.line_to(Point::new(b, b));
+        path.line_to(Point::new(a, b));
+        path.close_path();
+    }
+    let ring = app
+        .new_shape(ShapeKind::Path { path, closed: true })
+        .expect("ring");
+    let dot = app
+        .new_shape(ShapeKind::Rect {
+            rect: Rect::new(48.0, 48.0, 52.0, 52.0),
+            radius: 0.0,
+            corners: None,
+        })
+        .expect("dot");
+    for id in [ring, dot] {
+        app.run(tracedraw_core::Command::SetFill {
+            shapes: vec![id],
+            fill: tracedraw_core::Fill::Solid(tracedraw_core::Color::BLACK),
+        });
+    }
+    app.run(tracedraw_core::Command::OrderRelative {
+        shapes: vec![dot],
+        reference: ring,
+        in_front: false,
+    });
+    assert_eq!(app.hit_test(Point::new(50.0, 50.0)), Some(dot), "the hole");
+    assert_eq!(app.hit_test(Point::new(15.0, 50.0)), Some(ring), "the ring");
+    // Wound the other way (non-zero), the same contours fill the hole.
+    app.run(tracedraw_core::Command::SetFillRule {
+        shapes: vec![ring],
+        rule: tracedraw_core::shaping::FillRule::NonZero,
+    });
+    assert_eq!(app.hit_test(Point::new(50.0, 50.0)), Some(ring));
+}

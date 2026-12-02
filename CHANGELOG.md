@@ -6,6 +6,8 @@ full, row-by-row status.
 
 ## Unreleased
 
+- Pick: a click in a hole of a filled curve (a ring, a shape with cut-outs) picks the object that shows through the hole, as the curve is drawn, with "Treat all objects as filled" on too (#4956).
+- Guidelines: a slanted guideline dragged near an object snaps to its nodes, sides and centre, as upright and level ones do; every guideline dragged near a text's baseline snaps to the baseline (#4967).
 - Print: the Preview pane button of the Print dialog shows the sheet as it will print beside the settings, updated as they change, with < and > to page through the sheets (#4837).
 - .cdr: rectangles saved as version 21 or later keep their corners, round, scalloped or chamfered and each its own size, instead of becoming curves, so they open as rectangles again with their corners still editable (#1238).
 - Text frames: the overflow marks of thousands of shown text frames are kept instead of all cleared past 4,000, and a frame already drawn is not laid out again to know whether its text overflows (#4941).

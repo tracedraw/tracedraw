@@ -1099,7 +1099,18 @@ impl App {
                         (GuideLine::Vertical { x: nx }, Vec2::new(nx - x, d.y))
                     }
                     GuideLine::Angled { x, y, angle } => {
-                        let q = self.snap_point_without_guides(Point::new(x + d.x, y + d.y));
+                        let moved = Point::new(x + d.x, y + d.y);
+                        // Onto the objects it comes near across its
+                        // length, as an upright or level one (#4967);
+                        // else its point snaps as before.
+                        let (_, dir) = start.line.point_and_direction();
+                        let q = match self.slanted_guide_stop(moved, dir, p) {
+                            Some((shift, t)) => {
+                                self.snap_mark.set(Some(t));
+                                moved + shift
+                            }
+                            None => self.snap_point_without_guides(moved),
+                        };
                         (
                             GuideLine::Angled {
                                 x: q.x,

@@ -912,11 +912,23 @@ impl App {
         // of a slanted line's box as inside, so a click in the empty half
         // of that box picked the line over the objects there (#4032). A
         // straight line closed has no inside.
+        // Inside by the shape's own fill rule, as it is drawn: a hole cut
+        // by a contour turning the same way as the outside (even-odd) is
+        // empty, so what shows through it is picked there (#4956).
+        let even_odd = s.fill_rule == tracedraw_core::shaping::FillRule::EvenOdd;
+        let within = |path: &tracedraw_core::geometry::BezPath| {
+            let w = path.winding(p);
+            if even_odd {
+                w % 2 != 0
+            } else {
+                w != 0
+            }
+        };
         let inside = || {
             if open {
-                tracedraw_core::command::close_subpaths(&path).contains(p)
+                within(&tracedraw_core::command::close_subpaths(&path))
             } else {
-                path.contains(p)
+                within(&path)
             }
         };
         if (filled || self.settings.treat_all_filled) && inside() {

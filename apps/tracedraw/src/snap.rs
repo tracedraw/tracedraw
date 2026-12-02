@@ -648,6 +648,77 @@ impl App {
             })
     }
 
+    /// The objects' stop nearest a slanted guideline through `o` along
+    /// `dir`, dragged with the pointer at `p`: the move across the line
+    /// that puts it on a node, midpoint, quadrant or centre (by the modes
+    /// on), on a straight side or text baseline running along it, with
+    /// the point it marks. Upright and level guidelines snapped to the
+    /// objects; slanted ones did not (#4967). The stops of the objects
+    /// the pointer is over win, as for the others (#3359).
+    pub(crate) fn slanted_guide_stop(&self, o: Point, dir: Vec2, p: Point) -> Option<(Vec2, Target)> {
+        if !self.snap_enabled() || !self.snaps_to_objects() || dir.hypot() < 1e-12 {
+            return None;
+        }
+        let tol = self.snap_tolerance();
+        // The page turned so the line stands upright: x across it, y
+        // along it.
+        let turn = Affine::rotate(std::f64::consts::FRAC_PI_2 - dir.y.atan2(dir.x));
+        let v = (turn * o).x;
+        let q = (turn * p).y;
+        let clean_sheet = self.symbol_edit_index().is_some();
+        let mut g = Vec::new();
+        let mut best: Option<(f64, f64, Point, snap_points::SnapMode)> = None;
+        for sh in self
+            .page_layers()
+            .into_iter()
+            .filter(|l| l.visible)
+            .flat_map(|l| &l.shapes)
+        {
+            if !sh.visible || (clean_sheet && self.outside_clip_edit(sh.id)) {
+                continue;
+            }
+            let b = turn.transform_rect_bbox(self.snap_bounds(sh));
+            if v < b.x0 - tol || v > b.x1 + tol {
+                continue;
+            }
+            let away = {
+                let d = if q < b.y0 { b.y0 - q } else if q > b.y1 { q - b.y1 } else { 0.0 };
+                (d - tol).max(0.0)
+            };
+            let mut turned = self.snap_shape(sh).into_owned();
+            turned.transform_by(turn);
+            g.clear();
+            snap_points::object_geometry(&turned, &text_baselines, &mut g);
+            for (c, point, mode) in
+                snap_points::axis_stops(&g, &self.settings.snap.modes, true, None, tol)
+            {
+                if (c - v).abs() > tol {
+                    continue;
+                }
+                let better = best.as_ref().is_none_or(|(wa, ca, _, _)| {
+                    away.total_cmp(wa)
+                        .then((c - v).abs().total_cmp(&(ca - v).abs()))
+                        .is_lt()
+                });
+                if better {
+                    best = Some((away, c, point, mode));
+                }
+            }
+        }
+        let back = turn.inverse();
+        best.map(|(_, c, point, mode)| {
+            let shift = back * Point::new(c - v, 0.0) - back * Point::ORIGIN;
+            (
+                shift,
+                Target {
+                    point: back * point,
+                    mode,
+                    edge: None,
+                },
+            )
+        })
+    }
+
     /// Snap a point to everything but guidelines.
     pub fn snap_point_without_guides(&self, p: Point) -> Point {
         Point::new(
@@ -3480,5 +3551,80 @@ mod tests {
             .map(|(_, p)| p)
             .expect("the end node");
         assert!((at - Point::new(80.0, 10.0)).hypot() < 1e-6, "{at:?}");
+    }
+
+    /// #4967: a slanted guideline dragged near a corner of an object
+    /// lands on it, as an upright or level one does; one along a text's
+    /// baseline lands on the baseline.
+    #[test]
+    fn a_dragged_slanted_guideline_snaps_to_objects_and_baselines() {
+        let mut app = app();
+        app.settings.snap.threshold_px = 3.0;
+        rect(&mut app, 100.0, 100.0, 160.0, 140.0);
+        // A 45 degree line passing 1.5 mm from the corner (160, 140).
+        let dir = Vec2::new(1.0, 1.0) / 2f64.sqrt();
+        let n = Vec2::new(-dir.y, dir.x);
+        let corner = Point::new(160.0, 140.0);
+        let o = corner + n * 1.5 - dir * 30.0;
+        let (shift, t) = app
+            .slanted_guide_stop(o, dir, corner)
+            .expect("the corner catches the line");
+        let q = o + shift;
+        // The moved line passes through the corner.
+        assert!(((corner - q).dot(n)).abs() < 1e-6, "{q:?}");
+        assert!((t.point - corner).hypot() < 1e-6, "{:?}", t.point);
+        // Beyond the radius nothing catches it.
+        assert!(app.slanted_guide_stop(corner + n * 3.54, dir, corner).is_none());
+        // With snapping to objects off, neither.
+        app.snap.objects = false;
+        assert!(app.slanted_guide_stop(o, dir, corner).is_none());
+    }
+
+    /// #4967: a text's baseline holds a slanted guideline at the text's
+    /// angle, as a straight side does.
+    #[test]
+    fn a_slanted_guideline_snaps_to_a_turned_texts_baseline() {
+        const SELAWIK: &[u8] = include_bytes!("../assets/fonts/Selawik-Regular.ttf");
+        tracedraw_text::install();
+        let _ = tracedraw_text::fonts().add_fonts(vec![SELAWIK.to_vec()]);
+        let mut app = app();
+        app.settings.snap.threshold_px = 3.0;
+        let id = app
+            .new_shape(ShapeKind::Text {
+                spans: vec![tracedraw_core::TextSpan::new("Haaa", "Selawik", 48.0)],
+                origin: Point::new(0.0, 0.0),
+                frame: None,
+                align: tracedraw_core::TextAlign::Left,
+                para: Default::default(),
+                on_path: None,
+            })
+            .expect("text");
+        let turn = Affine::translate((100.0, 100.0)) * Affine::rotate(30f64.to_radians());
+        app.run(tracedraw_core::Command::TransformShapes {
+            shapes: vec![id],
+            transform: turn,
+        });
+        let dir = Vec2::new(30f64.to_radians().cos(), 30f64.to_radians().sin());
+        let n = Vec2::new(-dir.y, dir.x);
+        // The baseline passes through the turned origin (100, 100).
+        let base = Point::new(100.0, 100.0);
+        let along = base + dir * 40.0;
+        let (shift, _) = app
+            .slanted_guide_stop(along + n * 1.2, dir, along)
+            .expect("the baseline catches the line");
+        let q = along + n * 1.2 + shift;
+        assert!(((q - base).dot(n)).abs() < 1e-3, "{q:?}");
+        // A level guideline dragged near an upright text's baseline
+        // lands on it too.
+        app.new_shape(ShapeKind::Text {
+            spans: vec![tracedraw_core::TextSpan::new("Haaa", "Selawik", 48.0)],
+            origin: Point::new(300.0, 300.0),
+            frame: None,
+            align: tracedraw_core::TextAlign::Left,
+            para: Default::default(),
+            on_path: None,
+        })
+        .expect("text");
+        assert!((app.snap_guide_near(301.2, false, 330.0) - 300.0).abs() < 1e-6);
     }
 }
