@@ -212,6 +212,10 @@ pub fn on_page_frame(app: &App, s: Pos2) -> bool {
     near_border || (shadow.contains(s) && !paper.contains(s))
 }
 
+/// How far (points) the main canvas's picture reaches past the canvas on
+/// every side (#4291).
+const CANVAS_MARGIN_POINTS: f32 = 24.0;
+
 pub fn draw_canvas(app: &App, painter: &Painter, rect: ERect) {
     let view = &app.view;
     let preview = match &app.drag {
@@ -944,6 +948,9 @@ fn draw_page(app: &App, painter: &Painter, rect: ERect, preview: Option<Affine>)
     {
         let mut raster = app.raster.borrow_mut();
         raster.light_zoom = app.settings.light_zoom;
+        // The picture reaches a little past the canvas: the edge a short
+        // pan uncovers is sharp at once, not the small backdrop (#4291).
+        raster.margin = (CANVAS_MARGIN_POINTS * painter.ctx().pixels_per_point()).round() as u32;
         // A fill or an outline colour dragged in a colour picker: the
         // part of the page the selection covers, so each move renders
         // only it anew, not the whole page (#3559).

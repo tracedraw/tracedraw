@@ -4,6 +4,12 @@ Versions follow the tags of this repository; every push to `main` also
 publishes a nightly build. [`docs/features.md`](docs/features.md) has the
 full, row-by-row status.
 
+## Unreleased
+
+- Canvas: objects let go after a move draw again only the part of the page they left and the part they cover now, when nothing else changed and each paints inside its box, instead of the whole page (#4556).
+- Canvas: each frame of a live drag of small objects draws only the part they covered in the frame shown and the part they cover now, objects above them included, instead of the whole frame (#4483).
+- Canvas: the picture reaches a little past the canvas on every side, so the edge a short pan uncovers is sharp at once instead of the small backdrop (#4291).
+
 ## 0.57.1 (2026-12-02)
 
 - Replace Color can change a color in fills only or in outlines only, besides both (#4704).

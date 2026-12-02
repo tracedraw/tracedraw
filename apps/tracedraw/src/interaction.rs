@@ -4866,6 +4866,7 @@ impl App {
                 self.end_page_drag_group();
             }
             Drag::Move { total, .. } => {
+                let rev_before = self.engine.revision();
                 // Let go over another page of the Multipage View: the
                 // objects become that page's, in the same undo step
                 // (#2055).
@@ -4919,6 +4920,12 @@ impl App {
                 }
                 // A move that went to another page on the way: one step.
                 self.end_page_drag_group();
+                // The next picture may draw again only what the move
+                // changed (#4556).
+                let rev_after = self.engine.revision();
+                if rev_after != rev_before {
+                    self.raster.borrow_mut().move_commit = Some((rev_before, rev_after));
+                }
             }
             Drag::AlongPath { start, current } => self.finish_along_path(start, current),
             Drag::Pivot => {}

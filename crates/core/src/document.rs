@@ -8237,6 +8237,87 @@ impl Document {
             && !self.layer_shows_on(layer, index)
     }
 
+    /// The objects of `page`'s own layers that differ from `before`'s, each
+    /// as it was and as it is now, when they are all that differs in what
+    /// the page draws (#4556): the same layers holding the same objects in
+    /// the same order, at the same place among as many pages, the master
+    /// layers, symbols, styles, fonts, inks and document settings as they
+    /// were (other pages are not drawn on it). `None` when
+    /// anything else changed (or nothing did) and the page must be drawn
+    /// again whole. Objects are compared whole, so a text that reflows
+    /// around a moved object counts as changed too.
+    pub fn drawn_changes_on_page<'a>(
+        &'a self,
+        before: &'a Document,
+        page: PageId,
+    ) -> Option<Vec<(&'a Shape, &'a Shape)>> {
+        if self.pages.len() != before.pages.len()
+            || self.master != before.master
+            || self.symbols != before.symbols
+            || self.object_styles != before.object_styles
+            || self.color_styles != before.color_styles
+            || self.fonts != before.fonts
+            || self.cmyk_profile != before.cmyk_profile
+            || self.inks != before.inks
+            || self.metadata != before.metadata
+        {
+            return None;
+        }
+        let at = self.page_index(page).ok()?;
+        let (now, was) = (&self.pages[at], before.pages.get(at)?);
+        if was.id != page {
+            return None;
+        }
+        let mut changed = Vec::new();
+        {
+            let Page {
+                id: _,
+                name: _,
+                size,
+                layers,
+                guides: _,
+                background,
+            } = now;
+            if *size != was.size || *background != was.background || layers.len() != was.layers.len() {
+                return None;
+            }
+            for (l, w) in layers.iter().zip(&was.layers) {
+                let Layer {
+                    id,
+                    name: _,
+                    visible,
+                    printable,
+                    locked: _,
+                    shapes,
+                    scope,
+                    page_range,
+                    in_front,
+                    desktop,
+                } = l;
+                if *id != w.id
+                    || *visible != w.visible
+                    || *printable != w.printable
+                    || *scope != w.scope
+                    || *page_range != w.page_range
+                    || *in_front != w.in_front
+                    || *desktop != w.desktop
+                    || shapes.len() != w.shapes.len()
+                {
+                    return None;
+                }
+                for (a, b) in w.shapes.iter().zip(shapes) {
+                    if a.id != b.id {
+                        return None;
+                    }
+                    if a != b {
+                        changed.push((a, b));
+                    }
+                }
+            }
+        }
+        (!changed.is_empty()).then_some(changed)
+    }
+
     pub fn layers_for_page(&self, page: PageId) -> Result<Vec<&Layer>> {
         let idx = self.page_index(page)?;
         let masters = |front: bool| {

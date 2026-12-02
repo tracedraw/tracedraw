@@ -211,71 +211,11 @@ fn flat_symbol_reach(
 /// the drawing's symbols (an instance of a plain one has a box, #4557).
 #[cfg(not(target_arch = "wasm32"))]
 fn page_bounds_in(layers: &[PaintLayer<'_>], symbols: &[tracedraw_core::Symbol]) -> PageBounds {
-    fn walk(s: &Shape, parent: Affine, map: &mut PageBounds, symbols: &[tracedraw_core::Symbol]) -> Reach {
-        // An object drawn as the picture its bitmap effects make: the
-        // picture's box, which the effects grow past the object (a blur
-        // spreads). The object's own box cut the picture there, a hard
-        // edge round a blurred vector object (#4082).
-        let own = match s.picture() {
-            Some(p) => s.bounds().union(p.bounds()),
-            None => s.bounds(),
-        };
-        let b = if parent == Affine::IDENTITY {
-            own
-        } else {
-            parent.transform_rect_bbox(own)
-        };
-        map.boxes.insert(s.id, b);
-        let t = parent * s.transform;
-        let inner = match &s.kind {
-            ShapeKind::Group { children } => {
-                let mut r = Reach::Nothing;
-                for c in children {
-                    r = r.union(walk(c, t, map, symbols));
-                }
-                Some(r)
-            }
-            ShapeKind::ClipFrame { frame, contents } => {
-                // Nothing shows past the frame.
-                let r = walk(frame, t, map, symbols);
-                for c in contents {
-                    walk(c, t, map, symbols);
-                }
-                Some(r)
-            }
-            _ => None,
-        };
-        // The same objects [`Renderer::out_of_sight_in`] always draws.
-        let reach = if !s.visible {
-            Reach::Nothing
-        } else if let Some(r) = flat_symbol_reach(s, parent, symbols) {
-            Reach::Inside(r)
-        } else if !s.effects.is_empty()
-            || s.shadow.is_some()
-            || s.raster_fx.is_some()
-            || matches!(s.kind, ShapeKind::SymbolInstance { .. })
-        {
-            Reach::Anywhere
-        } else if let Some(r) = inner {
-            r
-        } else {
-            match Renderer::reach_of(s, parent, b) {
-                Some(r) => Reach::Inside(r),
-                None => Reach::Anywhere,
-            }
-        };
-        if inner.is_some() {
-            if let Reach::Inside(r) = reach {
-                map.reach.insert(s.id, r);
-            }
-        }
-        reach
-    }
     let mut map = PageBounds::default();
     for layer in layers {
         let mut top = Vec::with_capacity(layer.shapes.len());
         for s in &layer.shapes {
-            top.push(match walk(s, Affine::IDENTITY, &mut map, symbols) {
+            top.push(match bounds_walk(s, Affine::IDENTITY, &mut map, symbols) {
                 Reach::Inside(r) => Some(r),
                 // Hidden: [`Renderer::out_of_sight`] says so at once.
                 Reach::Nothing | Reach::Anywhere => None,
@@ -284,6 +224,70 @@ fn page_bounds_in(layers: &[PaintLayer<'_>], symbols: &[tracedraw_core::Symbol])
         map.top.insert(layer.id, top);
     }
     map
+}
+
+/// Where `s` (inside `parent`) can paint, its box and its objects' boxes
+/// and reaches entered in `map`: the walk of [`page_bounds_in`].
+#[cfg(not(target_arch = "wasm32"))]
+fn bounds_walk(s: &Shape, parent: Affine, map: &mut PageBounds, symbols: &[tracedraw_core::Symbol]) -> Reach {
+    // An object drawn as the picture its bitmap effects make: the
+    // picture's box, which the effects grow past the object (a blur
+    // spreads). The object's own box cut the picture there, a hard
+    // edge round a blurred vector object (#4082).
+    let own = match s.picture() {
+        Some(p) => s.bounds().union(p.bounds()),
+        None => s.bounds(),
+    };
+    let b = if parent == Affine::IDENTITY {
+        own
+    } else {
+        parent.transform_rect_bbox(own)
+    };
+    map.boxes.insert(s.id, b);
+    let t = parent * s.transform;
+    let inner = match &s.kind {
+        ShapeKind::Group { children } => {
+            let mut r = Reach::Nothing;
+            for c in children {
+                r = r.union(bounds_walk(c, t, map, symbols));
+            }
+            Some(r)
+        }
+        ShapeKind::ClipFrame { frame, contents } => {
+            // Nothing shows past the frame.
+            let r = bounds_walk(frame, t, map, symbols);
+            for c in contents {
+                bounds_walk(c, t, map, symbols);
+            }
+            Some(r)
+        }
+        _ => None,
+    };
+    // The same objects [`Renderer::out_of_sight_in`] always draws.
+    let reach = if !s.visible {
+        Reach::Nothing
+    } else if let Some(r) = flat_symbol_reach(s, parent, symbols) {
+        Reach::Inside(r)
+    } else if !s.effects.is_empty()
+        || s.shadow.is_some()
+        || s.raster_fx.is_some()
+        || matches!(s.kind, ShapeKind::SymbolInstance { .. })
+    {
+        Reach::Anywhere
+    } else if let Some(r) = inner {
+        r
+    } else {
+        match Renderer::reach_of(s, parent, b) {
+            Some(r) => Reach::Inside(r),
+            None => Reach::Anywhere,
+        }
+    };
+    if inner.is_some() {
+        if let Reach::Inside(r) = reach {
+            map.reach.insert(s.id, r);
+        }
+    }
+    reach
 }
 
 /// A page's layer as it is painted: the document's own, or a copy with
@@ -531,6 +535,75 @@ pub fn render_page_progressive(
     band: &(dyn Fn(u32, &Pixmap) + Sync),
 ) -> Option<Pixmap> {
     render_page_progressive_prepared(doc, page, opts, cancel, first, band, None)
+}
+
+/// The part of `page` (page mm) a change from `before` to `after` can
+/// alter, when only some of the page's own objects changed and every one
+/// of them paints inside a known box, as it was and as it is (#4556):
+/// drawing that part again over a picture of `before`, everything in it
+/// in paint order, gives the picture of `after`. A small object dropped
+/// on a large page had the whole page drawn again. `None` (draw the page
+/// whole) when anything else changed, an object changed paints past its
+/// box (an effect, a shadow), or the page holds what reads pixels around
+/// it or depends on more than the object itself: a lens, a blurred
+/// shadow, a fill drawn on a coarser grid, a table of contents.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn redraw_region(before: &Document, after: &Document, page: PageId) -> Option<Rect> {
+    let changed = after.drawn_changes_on_page(before, page)?;
+    if !page_redraws_in_parts(before, page) || !page_redraws_in_parts(after, page) {
+        return None;
+    }
+    let mut map = PageBounds::default();
+    let mut region: Option<Rect> = None;
+    for (was, now) in changed {
+        for (s, symbols) in [(was, &before.symbols), (now, &after.symbols)] {
+            match bounds_walk(s, Affine::IDENTITY, &mut map, symbols) {
+                Reach::Nothing => {}
+                Reach::Inside(r) => region = Some(region.map_or(r, |g| g.union(r))),
+                Reach::Anywhere => return None,
+            }
+        }
+    }
+    region.filter(|r| [r.x0, r.y0, r.x1, r.y1].iter().all(|v| v.is_finite()))
+}
+
+/// Whether a part of `page` drawn alone, all objects in it in paint
+/// order, gives the same pixels as the whole page drawn does there: no
+/// lens or blurred shadow reads pixels around it, no fill is drawn on a
+/// grid of the whole picture, no table of contents depends on the rest of
+/// the drawing (#4556, #4483).
+#[cfg(not(target_arch = "wasm32"))]
+pub fn page_redraws_in_parts(doc: &Document, page: PageId) -> bool {
+    let Ok(layers) = doc.layers_drawn_for_page(page) else {
+        return false;
+    };
+    if layers.iter().any(|l| l.shapes.iter().any(Shape::holds_toc)) {
+        return false;
+    }
+    let (lens, blur) = page_reach_in(doc, &layers);
+    !lens && blur <= 0.0 && !page_has_draft_fills(doc, page)
+}
+
+/// Where the objects `ids` paint (page mm) moved by `from` and by `to`
+/// (live drag preview transforms, page space), together: what a frame of
+/// a drag changes from the frame before it (#4483). `None` when one of
+/// them paints past its box (an effect, a shadow) or is not found.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn moved_reach(doc: &Document, ids: &[ShapeId], from: Affine, to: Affine) -> Option<Rect> {
+    let mut map = PageBounds::default();
+    let mut region: Option<Rect> = None;
+    for id in ids {
+        let shape = doc.find_shape(*id)?;
+        let parent = doc.parent_transform(*id)?;
+        for t in [from, to] {
+            match bounds_walk(shape, t * parent, &mut map, &doc.symbols) {
+                Reach::Nothing => {}
+                Reach::Inside(r) => region = Some(region.map_or(r, |g| g.union(r))),
+                Reach::Anywhere => return None,
+            }
+        }
+    }
+    region.filter(|r| [r.x0, r.y0, r.x1, r.y1].iter().all(|v| v.is_finite()))
 }
 
 /// Whether something on `page` has a fill that a picture drawn with
@@ -14123,6 +14196,98 @@ mod band_tests {
     use super::*;
     use tracedraw_core::document::{Shape, ShapeKind};
     use tracedraw_core::geometry::BezPath;
+
+    /// A small object moved: drawing again only the part
+    /// [`redraw_region`] gives, over the picture from before the move,
+    /// makes the very picture of the page after it, with an outlined
+    /// translucent object and a multiplying unblurred shadow above the
+    /// moved one (#4556). A moved object with a blurred shadow, or a page
+    /// another object changed on, is drawn whole.
+    #[test]
+    fn a_moved_object_redraws_only_its_old_and_new_parts() {
+        use tracedraw_core::{Color, Fill, Shadow, Stroke};
+        let mut doc = Document::new("t", tracedraw_core::geometry::Size::new(200.0, 120.0));
+        let page = doc.pages[0].id;
+        let rect = |id: u64, x0: f64, y0: f64, x1: f64, y1: f64, c: Color| {
+            let mut s = Shape::new(
+                tracedraw_core::ShapeId(id),
+                ShapeKind::Rect {
+                    rect: Rect::new(x0, y0, x1, y1),
+                    radius: 0.0,
+                    corners: None,
+                },
+            );
+            s.fill = Fill::Solid(c);
+            s.stroke = None;
+            s
+        };
+        let back = rect(1, 0.0, 0.0, 200.0, 120.0, Color::rgb8(240, 230, 200));
+        let moved = rect(2, 20.0, 20.0, 50.0, 45.0, Color::rgb8(30, 140, 60));
+        let mut glass = rect(3, 35.0, 10.0, 90.0, 40.0, Color::rgb8(40, 60, 220));
+        glass.opacity = 0.45;
+        glass.stroke = Some(Stroke::new(Color::BLACK, 1.5));
+        let mut shade = rect(4, 60.0, 30.0, 80.0, 60.0, Color::rgb8(250, 200, 0));
+        shade.shadow = Some(Shadow {
+            offset: tracedraw_core::geometry::Vec2::new(-6.0, -4.0),
+            blur: 0.0,
+            ..Default::default()
+        });
+        doc.pages[0].layers[0].shapes = vec![back, moved, glass, shade];
+        let mut after = doc.clone();
+        after.pages[0].layers[0].shapes[1].transform = Affine::translate((27.3, 11.9));
+        let region = redraw_region(&doc, &after, page).expect("only the moved object changed");
+        assert!(region.x0 <= 20.0 && region.x1 >= 77.3 && region.y0 <= 20.0 && region.y1 >= 56.9);
+        assert!(region.width() < 70.0 && region.height() < 50.0, "{region:?}");
+        let opts = |width, height, view| RenderOptions {
+            width,
+            height,
+            view,
+            draft: true,
+            ..RenderOptions::default()
+        };
+        let vt = ViewTransform {
+            zoom: 3.3,
+            origin_x: 7.0,
+            origin_y: 400.0,
+            stretch_y: 1.0,
+        };
+        let (w, h) = (680u32, 410u32);
+        let mut picture = render_page(&doc, page, &opts(w, h, vt)).expect("before");
+        let want = render_page(&after, page, &opts(w, h, vt)).expect("after");
+        // The region on whole pixels, as the canvas cuts it.
+        let x0 = (vt.zoom * region.x0 + vt.origin_x).floor().max(0.0) as u32;
+        let x1 = ((vt.zoom * region.x1 + vt.origin_x).ceil() as u32).min(w);
+        let y0 = (vt.origin_y - vt.zoom * region.y1).floor().max(0.0) as u32;
+        let y1 = ((vt.origin_y - vt.zoom * region.y0).ceil() as u32).min(h);
+        let sub = ViewTransform {
+            origin_x: vt.origin_x - x0 as f64,
+            origin_y: vt.origin_y - y0 as f64,
+            ..vt
+        };
+        let part = render_page(&after, page, &opts(x1 - x0, y1 - y0, sub)).expect("part");
+        let pw = (x1 - x0) as usize;
+        for y in 0..(y1 - y0) as usize {
+            let row = (y + y0 as usize) * w as usize + x0 as usize;
+            picture.pixels_mut()[row..row + pw].copy_from_slice(&part.pixels()[y * pw..(y + 1) * pw]);
+        }
+        assert!(picture.data() == want.data(), "the patched picture is the page after the move");
+        assert!(doc.pages[0].layers[0].shapes != after.pages[0].layers[0].shapes);
+        // A blurred shadow on the moved object reaches past its box.
+        let mut blurred = after.clone();
+        blurred.pages[0].layers[0].shapes[1].shadow = Some(Shadow::default());
+        let mut was = doc.clone();
+        was.pages[0].layers[0].shapes[1].shadow = Some(Shadow::default());
+        assert_eq!(redraw_region(&was, &blurred, page), None);
+        // A symbol changed too: the page is drawn whole.
+        let mut other = after.clone();
+        other.symbols.push(tracedraw_core::Symbol {
+            name: "s".into(),
+            shape: rect(9, 0.0, 0.0, 1.0, 1.0, Color::BLACK),
+        });
+        assert_eq!(redraw_region(&doc, &other, page), None);
+        // Nothing changed: nothing to redraw in part.
+        assert_eq!(redraw_region(&doc, &doc.clone(), page), None);
+    }
 
     /// A thin outline whose Variable Length node reaches far past its
     /// width is drawn whole when the page is drawn in strips: the part
