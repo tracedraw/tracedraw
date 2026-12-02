@@ -4,7 +4,7 @@ Versions follow the tags of this repository; every push to `main` also
 publishes a nightly build. [`docs/features.md`](docs/features.md) has the
 full, row-by-row status.
 
-## Unreleased
+## 0.57.1 (2026-12-02)
 
 - Replace Color can change a color in fills only or in outlines only, besides both (#4704).
 - QR codes: Properties sets the error correction (Low 7 % to High 30 %, or automatic), the light margin round the code, and the frame's line width and its text size (#4637, #4511).
