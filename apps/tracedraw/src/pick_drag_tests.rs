@@ -14148,6 +14148,19 @@ fn the_export_dialog_starts_with_the_last_exports_choices() {
     app.keep_export_choices(&next);
     assert_eq!(app.settings.formats.export_quality, 100);
     assert_eq!(app.settings.formats.state().format, 3);
+    // The PDF compression is for one file: the next export starts with it
+    // off, Remember on or off (#4617).
+    let mut pdf = next.clone();
+    pdf.pdf_compress = true;
+    pdf.pdf_target = true;
+    pdf.pdf_page = 1;
+    for remember in [false, true] {
+        app.settings.formats.remember_last = remember;
+        app.keep_export_choices(&pdf);
+        let again = ctrl_e(&ctx, &mut app);
+        assert!(!again.pdf_compress && !again.pdf_target && again.pdf_page == 0, "{remember}");
+    }
+    assert!(!app.settings.formats.pdf_compress);
     // Export for Web keeps nothing.
     let mut web = crate::ui::dialogs::ExportState::web();
     web.quality = 10;

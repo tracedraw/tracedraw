@@ -5683,6 +5683,7 @@ impl App {
             &[Command::ReplaceColors {
                 pairs: pairs.clone(),
                 shapes,
+                parts: Default::default(),
             }],
         ) {
             self.status = e.to_string();

@@ -71,7 +71,7 @@ pub use document::{
     DefaultKind, DefaultProperties, Document, DocumentFont, DocumentProfile, EllipseArc,
     FollowBlack, FontVariation, Layer, LeadingUnit, LineStyle, MasterScope, Metadata, Numbering,
     ObjectDefaults, ObjectStyle, Page, ParagraphStyle, PathTextOrientation, PathTextVertical,
-    EmbeddedFile, QrCode, QrEyeStyle, QrFrame, QrKind, QrLogo, QrModuleStyle, QrSymbol, Shadow, Shape, ShapeKind, StyleParts, StyleText, Symbol, TabKind, TabStop, Table,
+    EmbeddedFile, QrCode, QrEc, QrEyeStyle, QrFrame, QrKind, QrLogo, QrModuleStyle, QrSymbol, Shadow, Shape, ShapeKind, StyleParts, StyleText, Symbol, TabKind, TabStop, Table,
     TableCell, TextAlign, TextDirection, Kashida, TextOnPath, CurvePreset, TextPosition, TextSpan, TimeTracker,
     TrackedTask, VerticalAlign, VerticalColumns, DEFAULT_TAB_STEP,
 };

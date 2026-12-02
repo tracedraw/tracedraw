@@ -446,6 +446,7 @@ impl App {
             cmds.push(Command::ReplaceColors {
                 pairs,
                 shapes: Vec::new(),
+                parts: Default::default(),
             });
         }
         if !cmds.is_empty() {
@@ -486,6 +487,7 @@ impl App {
         let cmds = [tracedraw_core::Command::ReplaceColors {
             pairs: pairs.to_vec(),
             shapes: Vec::new(),
+            parts: Default::default(),
         }];
         if let Err(e) = self.engine.run_batch("Spot Color", &cmds) {
             self.status = e.to_string();

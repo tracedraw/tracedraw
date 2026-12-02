@@ -2389,6 +2389,25 @@ mod tests {
         }
     }
 
+    /// Layout > Edit Across Layers switches the Objects panel's setting,
+    /// as a command a shortcut can run (#4873).
+    #[test]
+    fn layout_edit_across_layers_switches_the_objects_panel_setting() {
+        let ctx = crate::theme::ui_context();
+        let mut app = App::headless();
+        let on = app.settings.edit_across_layers;
+        let mut ran = false;
+        run_frame(&ctx, |ui| {
+            ran = run_command(&mut app, ui.ctx(), "menu.layout.edit_across_layers")
+        });
+        assert!(ran, "a command a shortcut can run (#4873)");
+        assert_eq!(app.settings.edit_across_layers, !on);
+        run_frame(&ctx, |ui| {
+            run_command(&mut app, ui.ctx(), "menu.layout.edit_across_layers");
+        });
+        assert_eq!(app.settings.edit_across_layers, on);
+    }
+
     /// Page > Facing Pages and its Start On submenu (#1972): run by key,
     /// each one undo step; choosing a side turns facing pages on.
     #[test]
@@ -4216,6 +4235,12 @@ pub(crate) fn layout_menu(app: &mut App, ui: &mut Ui) {
     if item(ui, "menu.layout.select_all_pages", "", true) {
         app.choose_all_pages();
         app.open_docker(DockerTab::Pages);
+    }
+    // The Objects panel's Edit Across Layers, here too so it can take a
+    // shortcut of the user's (#4873).
+    if check(ui, "menu.layout.edit_across_layers", "", app.settings.edit_across_layers) {
+        let on = !app.settings.edit_across_layers;
+        crate::ui::objects_docker::set_edit_across_layers(app, on);
     }
     sep(ui);
     sub(ui, "menu.layout.insert_page_number", |ui| {

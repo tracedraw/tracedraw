@@ -3749,6 +3749,35 @@ pub struct QrLogo {
     pub height_px: u32,
 }
 
+/// How much of a QR code can be lost and still read (#4637): Auto takes
+/// medium, or high when room is kept for a logo.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum QrEc {
+    #[default]
+    Auto,
+    /// About 7 % restored: the smallest code.
+    Low,
+    /// About 15 %.
+    Medium,
+    /// About 25 %.
+    Quartile,
+    /// About 30 %: the largest code.
+    High,
+}
+
+impl QrEc {
+    pub const ALL: [QrEc; 5] = [QrEc::Auto, QrEc::Low, QrEc::Medium, QrEc::Quartile, QrEc::High];
+    pub fn key(self) -> &'static str {
+        match self {
+            QrEc::Auto => "qr.ec_auto",
+            QrEc::Low => "qr.ec_low",
+            QrEc::Medium => "qr.ec_medium",
+            QrEc::Quartile => "qr.ec_quartile",
+            QrEc::High => "qr.ec_high",
+        }
+    }
+}
+
 /// A QR code object's settings (see [`Shape::qr`]).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -3792,6 +3821,20 @@ pub struct QrCode {
     /// size and pattern (#4585).
     #[serde(skip_serializing_if = "is_zero_u8")]
     pub min_version: u8,
+    /// The error correction level (#4637).
+    #[serde(skip_serializing_if = "is_default")]
+    pub ec: QrEc,
+    /// The light margin (quiet zone) round the code, mm; `None`: two
+    /// pixels (#4637).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub margin_mm: Option<f64>,
+    /// The width of the frame's line, mm; `None`: 0.6 of a pixel (#4637).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub frame_width_mm: Option<f64>,
+    /// The size of the frame band's text, points; `None`: to fit the
+    /// band (#4637).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub frame_text_pt: Option<f64>,
 }
 
 fn is_zero_u8(v: &u8) -> bool {
@@ -3819,6 +3862,10 @@ impl Default for QrCode {
             frame: QrFrame::None,
             frame_text: String::new(),
             min_version: 0,
+            ec: QrEc::Auto,
+            margin_mm: None,
+            frame_width_mm: None,
+            frame_text_pt: None,
         }
     }
 }

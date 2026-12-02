@@ -11784,10 +11784,16 @@ impl App {
         // The file belongs to this export; the check box to the settings.
         kept.target = None;
         kept.dont_show = false;
+        // The PDF compression (Compress pictures, Target file size and
+        // their page size) is for one file: each export starts with it
+        // off until it is ticked again (#4617).
+        kept.pdf_compress = false;
+        kept.pdf_target = false;
+        kept.pdf_page = 0;
         crate::prefs::keep_format_choices(&mut self.export_by_format, &kept);
-        self.last_export = Some(kept);
+        self.last_export = Some(kept.clone());
         if self.settings.formats.remember_last {
-            self.settings.formats.remember(st);
+            self.settings.formats.remember(&kept);
             self.settings.save();
         }
     }
@@ -13408,15 +13414,18 @@ impl App {
         if restricted {
             self.sync_layer_ranges(None);
         }
-        if self.settings.same_view_on_every_page {
-            // The same part of the page at the same zoom, the view kept
-            // where it was from the page's centre (#4538: it was kept from
-            // the top left corner, so a page of another size jumped).
-            let r = self.page_rect();
-            let z = self.view.zoom;
+        // The same part of the page at the same zoom, the view kept where
+        // it was from the page's centre (#4538: it was kept from the top
+        // left corner, so a page of another size jumped).
+        let same_place = |app: &mut Self| {
+            let r = app.page_rect();
+            let z = app.view.zoom;
             let (lc, rc) = (left.center(), r.center());
-            self.view.origin.x += (lc.x - rc.x) as f32 * z;
-            self.view.origin.y -= (lc.y - rc.y) as f32 * z;
+            app.view.origin.x += (lc.x - rc.x) as f32 * z;
+            app.view.origin.y -= (lc.y - rc.y) as f32 * z;
+        };
+        if self.settings.same_view_on_every_page {
+            same_place(self);
             return;
         }
         match self.page_views.get(&new).copied() {
@@ -13427,6 +13436,9 @@ impl App {
                 let z = self.view.zoom;
                 self.view.origin = egui::pos2(c.x - mid.x as f32 * z, c.y + mid.y as f32 * z);
             }
+            // A page not shown yet opens at the same place from its
+            // centre as the page left, not centred in the window (#4538).
+            None if self.canvas_rect.width() > 0.0 && self.canvas_rect.height() > 0.0 => same_place(self),
             None => self.centre_page_at_zoom(),
         }
     }

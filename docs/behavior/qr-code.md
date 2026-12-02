@@ -56,6 +56,23 @@ code) changes nothing and is shown in red.
 
 New objects encode `https://github.com/tracedraw/tracedraw`, black on white.
 
+## Error correction, margin and frame (#4637)
+
+- **Error correction**: Automatic (medium, or high with room kept for a
+  logo), Low (7 %, the smallest code), Medium (15 %), Medium-high (25 %)
+  or High (30 %, the largest code). The level changes the number of
+  pixels; Validate reads every level back.
+- **Margin**: the light quiet zone round the code, in the document's
+  unit; two pixels unless set, 0 puts the code at the object's edge.
+- **Frame line** (Border and Label frames): its width; 0.6 of a pixel
+  unless set. **Text size** (Label frame): the band's text in points;
+  sized to the band unless set.
+- Square pixels are always one merged outline per patch of touching
+  pixels, so a code is never a grid of separate squares.
+- Saved in `qr` as `ec`, `margin_mm`, `frame_width_mm` and
+  `frame_text_pt`, written only when set
+  (`error_correction_margin_and_frame_settings`).
+
 ## Files
 
 - `.tdraw`: the group keeps its settings in `qr` (kind, fields,

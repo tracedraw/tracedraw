@@ -86,9 +86,14 @@ Checked by `ui::propbar::tests::the_page_size_list_offers_a_custom_size`,
 ## The zoom when going to another page or turning it
 
 Going to another page (its tab, Page Up and Page Down, the navigator)
-keeps the zoom: a page shown before comes back as it was left in that
-window, zoom and position; one not shown yet is centred in the window at
-the zoom in use. Portrait and Landscape on the property bar keep the
+keeps the view: with Options > Zoom, Pan, Same view on every page (on by
+default, and turned on once for older preferences, #4878) every page
+shows at the same zoom with the view at the same place from its centre.
+With it off it keeps the zoom: a page shown before comes back as it was left in that
+window, zoom and position; one not shown yet opens at the zoom in use
+with the view at the same place from its centre as on the page left, so
+a page of another size shows the same part (#4538,
+`multipage::tests::a_new_page_opens_at_the_same_place_from_its_centre`). Portrait and Landscape on the property bar keep the
 zoom and the page's centre where it was on screen. Each fitted the page
 to the window (#3434,
 `multipage::tests::pages_keep_the_zoom_when_gone_to_and_turned`);

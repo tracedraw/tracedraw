@@ -386,6 +386,7 @@ impl App {
             cmds.push(Command::ReplaceColors {
                 pairs: change.pairs,
                 shapes: Vec::new(),
+                parts: Default::default(),
             });
         }
         let _ = self.engine.run_batch("Color Styles", &cmds);

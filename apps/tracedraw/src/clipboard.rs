@@ -139,7 +139,12 @@ fn prepare_paste_content(
     {
         return Ok(PreparedPaste::Internal);
     }
-    if content.files.is_empty() {
+    // Cells a spreadsheet copied come with a metafile of them: the cells
+    // make a table, not the metafile's drawing (#4633: the desktop paste
+    // read here took the metafile, so spreadsheet cells never pasted as
+    // a table on Windows).
+    let cells = pasted_cells(&content);
+    if content.files.is_empty() && !cells {
         if let Some(bytes) = content.vector.take() {
             if let Some(shapes) = parse_vector_shapes(&bytes) {
                 return Ok(PreparedPaste::Vector(shapes));
@@ -194,6 +199,18 @@ fn read_native_image() -> Result<Option<image::RgbaImage>, String> {
             })
             .transpose()
     }
+}
+
+/// Whether the clipboard's text is cells a spreadsheet copied (with the
+/// vector picture it puts beside them, one row or column counts too), so
+/// the paste makes a table of them, not the picture (#4633, #4555).
+fn pasted_cells(content: &ClipboardContent) -> bool {
+    let had_vector = content.vector.is_some();
+    content.text.as_deref().is_some_and(|t| {
+        crate::table_clipboard::looks_tabular(t)
+            || t.contains('\t')
+            || (had_vector && crate::table_clipboard::spreadsheet_cells(t))
+    })
 }
 
 /// What the system clipboard currently offers.
@@ -1707,12 +1724,7 @@ impl App {
         // One column of cells has no tab: with the metafile beside it, its
         // lines each ended make cells too, in their own characters (#4555:
         // Cyrillic cells came in as the metafile's question marks).
-        let had_vector = content.vector.is_some();
-        let cells = content.text.as_deref().is_some_and(|t| {
-            crate::table_clipboard::looks_tabular(t)
-                || t.contains('\t')
-                || (had_vector && crate::table_clipboard::spreadsheet_cells(t))
-        });
+        let cells = pasted_cells(&content);
         if content.files.is_empty() && !cells {
             if let Some(bytes) = content.vector.take() {
                 if self.paste_vector(&bytes) {
@@ -3249,6 +3261,39 @@ mod tests {
         assert_eq!(shape_count(&app), 1);
         assert!(!is_bitmap(&app));
         assert_ne!(app.status, tr("status.pasting"));
+    }
+
+    /// #4633: cells a spreadsheet copied, with the metafile of them it
+    /// puts beside them, paste as a table on the desktop too; the paste
+    /// read there took the metafile's drawing.
+    #[test]
+    #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+    fn spreadsheet_cells_with_their_metafile_paste_as_a_table_on_the_desktop() {
+        let svg = br#"<svg xmlns="http://www.w3.org/2000/svg" width="100" height="100"><rect x="10" y="10" width="30" height="20"/></svg>"#;
+        for text in ["Name\tQty\r\nPen\t3\r\n", "Pen\r\nInk\r\nPaper\r\n"] {
+            let mut app = App::headless();
+            let send = pending_paste(&mut app, None);
+            let prepared = prepare_paste_content(
+                ClipboardContent {
+                    text: Some(text.into()),
+                    vector: Some(svg.to_vec()),
+                    ..Default::default()
+                },
+                None,
+                None,
+                || Ok(None),
+            );
+            assert!(matches!(prepared, Ok(PreparedPaste::External { .. })), "{text:?}");
+            send.send(prepared).unwrap_or_else(|_| panic!("receiver"));
+            app.poll_clipboard_paste();
+            let kinds: Vec<bool> = app
+                .doc()
+                .all_layers()
+                .flat_map(|l| l.shapes.iter())
+                .map(|s| matches!(s.kind, ShapeKind::Table { .. }))
+                .collect();
+            assert_eq!(kinds, vec![true], "{text:?}: one table");
+        }
     }
 
     #[test]

@@ -2367,6 +2367,13 @@ fn draw_anchors(app: &App, painter: &Painter) {
                 shown.push((id, false));
             }
         }
+        // An end of a connector dragged with the Shape tool: the anchors
+        // of the object it would join (#3860).
+        (Tool::Shape, Drag::Node { .. } | Drag::NodeMove { .. }) => {
+            if let Some(id) = app.pointer_page.and_then(|p| app.connector_end_target(p)) {
+                shown.push((id, false));
+            }
+        }
         _ => {}
     }
     for (id, editing) in shown {

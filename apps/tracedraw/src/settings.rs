@@ -1342,7 +1342,7 @@ fn default_desktop() -> [u8; 3] {
 }
 
 /// How many one-time upgrades `Settings::upgrade` knows.
-const UPGRADES: u32 = 10;
+const UPGRADES: u32 = 11;
 
 fn default_outline_units() -> String {
     "pt".into()
@@ -2951,7 +2951,8 @@ impl Default for Settings {
             wheel_zoom_centers: false,
             ctrl_wheel_zooms: false,
             smooth_zoom: true,
-            same_view_on_every_page: false,
+            // Going to another page keeps the view (#4878, #4538).
+            same_view_on_every_page: true,
             light_zoom: false,
             benchmarks: Vec::new(),
             benchmark_resume: None,
@@ -3257,6 +3258,12 @@ impl Settings {
                     c.clear();
                 }
             }
+        }
+        // Same view on every page came on for new preferences (#4878,
+        // #4538: going to another page should keep the view). On once;
+        // switched off afterwards it stays off.
+        if self.upgrades < 11 {
+            self.same_view_on_every_page = true;
         }
         self.upgrades = self.upgrades.max(UPGRADES);
         self.migrate_ai();

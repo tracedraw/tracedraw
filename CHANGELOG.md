@@ -6,6 +6,15 @@ full, row-by-row status.
 
 ## Unreleased
 
+- Replace Color can change a color in fills only or in outlines only, besides both (#4704).
+- QR codes: Properties sets the error correction (Low 7 % to High 30 %, or automatic), the light margin round the code, and the frame's line width and its text size (#4637, #4511).
+- Paste: cells copied in a spreadsheet paste as a table on Windows and Linux too; the desktop paste took the spreadsheet's drawing of them (#4633).
+- Going to another page keeps the view: Same view on every page is on by default (turned on once for older preferences), and with it off a page not shown yet opens at the same place from its centre instead of centred (#4878, #4538).
+- Connectors: dragging an end with the Shape tool shows the anchors of the object under the pointer (#3860).
+- Effects list: Edit on an effect switches to the tool that edits it besides opening its panel (#4536).
+- Layout > Edit Across Layers switches the Objects panel's setting and can take a shortcut (#4873).
+- Text: the Character section's OpenType row has a numbered toggle for each stylistic set the font has (ss01 to ss20) (#4893).
+- Export: PDF compression (Compress pictures, Target file size and page size) starts off at each export instead of being kept (#4617).
 - Objects panel: in a long layer the rows out of sight are laid out together, a collapsed layer no longer walks its objects with nothing selected, and the Properties fill winding and Summary no longer copy or rescan the selection every frame (#4521).
 - Drawing: an instance of a plain symbol off the view is left out of the bands' lists like any plain object, instead of being queued in every band (#4557).
 - Canvas: once the view rests, a page with large meshes, conical, square or point gradients or textures is drawn once more at full quality, so the picture left on screen is as sharp as an export (#4902).

@@ -504,6 +504,9 @@ pub enum Command {
         /// drawing (#3534).
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         shapes: Vec<ShapeId>,
+        /// Every use, or only fills or only outlines (#4704).
+        #[serde(default, skip_serializing_if = "crate::color_convert::ColorParts::is_all")]
+        parts: crate::color_convert::ColorParts,
     },
     /// Move `shapes` directly in front of (or behind) `reference` in its layer.
     OrderRelative {
@@ -1902,15 +1905,11 @@ impl Command {
             Command::ReplaceFontFamily { from, to } => {
                 doc.replace_font_family(from, to);
             }
-            Command::ReplaceColors { pairs, shapes } => {
-                if shapes.is_empty() {
-                    crate::color_convert::replace_colors(doc, pairs);
-                } else {
-                    for id in shapes {
-                        any(doc, *id)?;
-                    }
-                    crate::color_convert::replace_colors_in(doc, shapes, pairs);
+            Command::ReplaceColors { pairs, shapes, parts } => {
+                for id in shapes {
+                    any(doc, *id)?;
                 }
+                crate::color_convert::replace_color_parts(doc, shapes, pairs, *parts);
             }
             Command::OrderRelative {
                 shapes,

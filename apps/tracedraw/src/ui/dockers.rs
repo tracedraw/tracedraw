@@ -3130,6 +3130,42 @@ fn qr_section(
                     }
                     ui.end_row();
                 }
+                if next.symbol == tracedraw_core::QrSymbol::Qr {
+                    // Error correction (#4637).
+                    ui.label(tr("qr.ec")).rich_tip(tr("qr.ec_tip"));
+                    crate::ui::keynav::ComboBox::from_id_salt(("qr_ec", id.raw()))
+                        .selected_text(tr(next.ec.key()))
+                        .show_ui(ui, |ui| {
+                            for e in tracedraw_core::QrEc::ALL {
+                                if ui.selectable_label(next.ec == e, tr(e.key())).clicked() && e != next.ec {
+                                    next.ec = e;
+                                    changed = true;
+                                }
+                            }
+                        });
+                    ui.end_row();
+                }
+                // The light margin round the code (#4637).
+                ui.label(tr("qr.margin")).rich_tip(tr("qr.margin_tip"));
+                {
+                    let units = app.units;
+                    let mut v = units.from_mm(crate::qr::quiet_mm(&next));
+                    if ui
+                        .add(
+                            crate::ui::field::NumField::new(&mut v)
+                                .speed(0.05)
+                                .max_decimals(2)
+                                .range(0.0..=units.from_mm(100.0))
+                                .suffix(format!(" {}", units.short())),
+                        )
+                        .rich_tip(tr("qr.margin_tip"))
+                        .changed()
+                    {
+                        next.margin_mm = Some(units.to_mm(v).clamp(0.0, 100.0));
+                        changed = true;
+                    }
+                }
+                ui.end_row();
                 ui.label(tr("qr.frame"));
                 crate::ui::keynav::ComboBox::from_id_salt(("qr_frame", id.raw()))
                     .selected_text(tr(next.frame.key()))
@@ -3144,7 +3180,45 @@ fn qr_section(
                         }
                     });
                 ui.end_row();
+                if next.frame != QrFrame::None {
+                    // The frame's line and its text's size (#4637).
+                    ui.label(tr("qr.frame_width"));
+                    let units = app.units;
+                    let pixel = next.pixel_mm.max(0.01);
+                    let mut v = units.from_mm(next.frame_width_mm.unwrap_or(pixel * 0.6));
+                    if ui
+                        .add(
+                            crate::ui::field::NumField::new(&mut v)
+                                .speed(0.02)
+                                .max_decimals(2)
+                                .range(units.from_mm(0.05)..=units.from_mm(50.0))
+                                .suffix(format!(" {}", units.short())),
+                        )
+                        .changed()
+                    {
+                        next.frame_width_mm = Some(units.to_mm(v).clamp(0.05, 50.0));
+                        changed = true;
+                    }
+                    ui.end_row();
+                }
                 if next.frame == QrFrame::Label {
+                    ui.label(tr("qr.frame_text_size"));
+                    let band = crate::qr::label_band_mm(&next);
+                    let mut pt = next.frame_text_pt.unwrap_or((band * 0.55) / 25.4 * 72.0);
+                    if ui
+                        .add(
+                            crate::ui::field::NumField::new(&mut pt)
+                                .speed(0.2)
+                                .max_decimals(1)
+                                .range(1.0..=500.0)
+                                .suffix(" pt"),
+                        )
+                        .changed()
+                    {
+                        next.frame_text_pt = Some(pt.clamp(1.0, 500.0));
+                        changed = true;
+                    }
+                    ui.end_row();
                     ui.label(tr("qr.frame_text"));
                     let edit_id = egui::Id::new(("qr_frame_text", id.raw()));
                     let mut text: String = ui

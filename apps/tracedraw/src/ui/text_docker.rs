@@ -1049,6 +1049,21 @@ const FEATURE_BUTTONS: [(&str, &str); 13] = [
     ("swsh", "docker.swash"),
 ];
 
+/// The stylistic sets among a font's features `has` (ss01 to ss20), with
+/// their numbers, in order (#4893).
+pub(crate) fn stylistic_sets(has: &[String]) -> Vec<(String, u8)> {
+    let mut sets: Vec<(String, u8)> = has
+        .iter()
+        .filter_map(|f| {
+            let n: u8 = f.strip_prefix("ss")?.parse().ok()?;
+            (f.len() == 4 && (1..=20).contains(&n)).then(|| (f.clone(), n))
+        })
+        .collect();
+    sets.sort_by_key(|(_, n)| *n);
+    sets.dedup();
+    sets
+}
+
 /// Features of which only one is drawn at a time: turning one on turns
 /// the other off.
 const EXCLUSIVE_FEATURES: [(&str, &str); 1] = [("lnum", "onum")];
@@ -1187,6 +1202,29 @@ fn feature_buttons(app: &mut App, ui: &mut Ui, sp: &TextSpan) {
                         }
                     }
                 });
+            }
+        }
+        // The stylistic sets the font has (ss01 to ss20), each a numbered
+        // toggle (#4893).
+        let sets = stylistic_sets(&has);
+        if !sets.is_empty() {
+            ui.add_space(6.0);
+            ui.label(tr("docker.stylistic_sets"))
+                .rich_tip(crate::ui::tips::keyed("docker.stylistic_sets"));
+            for (tag, n) in sets {
+                let on = sp.feature_on(&tag);
+                let name = crate::i18n::trf("docker.stylistic_set", &[("n", &n.to_string())]);
+                if ui
+                    .add(
+                        egui::Button::selectable(on, egui::RichText::new(n.to_string()).size(11.0))
+                            .min_size(Vec2::new(22.0, 22.0)),
+                    )
+                    .rich_tip(format!("{name}\n{}", tr("docker.stylistic_sets_desc")))
+                    .clicked()
+                {
+                    let setting = Some(!on);
+                    edit_spans(app, move |s| s.set_feature(&tag, setting));
+                }
             }
         }
         ui.add_space(6.0);
@@ -2293,6 +2331,25 @@ mod tests {
             let mut out = ctx.run_ui(input(events), |ui| text_docker(app, ui));
             out.textures_delta.clear();
         }
+    }
+
+    /// #4893: the stylistic sets a font has, ss01 to ss20, in order;
+    /// other features and out-of-range tags are not sets.
+    #[test]
+    fn stylistic_sets_are_found_among_the_fonts_features() {
+        let has: Vec<String> = ["kern", "ss03", "liga", "ss01", "ss20", "ss21", "ss1", "ssxx"]
+            .iter()
+            .map(|s| s.to_string())
+            .collect();
+        assert_eq!(
+            stylistic_sets(&has),
+            vec![("ss01".to_string(), 1), ("ss03".to_string(), 3), ("ss20".to_string(), 20)]
+        );
+        // Turned on in a span, the set is one of its features.
+        let mut sp = TextSpan::new("a", "Inter", 12.0);
+        assert!(!sp.feature_on("ss03"));
+        sp.set_feature("ss03", Some(true));
+        assert!(sp.feature_on("ss03"));
     }
 
     /// The OpenType buttons (#1201): one for each feature, enabled only

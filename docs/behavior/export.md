@@ -320,6 +320,10 @@ with Remember the settings of the last export on, from earlier ones
 dialog's choices, and Export for Web and Office keep their own (#617,
 `prefs::tests::each_export_format_comes_back_as_it_was_last_exported`).
 
+The PDF compression (Compress pictures, Target file size and their page
+size) is for one file: it is never kept, so each export starts with it
+off until it is ticked again (#4617).
+
 ## Checks
 
 - `export::tests::the_export_preview_shows_the_page_and_estimates_the_size`

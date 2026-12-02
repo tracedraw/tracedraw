@@ -286,6 +286,23 @@ pub fn edit_docker(e: &Effect) -> crate::app::DockerTab {
     }
 }
 
+/// The tool that edits `e` on the page, when it has one (#4536): Edit in
+/// the effects list switches to it, besides opening its panel.
+pub fn edit_tool(e: &Effect) -> Option<crate::tools::Tool> {
+    use crate::tools::Tool as T;
+    match e {
+        Effect::Contour { .. } => Some(T::Contour),
+        Effect::Blend { .. } => Some(T::Blend),
+        Effect::Distort(_) => Some(T::Distort),
+        Effect::Envelope { .. } | Effect::MeshEnvelope { .. } => Some(T::Envelope),
+        Effect::Extrude { .. } => Some(T::Extrude),
+        Effect::BlockShadow { .. } => Some(T::BlockShadow),
+        Effect::InnerShadow { .. } => Some(T::InnerShadow),
+        Effect::Transparency { .. } => Some(T::Transparency),
+        _ => None,
+    }
+}
+
 /// Where a hidden drop shadow is kept (#4454): in the object's own data,
 /// so it comes back as it was, and saved with the drawing.
 pub const PARKED_SHADOW_KEY: &str = "tracedraw.parked_shadow";
@@ -498,7 +515,7 @@ pub fn stack_rows(app: &mut App, ui: &mut Ui, shape: &Shape) {
                     .rich_tip(crate::ui::tips::pair("docker.edit_effect", "effects.edit_desc"))
                     .clicked()
                 {
-                    edit = Some(edit_docker(effect));
+                    edit = Some((edit_docker(effect), edit_tool(effect)));
                     // Set in Layer Effects: its entry lights up there (#4350).
                     if let Some(kind) = crate::ui::layer_effects::Kind::ALL
                         .into_iter()
@@ -510,8 +527,14 @@ pub fn stack_rows(app: &mut App, ui: &mut Ui, shape: &Shape) {
             });
         });
     }
-    if let Some(tab) = edit {
+    if let Some((tab, tool)) = edit {
         app.open_docker(tab);
+        // The tool that edits it on the page, the object selected
+        // (#4536).
+        if let Some(tool) = tool {
+            app.select(vec![shape.id]);
+            app.set_tool(tool);
+        }
     }
     // An effect taken away keeps its values for Layer Effects (#4242).
     if let Some(Change::Remove(i)) = &change {
@@ -575,6 +598,22 @@ impl App {
 
 #[cfg(test)]
 mod tests {
+
+    /// #4536: Edit on an effect's row switches to the tool that edits
+    /// it on the page, when there is one.
+    #[test]
+    fn edit_switches_to_the_effects_tool() {
+        use crate::tools::Tool;
+        use tracedraw_core::live::Effect;
+        let transparency = Effect::Transparency {
+            mask: tracedraw_core::Fill::None,
+            merge: Default::default(),
+            target: 2,
+        };
+        assert_eq!(super::edit_tool(&transparency), Some(Tool::Transparency));
+        assert_eq!(super::edit_tool(&Effect::Feather { radius: 1.0 }), None);
+        assert_eq!(super::edit_tool(&Effect::FillOpacity { opacity: 0.5 }), None);
+    }
 
     /// The drop shadow's row (#4454): its eye switches it off, kept in the
     /// object, and on again as it was; remove takes it, a hidden one too.
