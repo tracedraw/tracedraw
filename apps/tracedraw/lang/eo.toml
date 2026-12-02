@@ -13321,3 +13321,5 @@ impact.taper = "Pintigi" # mt
 impact.taper_desc = "Ĉiu radio mallarĝiĝas al pinto ĉe sia interna fino; malŝaltite ĝi tenas sian larĝon." # mt
 impact.shuffle = "Miksi" # mt
 impact.shuffle_desc = "Elektas alian hazardan dividon de longoj kaj larĝoj." # mt
+edit_fill.folder_names = "Montri dosiernomojn" # mt
+edit_fill.folder_none = "Elektu dosierujon de bildoj por vidi ilin ĉi tie; klako sur unu faras ĝin la kahelo." # mt

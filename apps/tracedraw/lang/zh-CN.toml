@@ -13328,3 +13328,5 @@ impact.taper = "收尖" # mt
 impact.taper_desc = "每条射线在内端收成尖点；关闭时保持宽度。" # mt
 impact.shuffle = "打乱" # mt
 impact.shuffle_desc = "选择另一种随机的长度和宽度分布。" # mt
+edit_fill.folder_names = "显示文件名" # mt
+edit_fill.folder_none = "选择一个图片文件夹即可在此看到图片；单击其中一张即可将其作为图块。" # mt

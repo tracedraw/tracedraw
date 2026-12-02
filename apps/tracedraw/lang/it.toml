@@ -13328,3 +13328,5 @@ impact.taper = "Appuntisci" # mt
 impact.taper_desc = "Ogni raggio si restringe a punta all'estremità interna; disattivato, mantiene la larghezza." # mt
 impact.shuffle = "Mescola" # mt
 impact.shuffle_desc = "Sceglie un'altra distribuzione casuale di lunghezze e larghezze." # mt
+edit_fill.folder_names = "Mostra i nomi dei file" # mt
+edit_fill.folder_none = "Scegli una cartella di immagini per vederle qui; un clic su una la rende la piastrella." # mt

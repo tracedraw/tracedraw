@@ -24,6 +24,7 @@ use egui::{Color32, Pos2, Rect, Sense, Stroke as EStroke, Ui, Vec2};
 use tracedraw_core::geometry::{Point as GPoint, Rect as GRect, Vec2 as GVec2};
 use tracedraw_core::patch::{FillField, FillMix};
 use tracedraw_core::style::{Fountain, FountainHandles, FountainKind, FountainRepeat, Stop};
+use crate::ui::pattern_pick::{PatternAction, PatternPickers};
 use tracedraw_core::{Color, Fill};
 
 /// What the dialog keeps while it is open.
@@ -54,6 +55,9 @@ pub struct EditFillState {
     /// The gradient node a drag in the preview holds, and how far it was
     /// from the press (it keeps that distance from the pointer).
     pub drag: Option<(FountainHandle, Vec2)>,
+    /// The pattern folder's pictures are listed with their file names,
+    /// else as a grid of larger thumbnails (#3323).
+    pub folder_names: bool,
 }
 
 /// Width of the band of colours.
@@ -110,6 +114,7 @@ impl App {
             shown: None,
             bounds,
             drag: None,
+            folder_names: self.settings.pattern_folder_names,
         }));
     }
 
@@ -175,10 +180,15 @@ impl App {
 pub fn dialog(app: &mut App, ctx: &egui::Context, st: &mut EditFillState, close: &mut bool) {
     let mut ok = false;
     let mut help = false;
+    // The drawing's patterns and the pattern folder, for the vector and
+    // bitmap pattern pickers as the Properties panel has them (#3323).
+    let fetch = || app.pattern_library();
+    let mut pk = crate::ui::pattern_pick::PatternPickers::new(&fetch);
+    pk.folder = app.settings.pattern_folder.clone();
     crate::ui::dialogs::window(ctx, tr("edit_fill.title")).show(ctx, |ui| {
-        kinds(ui, st);
+        kinds(ui, st, &mut pk);
         ui.separator();
-        page(ui, st);
+        page(ui, st, &mut pk);
         ui.add_space(6.0);
         ui.horizontal(|ui| {
             help = ui
@@ -200,6 +210,42 @@ pub fn dialog(app: &mut App, ctx: &egui::Context, st: &mut EditFillState, close:
             ok = crate::ui::dialogs::ok_cancel(ui, close);
         });
     });
+    let action = pk.action;
+    let file = pk.file.take();
+    drop(pk);
+    if st.folder_names != app.settings.pattern_folder_names {
+        app.settings.pattern_folder_names = st.folder_names;
+        app.save_settings();
+    }
+    if let Some(f) = file {
+        set_bitmap_from_file(app, st, &f);
+    }
+    match action {
+        Some(PatternAction::ImportBitmap) => {
+            // The picture becomes the dialog's fill, not the selection's.
+            crate::files::Dialog::new()
+                .add_filter(
+                    tr("file.images"),
+                    &crate::ui::pattern_pick::PICTURE_EXTENSIONS,
+                )
+                .pick_file(app, |app, path| {
+                    let mut dialog =
+                        std::mem::replace(&mut app.dialog, crate::ui::dialogs::Dialog::None);
+                    if let crate::ui::dialogs::Dialog::EditFill(st) = &mut dialog {
+                        set_bitmap_from_file(app, st, &path);
+                    }
+                    app.dialog = dialog;
+                });
+        }
+        Some(PatternAction::ChooseFolder) => app.run_pattern_action(PatternAction::ChooseFolder),
+        Some(other) => {
+            // Making a pattern takes the place of this dialog.
+            app.end_edit_fill_preview();
+            app.run_pattern_action(other);
+            return;
+        }
+        None => {}
+    }
     if help {
         app.open_dialog_help();
     }
@@ -213,8 +259,24 @@ pub fn dialog(app: &mut App, ctx: &egui::Context, st: &mut EditFillState, close:
     }
 }
 
+/// The picture at `path` as the dialog's bitmap pattern, keeping the
+/// placement of the pattern it replaces.
+fn set_bitmap_from_file(app: &mut App, st: &mut EditFillState, path: &std::path::Path) {
+    match crate::ui::pattern_pick::bitmap_pattern_from_file(path) {
+        Ok(p) => {
+            let placement = match &st.fill {
+                Fill::Pattern(old) => *old.placement(),
+                _ => Default::default(),
+            };
+            st.fill = Fill::Pattern(p.with_placement(placement));
+            st.touched = vec![FillField::All];
+        }
+        Err(e) => app.status = e,
+    }
+}
+
 /// The chosen kind's settings in a box of [`PAGE`] size.
-fn page(ui: &mut Ui, st: &mut EditFillState) {
+fn page(ui: &mut Ui, st: &mut EditFillState, pk: &mut PatternPickers) {
     let kind = tracedraw_core::patch::fill_kind(&st.fill);
     ui.allocate_ui_with_layout(PAGE, egui::Layout::top_down(egui::Align::Min), |ui| {
         ui.set_min_size(PAGE);
@@ -225,12 +287,12 @@ fn page(ui: &mut Ui, st: &mut EditFillState) {
             .max_width(PAGE.x)
             .max_height(PAGE.y)
             .auto_shrink([false, false])
-            .show(ui, |ui| page_contents(ui, st));
+            .show(ui, |ui| page_contents(ui, st, pk));
     });
 }
 
 /// The settings of the fill's kind (what [`page`] boxes).
-fn page_contents(ui: &mut Ui, st: &mut EditFillState) {
+fn page_contents(ui: &mut Ui, st: &mut EditFillState, pk: &mut PatternPickers) {
     match &mut st.fill {
         Fill::None => {
             ui.label(egui::RichText::new(tr("edit_fill.no_fill")).color(Tokens::text_dim()));
@@ -246,9 +308,15 @@ fn page_contents(ui: &mut Ui, st: &mut EditFillState) {
                         p,
                         &Default::default(),
                         &mut Vec::new(),
-                        None,
+                        Some(&mut *pk),
                     )
                 });
+                // A folder of pictures beside a bitmap pattern, to swap
+                // its picture for another with one click (#3323).
+                if matches!(p, tracedraw_core::Pattern::Bitmap { .. }) {
+                    ui.add_space(12.0);
+                    ui.vertical(|ui| folder_column(ui, pk, &mut st.folder_names));
+                }
             });
         }
         Fill::Texture(t) => {
@@ -267,25 +335,59 @@ fn page_contents(ui: &mut Ui, st: &mut EditFillState) {
     }
 }
 
-/// The fill types as pictures: none, uniform, gradient, pattern, texture,
-/// mesh, procedural.
-fn kinds(ui: &mut Ui, st: &mut EditFillState) {
-    let kind = tracedraw_core::patch::fill_kind(&st.fill);
+/// Width of the pattern folder's column beside a bitmap pattern.
+const FOLDER_W: f32 = 236.0;
+
+/// The pattern folder beside a bitmap pattern (#3323): the button that
+/// chooses it, its name, whether its pictures show their file names,
+/// and the pictures, the one clicked becoming the tile.
+fn folder_column(ui: &mut Ui, pk: &mut PatternPickers, names: &mut bool) {
+    ui.set_width(FOLDER_W);
+    let can = matches!(
+        crate::files::FolderUse::PatternFolder.action(),
+        crate::files::FolderAction::PickFolder(_)
+    );
+    let tip = crate::files::FolderUse::PatternFolder
+        .tip()
+        .unwrap_or("docker.pattern_folder_tip");
+    if ui
+        .add_enabled(can, crate::ui::btn_icons::Ib::new("docker.pattern_folder"))
+        .rich_tip(tr(tip))
+        .clicked()
+    {
+        pk.action = Some(PatternAction::ChooseFolder);
+    }
+    let Some(dir) = pk.folder.clone() else {
+        ui.label(egui::RichText::new(tr("edit_fill.folder_none")).color(Tokens::text_dim()));
+        return;
+    };
+    let name = dir
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_else(|| dir.display().to_string());
+    ui.label(crate::i18n::trf("docker.pattern_folder_n", &[("f", &name)]))
+        .rich_tip(dir.display().to_string());
+    ui.checkbox(names, tr("edit_fill.folder_names"));
+    egui::ScrollArea::vertical()
+        .id_salt("edit_fill_folder")
+        .max_height(PAGE.y - 90.0)
+        .auto_shrink([false, true])
+        .show(ui, |ui| {
+            if let Some(f) = crate::ui::pattern_pick::folder_pictures_shown(ui, &dir, *names) {
+                pk.file = Some(f);
+            }
+        });
+}
+
+/// The fill types as pictures, as the Properties panel has them: none,
+/// uniform, gradient, two-colour, vector and bitmap pattern, texture,
+/// mesh, procedural (#3323).
+fn kinds(ui: &mut Ui, st: &mut EditFillState, pk: &mut PatternPickers) {
+    let kind = crate::ui::dockers::fill_kind_shown(&st.fill);
     let shown = (!st.mix.kind || !st.touched.is_empty()).then_some(kind);
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = 2.0;
-        for (i, key) in [
-            "docker.fill_none",
-            "docker.fill_uniform",
-            "docker.fill_fountain",
-            "docker.fill_pattern",
-            "docker.fill_texture",
-            "docker.fill_mesh",
-            "docker.fill_procedural",
-        ]
-        .iter()
-        .enumerate()
-        {
+        for (i, key) in crate::ui::dockers::FILL_KINDS.iter().copied() {
             let (rect, resp) = ui.allocate_exact_size(Vec2::new(34.0, 30.0), Sense::click());
             if shown == Some(i) {
                 ui.painter().rect_filled(rect, 3.0, Tokens::tool_active());
@@ -298,12 +400,52 @@ fn kinds(ui: &mut Ui, st: &mut EditFillState) {
                 i,
             );
             if resp.rich_tip(tr(key)).clicked() && shown != Some(i) {
-                st.fill = new_of_kind(&st.fill, i);
-                st.touched = vec![FillField::All];
-                st.node = 0;
+                if i == 7 || i == 8 {
+                    pattern_of_kind(st, pk, i == 7);
+                } else {
+                    st.fill = new_of_kind(&st.fill, i);
+                    st.touched = vec![FillField::All];
+                    st.node = 0;
+                }
             }
         }
     });
+}
+
+/// The vector (or bitmap) pattern button: the first one the drawing
+/// holds; for a bitmap, else a picture on the page or the first of the
+/// pattern folder; with none, the way to make one.
+fn pattern_of_kind(st: &mut EditFillState, pk: &mut PatternPickers, vector: bool) {
+    let placement = match &st.fill {
+        Fill::Pattern(p) => *p.placement(),
+        _ => Default::default(),
+    };
+    let lib = pk.library();
+    let found = if vector {
+        lib.vector.first().cloned()
+    } else {
+        lib.bitmap
+            .first()
+            .cloned()
+            .or_else(|| lib.picture_pattern(0))
+    };
+    if let Some(p) = found {
+        st.fill = Fill::Pattern(p.with_placement(placement));
+        st.touched = vec![FillField::All];
+        return;
+    }
+    if vector {
+        pk.action = Some(PatternAction::CreateVector);
+        return;
+    }
+    let first = pk
+        .folder
+        .as_deref()
+        .and_then(|d| crate::ui::pattern_pick::folder_pictures(d).into_iter().next());
+    match first {
+        Some(f) => pk.file = Some(f),
+        None => pk.action = Some(PatternAction::ImportBitmap),
+    }
 }
 
 /// A fill of kind `i` (as [`kinds`] lists them) from `from`'s colour.
@@ -1135,6 +1277,67 @@ mod tests {
         assert!((f.stops[0].mid - 0.2).abs() < 1e-9);
     }
 
+    /// #3323: Edit Fill has the bitmap pattern button; with no bitmap in
+    /// the drawing it takes the pattern folder's first picture, a picture
+    /// clicked there replaces the tile, the folder column draws in both
+    /// ways, and OK puts the picture on the selection.
+    #[test]
+    fn edit_fill_takes_a_bitmap_pattern_from_the_folder() {
+        let dir = std::env::temp_dir().join(format!("td-edit-fill-folder-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("dir");
+        let png = |w, h| {
+            let mut pm = tiny_skia::Pixmap::new(w, h).unwrap();
+            pm.fill(tiny_skia::Color::from_rgba8(0, 128, 255, 255));
+            pm.encode_png().unwrap()
+        };
+        std::fs::write(dir.join("a.png"), png(4, 2)).expect("a");
+        std::fs::write(dir.join("b.png"), png(6, 3)).expect("b");
+        let mut app = App::headless();
+        let id = app
+            .new_shape(ShapeKind::Rect {
+                rect: tracedraw_core::geometry::Rect::new(10.0, 10.0, 30.0, 30.0),
+                radius: 0.0,
+                corners: None,
+            })
+            .expect("rect");
+        app.select(vec![id]);
+        app.settings.pattern_folder = Some(dir.clone());
+        app.open_edit_fill();
+        let Dialog::EditFill(mut st) = std::mem::replace(&mut app.dialog, Dialog::None) else {
+            panic!("the dialog");
+        };
+        assert!(st.folder_names, "file names shown at first");
+        let fetch = crate::ui::pattern_pick::PatternLibrary::default;
+        let mut pk = PatternPickers::new(&fetch);
+        pk.folder = Some(dir.clone());
+        pattern_of_kind(&mut st, &mut pk, false);
+        let first = pk.file.take().expect("the folder's first picture");
+        set_bitmap_from_file(&mut app, &mut st, &first);
+        assert!(matches!(
+            st.fill,
+            Fill::Pattern(tracedraw_core::Pattern::Bitmap { width_px: 4, .. })
+        ));
+        assert_eq!(crate::ui::dockers::fill_kind_shown(&st.fill), 8);
+        // The column, with names and as a grid, then a picture picked.
+        let ctx = egui::Context::default();
+        for names in [true, false] {
+            let mut on = names;
+            let mut out = ctx.run_ui(Default::default(), |ui| {
+                folder_column(ui, &mut pk, &mut on);
+            });
+            out.textures_delta.clear();
+        }
+        set_bitmap_from_file(&mut app, &mut st, &dir.join("b.png"));
+        app.apply_edit_fill(&st);
+        let fill = app.doc().find_shape(id).expect("rect").fill.clone();
+        assert!(matches!(
+            fill,
+            Fill::Pattern(tracedraw_core::Pattern::Bitmap { width_px: 6, .. })
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     /// OK changes only what was changed on every selected object, with
     /// Overprint fill in the same step (#361).
     #[test]
@@ -1321,8 +1524,19 @@ mod tests {
             panic!("the dialog");
         };
         let mut st = st;
-        for i in 0..6 {
-            st.fill = new_of_kind(&st.fill, i);
+        let fetch = crate::ui::pattern_pick::PatternLibrary::default;
+        let mut pk = PatternPickers::new(&fetch);
+        pk.folder = Some(std::env::temp_dir());
+        let bitmap = Fill::Pattern(tracedraw_core::Pattern::Bitmap {
+            png: Vec::new().into(),
+            width_px: 1,
+            height_px: 1,
+            size_mm: 5.0,
+            placement: Default::default(),
+        });
+        for i in 0..7 {
+            // The seventh: a bitmap pattern with its folder column (#3323).
+            st.fill = if i == 6 { bitmap.clone() } else { new_of_kind(&st.fill, i) };
             st.node = 0;
             let mut size = egui::Vec2::ZERO;
             for _ in 0..2 {
@@ -1330,7 +1544,9 @@ mod tests {
                     crate::ui::chrome::form_style(ui);
                     ui.spacing_mut().item_spacing.y = 6.0;
                     size = ui
-                        .allocate_ui(egui::vec2(PAGE.x, 2000.0), |ui| page_contents(ui, &mut st))
+                        .allocate_ui(egui::vec2(PAGE.x, 2000.0), |ui| {
+                            page_contents(ui, &mut st, &mut pk)
+                        })
                         .response
                         .rect
                         .size();

@@ -13328,3 +13328,5 @@ impact.taper = "تدبيب حتى نقطة" # mt
 impact.taper_desc = "يضيق كل شعاع حتى نقطة عند طرفه الداخلي؛ عند الإيقاف يحتفظ بعرضه." # mt
 impact.shuffle = "خلط" # mt
 impact.shuffle_desc = "يختار توزيعًا عشوائيًا آخر للأطوال والعروض." # mt
+edit_fill.folder_names = "إظهار أسماء الملفات" # mt
+edit_fill.folder_none = "اختر مجلد صور لتظهر هنا؛ النقر على صورة يجعلها البلاطة." # mt

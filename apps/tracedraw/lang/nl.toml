@@ -13328,3 +13328,5 @@ impact.taper = "Spits toelopen" # mt
 impact.taper_desc = "Elke straal loopt aan het binnenste eind spits toe; uit, houdt hij zijn breedte." # mt
 impact.shuffle = "Schudden" # mt
 impact.shuffle_desc = "Kiest een andere willekeurige spreiding van lengtes en breedtes." # mt
+edit_fill.folder_names = "Bestandsnamen tonen" # mt
+edit_fill.folder_none = "Kies een map met afbeeldingen om ze hier te zien; een klik op een afbeelding maakt die de tegel." # mt

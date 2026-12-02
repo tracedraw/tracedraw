@@ -13328,3 +13328,5 @@ impact.taper = "Effiler en pointe" # mt
 impact.taper_desc = "Chaque rayon s'amincit en pointe à son bout intérieur ; désactivé, il garde sa largeur." # mt
 impact.shuffle = "Mélanger" # mt
 impact.shuffle_desc = "Choisit une autre répartition au hasard des longueurs et largeurs." # mt
+edit_fill.folder_names = "Afficher les noms de fichier" # mt
+edit_fill.folder_none = "Choisissez un dossier d'images pour les voir ici ; un clic sur l'une en fait le motif." # mt

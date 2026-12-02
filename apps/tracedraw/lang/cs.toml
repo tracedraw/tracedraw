@@ -13328,3 +13328,5 @@ impact.taper = "Zúžit do špičky" # mt
 impact.taper_desc = "Každý paprsek se na vnitřním konci zúží do špičky; vypnuto si drží šířku." # mt
 impact.shuffle = "Zamíchat" # mt
 impact.shuffle_desc = "Vybere jiné náhodné rozložení délek a šířek." # mt
+edit_fill.folder_names = "Zobrazit názvy souborů" # mt
+edit_fill.folder_none = "Vyberte složku obrázků, aby se zobrazily zde; klepnutím na obrázek se z něj stane dlaždice." # mt

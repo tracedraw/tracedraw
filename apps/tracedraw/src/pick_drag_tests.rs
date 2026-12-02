@@ -33376,3 +33376,32 @@ fn a_hole_in_a_filled_curve_picks_the_object_below() {
     });
     assert_eq!(app.hit_test(Point::new(50.0, 50.0)), Some(ring));
 }
+
+/// #3798: while a text is typed on the drawing, a right click on its
+/// selected letters keeps them selected, and the menu is the text's own
+/// (Cut, Copy, Paste), not the object's Properties.
+#[test]
+fn a_right_click_on_typed_text_keeps_its_selection() {
+    let (ctx, mut app, _rect) = setup();
+    tracedraw_text::install();
+    app.tool = Tool::Text;
+    app.start_text(Point::new(20.0, 100.0), None);
+    app.text_insert("hello world");
+    frame(&ctx, &mut app, Vec::new(), Modifiers::NONE);
+    if let Some(te) = app.text_edit.as_mut() {
+        te.anchor = 0;
+        te.caret = 5;
+    }
+    let id = app.text_edit.as_ref().expect("editing").shape;
+    let b = app.doc().find_shape(id).expect("text").bounds();
+    let at = app.view.to_screen(Point::new(b.x0 + b.width() * 0.2, (b.y0 + b.y1) / 2.0));
+    let none = Modifiers::NONE;
+    frame(&ctx, &mut app, vec![Event::PointerMoved(at)], none);
+    frame(&ctx, &mut app, vec![button(at, true, PointerButton::Secondary, none)], none);
+    frame(&ctx, &mut app, vec![button(at, false, PointerButton::Secondary, none)], none);
+    frame(&ctx, &mut app, Vec::new(), none);
+    assert!(app.text_edit.is_some(), "the typing goes on");
+    assert!(app.text_selection_active(), "the letters stay selected");
+    assert!(app.context_menu.is_some(), "the menu opens");
+    assert!(app.editing_text(), "the text's own menu");
+}

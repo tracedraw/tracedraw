@@ -3843,7 +3843,7 @@ pub(crate) fn fill_kind_shown(fill: &Fill) -> usize {
 /// The fill types of the type row, in order: none, uniform, gradient,
 /// two-colour pattern, vector pattern, bitmap pattern, texture, mesh,
 /// procedural.
-const FILL_KINDS: [(usize, &str); 9] = [
+pub(crate) const FILL_KINDS: [(usize, &str); 9] = [
     (0, "docker.fill_none"),
     (1, "docker.fill_uniform"),
     (2, "docker.fill_fountain"),

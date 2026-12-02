@@ -413,6 +413,10 @@ pub struct Settings {
     /// The folder of pictures the bitmap pattern picker lists as tiles
     /// (#3323).
     pub pattern_folder: Option<PathBuf>,
+    /// The pattern folder's pictures show their file names in Edit Fill,
+    /// else only larger thumbnails (#3323).
+    #[serde(default = "default_true")]
+    pub pattern_folder_names: bool,
     /// The folder exported to last: File > Export's dialog opens there
     /// (#1817).
     pub last_export_dir: Option<PathBuf>,
@@ -2874,6 +2878,7 @@ impl Default for Settings {
             spreadsheet_editor: String::new(),
             last_dir: None,
             pattern_folder: None,
+            pattern_folder_names: true,
             last_export_dir: None,
             quick_export_folders: Vec::new(),
             folder_bookmarks: Vec::new(),

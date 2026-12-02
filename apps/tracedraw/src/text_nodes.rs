@@ -1163,6 +1163,43 @@ mod tests {
         );
     }
 
+    /// #2171: the gap at the caret widens by moving the letters after
+    /// the caret; the letters before it, the one just before the caret
+    /// too, stay where they were.
+    #[test]
+    fn the_spacing_keys_move_only_the_letters_after_the_caret() {
+        use crate::text_editing::TextEdit;
+        if !has_fonts() {
+            return;
+        }
+        let (mut app, id) = text_app("hello world");
+        let xs = |app: &App| -> Vec<f64> {
+            let s = app.doc().find_shape(id).cloned().expect("text");
+            char_nodes(&s).into_iter().map(|(_, p)| p.x).collect()
+        };
+        let before = xs(&app);
+        app.text_edit = Some(TextEdit {
+            shape: id,
+            caret: 3,
+            anchor: 3,
+            goal_x: None,
+            step: None,
+            created: None,
+            typing: None,
+        });
+        assert!(app.step_char_spacing(true));
+        let after = xs(&app);
+        assert_eq!(before.len(), after.len());
+        for i in 0..3 {
+            assert!((after[i] - before[i]).abs() < 1e-6, "letter {i} stays: {before:?} {after:?}");
+        }
+        let shift = after[3] - before[3];
+        assert!(shift > 0.1, "the letters after the caret move right: {before:?} {after:?}");
+        for i in 3..after.len() {
+            assert!((after[i] - before[i] - shift).abs() < 1e-6, "{i}: {before:?} {after:?}");
+        }
+    }
+
     #[test]
     fn spacing_arrows_change_character_word_and_line_spacing() {
         if !has_fonts() {

@@ -13328,3 +13328,5 @@ impact.taper = "先を細く" # mt
 impact.taper_desc = "各線の内側の端を細く尖らせます。オフでは太さを保ちます。" # mt
 impact.shuffle = "シャッフル" # mt
 impact.shuffle_desc = "長さと太さの別のランダムな散らばりを選びます。" # mt
+edit_fill.folder_names = "ファイル名を表示" # mt
+edit_fill.folder_none = "画像のフォルダーを選ぶとここに表示されます。クリックした画像がタイルになります。" # mt

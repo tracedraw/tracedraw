@@ -13328,3 +13328,5 @@ impact.taper = "Afinar em ponta" # mt
 impact.taper_desc = "Cada raio afina até uma ponta na extremidade de dentro; desligado, mantém a largura." # mt
 impact.shuffle = "Embaralhar" # mt
 impact.shuffle_desc = "Escolhe outra distribuição aleatória de comprimentos e larguras." # mt
+edit_fill.folder_names = "Mostrar nomes dos arquivos" # mt
+edit_fill.folder_none = "Escolha uma pasta de imagens para vê-las aqui; um clique em uma a torna o ladrilho." # mt

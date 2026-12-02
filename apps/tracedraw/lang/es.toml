@@ -13328,3 +13328,5 @@ impact.taper = "Afilar en punta" # mt
 impact.taper_desc = "Cada rayo se estrecha hasta una punta en su extremo interior; desactivado, mantiene su ancho." # mt
 impact.shuffle = "Mezclar" # mt
 impact.shuffle_desc = "Elige otro reparto al azar de largos y anchos." # mt
+edit_fill.folder_names = "Mostrar nombres de archivo" # mt
+edit_fill.folder_none = "Elija una carpeta de imágenes para verlas aquí; un clic en una la convierte en el mosaico." # mt

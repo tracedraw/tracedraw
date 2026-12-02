@@ -13328,3 +13328,5 @@ impact.taper = "Spitz zulaufen" # mt
 impact.taper_desc = "Jeder Strahl läuft am inneren Ende spitz zu; aus, behält er seine Breite." # mt
 impact.shuffle = "Mischen" # mt
 impact.shuffle_desc = "Wählt eine andere zufällige Verteilung der Längen und Breiten." # mt
+edit_fill.folder_names = "Dateinamen anzeigen" # mt
+edit_fill.folder_none = "Wählen Sie einen Bilderordner, um die Bilder hier zu sehen; ein Klick auf eines macht es zur Kachel." # mt

@@ -13328,3 +13328,5 @@ impact.taper = "Meruncing" # mt
 impact.taper_desc = "Setiap sinar meruncing ke titik di ujung dalamnya; mati, lebarnya tetap." # mt
 impact.shuffle = "Acak" # mt
 impact.shuffle_desc = "Memilih sebaran acak lain untuk panjang dan lebar." # mt
+edit_fill.folder_names = "Tampilkan nama berkas" # mt
+edit_fill.folder_none = "Pilih folder gambar untuk melihatnya di sini; klik salah satu menjadikannya ubin." # mt
