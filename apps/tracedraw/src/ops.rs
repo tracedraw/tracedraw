@@ -2248,7 +2248,18 @@ impl App {
         // group by their place in it (#2640).
         let mut ordered = shapes.clone();
         ordered.sort_by_key(|s| self.z_key(s.id));
-        let target = shapes.last().cloned().unwrap_or_else(|| ordered[0].clone());
+        // Options > Edit: with objects picked one by one, Trim can cut the
+        // one picked first, so the one picked last cuts (#3898).
+        let first_is_target = op == Shaping::Trim
+            && self.settings.trim_last_cuts
+            && self.marquee_selection.as_ref() != Some(&self.selection);
+        let target = if first_is_target {
+            shapes.first()
+        } else {
+            shapes.last()
+        }
+        .cloned()
+        .unwrap_or_else(|| ordered[0].clone());
         // The object that keeps its attributes and is cut: the target, the
         // front one (Front Minus Back) or the back one (Back Minus Front).
         let kept = match op {
@@ -4033,6 +4044,32 @@ mod curves_and_target_tests {
             (b.x1 - 70.0).abs() < 1e-6 && (b.y0 - 40.0).abs() < 1e-6,
             "{b:?}"
         );
+    }
+
+    #[test]
+    fn trim_can_cut_the_object_picked_first() {
+        let blue = Fill::Solid(Color::rgb8(0, 0, 255));
+        let red = Fill::Solid(Color::rgb8(255, 0, 0));
+        // Off by default: the object picked last is cut.
+        let mut app = App::headless();
+        let (bottom, top) = two_rects(&mut app);
+        app.select(vec![bottom, top]);
+        app.shaping_with(Shaping::Trim, false, false);
+        assert_eq!(result_fill(&app, &[]), blue);
+        // On: the one picked last cuts the one picked first.
+        let mut app = App::headless();
+        app.settings.trim_last_cuts = true;
+        let (bottom, top) = two_rects(&mut app);
+        app.select(vec![bottom, top]);
+        app.shaping_with(Shaping::Trim, false, false);
+        assert_eq!(result_fill(&app, &[]), red);
+        // Weld keeps its rule.
+        let mut app = App::headless();
+        app.settings.trim_last_cuts = true;
+        let (bottom, top) = two_rects(&mut app);
+        app.select(vec![bottom, top]);
+        app.shaping_with(Shaping::Weld, false, false);
+        assert_eq!(result_fill(&app, &[]), blue);
     }
 
     #[test]

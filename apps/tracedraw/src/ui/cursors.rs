@@ -682,6 +682,20 @@ pub fn show(ctx: &egui::Context, cursor: ToolCursor, pos: Option<Pos2>) {
     }
 }
 
+/// Show `cursor` painted in the window at `pos`, never as a system
+/// pointer bitmap: it then moves with what else the frame paints (the
+/// lines to the window edges, #2996), a frame behind the mouse.
+pub fn show_painted(ctx: &egui::Context, cursor: ToolCursor, pos: Option<Pos2>) {
+    ctx.set_cursor_icon(egui::CursorIcon::None);
+    if let Some(p) = pos {
+        let painter = ctx.layer_painter(egui::LayerId::new(
+            egui::Order::Tooltip,
+            egui::Id::new("tool_cursor"),
+        ));
+        paint(&painter, cursor, p);
+    }
+}
+
 /// At the end of a frame: on Windows a pointer left hidden (a drawn
 /// pointer, or anything else that asked for `CursorIcon::None`) is the
 /// blank image instead (see [`hidden_pointer`]). Decided from the frame's

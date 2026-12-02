@@ -1515,6 +1515,11 @@ fn display_page(app: &mut App, ui: &mut Ui) {
             "options.one_transparency_tool",
             "options.one_transparency_tool_tip",
         ));
+        ui.checkbox(&mut app.settings.live_draw_size, tr("options.live_draw_size"))
+            .rich_tip(crate::ui::tips::pair(
+                "options.live_draw_size",
+                "options.live_draw_size_tip",
+            ));
         ui.checkbox(
             &mut app.settings.live_transform_preview,
             tr("options.live_transform_preview"),
@@ -1542,6 +1547,14 @@ fn display_page(app: &mut App, ui: &mut Ui) {
         .rich_tip(crate::ui::tips::pair(
             "options.clip_contents_outline",
             "options.clip_contents_outline_tip",
+        ));
+        ui.checkbox(
+            &mut app.settings.clip_frame_outline,
+            tr("options.clip_frame_outline"),
+        )
+        .rich_tip(crate::ui::tips::pair(
+            "options.clip_frame_outline",
+            "options.clip_frame_outline_tip",
         ));
         ui.checkbox(&mut app.settings.auto_pan, tr("options.auto_pan"))
             .rich_tip(crate::ui::tips::pair(
@@ -1801,6 +1814,15 @@ fn edit_page(app: &mut App, ui: &mut Ui) {
             },
         );
 
+        ui.end_row();
+        // Trim: the object picked last cuts the ones picked before it
+        // (#3898).
+        ui.label("");
+        ui.checkbox(&mut app.settings.trim_last_cuts, tr("options.trim_last_cuts"))
+            .rich_tip(crate::ui::tips::pair(
+                "options.trim_last_cuts",
+                "options.trim_last_cuts_tip",
+            ));
         ui.end_row();
     });
     // Focus mode.
@@ -5125,6 +5147,18 @@ fn pick_page(app: &mut App, ui: &mut Ui) {
         "options.crosshair_to_edges",
         "options.crosshair_to_edges_tip",
     ));
+    ui.add_enabled_ui(app.settings.crosshair_to_edges, |ui| {
+        ui.indent("crosshair_with_lines", |ui| {
+            ui.checkbox(
+                &mut app.settings.crosshair_with_lines,
+                tr("options.crosshair_with_lines"),
+            )
+            .rich_tip(crate::ui::tips::pair(
+                "options.crosshair_with_lines",
+                "options.crosshair_with_lines_tip",
+            ));
+        });
+    });
     ui.checkbox(
         &mut app.settings.treat_all_filled,
         tr("options.treat_all_filled"),
@@ -6006,6 +6040,29 @@ fn curves_page(app: &mut App, ui: &mut Ui) {
             "options.pen_auto_add_delete",
             "options.pen_auto_add_delete_tip",
         ));
+        ui.end_row();
+        // A mitre limit of the user's for new outlines (#3907).
+        ui.label("");
+        ui.horizontal(|ui| {
+            ui.checkbox(
+                &mut app.settings.custom_miter_limit,
+                tr("options.custom_miter_limit"),
+            )
+            .rich_tip(crate::ui::tips::pair(
+                "options.custom_miter_limit",
+                "options.custom_miter_limit_tip",
+            ));
+            ui.add_enabled_ui(app.settings.custom_miter_limit, |ui| {
+                ui.add_sized(
+                    [64.0, 22.0],
+                    crate::ui::field::NumField::new(&mut app.settings.new_miter_limit)
+                        .range(1.0..=179.0)
+                        .max_decimals(1)
+                        .speed(0.5),
+                );
+                ui.label(tr("options.degrees"));
+            });
+        });
         ui.end_row();
         row_label(ui, &tr("options.pen_tablet"));
         ui.checkbox(&mut c.pen_pressure, tr("options.pen_pressure"))

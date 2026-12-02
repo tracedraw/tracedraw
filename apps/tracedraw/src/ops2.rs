@@ -7828,7 +7828,8 @@ mod tests {
             .bounds();
         let orig = app.doc().find_shape(b).expect("b").bounds();
         assert!((copy.x0 - orig.x0).abs() < 1e-9);
-        assert!((copy.y0 - orig.y0 - 20.0).abs() < 1e-9);
+        // Down by 20: lower on the page, whose y runs up (#4230).
+        assert!((copy.y0 - orig.y0 + 20.0).abs() < 1e-9);
     }
 
     /// Edit Symbol (#1980): the symbol's objects come onto the page where

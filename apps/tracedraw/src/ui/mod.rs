@@ -1485,7 +1485,16 @@ pub(crate) fn drawing_window(app: &mut App, ui: &mut Ui, full: egui::Rect) {
             let c = cursors::for_tool_with_ctrl(app, shift, ctrl, primary, middle, pos);
             cursors::with_builder_minus(app, c, alt)
         };
-        cursors::show(ui.ctx(), cursor, pos);
+        if app.settings.crosshair_to_edges
+            && app.settings.crosshair_with_lines
+            && cursors::has_cross_hair(cursor)
+        {
+            // Drawn with its lines in the same frame, so the two never
+            // part (#2996).
+            cursors::show_painted(ui.ctx(), cursor, pos);
+        } else {
+            cursors::show(ui.ctx(), cursor, pos);
+        }
         if app.settings.crosshair_to_edges {
             if let Some(p) = pos.filter(|p| canvas_rect.contains(*p)) {
                 cursors::paint_edge_lines(&painter, cursor, p, canvas_rect);

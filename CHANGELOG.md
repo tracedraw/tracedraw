@@ -6,6 +6,14 @@ full, row-by-row status.
 
 ## Unreleased
 
+- Shape tool: Shift-dragging a corner handle of selected nodes that lie in a line (a flat box) scales them about their middle along the line; the nodes jumped or did not move (#4900).
+- Options > Display: "Size while drawing" shows the width and height, in the drawing units, under the box while a rectangle, ellipse or other shape is dragged out. Off by default (#4701).
+- Repeat Copies (Step and Repeat): Up and Down moved the copies the opposite way; Up now places them above and Down below (#4230).
+- Color palette: turning on "Show color names" opens the palette's list with the names at once; it seemed to do nothing until the list was opened by hand (#3790).
+- Options > Tools > Pick: "Draw the pointer with the lines", with the cross hair to the window edges, draws the pointer together with its lines so they never come apart when the mouse moves fast. Off by default (#2996).
+- Options > Display: "Outline of the clip frame itself" draws the frame's own outline over a selected clip frame. Off by default (#3804).
+- Options > Tools > Curves: "Miter limit for new outlines" gives new outlines a miter limit of your choice instead of 45 degrees. Off by default (#3907).
+- Options > Edit: "Trim: the object picked last cuts": with objects picked one by one, the one picked last cuts the ones picked before it. Off by default (#3898).
 - Image Adjustments: new Exposure, Vibrance, Texture, Clarity, Dehaze, Vignette and Grain sliders, and large blurs change smoothly with the radius instead of in steps, without banding in flat areas (#4666).
 - Photo editor: Edit > Edit Selection with AI (shown while AI features are on) changes what is inside the selection as asked in words; only the selected area with a margin is sent, and only the selected pixels change, in one undo step (#4171).
 - Trace: a Color tolerance on the Colors tab joins colors closer than it into one, such as the shades the noise of a JPEG splits one flat color into (#4661).

@@ -691,6 +691,11 @@ pub struct Settings {
     /// of what it holds, past its edge too (#3804). Off hides them.
     #[serde(default = "default_true")]
     pub clip_contents_outline: bool,
+    /// Options > Display: a selected clip frame shows its own shape as a
+    /// solid line over what it holds, so the frame's edge can be seen
+    /// over a picture inside it (#3804). Off by default.
+    #[serde(default)]
+    pub clip_frame_outline: bool,
     /// Options > Display: a drag near the window's edge scrolls the view
     /// (#2051). Off keeps the view still (#4479).
     #[serde(default = "default_true")]
@@ -867,6 +872,26 @@ pub struct Settings {
     /// the edges of the drawing window. Off by default (#2996).
     #[serde(default)]
     pub crosshair_to_edges: bool,
+    /// Options > Tools > Pick, with the option above: the cross hair
+    /// pointer is drawn in the window with its lines, so the two move
+    /// as one and never part when the mouse moves fast. Off by default:
+    /// the system moves the pointer and the lines follow (#2996).
+    #[serde(default)]
+    pub crosshair_with_lines: bool,
+    /// Options > Tools > Curves: new outlines get the mitre limit below
+    /// instead of the usual one, so sharp pen corners stay pointed
+    /// without changing the limit on every outline. Off by default (#3907).
+    #[serde(default)]
+    pub custom_miter_limit: bool,
+    /// The mitre limit (degrees) new outlines get when the option above
+    /// is on.
+    #[serde(default = "default_new_miter_limit")]
+    pub new_miter_limit: f64,
+    /// Options > Edit: Trim with objects picked one by one cuts the
+    /// object picked first with the others, so the one picked last cuts.
+    /// Off by default: the object picked last is the one cut (#3898).
+    #[serde(default)]
+    pub trim_last_cuts: bool,
     /// Options > Display: the Crop tool's pointer over a handle of the
     /// crop area shows the resize arrows of the way it drags. Off by
     /// default (#4918).
@@ -883,6 +908,11 @@ pub struct Settings {
     /// way the toolbox shows. Off by default (#4809).
     #[serde(default)]
     pub one_transparency_tool: bool,
+    /// Options > Display: the width and height of a rectangle, ellipse or
+    /// other shape being drawn show beside it, in the drawing units, as
+    /// it is dragged. Off by default (#4701).
+    #[serde(default)]
+    pub live_draw_size: bool,
     /// Options > Display > Ruler calibration: pixels per inch of the
     /// screen at the system's scaling, so that zoom 100% shows real sizes
     /// (96 by default; see `screen_points_per_inch`).
@@ -2942,6 +2972,7 @@ impl Default for Settings {
             live_transform_preview: false,
             transform_outline_over_objects: true,
             clip_contents_outline: true,
+            clip_frame_outline: false,
             auto_pan: true,
             touch_keys: true,
             touch_selection_bar: true,
@@ -2987,9 +3018,14 @@ impl Default for Settings {
             upgrades: UPGRADES,
             crosshair_cursor: false,
             crosshair_to_edges: false,
+            crosshair_with_lines: false,
+            custom_miter_limit: false,
+            new_miter_limit: default_new_miter_limit(),
+            trim_last_cuts: false,
             crop_handle_arrows: false,
             builder_minus_cursor: false,
             one_transparency_tool: false,
+            live_draw_size: false,
             screen_ppi: default_screen_ppi(),
             zoom_right_click_out: true,
             zoom_relative_1to1: true,
@@ -4708,4 +4744,8 @@ pub struct ResampleLast {
     pub target_kb: f64,
     pub keep_aspect: bool,
     pub paper: Option<(f64, f64)>,
+}
+
+fn default_new_miter_limit() -> f64 {
+    5.0
 }

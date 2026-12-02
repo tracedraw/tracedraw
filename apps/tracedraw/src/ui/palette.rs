@@ -1040,6 +1040,23 @@ fn row(app: &mut App, ui: &mut Ui, which: Row, vertical: bool) {
 
 /// One swatch; `entry` is `None` for the No Color well.
 #[allow(clippy::too_many_arguments)]
+/// Show Color Names turned on or off from `which` row's menu: on, the
+/// row opens out at once as the list of names (the names only show in
+/// that list, so the choice seemed to do nothing, #3790); off, the list
+/// closes.
+pub(crate) fn toggle_color_names(app: &mut App, which: Row) {
+    let on = !app.settings.palette.show_names;
+    app.settings.palette.show_names = on;
+    app.settings.save();
+    if on {
+        if !colors_of(app, which).is_empty() {
+            app.palette_expanded = Some(which);
+        }
+    } else if app.palette_expanded == Some(which) {
+        app.palette_expanded = None;
+    }
+}
+
 fn swatch(
     app: &mut App,
     ui: &mut Ui,
@@ -1670,8 +1687,7 @@ fn menu_of(app: &mut App, ui: &mut Ui, which: Row, color_index: Option<usize>) {
             }
             "palette.show_names" => {
                 if check(ui, key, "", app.settings.palette.show_names) {
-                    app.settings.palette.show_names = !app.settings.palette.show_names;
-                    app.settings.save();
+                    toggle_color_names(app, which);
                 }
             }
             "palette.size" | "palette.rows" | "palette.position" => {
@@ -2973,6 +2989,20 @@ mod tests {
             area.top() >= thickness(&app, Row::Main),
             "{area:?} over the rows"
         );
+    }
+
+    /// Turning Show Color Names on from a row's menu shows the names at
+    /// once: the row opens out as the list; off closes it (#3790).
+    #[test]
+    fn show_color_names_opens_the_list_at_once() {
+        let mut app = App::headless();
+        assert!(!colors_of(&app, Row::Main).is_empty());
+        toggle_color_names(&mut app, Row::Main);
+        assert!(app.settings.palette.show_names);
+        assert_eq!(app.palette_expanded, Some(Row::Main));
+        toggle_color_names(&mut app, Row::Main);
+        assert!(!app.settings.palette.show_names);
+        assert_eq!(app.palette_expanded, None);
     }
 
     /// Show Color Names opens the palette out as a scrolling list of

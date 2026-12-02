@@ -118,8 +118,21 @@ pub fn handle_transform(
                 Handle::N | Handle::S => sx = 1.0,
                 Handle::E | Handle::W => sy = 1.0,
                 _ => {
-                    // Corners scale in proportion.
-                    let k = if sx.abs() > sy.abs() { sx } else { sy };
+                    // Corners scale in proportion. A flat box (nodes in
+                    // one upright or level line) scales by the side that
+                    // has a length: the other's ratio is a fixed 1, which
+                    // stopped every drag inwards (#4900).
+                    let flat_x = (from.x - anchor.x).abs() < 1e-9;
+                    let flat_y = (from.y - anchor.y).abs() < 1e-9;
+                    let k = if flat_x && !flat_y {
+                        sy
+                    } else if flat_y && !flat_x {
+                        sx
+                    } else if sx.abs() > sy.abs() {
+                        sx
+                    } else {
+                        sy
+                    };
                     sx = k;
                     sy = k;
                 }
@@ -1013,6 +1026,57 @@ mod tests {
         );
         assert!((k * Point::new(0.0, 5.0) - Point::new(0.0, 5.0)).hypot() < 1e-9);
         assert!((k * Point::new(0.0, 10.0) - Point::new(3.0, 10.0)).hypot() < 1e-9);
+    }
+
+    /// Two nodes on one upright side, a corner handle dragged with Shift:
+    /// they move apart or together about their middle, a symmetric
+    /// trapezoid, inwards too (#4900).
+    #[test]
+    fn shift_scales_nodes_in_a_line_about_their_middle() {
+        let (mut app, id) = app_with_square();
+        app.node_selection = vec![(id, 1), (id, 2)];
+        app.node_transform = NodeTransformMode::StretchScale;
+        let b = app.selected_nodes_bounds().unwrap();
+        assert_eq!(b, Rect::new(10.0, 0.0, 10.0, 10.0));
+        let start = app.start_curves();
+        // The top right handle pulled in from 10 to 7.5 high: the pair
+        // closes in about y 5 to 2.5 .. 7.5.
+        let a = handle_transform(
+            app.node_transform,
+            Handle::NE,
+            b,
+            Point::new(10.0, 10.0),
+            Point::new(10.0, 7.5),
+            true,
+        );
+        app.transform_start_nodes(&start, a, false);
+        let mut ys: Vec<f64> = app
+            .selected_node_points()
+            .into_iter()
+            .map(|(_, _, p)| {
+                assert!((p.x - 10.0).abs() < 1e-9, "{p:?}");
+                p.y
+            })
+            .collect();
+        ys.sort_by(|a, b| a.total_cmp(b));
+        assert!((ys[0] - 2.5).abs() < 1e-9 && (ys[1] - 7.5).abs() < 1e-9, "{ys:?}");
+        // Outwards with the top side's handle and Shift: 0 .. 10 to -2 .. 12.
+        let a = handle_transform(
+            app.node_transform,
+            Handle::N,
+            b,
+            Point::new(10.0, 10.0),
+            Point::new(10.0, 12.0),
+            true,
+        );
+        app.transform_start_nodes(&start, a, true);
+        let mut ys: Vec<f64> = app
+            .selected_node_points()
+            .into_iter()
+            .map(|(_, _, p)| p.y)
+            .collect();
+        ys.sort_by(|a, b| a.total_cmp(b));
+        assert!((ys[0] + 2.0).abs() < 1e-9 && (ys[1] - 12.0).abs() < 1e-9, "{ys:?}");
     }
 
     #[test]

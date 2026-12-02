@@ -403,15 +403,30 @@ pub fn draw_canvas(app: &App, painter: &Painter, rect: ERect) {
             start,
             current,
             from_center,
-        } => match app.creation_preview(*start, *current, *from_center) {
-            // Shape tools: the shape itself follows the pointer.
-            Some(path) => draw_creation_preview(app, painter, &path),
-            None => {
+        } => {
+            match app.creation_preview(*start, *current, *from_center) {
+                // Shape tools: the shape itself follows the pointer.
+                Some(path) => draw_creation_preview(app, painter, &path),
+                None => {
+                    let page_rect = App::box_rect(*start, *current, *from_center);
+                    let r = view.rect_to_screen(page_rect);
+                    haloed_rect(painter, r, Tokens::SELECTION);
+                }
+            }
+            // The size being drawn, under the box (#4701).
+            if app.settings.live_draw_size {
                 let page_rect = App::box_rect(*start, *current, *from_center);
                 let r = view.rect_to_screen(page_rect);
-                haloed_rect(painter, r, Tokens::SELECTION);
+                let at = egui::pos2(r.center().x, r.bottom() + 18.0);
+                let text = live_size_text(app, page_rect);
+                let font = egui::FontId::proportional(11.0);
+                let w = painter
+                    .layout_no_wrap(text.clone(), font, Color32::BLACK)
+                    .size()
+                    .x;
+                haloed_text(painter, at - egui::vec2(w / 2.0, 0.0), text, Color32::BLACK, false);
             }
-        },
+        }
         Drag::Marquee { start, current, .. } => {
             // A dashed blue frame.
             let r = view.rect_to_screen(Rect::from_points(*start, *current));
@@ -3026,6 +3041,35 @@ fn draw_clip_contents_outline(app: &App, painter: &Painter, preview: Option<Affi
     }
 }
 
+/// One clip frame selected, with Options > Display > the frame's own
+/// outline on: the frame's shape as a solid line over its contents, so
+/// its edge shows over a picture inside it (#3804).
+fn draw_clip_frame_outline(app: &App, painter: &Painter, preview: Option<Affine>) {
+    if !app.settings.clip_frame_outline {
+        return;
+    }
+    let shapes = app.selected_rc();
+    let [s] = shapes.as_slice() else {
+        return;
+    };
+    let ShapeKind::ClipFrame { frame, .. } = &s.kind else {
+        return;
+    };
+    let mut f = (**frame).clone();
+    f.transform_by(preview.unwrap_or(Affine::IDENTITY) * s.transform);
+    let halo = EStroke::new(3.0, Color32::from_white_alpha(170));
+    let line = EStroke::new(1.0, Color32::from_rgb(0, 120, 215));
+    for (mut pts, closed) in flatten(&f.page_path(), &app.view) {
+        if closed {
+            if let Some(first) = pts.first().copied() {
+                pts.push(first);
+            }
+        }
+        painter.add(egui::Shape::line(pts.clone(), halo));
+        painter.add(egui::Shape::line(pts, line));
+    }
+}
+
 fn draw_selection(app: &App, painter: &Painter, preview: Option<Affine>) {
     let shapes = app.selected_rc();
     if shapes.is_empty() {
@@ -3117,6 +3161,7 @@ fn draw_selection(app: &App, painter: &Painter, preview: Option<Affine>) {
     }
     if pick {
         draw_clip_contents_outline(app, painter, preview);
+        draw_clip_frame_outline(app, painter, preview);
     }
     if app.rotate_mode && pick {
         // Rotation arrows at corners, skew arrows at edges, the centre of
@@ -5314,6 +5359,19 @@ fn guide_line(
     }
 }
 
+/// The width and height of `r` (page mm) in the drawing units, as a
+/// shape being drawn shows them with Options > Display > the size
+/// while drawing on (#4701): "40.00 × 25.50 mm".
+pub fn live_size_text(app: &App, r: Rect) -> String {
+    let u = app.units;
+    format!(
+        "{:.2} \u{00D7} {:.2} {}",
+        u.world_from_mm(r.width().abs()),
+        u.world_from_mm(r.height().abs()),
+        u.short()
+    )
+}
+
 /// Text haloed in white, so it reads on any drawing; `at` is its bottom
 /// left corner, or its bottom right with `right`.
 fn haloed_text(painter: &Painter, at: Pos2, text: String, color: Color32, right: bool) {
@@ -5775,6 +5833,16 @@ pub fn draw_effect_nodes(app: &App, painter: &Painter) {
 #[cfg(test)]
 mod node_look_tests {
     use super::*;
+
+    /// The size a shape being drawn shows, in the drawing units (#4701).
+    #[test]
+    fn the_size_while_drawing_reads_in_the_drawing_units() {
+        let mut app = App::headless();
+        assert!(!app.settings.live_draw_size, "off by default");
+        app.units = crate::app::Units::Millimeters;
+        let r = Rect::new(10.0, 20.0, 50.0, 45.5);
+        assert_eq!(live_size_text(&app, r), "40.00 \u{00D7} 25.50 mm");
+    }
 
     /// Nodes take the colour of their type only when Options > Nodes and
     /// Handles asks for it (#3000).
@@ -6282,6 +6350,18 @@ mod tests {
         assert_eq!(drawn(&app), 0, "nothing drawn when off");
         let old: crate::settings::Settings = serde_json::from_str("{}").expect("old settings");
         assert!(old.clip_contents_outline, "on for settings saved before");
+        // The frame's own outline (#3804): off by default, a line when on.
+        let frame_drawn = |app: &App| {
+            let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
+                draw_clip_frame_outline(app, ui.painter(), None);
+            });
+            out.textures_delta.clear();
+            out.shapes.len()
+        };
+        assert!(!app.settings.clip_frame_outline);
+        assert_eq!(frame_drawn(&app), 0);
+        app.settings.clip_frame_outline = true;
+        assert!(frame_drawn(&app) > 0);
     }
 
     /// With Show objects while transforming, a scale drag draws the
