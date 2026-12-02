@@ -111,8 +111,13 @@ fn shapes_round_trip(doc: &Document, v: u16) {
         if let ShapeKind::Rect { radius, .. } = shapes[0].kind {
             assert!((radius - 2.0).abs() < 0.01, "{v}");
         }
+    } else if v >= 21 {
+        // A rectangle with its corners (#1238).
+        assert!(matches!(shapes[0].kind, ShapeKind::Rect { .. }), "{v}");
+        let page = shapes[0].page_corners().expect("corners");
+        assert!(page.radii.iter().all(|r| (r - 2.0).abs() < 0.01), "{v}: {page:?}");
     } else {
-        // Later rectangles are written as the curve they draw.
+        // Versions 15 to 20 write rectangles as the curve they draw.
         assert!(
             matches!(shapes[0].kind, ShapeKind::Path { closed: true, .. }),
             "{v}"
@@ -699,8 +704,21 @@ fn corners_one_radius_cannot_hold_are_written_as_curves_and_stretched_fixed_ones
                 "{v} {i}"
             );
         }
-        assert!(matches!(read[0].kind, ShapeKind::Path { closed: true, .. }));
-        assert!(matches!(read[1].kind, ShapeKind::Path { closed: true, .. }));
+        if v >= 21 {
+            // Scalloped corners and corners of their own sizes stay a
+            // rectangle's (#1238).
+            assert!(
+                matches!(&read[0].kind, ShapeKind::Rect { corners: Some(c), .. } if c.kind == CornerKind::Scallop),
+                "{v}: {:?}",
+                read[0].kind
+            );
+            let page = read[1].page_corners().expect("corners");
+            assert!((page.radii[Corners::TOP_LEFT] - 8.0).abs() < 0.01, "{v}: {page:?}");
+            assert!((page.radii[Corners::BOTTOM_RIGHT] - 2.0).abs() < 0.01, "{v}: {page:?}");
+        } else {
+            assert!(matches!(read[0].kind, ShapeKind::Path { closed: true, .. }));
+            assert!(matches!(read[1].kind, ShapeKind::Path { closed: true, .. }));
+        }
         if v < 15 {
             // A fixed radius on a stretched rectangle: the stretch goes into
             // the size, the corners stay 3 mm circles.
@@ -723,6 +741,11 @@ fn corners_one_radius_cannot_hold_are_written_as_curves_and_stretched_fixed_ones
             assert!(page.radii.iter().all(|r| (r - 3.0).abs() < 0.01), "{v}");
         } else {
             assert!(matches!(read[2].kind, ShapeKind::Path { closed: true, .. }));
+            if v >= 21 {
+                // Fixed corners on an evenly scaled rectangle: 3 mm on the page.
+                let page = read[3].page_corners().expect("corners");
+                assert!(page.radii.iter().all(|r| (r - 3.0).abs() < 0.01), "{v}: {page:?}");
+            }
         }
     }
 }
@@ -4111,12 +4134,12 @@ fn before_16_text_frames_take_their_objects_numbers_and_curves_end_padded() {
         vec![TextSpan::new("B", "Arial", 12.0)],
         TextAlign::Left,
     );
+    // A curve of its own (a rectangle of version 21 is a rectangle).
     let mut c = Shape::new(
         ids.shape(),
-        ShapeKind::Rect {
-            rect: Rect::new(0.0, 0.0, 10.0, 10.0),
-            radius: 0.0,
-            corners: None,
+        ShapeKind::Path {
+            path: tracedraw_core::geometry::rect_path(Rect::new(0.0, 0.0, 10.0, 10.0), 0.0),
+            closed: true,
         },
     );
     c.fill = Fill::Solid(Color::BLACK);
