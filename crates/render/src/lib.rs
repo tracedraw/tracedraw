@@ -439,11 +439,67 @@ fn shape_fill_rule(shape: &Shape, text_outline: bool) -> FillRule {
 /// as they are filled (nonzero), so contours that overlap (the joins of
 /// script fonts) get no outline inside the letters (#4379). `None` for
 /// other kinds, and for a text too large to merge on every render.
-fn text_stroke_outline(kind: &ShapeKind, page_path: &BezPath) -> Option<BezPath> {
+///
+/// The merged outline is kept by the exact page-space path it was made
+/// from (compared whole on a hit), so a text drawn again unchanged is not
+/// merged again on every render (#4953).
+fn text_stroke_outline(kind: &ShapeKind, page_path: &BezPath) -> Option<std::sync::Arc<BezPath>> {
     if !matches!(kind, ShapeKind::Text { .. }) || page_path.elements().len() > 60_000 {
         return None;
     }
-    Some(tracedraw_core::shaping::simplify(page_path)).filter(|m| !m.elements().is_empty())
+    use std::hash::{Hash, Hasher};
+    type Kept = (BezPath, Option<std::sync::Arc<BezPath>>);
+    #[derive(Default)]
+    struct Merged {
+        map: std::collections::HashMap<u64, std::sync::Arc<Kept>>,
+        order: std::collections::VecDeque<u64>,
+        points: usize,
+    }
+    /// Path elements kept, sources and merged outlines together.
+    const MERGED_POINTS: usize = 1_000_000;
+    static KEPT: std::sync::OnceLock<std::sync::Mutex<Merged>> = std::sync::OnceLock::new();
+    let kept = KEPT.get_or_init(Default::default);
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    for el in page_path.elements() {
+        std::mem::discriminant(el).hash(&mut h);
+        let pts: &[tracedraw_core::Point] = match el {
+            PathEl::MoveTo(p) | PathEl::LineTo(p) => std::slice::from_ref(p),
+            PathEl::QuadTo(a, b) => &[*a, *b],
+            PathEl::CurveTo(a, b, c) => &[*a, *b, *c],
+            PathEl::ClosePath => &[],
+        };
+        for p in pts {
+            p.x.to_bits().hash(&mut h);
+            p.y.to_bits().hash(&mut h);
+        }
+    }
+    let key = h.finish();
+    let hit = kept.lock().ok().and_then(|k| k.map.get(&key).cloned());
+    if let Some(hit) = hit.filter(|h| h.0.elements() == page_path.elements()) {
+        return hit.1.clone();
+    }
+    let merged = Some(tracedraw_core::shaping::simplify(page_path))
+        .filter(|m| !m.elements().is_empty())
+        .map(std::sync::Arc::new);
+    let size = page_path.elements().len() + merged.as_ref().map_or(0, |m| m.elements().len());
+    if let Ok(mut k) = kept.lock() {
+        while k.points + size > MERGED_POINTS {
+            let Some(old) = k.order.pop_front() else { break };
+            if let Some(gone) = k.map.remove(&old) {
+                k.points -= gone.0.elements().len() + gone.1.as_ref().map_or(0, |m| m.elements().len());
+            }
+        }
+        if size <= MERGED_POINTS {
+            let entry = std::sync::Arc::new((page_path.clone(), merged.clone()));
+            if let Some(was) = k.map.insert(key, entry) {
+                k.points -= was.0.elements().len() + was.1.as_ref().map_or(0, |m| m.elements().len());
+            } else {
+                k.order.push_back(key);
+            }
+            k.points += size;
+        }
+    }
+    merged
 }
 
 /// The subpaths of `path` that are closed: ended with a close command, or
@@ -2533,7 +2589,7 @@ impl Renderer<'_> {
         #[cfg(test)]
         PATHS_DRAWN.with(|n| n.set(n.get() + 1));
         let page_path = transform * local;
-        let Some(sk) = to_sk_path(&(self.screen * page_path.clone())) else {
+        let Some(sk) = to_sk_path_in(self.screen, &page_path) else {
             return;
         };
         if self.flags.wireframe {
@@ -2740,7 +2796,7 @@ impl Renderer<'_> {
             {
                 // Only the closed subpaths of a curve get the fill.
                 let closed = closed_subpaths(&page_path);
-                if let Some(sk_fill) = to_sk_path(&(self.screen * closed.clone())) {
+                if let Some(sk_fill) = to_sk_path_in(self.screen, &closed) {
                     self.draw_fill_of(&shape.fill, &closed, &sk_fill, rule, blend, transform);
                 }
             } else {
@@ -2755,14 +2811,14 @@ impl Renderer<'_> {
             let merged = (!self.flags.wireframe)
                 .then(|| text_stroke_outline(&shape.kind, &page_path))
                 .flatten()
-                .and_then(|m| to_sk_path(&(self.screen * m.clone())).map(|k| (m, k)));
+                .and_then(|m| to_sk_path_in(self.screen, &m).map(|k| (m, k)));
             // The object's own path when its outline follows it, not a
             // copy of it (#4414).
             let merged_paths;
             let (page_path, sk) = match merged {
                 Some(m) => {
                     merged_paths = m;
-                    (&merged_paths.0, &merged_paths.1)
+                    (&*merged_paths.0, &merged_paths.1)
                 }
                 None => (&page_path, &sk),
             };
@@ -2786,7 +2842,7 @@ impl Renderer<'_> {
                     &stroke.widths,
                     stroke.width,
                 ) {
-                    let Some(mp) = to_sk_path(&(self.screen * mark.path)) else {
+                    let Some(mp) = to_sk_path_in(self.screen, &mark.path) else {
                         continue;
                     };
                     paint.set_color_rgba8(r, g, b, (mark.alpha * 255.0).round() as u8);
@@ -2818,7 +2874,7 @@ impl Renderer<'_> {
             {
                 // A gradient along the line: each piece in its colour.
                 for (piece, color, alpha) in pieces {
-                    let Some(pp) = to_sk_path(&(self.screen * piece)) else {
+                    let Some(pp) = to_sk_path_in(self.screen, &piece) else {
                         continue;
                     };
                     let [r, g, b] = color.to_rgb8();
@@ -2838,7 +2894,7 @@ impl Renderer<'_> {
             {
                 // Calligraphic nib or variable width: fill the band instead
                 // of stroking, with the outline's own fill when it has one.
-                if let Some(bp) = to_sk_path(&(self.screen * &*band)) {
+                if let Some(bp) = to_sk_path_in(self.screen, &band) {
                     match outline_paint(stroke, transform) {
                         Some(fill) => {
                             use tracedraw_core::geometry::Shape as _;
@@ -2873,7 +2929,7 @@ impl Renderer<'_> {
                     .stroke_path(&sk, &paint, &sk_stroke, Transform::identity(), None);
             }
             for head in tracedraw_core::style::arrowhead_paths(page_path, stroke) {
-                if let Some(hp) = to_sk_path(&(self.screen * head)) {
+                if let Some(hp) = to_sk_path_in(self.screen, &head) {
                     self.pixmap.fill_path(
                         &hp,
                         &paint,
@@ -3045,7 +3101,7 @@ impl Renderer<'_> {
 
             let transform = parent * shape.transform;
             let page_path = transform * shape.local_path();
-            let Some(sk) = to_sk_path(&(screen * page_path.clone())) else {
+            let Some(sk) = to_sk_path_in(screen, &page_path) else {
                 return;
             };
             // The bitmap already accounts for antialiasing of its boundary.
@@ -3466,7 +3522,7 @@ impl Renderer<'_> {
             return;
         }
         let page_path = parent * shape.page_path();
-        let Some(object) = to_sk_path(&(self.screen * page_path.clone())) else {
+        let Some(object) = to_sk_path_in(self.screen, &page_path) else {
             return;
         };
         let (w, h) = (self.pixmap.width(), self.pixmap.height());
@@ -3753,7 +3809,7 @@ impl Renderer<'_> {
         let sk = if inset.elements().is_empty() {
             None
         } else {
-            to_sk_path(&(to_layer * inset))
+            to_sk_path_in(to_layer, &inset)
         };
         note_scratch(w, h);
         let (Some(sk), Some(mut layer), Some(mut mask)) = (sk, Pixmap::new(w, h), Pixmap::new(w, h))
@@ -4400,7 +4456,7 @@ impl Renderer<'_> {
         let Some(mut mask_pm) = Pixmap::new(mw, mh) else {
             return;
         };
-        if let Some(sk) = to_sk_path(&(mscreen * rect_path.clone())) {
+        if let Some(sk) = to_sk_path_in(mscreen, &rect_path) {
             let mut sub = self.sub(&mut mask_pm);
             sub.screen = mscreen;
             sub.origin = morigin;
@@ -4408,7 +4464,7 @@ impl Renderer<'_> {
             match mask_fill {
                 // A shaped mask follows the object, over its whole bounds.
                 Fill::Fountain(f) if f.kind == tracedraw_core::FountainKind::Shaped => {
-                    if let Some(shape_sk) = to_sk_path(&(mscreen * page_path.clone())) {
+                    if let Some(shape_sk) = to_sk_path_in(mscreen, &page_path) {
                         let rule = shape_fill_rule(shape, false);
                         sub.fill_shaped(f, &shape_sk, &sk, rule);
                     }
@@ -5290,7 +5346,7 @@ impl Renderer<'_> {
                 paint.anti_alias = self.flags.anti_alias;
                 paint.set_color(sk_color(p.foreground));
                 for path in &tile.paths {
-                    if let Some(sp) = to_sk_path(&(to_px * path)) {
+                    if let Some(sp) = to_sk_path_in(to_px, path) {
                         pm.fill_path(&sp, &paint, FillRule::Winding, Transform::identity(), None);
                     }
                 }
@@ -5553,7 +5609,7 @@ fn paint_shown(
     clip: Option<&tiny_skia::Mask>,
     anti_alias: bool,
 ) {
-    let Some(sk) = to_sk_path(&(to_screen * shown.path.clone())) else {
+    let Some(sk) = to_sk_path_in(to_screen, shown.path) else {
         return;
     };
     let mut paint = Paint::default();
@@ -5576,7 +5632,7 @@ fn paint_shown(
     if let Some(band) =
         tracedraw_core::shaping::outline_band_shared(shown.path, stroke, object_scale)
     {
-        if let Some(bp) = to_sk_path(&(to_screen * &*band)) {
+        if let Some(bp) = to_sk_path_in(to_screen, &band) {
             layer.fill_path(&bp, &paint, FillRule::Winding, Transform::identity(), clip);
         }
     } else {
@@ -5619,7 +5675,7 @@ fn paint_shown(
         layer.stroke_path(&sk, &paint, &line, Transform::identity(), clip);
     }
     for head in tracedraw_core::style::arrowhead_paths(shown.path, stroke) {
-        if let Some(hp) = to_sk_path(&(to_screen * head)) {
+        if let Some(hp) = to_sk_path_in(to_screen, &head) {
             layer.fill_path(&hp, &paint, FillRule::Winding, Transform::identity(), clip);
         }
     }
@@ -6185,7 +6241,7 @@ pub fn render_inner_shadow_image(shape: &Shape, dpi: f64) -> Option<(Rect, Pixma
     }
     // Kept where the object covers.
     let mut mask = tiny_skia::Mask::new(lw, lh)?;
-    if let Some(sk) = to_sk_path(&(screen * path)) {
+    if let Some(sk) = to_sk_path_in(screen, &path) {
         mask.fill_path(&sk, rule, true, Transform::identity());
     }
     let [cr, cg, cb] = color.to_rgb8();
@@ -7191,7 +7247,7 @@ pub fn sk_color_alpha(c: Color, opacity: f32) -> SkColor {
 /// screen: `None` when nothing is cut (#2981).
 fn headed_line(page_path: &BezPath, stroke: &Stroke, screen: Affine) -> Option<SkPath> {
     let cut = tracedraw_core::style::arrowhead_stroke_path(page_path, stroke)?;
-    to_sk_path(&(screen * cut))
+    to_sk_path_in(screen, &cut)
 }
 
 /// How far from the target a path may reach, pixels, before it is cut
@@ -7229,6 +7285,50 @@ pub fn to_sk_path(path: &BezPath) -> Option<SkPath> {
         }
     }
     pb.finish()
+}
+
+/// [`to_sk_path`] of `t * path`, its points moved as they are handed to
+/// the rasterizer's builder instead of into a moved copy of the path
+/// first (#4947). The same points as `to_sk_path(&(t * path))`; when one
+/// of them lands outside the square of [`MAX_REACH`], the path is cut
+/// through that same way.
+pub fn to_sk_path_in(t: Affine, path: &BezPath) -> Option<SkPath> {
+    let mut pb = PathBuilder::with_capacity(path.elements().len(), path.elements().len() * 3);
+    let m = MAX_REACH;
+    let mut inside = true;
+    let mut at = |p: Point| {
+        let q = t * p;
+        // A NaN point counts as outside: the path then goes through
+        // `to_sk_path` itself, whatever that does with it.
+        inside &= q.x >= -m && q.x <= m && q.y >= -m && q.y <= m;
+        (q.x as f32, q.y as f32)
+    };
+    for el in path.elements() {
+        match *el {
+            PathEl::MoveTo(p) => {
+                let (x, y) = at(p);
+                pb.move_to(x, y)
+            }
+            PathEl::LineTo(p) => {
+                let (x, y) = at(p);
+                pb.line_to(x, y)
+            }
+            PathEl::QuadTo(c, p) => {
+                let ((cx, cy), (x, y)) = (at(c), at(p));
+                pb.quad_to(cx, cy, x, y)
+            }
+            PathEl::CurveTo(c1, c2, p) => {
+                let ((ax, ay), (bx, by), (x, y)) = (at(c1), at(c2), at(p));
+                pb.cubic_to(ax, ay, bx, by, x, y)
+            }
+            PathEl::ClosePath => pb.close(),
+        }
+    }
+    if inside {
+        pb.finish()
+    } else {
+        to_sk_path(&(t * path))
+    }
 }
 
 /// `path` cut to the square of [`MAX_REACH`] around the target, its curves
@@ -7513,7 +7613,7 @@ pub fn render_fill_image(fill: &Fill, bounds: Rect, dpi: f64) -> Option<Pixmap> 
     };
     let screen = view.affine();
     let page_path = tracedraw_core::geometry::rect_path(bounds, 0.0);
-    let sk = to_sk_path(&(screen * page_path.clone()))?;
+    let sk = to_sk_path_in(screen, &page_path)?;
     let mut r = Renderer {
         pixmap: &mut pixmap,
         screen,
@@ -7557,7 +7657,7 @@ pub fn render_fill_image_in(fill: &Fill, path: &BezPath, dpi: f64) -> Option<Pix
     }
     .affine();
     let rect = to_sk_path(&(screen * tracedraw_core::geometry::rect_path(bounds, 0.0)))?;
-    let mask = to_sk_path(&(screen * path.clone()))?;
+    let mask = to_sk_path_in(screen, path)?;
     let mut r = Renderer {
         pixmap: &mut pixmap,
         screen,
@@ -8435,6 +8535,40 @@ mod tests {
         assert_eq!(at(&warped, 92.0, 23.0), (0, 0, 255));
     }
 
+    /// #4947: moving the points as they go to the rasterizer gives the
+    /// same verbs and points as moving the path first, for curves inside
+    /// the reach, far outside it (cut) and with a point that is not a
+    /// number.
+    #[test]
+    fn streamed_screen_paths_match_moved_copies() {
+        let mut p = BezPath::new();
+        p.move_to((1.0, 2.0));
+        p.line_to((30.5, 2.25));
+        p.quad_to((40.0, 10.0), (35.0, 30.0));
+        p.curve_to((20.0, 50.0), (5.0, 40.0), (1.0, 2.0));
+        p.close_path();
+        p.move_to((10.0, 10.0));
+        p.line_to((12.0, 11.0));
+        let same = |a: &Option<SkPath>, b: &Option<SkPath>| match (a, b) {
+            (Some(a), Some(b)) => a.verbs() == b.verbs() && a.points() == b.points(),
+            (None, None) => true,
+            _ => false,
+        };
+        for t in [
+            Affine::IDENTITY,
+            Affine::new([3.7, 0.4, -0.2, 2.9, 117.3, -40.25]),
+            Affine::scale(1e9),
+            Affine::translate((MAX_REACH * 0.999, 0.0)) * Affine::scale(10.0),
+        ] {
+            let a = to_sk_path_in(t, &p);
+            assert!(same(&a, &to_sk_path(&(t * p.clone()))), "{t:?}");
+        }
+        let mut nan = p.clone();
+        nan.line_to((f64::NAN, 1.0));
+        assert!(same(&to_sk_path_in(Affine::scale(2.0), &nan), &to_sk_path(&(Affine::scale(2.0) * nan.clone()))));
+        assert!(to_sk_path_in(Affine::IDENTITY, &BezPath::new()).is_none());
+    }
+
     /// #4379: a text's letters drawn as overlapping contours (a script
     /// font's joins) get one outline round them, none inside.
     #[test]
@@ -8466,6 +8600,14 @@ mod tests {
             closed: true,
         };
         assert!(text_stroke_outline(&curve, &path).is_none(), "curves keep their contours");
+        // #4953: drawn again unchanged, the merged outline is the one kept;
+        // moved, it is merged afresh.
+        let again = text_stroke_outline(&text, &path).expect("merged");
+        assert!(std::sync::Arc::ptr_eq(&merged, &again));
+        let moved = Affine::translate((5.0, 0.0)) * path.clone();
+        let other = text_stroke_outline(&text, &moved).expect("merged");
+        assert!(!std::sync::Arc::ptr_eq(&merged, &other));
+        assert!((other.bounding_box().x0 - 15.0).abs() < 1e-6);
     }
 
     /// Two squares overlapping in one curve, both drawn the same way

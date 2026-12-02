@@ -588,9 +588,25 @@ impl App {
         // revision bump used to clear the whole cache and re-lay out every
         // shown frame on each keystroke. Unchanged frames keep their hit;
         // a wrap change reaches the flow and thus the key.
-        use std::hash::{Hash, Hasher};
+        // The kind's text streams into the hasher (no string made for
+        // each frame shown), with the font generation and the default
+        // tab step, which move the letters too (#4941).
+        use std::hash::Hasher;
+        use std::io::Write as _;
+        struct Feed<'h>(&'h mut std::collections::hash_map::DefaultHasher);
+        impl std::io::Write for Feed<'_> {
+            fn write(&mut self, b: &[u8]) -> std::io::Result<usize> {
+                self.0.write(b);
+                Ok(b.len())
+            }
+            fn flush(&mut self) -> std::io::Result<()> {
+                Ok(())
+            }
+        }
         let mut h = std::collections::hash_map::DefaultHasher::new();
-        format!("{:?}", s.kind).hash(&mut h);
+        let _ = write!(Feed(&mut h), "{:?}", s.kind);
+        h.write_u64(tracedraw_text::fonts().generation());
+        h.write_u64(tracedraw_core::default_tab_step().to_bits());
         let key = h.finish();
         let mut cache = self.overflow_cache.borrow_mut();
         if let Some((k, v)) = cache.get(&s.id) {
@@ -614,12 +630,18 @@ impl App {
                     para,
                     on_path: None,
                 };
-                tracedraw_text::fonts().layout(&req).overflow
+                // From the outline or measure the font cache keeps: a
+                // text drawn already is not laid out again (#4941).
+                tracedraw_text::fonts().overflow_cached(&req)
             }
             _ => false,
         };
-        if cache.len() > 4000 {
-            cache.clear();
+        // One entry let go at a time past the limit: clearing them all at
+        // 4,000 made a page of 10,000 shown frames lay every frame out
+        // again on each change of selection (#4941).
+        while cache.len() >= OVERFLOW_KEPT {
+            let Some(k) = cache.keys().next().copied() else { break };
+            cache.remove(&k);
         }
         cache.insert(s.id, (key, v));
         v
@@ -1105,4 +1127,46 @@ mod tests {
         assert!(app.shown_text_frames(None).is_empty());
         assert!(app.doc().shape(id).is_ok());
     }
+
+    /// #4941: past 4,000 frames the overflow answers are all kept, so a
+    /// page of many shown frames is not laid out again on every change of
+    /// selection; a frame whose text changes is asked again.
+    #[test]
+    fn thousands_of_shown_frames_keep_their_overflow() {
+        tracedraw_text::install();
+        let app = App::headless();
+        let family = tracedraw_text::fonts().families().first().cloned().expect("a font");
+        let shapes: Vec<Shape> = (0..5000u64)
+            .map(|k| {
+                Shape::new(
+                    tracedraw_core::id::ShapeId(1_000_000 + k),
+                    ShapeKind::Text {
+                        spans: vec![tracedraw_core::TextSpan::new(
+                            &format!("{k} words one two three four five six seven eight nine"),
+                            &family,
+                            if k % 2 == 0 { 2.0 } else { 24.0 },
+                        )],
+                        origin: Point::new(0.0, 0.0),
+                        frame: Some(Size::new(20.0, 10.0)),
+                        align: tracedraw_core::TextAlign::Left,
+                        para: Default::default(),
+                        on_path: None,
+                    },
+                )
+            })
+            .collect();
+        let first: Vec<bool> = shapes.iter().map(|s| app.text_overflows(s)).collect();
+        assert_eq!(app.overflow_cache.borrow().len(), shapes.len());
+        assert!(first[0] != first[1], "small fits, huge overflows");
+        let again: Vec<bool> = shapes.iter().map(|s| app.text_overflows(s)).collect();
+        assert_eq!(first, again);
+        let mut grown = shapes[0].clone();
+        if let ShapeKind::Text { spans, .. } = &mut grown.kind {
+            spans[0].size_pt = 24.0;
+        }
+        assert!(app.text_overflows(&grown));
+    }
 }
+
+/// How many texts' overflow [`App::text_overflows`] keeps (#4941).
+const OVERFLOW_KEPT: usize = 64_000;

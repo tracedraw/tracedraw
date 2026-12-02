@@ -8,6 +8,14 @@ full, row-by-row status.
 
 - Print: the Preview pane button of the Print dialog shows the sheet as it will print beside the settings, updated as they change, with < and > to page through the sheets (#4837).
 - .cdr: rectangles saved as version 21 or later keep their corners, round, scalloped or chamfered and each its own size, instead of becoming curves, so they open as rectangles again with their corners still editable (#1238).
+- Text frames: the overflow marks of thousands of shown text frames are kept instead of all cleared past 4,000, and a frame already drawn is not laid out again to know whether its text overflows (#4941).
+- Text: the text cache key is made without building a string, and the cache is split in 16 parts that are read without waiting on each other; drawing 10,000 labels from 4 threads takes about a third less time (#4943).
+- Text: texts measured only for their box no longer push out the outlines the next render needs, and laid-out runs are kept by their memory size instead of a count of 64 (#4944).
+- Text: glyph outlines are read from the font once and reused, and shaping reuses the parsed font (#4946).
+- Text wrap: paragraph frames skip wrap objects that cannot reach them before their outlines are moved and flattened (#4951).
+- Text: an empty text is not laid out a second time for its box (#4952).
+- Text: the parts of one text painted in different colours share one shaping, and the merged outline of a stroked text is kept between renders (#4953).
+- Rendering: paths go to the rasterizer with their points moved to the screen as they are added, without a moved copy of each path (#4947).
 - Break Apart: the pieces of a contour group stay where the group was in the stacking order, below the objects that were above it, instead of moving to the front (#4948).
 - Grid: on a page with a background colour the grid is drawn over the page, so it no longer disappears inside the page (#4914).
 - Options > Pick Tool: a "Pick text only on its letters" box; when it is on, a click in the hole of a letter or between letters picks the object below the text (#4956).

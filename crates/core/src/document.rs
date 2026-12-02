@@ -52,6 +52,13 @@ pub mod text_outline {
         BOUNDER.get().and_then(|f| f(req))
     }
 
+    /// The text engine's box of the outline: `Some(None)` for an empty
+    /// outline, `None` without a text engine, so an empty text is not
+    /// asked for its outline a second time (#4952).
+    pub fn measured_bounds(req: &TextRequest) -> Option<Option<crate::geometry::Rect>> {
+        BOUNDER.get().map(|f| f(req))
+    }
+
     /// One laid-out line: the characters it holds (indexes in the
     /// concatenated span text, the newline ending a paragraph left out)
     /// and where it starts (x and baseline, mm, frame top at y = 0, y up).
@@ -5700,8 +5707,11 @@ impl Shape {
                 } else {
                     text_layout_shift(*origin, *frame, false, para.columns_from_right())
                 };
-                match text_outline::bounds(&req) {
-                    Some(r) => shift.transform_rect_bbox(r),
+                match text_outline::measured_bounds(&req) {
+                    Some(Some(r)) => shift.transform_rect_bbox(r),
+                    // Laid out empty: the box of an empty outline, without
+                    // asking for the outline again (#4952).
+                    Some(None) => BezPath::new().bounding_box(),
                     None => self.local_path().bounding_box(),
                 }
             }
