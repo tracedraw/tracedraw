@@ -495,6 +495,7 @@ dialog.export_preset_delete_question = "删除预设“{name}”?" # mt
 dialog.export_preset_name = "预设名称" # mt
 dialog.export_estimate = "文件大小：约 {size}"
 dialog.export_output = "{w} x {h} 像素，{dpi} dpi，{mode}"
+dialog.export_too_wide = "This format holds at most {side} pixels a side: export as PNG or TIFF (written a strip at a time), or at {dpi} dpi or less." # mt
 dialog.export_scale_reset = "恢复为绘制时的尺寸 (100 %)"
 dialog.export_size = "尺寸："
 dialog.export_failed = "导出失败"

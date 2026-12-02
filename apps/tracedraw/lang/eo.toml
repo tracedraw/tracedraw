@@ -596,6 +596,7 @@ dialog.export_preset_delete_question = "Ĉu forigi la antaŭagordon \"{name}\"?"
 dialog.export_preset_name = "Nomo de la antaŭagordo" # mt
 dialog.export_estimate = "Dosiergrandeco: ĉirkaŭ {size}" # mt
 dialog.export_output = "{w} x {h} rastrumeroj, {dpi} dpi, {mode}" # mt
+dialog.export_too_wide = "This format holds at most {side} pixels a side: export as PNG or TIFF (written a strip at a time), or at {dpi} dpi or less." # mt
 dialog.export_scale_reset = "Reveni al la desegnita grandeco (100 %)" # mt
 dialog.export_size = "Grando:" # mt
 dialog.export_failed = "Eksportado malsukcesis" # mt

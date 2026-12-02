@@ -497,6 +497,7 @@ dialog.export_preset_delete_question = "Видалити набір «{name}»?"
 dialog.export_preset_name = "Назва набору" # mt
 dialog.export_estimate = "Розмір файлу: приблизно {size}" # mt
 dialog.export_output = "{w} x {h} пкс, {dpi} dpi, {mode}" # mt
+dialog.export_too_wide = "This format holds at most {side} pixels a side: export as PNG or TIFF (written a strip at a time), or at {dpi} dpi or less." # mt
 dialog.export_scale_reset = "Повернути розмір малюнка (100%)" # mt
 dialog.export_size = "Розмір:" # mt
 dialog.export_failed = "Не вдалося експортувати" # mt

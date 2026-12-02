@@ -495,6 +495,7 @@ dialog.export_preset_delete_question = "Die Vorgabe „{name}“ löschen?" # mt
 dialog.export_preset_name = "Name der Vorgabe" # mt
 dialog.export_estimate = "Dateigröße: etwa {size}"
 dialog.export_output = "{w} x {h} Pixel, {dpi} dpi, {mode}"
+dialog.export_too_wide = "This format holds at most {side} pixels a side: export as PNG or TIFF (written a strip at a time), or at {dpi} dpi or less." # mt
 dialog.export_scale_reset = "Zurück zur gezeichneten Größe (100 %)"
 dialog.export_size = "Größe:"
 dialog.export_failed = "Export fehlgeschlagen"

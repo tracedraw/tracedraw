@@ -817,9 +817,20 @@ const STREAMED_PIXELS: u64 = 1 << 26;
 /// (64 MB of RGBA).
 const STRIP_PIXELS: u64 = 1 << 24;
 
+/// When a picture of format `ext` whose longest side is `side` pixels at
+/// `dpi` is too large for the format, the highest resolution (whole dpi)
+/// at which it fits; `None` when it fits (#3039, #3803).
+pub(crate) fn most_dpi_for(ext: &str, side: u32, dpi: f64) -> Option<f64> {
+    let cap = max_side(ext);
+    if side <= cap || !(dpi.is_finite() && dpi > 0.0) {
+        return None;
+    }
+    Some((dpi * f64::from(cap) / f64::from(side)).floor().max(1.0))
+}
+
 /// The longest side, in pixels, a picture of format `ext` can have: JPEG
 /// and GIF store their sides in 16 bits, WebP in 14.
-fn max_side(ext: &str) -> u32 {
+pub(crate) fn max_side(ext: &str) -> u32 {
     match ext {
         "jpg" | "gif" => 65_535,
         "webp" => 16_383,
@@ -6055,6 +6066,12 @@ mod tests {
             }
         }
         assert!(too_large(1, 2).contains("PNG or TIFF"));
+        // The dialog says the highest resolution a format holds (#3039):
+        // a 180 ft banner (2160 in) as JPEG fits up to 30 dpi.
+        assert_eq!(most_dpi_for("jpg", 108_000, 50.0), Some(30.0));
+        assert_eq!(most_dpi_for("jpg", 64_800, 30.0), None);
+        assert_eq!(most_dpi_for("png", 155_520, 72.0), None);
+        assert_eq!(most_dpi_for("webp", 20_000, 100.0), Some(81.0));
     }
 
     /// A bitmap export records the resolution of the dialog, and the

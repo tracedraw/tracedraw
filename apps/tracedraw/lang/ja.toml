@@ -495,6 +495,7 @@ dialog.export_preset_delete_question = "プリセット「{name}」を削除し�
 dialog.export_preset_name = "プリセット名" # mt
 dialog.export_estimate = "ファイルサイズ: 約 {size}"
 dialog.export_output = "{w} x {h} ピクセル、{dpi} dpi、{mode}"
+dialog.export_too_wide = "This format holds at most {side} pixels a side: export as PNG or TIFF (written a strip at a time), or at {dpi} dpi or less." # mt
 dialog.export_scale_reset = "描いたサイズに戻す (100 %)"
 dialog.export_size = "サイズ:"
 dialog.export_failed = "エクスポートに失敗しました"

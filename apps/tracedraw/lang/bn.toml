@@ -495,6 +495,7 @@ dialog.export_preset_delete_question = "\"{name}\" প্রিসেটটি �
 dialog.export_preset_name = "প্রিসেটের নাম" # mt
 dialog.export_estimate = "ফাইলের আকার: প্রায় {size}"
 dialog.export_output = "{w} x {h} পিক্সেল, {dpi} dpi, {mode}"
+dialog.export_too_wide = "This format holds at most {side} pixels a side: export as PNG or TIFF (written a strip at a time), or at {dpi} dpi or less." # mt
 dialog.export_scale_reset = "আঁকা আকারে ফিরুন (100 %)"
 dialog.export_size = "আকার:"
 dialog.export_failed = "এক্সপোর্ট ব্যর্থ হয়েছে"

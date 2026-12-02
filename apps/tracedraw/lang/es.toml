@@ -495,6 +495,7 @@ dialog.export_preset_delete_question = "¿Eliminar el ajuste preestablecido «{n
 dialog.export_preset_name = "Nombre del preestablecido" # mt
 dialog.export_estimate = "Tamaño del archivo: unos {size}"
 dialog.export_output = "{w} x {h} píxeles, {dpi} ppp, {mode}"
+dialog.export_too_wide = "This format holds at most {side} pixels a side: export as PNG or TIFF (written a strip at a time), or at {dpi} dpi or less." # mt
 dialog.export_scale_reset = "Volver al tamaño dibujado (100 %)"
 dialog.export_size = "Tamaño:"
 dialog.export_failed = "Error al exportar"

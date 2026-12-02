@@ -495,6 +495,7 @@ dialog.export_preset_delete_question = "هل تريد حذف الإعداد ال
 dialog.export_preset_name = "اسم الإعداد المسبق" # mt
 dialog.export_estimate = "حجم الملف: نحو {size}"
 dialog.export_output = "{w} x {h} بكسل، {dpi} نقطة/بوصة، {mode}"
+dialog.export_too_wide = "This format holds at most {side} pixels a side: export as PNG or TIFF (written a strip at a time), or at {dpi} dpi or less." # mt
 dialog.export_scale_reset = "العودة إلى الحجم المرسوم (100 %)"
 dialog.export_size = "الحجم:"
 dialog.export_failed = "فشل التصدير"

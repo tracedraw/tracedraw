@@ -497,6 +497,7 @@ dialog.export_preset_delete_question = "ຕ້ອງການລຶບຄ່າ�
 dialog.export_preset_name = "ຊື່ຄ່າກຳນົດໄວ້"
 dialog.export_estimate = "ຂະໜາດໄຟລ໌: ປະມານ {size}"
 dialog.export_output = "{w} x {h} ພິກເຊລ, {dpi} dpi, {mode}"
+dialog.export_too_wide = "This format holds at most {side} pixels a side: export as PNG or TIFF (written a strip at a time), or at {dpi} dpi or less." # mt
 dialog.export_scale_reset = "ກັບຄືນສູ່ຂະໜາດຕາມທີ່ແຕ້ມ (100 %)"
 dialog.export_size = "ຂະໜາດ:"
 dialog.export_failed = "ການສົ່ງອອກລົ້ມເຫຼວ"

@@ -495,6 +495,7 @@ dialog.export_preset_delete_question = "Удалить набор настрое
 dialog.export_preset_name = "Имя набора" # mt
 dialog.export_estimate = "Размер файла: около {size}"
 dialog.export_output = "{w} x {h} пикселей, {dpi} dpi, {mode}"
+dialog.export_too_wide = "This format holds at most {side} pixels a side: export as PNG or TIFF (written a strip at a time), or at {dpi} dpi or less." # mt
 dialog.export_scale_reset = "Вернуть нарисованный размер (100 %)"
 dialog.export_size = "Размер:"
 dialog.export_failed = "Сбой экспорта"

@@ -495,6 +495,7 @@ dialog.export_preset_delete_question = "De voorinstelling \"{name}\" verwijderen
 dialog.export_preset_name = "Naam van voorinstelling" # mt
 dialog.export_estimate = "Bestandsgrootte: ongeveer {size}"
 dialog.export_output = "{w} x {h} pixels, {dpi} dpi, {mode}"
+dialog.export_too_wide = "This format holds at most {side} pixels a side: export as PNG or TIFF (written a strip at a time), or at {dpi} dpi or less." # mt
 dialog.export_scale_reset = "Terug naar de getekende grootte (100 %)"
 dialog.export_size = "Grootte:"
 dialog.export_failed = "Exporteren mislukt"

@@ -6335,6 +6335,21 @@ fn export_dialog(app: &mut App, ctx: &Context, st: &mut ExportState, close: &mut
                         ))
                         .color(Tokens::text_dim()),
                     );
+                    // Too many pixels a side for the format (#3039,
+                    // #3803): said here, before anything is drawn, with
+                    // the highest resolution that fits.
+                    if let Some(most) = crate::export::most_dpi_for(ext, pw.max(ph), st.dpi) {
+                        ui.colored_label(
+                            ui.visuals().warn_fg_color,
+                            trf(
+                                "dialog.export_too_wide",
+                                &[
+                                    ("side", &crate::export::max_side(ext).to_string()),
+                                    ("dpi", &format!("{most:.0}")),
+                                ],
+                            ),
+                        );
+                    }
                 }
                 if !scripted && st.format == 0 {
                     ui.horizontal(|ui| {

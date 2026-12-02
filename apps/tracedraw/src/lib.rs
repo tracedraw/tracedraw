@@ -853,6 +853,12 @@ impl Shell {
         system_prefs::watch(&cc.egui_ctx);
         #[cfg(target_arch = "wasm32")]
         theme::install_fonts(&cc.egui_ctx);
+        // Old Type 1 fonts converted once and kept, not at every start
+        // (#4025).
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Some(dir) = settings::config_dir() {
+            tracedraw_text::type1::set_cache_dir(dir.join("font-cache"));
+        }
         #[cfg(not(target_arch = "wasm32"))]
         let wait = !tracedraw_text::fonts_loaded() && tracedraw_text::load_in_background();
         #[cfg(not(target_arch = "wasm32"))]
