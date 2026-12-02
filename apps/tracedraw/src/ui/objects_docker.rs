@@ -1285,6 +1285,17 @@ fn layer_rows(
     // An object row let go here goes to the top of this layer.
     if !layer.locked {
         act.layer_drop_rows.push((layer.id, rect));
+        // Objects dragged from the drawing over this row: the row is
+        // framed, so it shows that letting go puts them on this layer
+        // (#4838); nothing showed until the mouse was let go.
+        if canvas_drag_over(app, rect) {
+            ui.painter().rect_stroke(
+                rect.shrink(1.0),
+                2.0,
+                Stroke::new(2.0, Tokens::ACCENT),
+                egui::epaint::StrokeKind::Inside,
+            );
+        }
     }
     // A layer of another page: that page comes first.
     let elsewhere = at.page.filter(|p| *p != app.page);
@@ -4284,6 +4295,14 @@ fn drop_layer_rows(app: &mut App, source: LayerId, target: LayerId, front: bool)
     }
 }
 
+/// Objects of the drawing are being dragged (moved with the Pick tool)
+/// and the mouse is over `rect`.
+pub(crate) fn canvas_drag_over(app: &App, rect: Rect) -> bool {
+    matches!(app.drag, crate::app::Drag::Move { .. })
+        && !app.selection.is_empty()
+        && app.pointer_screen.is_some_and(|p| rect.contains(p))
+}
+
 fn paint_drop_line(ui: &Ui, rect: Rect, y: f32) {
     ui.painter().line_segment(
         [Pos2::new(rect.left(), y), Pos2::new(rect.right(), y)],
@@ -4851,6 +4870,7 @@ fn apply(app: &mut App, ui: &Ui, mut act: Actions) {
     // The layer rows in sight take objects dragged from the drawing and
     // let go on them (#4838).
     let shown = ui.clip_rect();
+    app.objects_docker_rect = Some(shown);
     app.objects_layer_rows = act
         .layer_drop_rows
         .iter()

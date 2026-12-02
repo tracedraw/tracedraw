@@ -2422,6 +2422,10 @@ pub struct App {
     /// are, for objects dragged from the drawing and let go on one
     /// (#4838).
     pub objects_layer_rows: Vec<(tracedraw_core::LayerId, egui::Rect)>,
+    /// Where the Objects docker's list is this frame: objects dragged
+    /// from the drawing over it are bound for a layer row, so the view
+    /// does not scroll at the window's edge meanwhile (#4838).
+    pub objects_docker_rect: Option<egui::Rect>,
     /// The styles picked in the Color Styles docker (#778).
     pub color_styles_sel: Vec<usize>,
     /// Where the bars of the user's own palettes were last drawn, by
@@ -3983,6 +3987,7 @@ impl App {
             doc_palette_rect: None,
             color_styles_rect: None,
             objects_layer_rows: Vec::new(),
+            objects_docker_rect: None,
             color_styles_sel: Vec::new(),
             palette_drop_rects: Vec::new(),
             palette_strip_rects: Vec::new(),

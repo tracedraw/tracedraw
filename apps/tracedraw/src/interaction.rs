@@ -1769,6 +1769,11 @@ impl App {
         self.doc_palette_rect.is_some_and(|r| r.contains(p))
             || self.palette_strip_rects.iter().any(|(_, r)| r.contains(p))
             || self.page_tab_at(p).is_some()
+            // The Objects docker: the drag goes to one of its layer rows
+            // and the drawing stays put; it scrolled away under the
+            // docker while the row was aimed at (#4838).
+            || (matches!(self.drag, Drag::Move { .. })
+                && self.objects_docker_rect.is_some_and(|r| r.contains(p)))
     }
 
     /// The modifier keys as the Pick tool reads them. With the Windows

@@ -782,8 +782,18 @@ mod tests {
         )];
         moving(&mut app, egui::pos2(100.0, 100.0));
         assert_eq!(app.objects_layer_drop_target(), None);
+        app.objects_docker_rect = Some(egui::Rect::from_min_size(
+            egui::pos2(990.0, 50.0),
+            egui::vec2(220.0, 400.0),
+        ));
         moving(&mut app, egui::pos2(1100.0, 110.0));
         assert_eq!(app.objects_layer_drop_target(), Some(to));
+        // Over the docker the view stays put and the row is framed.
+        assert!(app.over_drop_bar(egui::pos2(1100.0, 110.0)));
+        assert!(crate::ui::objects_docker::canvas_drag_over(
+            &app,
+            app.objects_layer_rows[0].1
+        ));
         app.end_drag();
         let (layer, s) = app.doc().shape(a).expect("still there");
         assert_eq!(layer.id, to, "on the layer it was let go on");
