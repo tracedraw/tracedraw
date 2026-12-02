@@ -3573,9 +3573,14 @@ impl App {
             let ShapeKind::Bitmap { rect, png, .. } = &s.kind else {
                 continue;
             };
-            let Some(path) = tracedraw_core::alpha_outline::opaque_outline(png, *rect) else {
+            let Some(blocky) = tracedraw_core::alpha_outline::opaque_outline(png, *rect) else {
                 continue;
             };
+            // Traced as Line Art traces a black shape on white, smooth
+            // and with few nodes (#4911): the pixel outline stepped
+            // along every edge. That outline stays when the trace gives
+            // nothing.
+            let path = smooth_silhouette(png, *rect).unwrap_or(blocky);
             let id = self.engine.new_shape_id();
             let mut curve = Shape::new(id, ShapeKind::Path { path, closed: true });
             curve.transform = s.transform;
@@ -11393,3 +11398,49 @@ mod text_dialog_tests {
     }
 }
 
+/// The outline of what the picture `png` (placed in `rect`, local space,
+/// y up) shows, traced as Line Art traces a black shape on white: smooth
+/// curves with few nodes (#4911). `None` when it cannot be read or the
+/// trace gives nothing.
+fn smooth_silhouette(png: &[u8], rect: tracedraw_core::geometry::Rect) -> Option<BezPath> {
+    let img = crate::bitmap_fx::decode(png)?;
+    let (w, h) = img.dimensions();
+    if w == 0 || h == 0 {
+        return None;
+    }
+    // The coverage, at most 1600 pixels a side (the trace runs while the
+    // window waits), smoothed when made smaller and cut at half, a
+    // pixel's margin all round so a shape touching the edge is closed.
+    const MOST: u32 = 1600;
+    let k = (f64::from(w.max(h)) / f64::from(MOST)).max(1.0);
+    let (tw, th) = (
+        ((f64::from(w) / k).round() as u32).max(1),
+        ((f64::from(h) / k).round() as u32).max(1),
+    );
+    let alpha = image::GrayImage::from_fn(w, h, |x, y| image::Luma([img.get_pixel(x, y)[3]]));
+    let alpha = if (tw, th) == (w, h) {
+        alpha
+    } else {
+        image::imageops::resize(&alpha, tw, th, image::imageops::FilterType::Triangle)
+    };
+    let mut mask = image::RgbaImage::from_pixel(tw + 2, th + 2, image::Rgba([255, 255, 255, 255]));
+    for (x, y, a) in alpha.enumerate_pixels() {
+        if a[0] >= 128 {
+            mask.put_pixel(x + 1, y + 1, image::Rgba([0, 0, 0, 255]));
+        }
+    }
+    let mut settings = crate::trace::Preset::LineArt.settings();
+    settings.detail = 75.0;
+    settings.background = Some([255, 255, 255]);
+    let traced = crate::trace::trace(&mask, &settings);
+    let (sx, sy) = (rect.width() / f64::from(tw), rect.height() / f64::from(th));
+    let to_rect = Affine::new([sx, 0.0, 0.0, -sy, rect.x0 - sx, rect.y1 + sy]);
+    let mut path = BezPath::new();
+    for t in traced {
+        let [r, g, b] = t.color.to_rgb8();
+        if u32::from(r) + u32::from(g) + u32::from(b) < 3 * 128 {
+            path.extend(to_rect * t.path);
+        }
+    }
+    (!path.elements().is_empty()).then_some(path)
+}

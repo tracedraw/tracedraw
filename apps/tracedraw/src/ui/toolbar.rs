@@ -3347,7 +3347,7 @@ pub(crate) fn text_size_list(app: &mut App, ui: &mut Ui) -> bool {
 /// The vertical alignment of paragraph text in its frame (#3543): a
 /// button with the alignment's picture dropping Top, Center and Bottom.
 /// Shown only while paragraph text is selected or edited.
-fn text_vertical_align_list(app: &mut App, ui: &mut Ui) {
+pub(crate) fn text_vertical_align_list(app: &mut App, ui: &mut Ui) {
     use tracedraw_core::VerticalAlign;
     let Some(current) = app.frame_text_vertical_align() else {
         return;

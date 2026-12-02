@@ -460,6 +460,28 @@ fn open_picture_choices(app: &App, ui: &mut egui::Ui, st: &mut PdfTextState) {
 mod tests {
     use super::*;
 
+    /// #4954: several PDFs picked together in File > Open each open, one
+    /// after the other: the next one waits until the question the one
+    /// before asked is answered, instead of taking its place.
+    #[test]
+    fn several_pdfs_picked_together_are_asked_in_turn() {
+        let mut app = App::headless();
+        app.settings.formats.pdf_ask_text = true;
+        let (a, b) = (std::path::PathBuf::from("a.pdf"), std::path::PathBuf::from("b.pdf"));
+        app.open_paths_in_turn(vec![a.clone(), b.clone()]);
+        let asked = |app: &App| match &app.dialog {
+            crate::ui::dialogs::Dialog::PdfText(st) => Some(st.path.clone()),
+            _ => None,
+        };
+        assert_eq!(asked(&app), Some(a));
+        assert_eq!(app.open_queue.len(), 1, "the second waits");
+        assert!(!app.open_next_queued(), "not while the question is open");
+        app.dialog = crate::ui::dialogs::Dialog::None;
+        assert!(app.open_next_queued());
+        assert_eq!(asked(&app), Some(b));
+        assert!(app.open_queue.is_empty());
+    }
+
     /// Opening a PDF asks how to read its text once; the answer is kept,
     /// and Do not ask again stops the question.
     #[test]

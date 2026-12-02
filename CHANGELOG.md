@@ -39,6 +39,12 @@ full, row-by-row status.
 - Dialogs: a dialog whose height changes with its options (Export) keeps its title bar in place and grows or shrinks at the bottom, instead of jumping as it was centred again (#4879).
 - Shape Builder with an angled grid (isometric and the like): a cell's subdivisions cut the objects only while the window shows them; hidden, they made parts along lines that were not there (#4853, #4855).
 - Colour Eyedropper: Shift pressed and let go on its own switches between Select and Apply; Shift held while clicking still puts the colour on the outline (#4723).
+- File > Open: several PDF files picked together all open, each waiting until the question how to read the one before's text is answered; the second question took the first one's place, so only one PDF opened (#4954).
+- Tables: the table property bar has top, center and bottom alignment for the selected cells, beside left, center and right (#4915).
+- Properties > Outline: the built-in arrowheads' names are in the interface language (#4932).
+- Font Manager on Linux: in the Flatpak, Install for Me puts the fonts in the user's own font folder, where every program finds them, not in the app's folder under ~/.var/app (#4937).
+- Quick Silhouette Trace: the silhouette is traced as Line Art traces, smooth curves with few nodes, not the stepped outline of the pixels (#4911).
+- Palettes panel: in a narrow panel the rows of the selected bar go on a line of their own instead of over the swatch size's name (#4936).
 
 ## 0.57.1 (2026-12-02)
 

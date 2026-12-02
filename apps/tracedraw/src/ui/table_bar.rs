@@ -505,6 +505,9 @@ fn cell_text(app: &mut App, ui: &mut Ui) {
     if changed {
         app.apply_text_style();
     }
+    // Top, center or bottom in the cell, beside left, center and right
+    // (#4915): only the text bar had it.
+    crate::ui::toolbar::text_vertical_align_list(app, ui);
 }
 
 /// What the count dialog does.

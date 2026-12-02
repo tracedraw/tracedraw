@@ -1291,6 +1291,11 @@ impl eframe::App for Shell {
                 ui.ctx().request_repaint();
             }
         }
+        // Files picked together in File > Open, each once the question
+        // the one before asked is answered (#4954).
+        if !app.open_queue.is_empty() && app.open_next_queued() {
+            ui.ctx().request_repaint();
+        }
         // Files the system opened with the installed browser app (#646).
         #[cfg(target_arch = "wasm32")]
         if !app.closing_all && matches!(app.dialog, crate::ui::dialogs::Dialog::None) {

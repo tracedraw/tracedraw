@@ -5013,6 +5013,23 @@ pub(crate) fn procedural_editor(ui: &mut Ui, p: &mut Procedural) -> bool {
     changed
 }
 
+/// An arrowhead's name in the interface's language (#4932: the built-in
+/// heads were listed in English whatever the language); a drawn head
+/// keeps the name it was given.
+pub(crate) fn arrowhead_name(a: &Arrowhead) -> String {
+    let key = match a {
+        Arrowhead::None => "docker.arrowhead_none",
+        Arrowhead::Arrow => "docker.arrowhead_arrow",
+        Arrowhead::OpenArrow => "docker.arrowhead_open_arrow",
+        Arrowhead::Circle => "docker.arrowhead_circle",
+        Arrowhead::Square => "docker.arrowhead_square",
+        Arrowhead::Bar => "docker.arrowhead_bar",
+        Arrowhead::Diamond => "docker.arrowhead_diamond",
+        Arrowhead::Custom { name, .. } => return name.clone(),
+    };
+    tr(key)
+}
+
 pub(crate) fn arrow_combo(
     ui: &mut Ui,
     id: &str,
@@ -5026,9 +5043,9 @@ pub(crate) fn arrow_combo(
     // picture before it) the list shows the arrowhead's name alone.
     let shown = match (label.is_empty(), mixed) {
         (true, true) => String::new(),
-        (true, false) => a.name().to_string(),
+        (true, false) => arrowhead_name(a),
         (false, true) => format!("{label}:"),
-        (false, false) => format!("{label}: {}", a.name()),
+        (false, false) => format!("{label}: {}", arrowhead_name(a)),
     };
     let tip = if id.to_lowercase().ends_with("end") {
         "toolbar.end_arrow"
@@ -5039,7 +5056,7 @@ pub(crate) fn arrow_combo(
         .selected_text(shown)
         .show_ui(ui, |ui| {
             for k in Arrowhead::ALL {
-                if ui.selectable_label(!mixed && *a == k, k.name()).clicked() {
+                if ui.selectable_label(!mixed && *a == k, arrowhead_name(&k)).clicked() {
                     *a = k;
                     changed = true;
                 }

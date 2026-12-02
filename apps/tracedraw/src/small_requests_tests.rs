@@ -214,6 +214,51 @@ fn quick_silhouette_trace_covers_what_a_transparent_picture_shows() {
     assert!(app.doc().find_shape(made[0]).is_none());
 }
 
+/// #4911: a round shape's silhouette is smooth curves with few nodes,
+/// not a staircase of the pixels' edges.
+#[test]
+fn quick_silhouette_trace_of_a_disc_is_smooth() {
+    let mut app = App::headless();
+    let n = 200u32;
+    let mut img = image::RgbaImage::new(n, n);
+    for y in 0..n {
+        for x in 0..n {
+            let (dx, dy) = (f64::from(x) + 0.5 - 100.0, f64::from(y) + 0.5 - 100.0);
+            if dx.hypot(dy) < 70.0 {
+                img.put_pixel(x, y, image::Rgba([20, 120, 220, 255]));
+            }
+        }
+    }
+    let mut png = Vec::new();
+    img.write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)
+        .expect("png");
+    let id = app
+        .new_shape(ShapeKind::Bitmap {
+            rect: Rect::new(0.0, 0.0, 100.0, 100.0),
+            width_px: n,
+            height_px: n,
+            png: png.into(),
+            fx: None,
+        })
+        .expect("picture");
+    app.select(vec![id]);
+    app.quick_silhouette_trace();
+    let s = app.doc().find_shape(app.selection[0]).expect("curve").clone();
+    let ShapeKind::Path { path, .. } = &s.kind else {
+        panic!("{:?}", s.kind);
+    };
+    // The pixels' outline had hundreds of corners, all straight steps.
+    let nodes = path.elements().len();
+    assert!(nodes < 80, "{nodes} nodes");
+    assert!(
+        path.elements().iter().any(|e| matches!(e, kurbo::PathEl::CurveTo(..))),
+        "curves, not steps"
+    );
+    let b = app.visual_bounds(&s);
+    assert!((b.x0 - 15.0).abs() < 1.0 && (b.x1 - 85.0).abs() < 1.0, "{b:?}");
+    assert!((b.y0 - 15.0).abs() < 1.0 && (b.y1 - 85.0).abs() < 1.0, "{b:?}");
+}
+
 #[test]
 fn the_shape_builder_gives_new_shapes_the_colours_chosen() {
     let mut app = App::headless();
