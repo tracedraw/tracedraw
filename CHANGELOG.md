@@ -9,6 +9,16 @@ full, row-by-row status.
 - Canvas: objects let go after a move draw again only the part of the page they left and the part they cover now, when nothing else changed and each paints inside its box, instead of the whole page (#4556).
 - Canvas: each frame of a live drag of small objects draws only the part they covered in the frame shown and the part they cover now, objects above them included, instead of the whole frame (#4483).
 - Canvas: the picture reaches a little past the canvas on every side, so the edge a short pan uncovers is sharp at once instead of the small backdrop (#4291).
+- Table split: no header row is repeated on the split-off part unless Table Options > Repeat header rows asks for one (#4881); a row added to the first part of a split table pushes its last row on into the next part, so the parts act as one table (#4882).
+- Table Options: the rounded corners choices are listed in the menu itself; the drop-down list closed as soon as it was clicked (#4884).
+- Bullets and numbering: in an empty bulleted paragraph the caret stands past the bullet, where the text will start, not over the bullet or number (#4887).
+- Linked text frames: typing into empty linked frames shows the text; a frame left empty by the flow had no run to type into (#4889).
+- Text property bar: a font name longer than its box shows from its start ("Arial Black", not "ial Black") (#4890).
+- Linked text frames over several pages: only the frames of the page shown are joined by a line; a link to another page is a short arrow with that page's number, instead of lines across the page (#4891).
+- Clip frame bar: a clip frame inside the contents being edited shows its Edit, Select Contents, Extract and Fit buttons, and Finish shows how many levels it goes back out of (#4864).
+- Object > Clip Frame: Create Empty Clip Frame, as in the right-click menu (#4859).
+- Properties > Character: dragging in the text fill's colour picker adds only the colour let go on to the document palette, not every shade passed over (#4869).
+- Shortcuts: an Alt combination set for a command in Options > Customization runs it while typing in a text too, instead of typing its letter over the selected characters (#4871).
 
 ## 0.57.1 (2026-12-02)
 
@@ -38,16 +48,6 @@ full, row-by-row status.
 - Canvas: once the view rests, a page with large meshes, conical, square or point gradients or textures is drawn once more at full quality, so the picture left on screen is as sharp as an export (#4902).
 - Snapping: a long curve under the pointer gives only its pieces near the pointer, kept for the drawing's revision, instead of all its segments at every move (#4905).
 - Property bar and toolbox: a bar longer than the window shows its first item whole again; since 0.57.0 its start was cut by the width of the hidden back button (#4885).
-- Table split: no header row is repeated on the split-off part unless Table Options > Repeat header rows asks for one (#4881); a row added to the first part of a split table pushes its last row on into the next part, so the parts act as one table (#4882).
-- Table Options: the rounded corners choices are listed in the menu itself; the drop-down list closed as soon as it was clicked (#4884).
-- Bullets and numbering: in an empty bulleted paragraph the caret stands past the bullet, where the text will start, not over the bullet or number (#4887).
-- Linked text frames: typing into empty linked frames shows the text; a frame left empty by the flow had no run to type into (#4889).
-- Text property bar: a font name longer than its box shows from its start ("Arial Black", not "ial Black") (#4890).
-- Linked text frames over several pages: only the frames of the page shown are joined by a line; a link to another page is a short arrow with that page's number, instead of lines across the page (#4891).
-- Clip frame bar: a clip frame inside the contents being edited shows its Edit, Select Contents, Extract and Fit buttons, and Finish shows how many levels it goes back out of (#4864).
-- Object > Clip Frame: Create Empty Clip Frame, as in the right-click menu (#4859).
-- Properties > Character: dragging in the text fill's colour picker adds only the colour let go on to the document palette, not every shade passed over (#4869).
-- Shortcuts: an Alt combination set for a command in Options > Customization runs it while typing in a text too, instead of typing its letter over the selected characters (#4871).
 
 ## 0.57.0 (2026-12-02)
 
