@@ -1510,6 +1510,10 @@ pub struct App {
     pub last_calendar: crate::ui::calendar::Calendar,
     /// Object > Insert > Impact Lines' settings (#4850).
     pub last_impact: crate::ui::impact::Impact,
+    /// File > Import as Contact Sheet's settings (#4977).
+    pub last_contact_sheet: crate::ui::contact_sheet::ContactSheet,
+    /// Object > Clip Frame > Photo Collage's settings (#4903).
+    pub last_collage: crate::ui::collage::Collage,
     /// The Serial Numbers settings used last.
     pub last_serials: crate::ui::serials::Serials,
     /// The settings of the chart inserted last.
@@ -3741,6 +3745,8 @@ impl App {
             last_flare: Default::default(),
             last_calendar: Default::default(),
             last_impact: Default::default(),
+            last_contact_sheet: Default::default(),
+            last_collage: Default::default(),
             last_serials: Default::default(),
             last_chart: None,
             blend_steps: 20,

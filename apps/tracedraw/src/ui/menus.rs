@@ -3695,6 +3695,10 @@ fn file_menu(app: &mut App, ui: &mut Ui) {
     if item(ui, "menu.file.import", "Ctrl+I", doc) {
         app.import();
     }
+    // Many files at once in a grid on the page, with their names (#4977).
+    if item(ui, "menu.file.import_contact_sheet", "", doc) {
+        app.open_contact_sheet_dialog();
+    }
     // The pages of other drawings added, and each page saved as a
     // drawing of its own (#3358).
     if item(ui, "menu.file.combine_files", "", doc) {
@@ -4627,6 +4631,10 @@ fn object_menu(app: &mut App, ui: &mut Ui) {
         if item(ui, "menu.object.clip_frame_copy_from", "", has) {
             app.start_copy_clip_contents();
         }
+        // Pictures in a grid of clip frames cut to a shape (#4903).
+        if item(ui, "menu.object.photo_collage", "", app.can_collage()) {
+            app.open_collage_dialog();
+        }
         // The right-click menu's Frame Type > No Frame, here so it can
         // take a shortcut (#4132): empty clip frames become their objects.
         if item(
@@ -4997,6 +5005,8 @@ fn object_menu(app: &mut App, ui: &mut Ui) {
             app.dialog = Dialog::FillWithCopies {
                 gap_x: app.units.from_mm(2.0),
                 gap_y: app.units.from_mm(2.0),
+                stagger: false,
+                margin: 0.0,
             };
         }
         sep(ui);
@@ -6145,6 +6155,25 @@ fn table_menu(app: &mut App, ui: &mut Ui) {
     }
     if item(ui, "menu.table.attach_parts", "", in_table && app.table_is_part()) {
         app.table_attach_parts();
+    }
+    // Pictures and drawings in cells (#4919).
+    if item(ui, "menu.table.put_into_cell", "", app.can_put_into_cell()) {
+        app.table_put_into_cell();
+    }
+    let graphics = app.table_has_graphics();
+    sub(ui, "menu.table.graphic_fit", |ui| {
+        for (key, fit) in [
+            ("menu.table.graphic_fit_fit", tracedraw_core::table::CellFit::Fit),
+            ("menu.table.graphic_fit_stretch", tracedraw_core::table::CellFit::Stretch),
+            ("menu.table.graphic_fit_original", tracedraw_core::table::CellFit::Original),
+        ] {
+            if item(ui, key, "", graphics) {
+                app.table_set_graphic_fit(fit);
+            }
+        }
+    });
+    if item(ui, "menu.table.take_graphics_out", "", graphics) {
+        app.table_take_graphics_out();
     }
     if item(ui, "menu.table.flow_pages", "", in_table) {
         app.table_flow_to_pages();

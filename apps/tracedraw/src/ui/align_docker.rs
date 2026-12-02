@@ -799,6 +799,58 @@ mod tests {
         assert_eq!(app.fill_with_copies(0.0, 0.0), 4);
     }
 
+    /// Fill With Copies for rhinestones and punched holes (#4962): round
+    /// copies fit by their own outline, honeycomb rows pack more of them,
+    /// a margin keeps them off the edge and none sits over a hole.
+    #[test]
+    fn fill_with_copies_packs_round_copies_with_a_margin() {
+        use crate::ops::CopiesLayout;
+        let mut app = App::headless();
+        let circle = |app: &mut App, x0: f64, y0: f64, d: f64| {
+            app.new_shape(ShapeKind::Ellipse {
+                rect: tracedraw_core::Rect::new(x0, y0, x0 + d, y0 + d),
+                arc: None,
+            })
+            .expect("circle")
+        };
+        let disc = circle(&mut app, 0.0, 0.0, 100.0);
+        let dot = circle(&mut app, 200.0, 0.0, 4.0);
+        app.select(vec![disc, dot]);
+        let count = |app: &App, l: CopiesLayout| {
+            app.fill_with_copies_layout_plan(&l).expect("plan").2.len()
+        };
+        let grid = CopiesLayout {
+            gap_x: 1.0,
+            gap_y: 1.0,
+            ..Default::default()
+        };
+        let comb = CopiesLayout { stagger: true, ..grid };
+        let (n_grid, n_comb) = (count(&app, grid), count(&app, comb));
+        // About the disc's area over a 5 mm square (314), more as a comb.
+        assert!(n_grid > 280 && n_grid < 330, "{n_grid}");
+        assert!(n_comb as f64 > n_grid as f64 * 1.08, "{n_grid} {n_comb}");
+        // Every honeycomb copy is inside the disc and at least the gap
+        // from each other copy.
+        let (_, b, places) = app.fill_with_copies_layout_plan(&comb).expect("plan");
+        let centres: Vec<_> = places.iter().map(|d| (b + *d).center()).collect();
+        for (i, c) in centres.iter().enumerate() {
+            assert!((*c - tracedraw_core::geometry::Point::new(50.0, 50.0)).hypot() <= 48.1);
+            for o in &centres[i + 1..] {
+                assert!((*c - *o).hypot() >= 5.0 - 1e-6, "{c:?} {o:?}");
+            }
+        }
+        // A margin of 10 mm leaves the copies in a 80 mm disc.
+        let kept = CopiesLayout { margin: 10.0, ..comb };
+        let (_, b, places) = app.fill_with_copies_layout_plan(&kept).expect("plan");
+        assert!(places.len() < n_comb * 7 / 10, "{}", places.len());
+        for d in &places {
+            let c = (b + *d).center();
+            assert!((c - tracedraw_core::geometry::Point::new(50.0, 50.0)).hypot() <= 38.1);
+        }
+        assert_eq!(app.fill_with_copies_layout(&kept), places.len());
+        assert!(app.status.contains(&places.len().to_string()), "{}", app.status);
+    }
+
     /// A set spacing: the first object stays, the others follow it the
     /// spacing apart, as gaps or between left edges (#2005).
     #[test]

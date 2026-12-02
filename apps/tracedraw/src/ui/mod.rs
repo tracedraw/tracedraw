@@ -66,6 +66,8 @@ pub mod field;
 pub mod calendar;
 pub mod flare;
 pub mod impact;
+pub mod contact_sheet;
+pub mod collage;
 pub mod serials;
 pub mod fill_tool_bars;
 pub mod focus_bar;

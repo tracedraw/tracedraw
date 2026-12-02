@@ -183,6 +183,24 @@ fn gap_y_of(g: &GridArrange) -> f64 {
     }
 }
 
+/// How Fill With Copies lays out the copies; lengths in mm.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct CopiesLayout {
+    /// The gaps between neighbouring copies.
+    pub gap_x: f64,
+    pub gap_y: f64,
+    /// Every other row half a step along and the rows closed up, so round
+    /// objects (rhinestones, punched holes) pack as a honeycomb (#4962).
+    pub stagger: bool,
+    /// Room kept clear along the larger object's edge.
+    pub margin: f64,
+}
+
+/// `v` when finite and positive, else 0.
+fn fin_pos(v: f64) -> f64 {
+    if v.is_finite() { v.max(0.0) } else { 0.0 }
+}
+
 impl App {
     /// The box Align and Distribute use for `s`: its bounds, grown by
     /// half its outline width with Use Outline.
@@ -561,7 +579,23 @@ impl App {
         gap_x: f64,
         gap_y: f64,
     ) -> Option<(tracedraw_core::ShapeId, Rect, Vec<Vec2>)> {
-        use tracedraw_core::geometry::Shape as _;
+        self.fill_with_copies_layout_plan(&CopiesLayout {
+            gap_x,
+            gap_y,
+            ..Default::default()
+        })
+    }
+
+    /// [`App::fill_with_copies_plan`] with every setting: honeycomb rows
+    /// and a margin kept clear along the larger object's edge (#4962).
+    /// A copy fits when its own outline, not only its box, is inside the
+    /// larger object, at least the margin from its edge, and no part of
+    /// that edge (a hole, a notch) comes inside the copy.
+    pub fn fill_with_copies_layout_plan(
+        &self,
+        l: &CopiesLayout,
+    ) -> Option<(tracedraw_core::ShapeId, Rect, Vec<Vec2>)> {
+        use tracedraw_core::geometry::{flatten, PathEl, Shape as _};
         let shapes = self.selected_shapes();
         if shapes.len() != 2 {
             return None;
@@ -576,42 +610,95 @@ impl App {
             (&shapes[1], &shapes[0])
         };
         let fp = frame.page_path();
+        let ip = item.page_path();
         let fb = fp.bounding_box();
-        let ib = item.page_path().bounding_box();
+        let ib = ip.bounding_box();
         let (w, h) = (ib.width(), ib.height());
-        let (gx, gy) = (gap_x.max(0.0), gap_y.max(0.0));
+        let (gx, gy) = (fin_pos(l.gap_x), fin_pos(l.gap_y));
+        let margin = fin_pos(l.margin);
         if !(w > 1e-6 && h > 1e-6 && fb.is_finite() && ib.is_finite()) {
             return None;
         }
-        let cols = ((fb.width() + gx) / (w + gx)).floor() as usize;
-        let rows = ((fb.height() + gy) / (h + gy)).floor() as usize;
+        // The usable area: the frame's box less the margin.
+        let ub = Rect::new(fb.x0 + margin, fb.y0 + margin, fb.x1 - margin, fb.y1 - margin);
+        let (step_x, step_y) = if l.stagger {
+            // Round objects the gap apart across the rows too.
+            (w + gx, (h + gy) * 3f64.sqrt() / 2.0)
+        } else {
+            (w + gx, h + gy)
+        };
+        let half = if l.stagger { step_x / 2.0 } else { 0.0 };
+        let cols = ((ub.width() + gx) / step_x).floor().max(0.0) as usize;
+        let rows = if ub.height() + 1e-9 < h {
+            0
+        } else {
+            ((ub.height() - h) / step_y + 1e-9).floor() as usize + 1
+        };
         if cols == 0 || rows == 0 || cols.saturating_mul(rows) > 20_000 {
             return Some((item.id, ib, Vec::new()));
         }
-        let x0 = fb.x0 + (fb.width() - (cols as f64 * (w + gx) - gx)) / 2.0;
-        let y1 = fb.y1 - (fb.height() - (rows as f64 * (h + gy) - gy)) / 2.0;
-        // A place fits when points all over the copy's box, a hair inside
-        // its edges, are inside the larger object.
-        let fits = |r: Rect| {
-            let e = 1e-6 * (1.0 + w.max(h));
-            let r = Rect::new(r.x0 + e, r.y0 + e, r.x1 - e, r.y1 - e);
-            (0..=4).all(|i| {
-                (0..=4).all(|j| {
-                    fp.contains(Point::new(
-                        r.x0 + r.width() * f64::from(i) / 4.0,
-                        r.y0 + r.height() * f64::from(j) / 4.0,
-                    ))
-                })
+        // Centred in the usable area; shifted rows start half a step on.
+        let x0 = ub.x0 + (ub.width() - (cols as f64 * step_x - gx) - half) / 2.0;
+        let y1 = ub.y1 - (ub.height() - ((rows - 1) as f64 * step_y + h)) / 2.0;
+        // The copy's outline, pulled a hair towards its middle so a copy
+        // that just touches the edge still counts as inside.
+        let tol = (w.min(h) / 50.0).clamp(1e-3, 0.2);
+        let mut outline = Vec::new();
+        flatten(&ip, tol, &mut |el| {
+            if let PathEl::MoveTo(q) | PathEl::LineTo(q) = el {
+                outline.push(q);
+            }
+        });
+        let c = ib.center();
+        let e = 1e-6 * (1.0 + w.max(h));
+        let k = (1.0 - e / w.max(h)).max(0.0);
+        let outline: Vec<Point> = outline.into_iter().map(|q| c + (q - c) * k).collect();
+        // The frame's edge as segments, for the margin and for holes.
+        let mut edge: Vec<(Point, Point)> = Vec::new();
+        let mut start = Point::ZERO;
+        let mut last = Point::ZERO;
+        flatten(&fp, (fb.width().min(fb.height()) / 500.0).clamp(1e-3, 0.2), &mut |el| match el {
+            PathEl::MoveTo(q) => {
+                start = q;
+                last = q;
+            }
+            PathEl::LineTo(q) => {
+                edge.push((last, q));
+                last = q;
+            }
+            PathEl::ClosePath => {
+                edge.push((last, start));
+                last = start;
+            }
+            _ => {}
+        });
+        let near_edge = |q: Point| {
+            edge.iter().any(|&(a, b)| {
+                let ab = b - a;
+                let t = ((q - a).dot(ab) / ab.hypot2().max(1e-18)).clamp(0.0, 1.0);
+                (q - (a + ab * t)).hypot() < margin - e
             })
+        };
+        let fits = |d: Vec2| {
+            let r = ib + d;
+            outline.iter().all(|&q| fp.contains(q + d))
+                && (margin <= 0.0 || !outline.iter().any(|&q| near_edge(q + d)))
+                && !edge.iter().any(|&(a, _)| {
+                    a.x > r.x0 && a.x < r.x1 && a.y > r.y0 && a.y < r.y1 && ip.contains(a - d)
+                })
         };
         // Top row first, left to right, as text reads.
         let places: Vec<Vec2> = (0..rows)
-            .flat_map(|row| (0..cols).map(move |col| (row, col)))
+            .flat_map(|row| (0..=cols).map(move |col| (row, col)))
             .filter_map(|(row, col)| {
-                let x = x0 + col as f64 * (w + gx);
-                let y = y1 - row as f64 * (h + gy) - h;
-                let r = Rect::new(x, y, x + w, y + h);
-                fits(r).then(|| Vec2::new(r.x0 - ib.x0, r.y0 - ib.y0))
+                let shift = if row % 2 == 1 { half } else { 0.0 };
+                if col == cols && shift == 0.0 {
+                    return None;
+                }
+                let x = x0 + shift + col as f64 * step_x;
+                let y = y1 - row as f64 * step_y - h;
+                let d = Vec2::new(x - ib.x0, y - ib.y0);
+                fits(d).then_some(d)
             })
             .collect();
         Some((item.id, ib, places))
@@ -624,10 +711,19 @@ impl App {
     /// They become the selection, and the status line tells how many
     /// there are, which this returns (0: none fit).
     pub fn fill_with_copies(&mut self, gap_x: f64, gap_y: f64) -> usize {
+        self.fill_with_copies_layout(&CopiesLayout {
+            gap_x,
+            gap_y,
+            ..Default::default()
+        })
+    }
+
+    /// Fill With Copies with every setting (#4962).
+    pub fn fill_with_copies_layout(&mut self, l: &CopiesLayout) -> usize {
         let Some(layer) = self.active_layer() else {
             return 0;
         };
-        let Some((item_id, _, places)) = self.fill_with_copies_plan(gap_x, gap_y) else {
+        let Some((item_id, _, places)) = self.fill_with_copies_layout_plan(l) else {
             return 0;
         };
         let n = places.len();

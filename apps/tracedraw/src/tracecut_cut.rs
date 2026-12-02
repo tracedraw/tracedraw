@@ -1309,7 +1309,7 @@ mod tests {
         // Working it out and showing it change nothing.
         let rev = app.engine.revision();
         let mut settings = crate::tracecut::ToolSettings::default();
-        settings.cnc = spec;
+        settings.cnc = spec.clone();
         let w = app.tracecut_work_out(crate::tracecut::ToolId::CncToolpath, &settings);
         let scene = app.tracecut_scene(Some(&w));
         assert_eq!(scene.marked.len(), 2);

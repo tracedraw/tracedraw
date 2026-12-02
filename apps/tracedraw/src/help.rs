@@ -115,6 +115,8 @@ pub fn dialog_topic(d: &Dialog, options: OptionsPage) -> &'static str {
         Dialog::Flare(_) => "objects/light-flare",
         Dialog::Calendar(_) => "objects/tables",
         Dialog::Impact(_) => "objects/shape-generator",
+        Dialog::ContactSheet(_) => "file-formats/import",
+        Dialog::Collage(_) => "objects/clip-frames",
         Dialog::Serials(_) => "objects/serial-numbers",
         Dialog::Chart(_) => "objects/charts",
         Dialog::Pins(_) => "effects/bend-with-pins",

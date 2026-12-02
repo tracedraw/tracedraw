@@ -1526,6 +1526,10 @@ pub enum Dialog {
     FillWithCopies {
         gap_x: f64,
         gap_y: f64,
+        /// Honeycomb rows (#4962).
+        stagger: bool,
+        /// Room kept clear along the larger object's edge.
+        margin: f64,
     },
     /// Text > Text Height (#4094): the height of the text's capitals, in
     /// the drawing's units.
@@ -1744,6 +1748,10 @@ pub enum Dialog {
     Calendar(Box<crate::ui::calendar::Calendar>),
     /// Object > Insert > Impact Lines (#4850).
     Impact(crate::ui::impact::Impact),
+    /// File > Import as Contact Sheet (#4977).
+    ContactSheet(crate::ui::contact_sheet::ContactSheet),
+    /// Object > Clip Frame > Photo Collage (#4903).
+    Collage(crate::ui::collage::Collage),
     /// Object > Insert > Serial Numbers.
     Serials(Box<crate::ui::serials::Serials>),
     /// Object > Insert > Chart from Data.
@@ -2720,7 +2728,12 @@ pub fn show(app: &mut App, ctx: &Context) {
                 });
             app.dialog_preview = preview;
         }
-        Dialog::FillWithCopies { gap_x, gap_y } => {
+        Dialog::FillWithCopies {
+            gap_x,
+            gap_y,
+            stagger,
+            margin,
+        } => {
             let u = app.units;
             let mut preview = app.dialog_preview;
             window(ctx, tr("dialog.fill_with_copies"))
@@ -2752,13 +2765,30 @@ pub fn show(app: &mut App, ctx: &Context) {
                                 .rich_tip(crate::ui::tips::pair(label, desc));
                                 ui.end_row();
                             }
+                            ui.label(tr("dialog.fill_with_copies_margin"));
+                            ui.add(
+                                crate::ui::field::NumField::new(margin)
+                                    .range(0.0..=u.from_mm(1000.0))
+                                    .speed(0.1)
+                                    .suffix(format!(" {}", u.short())),
+                            )
+                            .rich_tip(crate::ui::tips::keyed("dialog.fill_with_copies_margin"));
+                            ui.end_row();
                         });
+                    ui.checkbox(stagger, tr("dialog.fill_with_copies_stagger"))
+                        .rich_tip(crate::ui::tips::keyed("dialog.fill_with_copies_stagger"));
                     ui.add_space(4.0);
                     ui.checkbox(&mut preview, tr("dialog.preview"))
                         .rich_tip(crate::ui::tips::pair("dialog.preview", "dialog.preview_desc"));
-                    // How many copies OK makes, counted as the gaps change.
+                    let l = crate::ops::CopiesLayout {
+                        gap_x: u.to_mm(*gap_x),
+                        gap_y: u.to_mm(*gap_y),
+                        stagger: *stagger,
+                        margin: u.to_mm(*margin),
+                    };
+                    // How many copies OK makes, counted as the settings change.
                     let n = app
-                        .fill_with_copies_plan(u.to_mm(*gap_x), u.to_mm(*gap_y))
+                        .fill_with_copies_layout_plan(&l)
                         .map_or(0, |(_, _, places)| places.len());
                     ui.weak(crate::i18n::trf(
                         "status.fill_with_copies",
@@ -2766,7 +2796,7 @@ pub fn show(app: &mut App, ctx: &Context) {
                     ));
                     ui.add_space(4.0);
                     if ok_cancel(ui, &mut close) {
-                        app.fill_with_copies(u.to_mm(*gap_x), u.to_mm(*gap_y));
+                        app.fill_with_copies_layout(&l);
                     }
                 });
             app.dialog_preview = preview;
@@ -4012,6 +4042,8 @@ pub fn show(app: &mut App, ctx: &Context) {
         Dialog::Flare(st) => crate::ui::flare::dialog(app, ctx, st, &mut close),
         Dialog::Calendar(st) => crate::ui::calendar::dialog(app, ctx, st, &mut close),
         Dialog::Impact(st) => crate::ui::impact::dialog(app, ctx, st, &mut close),
+        Dialog::ContactSheet(st) => crate::ui::contact_sheet::dialog(app, ctx, st, &mut close),
+        Dialog::Collage(st) => crate::ui::collage::dialog(app, ctx, st, &mut close),
         Dialog::Serials(st) => crate::ui::serials::dialog(app, ctx, st, &mut close),
         Dialog::Chart(st) => crate::ui::chart_dialog::dialog(app, ctx, st, &mut close),
         Dialog::Pins(st) => crate::ui::pins_dialog::dialog(app, ctx, st, &mut close),
@@ -11054,6 +11086,8 @@ pub(crate) mod tests {
             Dialog::Flare(Default::default()),
             Dialog::Calendar(Default::default()),
             Dialog::Impact(Default::default()),
+            Dialog::ContactSheet(Default::default()),
+            Dialog::Collage(Default::default()),
             Dialog::Serials(Default::default()),
             Dialog::Chart(Default::default()),
             Dialog::Pins(Default::default()),
