@@ -1014,6 +1014,10 @@ pub struct Settings {
     /// time, picked by the tabs at the top, the outline in short rows.
     #[serde(default)]
     pub properties_classic: bool,
+    /// Properties > Effects lists the stackable effects of the Effects
+    /// docker too (#4982). Off by default.
+    #[serde(default)]
+    pub props_layer_effects: bool,
     /// The section the classic layout shows ("outline", "fill" ...).
     #[serde(default)]
     pub properties_tab: String,
@@ -3029,6 +3033,7 @@ impl Default for Settings {
             recent_font_count: default_recent_font_count(),
             properties_closed: Vec::new(),
             properties_classic: false,
+            props_layer_effects: false,
             properties_tab: String::new(),
             style_indicators: true,
             saved_transparencies: Vec::new(),

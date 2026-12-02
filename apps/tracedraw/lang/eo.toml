@@ -13321,3 +13321,5 @@ impact.taper = "Pintigi" # mt
 impact.taper_desc = "Ĉiu radio mallarĝiĝas al pinto ĉe sia interna fino; malŝaltite ĝi tenas sian larĝon." # mt
 impact.shuffle = "Miksi" # mt
 impact.shuffle_desc = "Elektas alian hazardan dividon de longoj kaj larĝoj." # mt
+docker.props_layer_effects = "Stakeblaj efikoj ankaŭ ĉi tie" # mt
+docker.props_layer_effects_desc = "Montras la stakeblajn efikojn de la panelo Efikoj (bevelo, ombroj, brilo, malklarigo kaj pli) kun iliaj agordoj en ĉi tiu sekcio, por aldoni ilin sen malfermi la panelon Efikoj." # mt

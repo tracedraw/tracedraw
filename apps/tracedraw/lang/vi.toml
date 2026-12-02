@@ -13323,3 +13323,5 @@ impact.taper = "Vuốt nhọn" # mt
 impact.taper_desc = "Mỗi tia thu hẹp thành mũi nhọn ở đầu trong; tắt thì giữ độ rộng." # mt
 impact.shuffle = "Xáo trộn" # mt
 impact.shuffle_desc = "Chọn một cách phân bố ngẫu nhiên khác cho độ dài và độ rộng." # mt
+docker.props_layer_effects = "Hiệu ứng xếp chồng cũng ở đây" # mt
+docker.props_layer_effects_desc = "Hiện các hiệu ứng xếp chồng của bảng Hiệu ứng (vát cạnh, đổ bóng, phát sáng, làm mờ và khác) cùng thiết lập trong mục này, để thêm mà không cần mở bảng Hiệu ứng." # mt

@@ -13328,3 +13328,5 @@ impact.taper = "Effiler en pointe" # mt
 impact.taper_desc = "Chaque rayon s'amincit en pointe à son bout intérieur ; désactivé, il garde sa largeur." # mt
 impact.shuffle = "Mélanger" # mt
 impact.shuffle_desc = "Choisit une autre répartition au hasard des longueurs et largeurs." # mt
+docker.props_layer_effects = "Effets empilables ici aussi" # mt
+docker.props_layer_effects_desc = "Affiche les effets empilables du panneau Effets (biseau, ombres, lueurs, flou, etc.) avec leurs réglages dans cette section, pour les ajouter sans ouvrir le panneau Effets." # mt

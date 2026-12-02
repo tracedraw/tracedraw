@@ -13328,3 +13328,5 @@ impact.taper = "Spits toelopen" # mt
 impact.taper_desc = "Elke straal loopt aan het binnenste eind spits toe; uit, houdt hij zijn breedte." # mt
 impact.shuffle = "Schudden" # mt
 impact.shuffle_desc = "Kiest een andere willekeurige spreiding van lengtes en breedtes." # mt
+docker.props_layer_effects = "Stapelbare effecten ook hier" # mt
+docker.props_layer_effects_desc = "Toont de stapelbare effecten van het paneel Effecten (afschuining, schaduwen, gloed, vervaging en meer) met hun instellingen in deze sectie, zodat ze zonder het paneel Effecten kunnen worden toegevoegd." # mt

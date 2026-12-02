@@ -13328,3 +13328,5 @@ impact.taper = "Sivrilt" # mt
 impact.taper_desc = "Her ışın iç ucunda sivri bir noktaya daralır; kapalıyken genişliğini korur." # mt
 impact.shuffle = "Karıştır" # mt
 impact.shuffle_desc = "Uzunluk ve genişliklerin başka bir rastgele dağılımını seçer." # mt
+docker.props_layer_effects = "Üst üste eklenen efektler burada da" # mt
+docker.props_layer_effects_desc = "Efektler panelindeki üst üste eklenebilen efektleri (eğim, gölgeler, parıltılar, bulanıklık ve diğerleri) ayarlarıyla bu bölümde gösterir; Efektler panelini açmadan eklenebilirler." # mt

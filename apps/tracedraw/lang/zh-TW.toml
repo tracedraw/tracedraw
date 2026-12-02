@@ -13328,3 +13328,5 @@ impact.taper = "收尖" # mt
 impact.taper_desc = "每條射線在內端收成尖點；關閉時保持寬度。" # mt
 impact.shuffle = "打亂" # mt
 impact.shuffle_desc = "選擇另一種隨機的長度和寬度分佈。" # mt
+docker.props_layer_effects = "此處也顯示可疊加效果" # mt
+docker.props_layer_effects_desc = "在此區段列出效果面板中的可疊加效果（斜角、陰影、光暈、模糊等）及其設定，無需開啟效果面板即可新增。" # mt

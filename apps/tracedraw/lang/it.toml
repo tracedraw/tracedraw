@@ -13328,3 +13328,5 @@ impact.taper = "Appuntisci" # mt
 impact.taper_desc = "Ogni raggio si restringe a punta all'estremità interna; disattivato, mantiene la larghezza." # mt
 impact.shuffle = "Mescola" # mt
 impact.shuffle_desc = "Sceglie un'altra distribuzione casuale di lunghezze e larghezze." # mt
+docker.props_layer_effects = "Effetti impilabili anche qui" # mt
+docker.props_layer_effects_desc = "Mostra gli effetti impilabili del pannello Effetti (smusso, ombre, bagliori, sfocatura e altri) con le loro impostazioni in questa sezione, per aggiungerli senza aprire il pannello Effetti." # mt

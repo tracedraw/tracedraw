@@ -13328,3 +13328,5 @@ impact.taper = "Afilar en punta" # mt
 impact.taper_desc = "Cada rayo se estrecha hasta una punta en su extremo interior; desactivado, mantiene su ancho." # mt
 impact.shuffle = "Mezclar" # mt
 impact.shuffle_desc = "Elige otro reparto al azar de largos y anchos." # mt
+docker.props_layer_effects = "Efectos apilables también aquí" # mt
+docker.props_layer_effects_desc = "Muestra los efectos apilables del panel Efectos (bisel, sombras, resplandores, desenfoque y más) con sus ajustes en esta sección, para añadirlos sin abrir el panel Efectos." # mt

@@ -13328,3 +13328,5 @@ impact.taper = "Spitz zulaufen" # mt
 impact.taper_desc = "Jeder Strahl läuft am inneren Ende spitz zu; aus, behält er seine Breite." # mt
 impact.shuffle = "Mischen" # mt
 impact.shuffle_desc = "Wählt eine andere zufällige Verteilung der Längen und Breiten." # mt
+docker.props_layer_effects = "Stapelbare Effekte auch hier" # mt
+docker.props_layer_effects_desc = "Zeigt die stapelbaren Effekte des Effekte-Bedienfelds (Abschrägung, Schatten, Leuchten, Weichzeichnen und mehr) mit ihren Einstellungen in diesem Abschnitt, damit sie ohne das Effekte-Bedienfeld hinzugefügt werden können." # mt

@@ -13328,3 +13328,5 @@ impact.taper = "先を細く" # mt
 impact.taper_desc = "各線の内側の端を細く尖らせます。オフでは太さを保ちます。" # mt
 impact.shuffle = "シャッフル" # mt
 impact.shuffle_desc = "長さと太さの別のランダムな散らばりを選びます。" # mt
+docker.props_layer_effects = "重ねられる効果もここに表示" # mt
+docker.props_layer_effects_desc = "効果パネルの重ねられる効果（ベベル、影、光彩、ぼかしなど）を設定とともにこのセクションに表示し、効果パネルを開かずに追加できるようにします。" # mt

@@ -13328,3 +13328,5 @@ impact.taper = "Zúžit do špičky" # mt
 impact.taper_desc = "Každý paprsek se na vnitřním konci zúží do špičky; vypnuto si drží šířku." # mt
 impact.shuffle = "Zamíchat" # mt
 impact.shuffle_desc = "Vybere jiné náhodné rozložení délek a šířek." # mt
+docker.props_layer_effects = "Skládané efekty i zde" # mt
+docker.props_layer_effects_desc = "Zobrazí skládané efekty z panelu Efekty (zkosení, stíny, záře, rozostření a další) s jejich nastavením v této části, aby šly přidat bez otevření panelu Efekty." # mt

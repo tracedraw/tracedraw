@@ -6,6 +6,7 @@ full, row-by-row status.
 
 ## Unreleased
 
+- Properties panel, Effects section: "Stackable effects here too", off by default, lists the stackable effects (bevel, shadows, glows, blur and more) with their settings there, so they can be added without the Effects panel (#4982).
 - Print: the Tile box of the Print dialog can show the poster's tiles on the page in the drawing window, dashed and named (A1, A2...), so where the cuts fall shows while drawing; they stay after the dialog closes until turned off there (#4562).
 - Fonts: old Type 1 fonts (.pfb with .pfm) in the font folders no longer slow the start: each folder is read once, the fonts are converted on all cores and kept converted for the next starts (#4025).
 - Export: when a picture is too large for JPEG, GIF or WebP, the Export dialog says so before exporting, with the highest resolution the format holds; PNG and TIFF export it at any resolution (#3039, #3803).

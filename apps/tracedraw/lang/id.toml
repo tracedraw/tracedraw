@@ -13328,3 +13328,5 @@ impact.taper = "Meruncing" # mt
 impact.taper_desc = "Setiap sinar meruncing ke titik di ujung dalamnya; mati, lebarnya tetap." # mt
 impact.shuffle = "Acak" # mt
 impact.shuffle_desc = "Memilih sebaran acak lain untuk panjang dan lebar." # mt
+docker.props_layer_effects = "Efek bertumpuk juga di sini" # mt
+docker.props_layer_effects_desc = "Menampilkan efek bertumpuk dari panel Efek (bevel, bayangan, pendar, blur, dan lainnya) beserta pengaturannya di bagian ini, agar bisa ditambahkan tanpa membuka panel Efek." # mt

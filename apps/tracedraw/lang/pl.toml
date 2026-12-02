@@ -13328,3 +13328,5 @@ impact.taper = "Zwężaj w szpic" # mt
 impact.taper_desc = "Każdy promień zwęża się w szpic na wewnętrznym końcu; wyłączone, zachowuje szerokość." # mt
 impact.shuffle = "Wymieszaj" # mt
 impact.shuffle_desc = "Wybiera inny losowy rozkład długości i szerokości." # mt
+docker.props_layer_effects = "Efekty warstwowe także tutaj" # mt
+docker.props_layer_effects_desc = "Pokazuje efekty warstwowe z panelu Efekty (fazowanie, cienie, poświaty, rozmycie i inne) z ich ustawieniami w tej sekcji, aby można je było dodać bez otwierania panelu Efekty." # mt

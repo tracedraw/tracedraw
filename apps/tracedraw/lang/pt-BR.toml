@@ -13328,3 +13328,5 @@ impact.taper = "Afinar em ponta" # mt
 impact.taper_desc = "Cada raio afina até uma ponta na extremidade de dentro; desligado, mantém a largura." # mt
 impact.shuffle = "Embaralhar" # mt
 impact.shuffle_desc = "Escolhe outra distribuição aleatória de comprimentos e larguras." # mt
+docker.props_layer_effects = "Efeitos empilháveis aqui também" # mt
+docker.props_layer_effects_desc = "Mostra os efeitos empilháveis do painel Efeitos (chanfro, sombras, brilhos, desfoque e outros) com suas configurações nesta seção, para adicioná-los sem abrir o painel Efeitos." # mt
