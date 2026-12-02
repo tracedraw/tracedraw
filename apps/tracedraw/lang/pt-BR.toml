@@ -13328,3 +13328,7 @@ impact.taper = "Afinar em ponta" # mt
 impact.taper_desc = "Cada raio afina até uma ponta na extremidade de dentro; desligado, mantém a largura." # mt
 impact.shuffle = "Embaralhar" # mt
 impact.shuffle_desc = "Escolhe outra distribuição aleatória de comprimentos e larguras." # mt
+dialog.object_size_live = "Mostrar na seleção" # mt
+dialog.object_size_live_tip = "A seleção assume a largura e a altura enquanto são digitadas; OK as mantém, Cancelar devolve o tamanho." # mt
+options.drag_number_boxes = "Arrastar nas caixas de número para mudá-las" # mt
+options.drag_number_boxes_desc = "Arrastar para a esquerda ou a direita numa caixa de número muda o valor, como arrastar as setas dela. Um clique continua pondo o cursor na caixa para digitar." # mt

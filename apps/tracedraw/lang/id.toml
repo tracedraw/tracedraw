@@ -13328,3 +13328,7 @@ impact.taper = "Meruncing" # mt
 impact.taper_desc = "Setiap sinar meruncing ke titik di ujung dalamnya; mati, lebarnya tetap." # mt
 impact.shuffle = "Acak" # mt
 impact.shuffle_desc = "Memilih sebaran acak lain untuk panjang dan lebar." # mt
+dialog.object_size_live = "Tampilkan pada pilihan" # mt
+dialog.object_size_live_tip = "Pilihan langsung mengambil lebar dan tinggi saat diketik; OK menyimpannya, Batal mengembalikan ukuran." # mt
+options.drag_number_boxes = "Seret pada kotak angka untuk mengubahnya" # mt
+options.drag_number_boxes_desc = "Menyeret ke kiri atau kanan pada kotak angka mengubah nilainya, seperti menyeret panahnya. Klik tetap menaruh kursor di kotak untuk mengetik." # mt

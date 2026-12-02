@@ -608,6 +608,14 @@ pub struct Settings {
     /// theme's icon colour.
     #[serde(default)]
     pub colored_icons: bool,
+    /// General: a drag left or right on a number box itself slides its
+    /// value, a click still types into it (#4984). Off by default.
+    #[serde(default)]
+    pub drag_number_boxes: bool,
+    /// The Object Size box shows the size on the selection as it is typed
+    /// (#3799); off: the selection keeps its size until OK.
+    #[serde(default)]
+    pub object_size_live: bool,
     /// Appearance: the panel tabs at the window's sides show their
     /// pictures alone, the name in the tab's tip. Off (the default) they
     /// show the picture and the name, the column sliding when the tabs
@@ -3004,6 +3012,8 @@ impl Default for Settings {
             translucent_menus: false,
             menu_opacity: default_menu_opacity(),
             colored_icons: false,
+            drag_number_boxes: false,
+            object_size_live: false,
             docker_tabs_icons_only: false,
             grid_presets: Vec::new(),
             theme: String::new(),

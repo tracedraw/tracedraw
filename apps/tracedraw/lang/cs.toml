@@ -13328,3 +13328,7 @@ impact.taper = "Zúžit do špičky" # mt
 impact.taper_desc = "Každý paprsek se na vnitřním konci zúží do špičky; vypnuto si drží šířku." # mt
 impact.shuffle = "Zamíchat" # mt
 impact.shuffle_desc = "Vybere jiné náhodné rozložení délek a šířek." # mt
+dialog.object_size_live = "Zobrazit na výběru" # mt
+dialog.object_size_live_tip = "Výběr přebírá šířku a výšku hned při psaní; OK je ponechá, Storno vrátí původní velikost." # mt
+options.drag_number_boxes = "Tažením po číselných polích měnit hodnotu" # mt
+options.drag_number_boxes_desc = "Tažení doleva nebo doprava po číselném poli mění jeho hodnotu stejně jako tažení po jeho šipkách. Kliknutí dál vloží kurzor do pole pro psaní." # mt

@@ -13328,3 +13328,7 @@ impact.taper = "收尖" # mt
 impact.taper_desc = "每条射线在内端收成尖点；关闭时保持宽度。" # mt
 impact.shuffle = "打乱" # mt
 impact.shuffle_desc = "选择另一种随机的长度和宽度分布。" # mt
+dialog.object_size_live = "在所选对象上显示" # mt
+dialog.object_size_live_tip = "输入时所选对象即采用该宽度和高度；确定保留，取消恢复原来的尺寸。" # mt
+options.drag_number_boxes = "在数字框上拖动以更改" # mt
+options.drag_number_boxes_desc = "在数字框上左右拖动即可更改其值，与拖动其箭头相同。单击仍会将光标放入框中以便输入。" # mt

@@ -3099,8 +3099,23 @@ pub fn show(app: &mut App, ctx: &Context) {
                         "toolbar.lock_ratio",
                         "toolbar.lock_ratio_desc",
                     ));
+                // The size shown on the selection as it is typed (#3799).
+                let mut live = app.settings.object_size_live;
+                if ui
+                    .checkbox(&mut live, tr("dialog.object_size_live"))
+                    .rich_tip(crate::ui::tips::pair(
+                        "dialog.object_size_live",
+                        "dialog.object_size_live_tip",
+                    ))
+                    .changed()
+                {
+                    app.settings.object_size_live = live;
+                    app.save_settings();
+                }
                 if ok_cancel(ui, &mut close) {
-                    apply_object_size(app, *width, *height, *locked);
+                    object_size_ok(app, *width, *height, *locked);
+                } else if !close {
+                    object_size_live(app, *width, *height, live);
                 }
             });
         }
@@ -4556,6 +4571,7 @@ pub fn show(app: &mut App, ctx: &Context) {
         close = true;
     }
     if close {
+        end_object_size_preview(app);
         app.end_edit_fill_preview();
         app.end_outline_pen_preview();
         app.end_recolor_preview();
@@ -4795,6 +4811,55 @@ pub fn object_size_dialog(app: &App) -> Option<Dialog> {
         locked: app.scale_locked,
         fresh: true,
     })
+}
+
+thread_local! {
+    /// The size the Object Size box shows on the selection meanwhile
+    /// (#3799).
+    static OBJECT_SIZE_SHOWN: std::cell::Cell<Option<(f64, f64)>> =
+        const { std::cell::Cell::new(None) };
+}
+
+/// With "Show on the selection" ticked, the Object Size box's width and
+/// height go onto the selection as they are typed, as a preview that OK
+/// keeps as one step and Cancel takes back (#3799); unticked, the
+/// selection keeps its size until OK.
+pub fn object_size_live(app: &mut App, width: f64, height: f64, live: bool) {
+    let shown = OBJECT_SIZE_SHOWN.with(|c| c.get());
+    if !live {
+        end_object_size_preview(app);
+        return;
+    }
+    if shown == Some((width, height)) {
+        return;
+    }
+    end_object_size_preview(app);
+    app.engine.begin_preview();
+    // The lock stays as the bar has it until OK.
+    let locked = app.scale_locked;
+    apply_object_size(app, width, height, locked);
+    app.scale_locked = locked;
+    OBJECT_SIZE_SHOWN.with(|c| c.set(Some((width, height))));
+}
+
+/// Take back the size the Object Size box shows on the selection.
+pub fn end_object_size_preview(app: &mut App) {
+    if OBJECT_SIZE_SHOWN.with(|c| c.take()).is_some() {
+        app.engine.withdraw_preview();
+    }
+}
+
+/// The Object Size box's OK: what it shows kept as one step, else the
+/// size applied.
+pub fn object_size_ok(app: &mut App, width: f64, height: f64, locked: bool) {
+    if OBJECT_SIZE_SHOWN.with(|c| c.get()) == Some((width, height)) {
+        OBJECT_SIZE_SHOWN.with(|c| c.set(None));
+        app.engine.keep_preview();
+        app.scale_locked = locked;
+    } else {
+        end_object_size_preview(app);
+        apply_object_size(app, width, height, locked);
+    }
 }
 
 /// The Object Size dialog's OK: the selection stretched to `width` x
@@ -10757,6 +10822,40 @@ pub(crate) mod tests {
         assert!((b.height() - 10.0).abs() < 0.5, "{b:?}");
         app.select(vec![]);
         assert!(object_size_dialog(&app).is_none());
+    }
+
+    /// #3799: with "Show on the selection" ticked the size typed goes
+    /// onto the selection at once; Cancel puts it back, OK keeps it as
+    /// one undo step. Off by default.
+    #[test]
+    fn object_size_box_shows_the_size_on_the_selection_when_ticked() {
+        assert!(!crate::settings::Settings::default().object_size_live);
+        let mut app = App::headless();
+        let id = app
+            .new_shape(tracedraw_core::ShapeKind::Rect {
+                rect: tracedraw_core::geometry::Rect::new(10.0, 10.0, 50.0, 30.0),
+                radius: 0.0,
+                corners: None,
+            })
+            .expect("rectangle");
+        app.select(vec![id]);
+        let steps = app.engine.history_labels().0.len();
+        let width = |app: &App| app.selection_bounds().expect("bounds").width();
+        object_size_live(&mut app, 80.0, 20.0, false);
+        assert!((width(&app) - 40.0).abs() < 0.5, "unticked: no change");
+        object_size_live(&mut app, 80.0, 20.0, true);
+        assert!((width(&app) - 80.0).abs() < 0.5, "ticked: shown at once");
+        object_size_live(&mut app, 60.0, 20.0, true);
+        assert!((width(&app) - 60.0).abs() < 0.5, "follows the typing");
+        end_object_size_preview(&mut app);
+        assert!((width(&app) - 40.0).abs() < 0.5, "Cancel puts it back");
+        assert_eq!(app.engine.history_labels().0.len(), steps);
+        object_size_live(&mut app, 70.0, 20.0, true);
+        object_size_ok(&mut app, 70.0, 20.0, false);
+        assert!((width(&app) - 70.0).abs() < 0.5);
+        assert_eq!(app.engine.history_labels().0.len(), steps + 1, "one step");
+        app.undo();
+        assert!((width(&app) - 40.0).abs() < 0.5);
     }
 
     /// The Object Size box opens with the Width box taking the keyboard,

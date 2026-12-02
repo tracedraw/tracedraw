@@ -13328,3 +13328,7 @@ impact.taper = "Zwężaj w szpic" # mt
 impact.taper_desc = "Każdy promień zwęża się w szpic na wewnętrznym końcu; wyłączone, zachowuje szerokość." # mt
 impact.shuffle = "Wymieszaj" # mt
 impact.shuffle_desc = "Wybiera inny losowy rozkład długości i szerokości." # mt
+dialog.object_size_live = "Pokaż na zaznaczeniu" # mt
+dialog.object_size_live_tip = "Zaznaczenie przyjmuje szerokość i wysokość już podczas wpisywania; OK je zachowuje, Anuluj przywraca rozmiar." # mt
+options.drag_number_boxes = "Przeciąganie po polach liczbowych zmienia wartość" # mt
+options.drag_number_boxes_desc = "Przeciąganie w lewo lub w prawo po polu liczbowym zmienia jego wartość, jak przeciąganie strzałek. Kliknięcie nadal umieszcza kursor w polu do pisania." # mt

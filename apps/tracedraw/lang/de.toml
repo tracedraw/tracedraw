@@ -13328,3 +13328,7 @@ impact.taper = "Spitz zulaufen" # mt
 impact.taper_desc = "Jeder Strahl läuft am inneren Ende spitz zu; aus, behält er seine Breite." # mt
 impact.shuffle = "Mischen" # mt
 impact.shuffle_desc = "Wählt eine andere zufällige Verteilung der Längen und Breiten." # mt
+dialog.object_size_live = "Auf der Auswahl zeigen" # mt
+dialog.object_size_live_tip = "Die Auswahl übernimmt Breite und Höhe schon beim Tippen; OK behält sie, Abbrechen stellt die Größe wieder her." # mt
+options.drag_number_boxes = "Zahlenfelder durch Ziehen ändern" # mt
+options.drag_number_boxes_desc = "Ziehen nach links oder rechts auf einem Zahlenfeld ändert seinen Wert wie Ziehen an seinen Pfeilen. Ein Klick setzt weiterhin den Cursor zum Tippen ins Feld." # mt

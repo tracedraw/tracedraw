@@ -13328,3 +13328,7 @@ impact.taper = "Afilar en punta" # mt
 impact.taper_desc = "Cada rayo se estrecha hasta una punta en su extremo interior; desactivado, mantiene su ancho." # mt
 impact.shuffle = "Mezclar" # mt
 impact.shuffle_desc = "Elige otro reparto al azar de largos y anchos." # mt
+dialog.object_size_live = "Mostrar en la selección" # mt
+dialog.object_size_live_tip = "La selección toma el ancho y el alto mientras se escriben; Aceptar los conserva, Cancelar devuelve el tamaño." # mt
+options.drag_number_boxes = "Arrastrar en las casillas numéricas para cambiarlas" # mt
+options.drag_number_boxes_desc = "Arrastrar a la izquierda o a la derecha sobre una casilla numérica cambia su valor, como arrastrar sus flechas. Un clic sigue poniendo el cursor en la casilla para escribir." # mt

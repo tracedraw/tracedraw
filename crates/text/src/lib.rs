@@ -1742,14 +1742,15 @@ fn continues_syllable(prev: char, c: char) -> bool {
 }
 
 /// Two spans whose letters shape the same way: only their colours,
-/// outlines, backgrounds, lines or paragraph differ, so they can be
-/// shaped as one run (#911).
+/// outlines, backgrounds, lines, paragraph or tracking differ, so they
+/// can be shaped as one run (#911). The tracking only widens each
+/// letter's advance, set per letter after shaping, so a letter given its
+/// own spacing keeps the kerning with the letter before it (#2171).
 fn shapes_alike(a: &TextSpan, b: &TextSpan) -> bool {
     a.font_family == b.font_family
         && a.size_pt == b.size_pt
         && a.bold == b.bold
         && a.italic == b.italic
-        && a.tracking_pct == b.tracking_pct
         && a.baseline_shift_pt == b.baseline_shift_pt
         && a.offset_x_pct == b.offset_x_pct
         && a.width_pct == b.width_pct
@@ -5579,6 +5580,15 @@ impl FontSystem {
                                 joined.iter().find(|(r, _)| r.contains(&g.char_idx))
                             {
                                 g.span = *sj;
+                                // The run was shaped with this span's
+                                // tracking; the letter takes its own
+                                // span's (#2171).
+                                if let Some(own) = spans.get(*sj) {
+                                    let d = own.tracking_pct - span.tracking_pct;
+                                    if d != 0.0 {
+                                        g.advance += d / 100.0 * span.size_pt * size_scale * PT_MM;
+                                    }
+                                }
                             }
                         }
                     }
@@ -11278,6 +11288,32 @@ mod tests {
         // Two spans alike but for all caps are shaped apart.
         let plain = TextSpan::new("ab", "Selawik", 30.0);
         assert!(!shapes_alike(&plain, &caps));
+    }
+
+    /// #2171: a letter given tracking of its own (the letter spacing keys
+    /// at the caret) is shaped with its neighbours, so it keeps the
+    /// kerning with the letter before it and stays in place; only the
+    /// letters after it move, by the tracking.
+    #[test]
+    fn a_letter_with_its_own_tracking_keeps_its_kerning() {
+        let f = system_with(&[SELAWIK]);
+        let whole = f.outline(&[TextSpan::new("WAVAVAW", "Selawik", 30.0)]);
+        let mut v = TextSpan::new("V", "Selawik", 30.0);
+        v.tracking_pct = 10.0;
+        let split = f.outline(&[
+            TextSpan::new("WA", "Selawik", 30.0),
+            v,
+            TextSpan::new("AVAW", "Selawik", 30.0),
+        ]);
+        let (a, b) = (&whole.lines[0].edges, &split.lines[0].edges);
+        assert_eq!(a.len(), b.len());
+        for i in 0..3 {
+            assert!((a[i] - b[i]).abs() < 1e-9, "edge {i}: {a:?} {b:?}");
+        }
+        let shift = 10.0 / 100.0 * 30.0 * PT_MM;
+        for i in 3..a.len() {
+            assert!((b[i] - a[i] - shift).abs() < 1e-6, "edge {i}: {a:?} {b:?}");
+        }
     }
 
     /// Enclosed characters (#1209) in a font without enclosed forms: a

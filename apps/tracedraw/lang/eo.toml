@@ -13321,3 +13321,7 @@ impact.taper = "Pintigi" # mt
 impact.taper_desc = "Ĉiu radio mallarĝiĝas al pinto ĉe sia interna fino; malŝaltite ĝi tenas sian larĝon." # mt
 impact.shuffle = "Miksi" # mt
 impact.shuffle_desc = "Elektas alian hazardan dividon de longoj kaj larĝoj." # mt
+dialog.object_size_live = "Montri sur la elekto" # mt
+dialog.object_size_live_tip = "La elekto prenas la larĝon kaj alton dum ili estas tajpataj; Bone konservas ilin, Nuligi remetas la grandon." # mt
+options.drag_number_boxes = "Ŝanĝi numerajn kampojn per trenado" # mt
+options.drag_number_boxes_desc = "Treni maldekstren aŭ dekstren sur numera kampo ŝanĝas ĝian valoron, kiel trenado sur ĝiaj sagoj. Klako ankoraŭ metas la kursoron en la kampon por tajpi." # mt

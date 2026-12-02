@@ -13328,3 +13328,7 @@ impact.taper = "先を細く" # mt
 impact.taper_desc = "各線の内側の端を細く尖らせます。オフでは太さを保ちます。" # mt
 impact.shuffle = "シャッフル" # mt
 impact.shuffle_desc = "長さと太さの別のランダムな散らばりを選びます。" # mt
+dialog.object_size_live = "選択範囲に表示" # mt
+dialog.object_size_live_tip = "入力に合わせて選択範囲が幅と高さを反映します。OK で確定し、キャンセルで元のサイズに戻ります。" # mt
+options.drag_number_boxes = "数値ボックスをドラッグして変更" # mt
+options.drag_number_boxes_desc = "数値ボックス上で左右にドラッグすると、矢印をドラッグしたときと同じように値が変わります。クリックすると従来どおりカーソルが入り、入力できます。" # mt

@@ -13328,3 +13328,7 @@ impact.taper = "Appuntisci" # mt
 impact.taper_desc = "Ogni raggio si restringe a punta all'estremità interna; disattivato, mantiene la larghezza." # mt
 impact.shuffle = "Mescola" # mt
 impact.shuffle_desc = "Sceglie un'altra distribuzione casuale di lunghezze e larghezze." # mt
+dialog.object_size_live = "Mostra sulla selezione" # mt
+dialog.object_size_live_tip = "La selezione prende larghezza e altezza mentre si digitano; OK le mantiene, Annulla ripristina la dimensione." # mt
+options.drag_number_boxes = "Trascina sui campi numerici per cambiarli" # mt
+options.drag_number_boxes_desc = "Trascinare a sinistra o a destra su un campo numerico ne cambia il valore, come trascinare le sue frecce. Un clic mette ancora il cursore nel campo per digitare." # mt

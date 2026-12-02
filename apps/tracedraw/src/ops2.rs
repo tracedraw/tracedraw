@@ -3271,7 +3271,9 @@ impl App {
     /// The area Convert to Bitmap renders, the whole of what the
     /// selection draws: a drop shadow reaches past the objects' box and
     /// was cut off at it (#2351), and so did a thick outline, its outer
-    /// half or all of it (#2369). The dialog works its size out from it.
+    /// half or all of it (#2369), and a Gaussian blur, a glow or an outer
+    /// shadow at the edge of the box with a transparent background
+    /// (#4979). The dialog works its size out from it.
     pub fn convert_to_bitmap_area(&self) -> Option<Rect> {
         let shapes = self.selected_shapes();
         self.selection_bounds().map(|b| {
@@ -3283,6 +3285,10 @@ impl App {
                         .iter()
                         .filter_map(|s| outline_area(s, Affine::IDENTITY)),
                 )
+                .chain(shapes.iter().filter_map(|s| {
+                    let r = effects_reach(s);
+                    (s.visible && r > 0.0).then(|| self.visual_bounds(s).inflate(r, r))
+                }))
                 .fold(b, |a, r| a.union(r))
         })
     }
@@ -7183,7 +7189,11 @@ fn effects_reach(s: &Shape) -> f64 {
         .map(|e| match e {
             Effect::OuterShadow { offset, blur, .. } => blur.abs() + offset.hypot(),
             Effect::Glow { blur, .. } => blur.abs(),
-            Effect::GaussianBlur { radius, pins } => tracedraw_core::live::blur_reach(*radius, pins),
+            // Drawn with three box passes of the radius each: it fades
+            // out three radii past the edge (#4979).
+            Effect::GaussianBlur { radius, pins } => {
+                3.0 * tracedraw_core::live::blur_reach(*radius, pins)
+            }
             // Whole dots reach half a cell past the edge.
             Effect::Halftone { size, .. } => size.abs(),
             _ => 0.0,
@@ -9938,6 +9948,64 @@ mod tests {
         app.set_bitmap_mode(ColorMode::Lab);
         app.set_bitmap_mode(ColorMode::Rgb);
         assert!(!crate::bitmap_fx::png_is_lab(&png_of(&app).1));
+    }
+
+    #[test]
+    fn convert_to_bitmap_keeps_the_whole_gaussian_blur() {
+        let mut app = App::headless();
+        for id in app.selectable_ids() {
+            app.select(vec![id]);
+            app.delete_selection();
+        }
+        let circle = app
+            .new_shape(ShapeKind::Ellipse {
+                rect: Rect::new(0.0, 0.0, 40.0, 40.0),
+                arc: None,
+            })
+            .expect("circle");
+        app.run(Command::SetFill {
+            shapes: vec![circle],
+            fill: Fill::Solid(Color::rgb8(220, 0, 30)),
+        });
+        app.run(Command::SetStroke {
+            shapes: vec![circle],
+            stroke: None,
+        });
+        app.run(Command::SetEffects {
+            shape: circle,
+            effects: vec![tracedraw_core::live::Effect::GaussianBlur {
+                radius: 2.0,
+                pins: Vec::new(),
+            }],
+        });
+        app.select(vec![circle]);
+        let area = app.convert_to_bitmap_area().expect("area");
+        assert!(
+            area.x0 <= -6.0 && area.y0 <= -6.0 && area.x1 >= 46.0 && area.y1 >= 46.0,
+            "the area {area:?} holds the blur, three radii past the circle"
+        );
+        app.convert_to_bitmap(150.0, true);
+        let s = app.doc().find_shape(app.selection[0]).expect("picture");
+        let ShapeKind::Bitmap {
+            width_px,
+            height_px,
+            png,
+            ..
+        } = &s.kind
+        else {
+            panic!("a bitmap");
+        };
+        // The blur fades out inside the picture: no flat edge where the
+        // picture ends (#4979).
+        let img = crate::bitmap_fx::decode(png).expect("png");
+        let (w, h) = (*width_px, *height_px);
+        let edge = (0..w)
+            .flat_map(|x| [(x, 0), (x, h - 1)])
+            .chain((0..h).flat_map(|y| [(0, y), (w - 1, y)]))
+            .map(|(x, y)| img.get_pixel(x, y)[3])
+            .max()
+            .unwrap_or(0);
+        assert!(edge <= 2, "the picture's edge is clear, at most {edge}");
     }
 
     #[test]

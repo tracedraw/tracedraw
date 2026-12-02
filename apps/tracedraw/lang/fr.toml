@@ -13328,3 +13328,7 @@ impact.taper = "Effiler en pointe" # mt
 impact.taper_desc = "Chaque rayon s'amincit en pointe à son bout intérieur ; désactivé, il garde sa largeur." # mt
 impact.shuffle = "Mélanger" # mt
 impact.shuffle_desc = "Choisit une autre répartition au hasard des longueurs et largeurs." # mt
+dialog.object_size_live = "Afficher sur la sélection" # mt
+dialog.object_size_live_tip = "La sélection prend la largeur et la hauteur pendant la saisie ; OK les garde, Annuler remet la taille." # mt
+options.drag_number_boxes = "Glisser sur les champs numériques pour les modifier" # mt
+options.drag_number_boxes_desc = "Glisser à gauche ou à droite sur un champ numérique change sa valeur, comme sur ses flèches. Un clic place toujours le curseur dans le champ pour saisir." # mt

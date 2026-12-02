@@ -13328,3 +13328,7 @@ impact.taper = "Spits toelopen" # mt
 impact.taper_desc = "Elke straal loopt aan het binnenste eind spits toe; uit, houdt hij zijn breedte." # mt
 impact.shuffle = "Schudden" # mt
 impact.shuffle_desc = "Kiest een andere willekeurige spreiding van lengtes en breedtes." # mt
+dialog.object_size_live = "Op de selectie tonen" # mt
+dialog.object_size_live_tip = "De selectie neemt breedte en hoogte al tijdens het typen over; OK houdt ze, Annuleren zet de grootte terug." # mt
+options.drag_number_boxes = "Over getalvakken slepen om ze te wijzigen" # mt
+options.drag_number_boxes_desc = "Links of rechts slepen over een getalvak wijzigt de waarde, zoals slepen over de pijltjes. Een klik zet nog steeds de cursor in het vak om te typen." # mt

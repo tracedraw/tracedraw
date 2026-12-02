@@ -13328,3 +13328,7 @@ impact.taper = "Sivrilt" # mt
 impact.taper_desc = "Her ışın iç ucunda sivri bir noktaya daralır; kapalıyken genişliğini korur." # mt
 impact.shuffle = "Karıştır" # mt
 impact.shuffle_desc = "Uzunluk ve genişliklerin başka bir rastgele dağılımını seçer." # mt
+dialog.object_size_live = "Seçimde göster" # mt
+dialog.object_size_live_tip = "Seçim, genişlik ve yüksekliği yazılırken alır; Tamam bunları korur, İptal boyutu geri getirir." # mt
+options.drag_number_boxes = "Sayı kutularını sürükleyerek değiştir" # mt
+options.drag_number_boxes_desc = "Bir sayı kutusunda sola veya sağa sürüklemek, oklarını sürüklemek gibi değerini değiştirir. Tıklamak yine imleci yazmak için kutuya koyar." # mt
