@@ -3568,6 +3568,90 @@ mod tests {
         assert_eq!(raster.texture.as_ref().map(|t| t.size()), Some([400, 400]));
     }
 
+    /// #4554: a move released before its drag picture was ready (a quick
+    /// drag, or one in outline view) keeps showing the sharp picture from
+    /// before the move, not a blank canvas, until the moved drawing's
+    /// picture is ready.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn a_released_move_keeps_the_last_picture_until_its_own_is_ready() {
+        static TURNS: Turns = Turns::new();
+        let ctx = Context::default();
+        let mut doc = Document::new("t", Size::new(100.0, 50.0));
+        let page = doc.pages[0].id;
+        let mut sq = tracedraw_core::Shape::new(
+            ShapeId(7),
+            tracedraw_core::ShapeKind::Rect {
+                rect: tracedraw_core::geometry::Rect::new(10.0, 10.0, 30.0, 30.0),
+                radius: 0.0,
+                corners: None,
+            },
+        );
+        sq.fill = tracedraw_core::Fill::Solid(tracedraw_core::Color::rgb8(200, 20, 20));
+        doc.pages[0].layers[0].shapes.push(sq);
+        let rect = Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(400.0, 300.0));
+        let view = View {
+            zoom: 4.0,
+            origin: egui::pos2(0.0, 300.0),
+        };
+        for wireframe in [false, true] {
+            let mut raster = Raster {
+                turns: Some(&TURNS),
+                threaded: true,
+                ..Default::default()
+            };
+            let mut pass = |raster: &mut Raster,
+                            doc: &Document,
+                            preview: Option<(Vec<ShapeId>, Affine)>,
+                            revision: u64| {
+                let mut out = None;
+                let mut full = ctx.run_ui(egui::RawInput::default(), |ui| {
+                    out = raster.texture(
+                        ui.ctx(),
+                        doc,
+                        page,
+                        &view,
+                        rect,
+                        preview.clone(),
+                        revision,
+                        wireframe,
+                        false,
+                        false,
+                        false,
+                        None,
+                        None,
+                    );
+                });
+                full.textures_delta.clear();
+                out
+            };
+            let (sharp, at) = pass(&mut raster, &doc, None, 1).expect("first picture");
+            assert_eq!(raster.key.as_ref().map(|k| k.revision), Some(1));
+            // One frame of a quick drag, then the release commits the move.
+            let moved = Some((vec![ShapeId(7)], Affine::translate((5.0, 0.0))));
+            let _ = pass(&mut raster, &doc, moved, 1);
+            let mut after = doc.clone();
+            after.pages[0].layers[0].shapes[0].transform = Affine::translate((5.0, 0.0));
+            let shown = pass(&mut raster, &after, None, 2);
+            assert_eq!(
+                shown,
+                Some((sharp, at)),
+                "wireframe {wireframe}: the picture from before the move"
+            );
+            let mut ready = false;
+            for _ in 0..500 {
+                std::thread::sleep(std::time::Duration::from_millis(5));
+                let shown = pass(&mut raster, &after, None, 2);
+                assert!(shown.is_some(), "wireframe {wireframe}: never blank");
+                if raster.job.is_none() && raster.key.as_ref().map(|k| k.revision) == Some(2) {
+                    ready = true;
+                    break;
+                }
+            }
+            assert!(ready, "wireframe {wireframe}: the moved drawing's picture comes");
+        }
+    }
+
     /// #4475: the picture counts as the live drag preview only when it
     /// was drawn for the drag as it stands: same objects, same move,
     /// same drawing state.

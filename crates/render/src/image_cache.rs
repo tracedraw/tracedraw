@@ -375,8 +375,28 @@ fn decode_in(png: &[u8], budget: usize) -> Option<Arc<Pixmap>> {
     made_once(key, budget, || {
         #[cfg(test)]
         count_decode(key);
+        if let Some(img) = handed_over(png) {
+            return Some(Arc::new(img));
+        }
         Pixmap::decode_png(png).ok().map(Arc::new)
     })
+}
+
+/// The picture of `png` from the pixels its importer offered (#4292),
+/// premultiplied as [`Pixmap::decode_png`] does, so it is the same
+/// picture without inflating the PNG again.
+fn handed_over(png: &[u8]) -> Option<Pixmap> {
+    let (w, h, mut rgba) = tracedraw_core::bytes::take_pixels(png)?;
+    for px in rgba.chunks_exact_mut(4) {
+        let a = px[3];
+        if a != 255 {
+            for c in &mut px[..3] {
+                let prod = u16::from(*c) * u16::from(a) + 128;
+                *c = ((prod + (prod >> 8)) >> 8) as u8;
+            }
+        }
+    }
+    Pixmap::from_vec(rgba, tiny_skia::IntSize::from_wh(w, h)?)
 }
 
 /// The picture under `key`, made by `make` once and then kept (other
@@ -530,6 +550,33 @@ mod tests {
                 (32 * GB).min(usize::MAX as u64)
             )
         );
+    }
+
+    /// #4292: pixels an importer offers with the PNG it wrote are the
+    /// first decode, the very picture inflating the PNG gives.
+    #[test]
+    fn offered_pixels_are_the_decoded_picture() {
+        let (w, h) = (7u32, 5u32);
+        let mut p = Pixmap::new(w, h).expect("pixmap");
+        for (i, px) in p.data_mut().chunks_exact_mut(4).enumerate() {
+            let a = [0u8, 1, 37, 128, 200, 254, 255][i % 7];
+            let c = |k: usize| ((i * 53 + k * 91) % 256) as u8;
+            px.copy_from_slice(&[c(0).min(a), c(1).min(a), c(2).min(a), a]);
+        }
+        let png = tracedraw_core::SharedBytes::from(p.encode_png().expect("png"));
+        let straight: Vec<u8> = p
+            .pixels()
+            .iter()
+            .flat_map(|c| {
+                let c = c.demultiply();
+                [c.red(), c.green(), c.blue(), c.alpha()]
+            })
+            .collect();
+        tracedraw_core::bytes::offer_pixels(&png, w, h, straight);
+        let img = decode(&png).expect("decoded");
+        assert_eq!(tracedraw_core::bytes::take_pixels(&png), None, "taken");
+        let inflated = Pixmap::decode_png(&png).expect("png");
+        assert_eq!(img.data(), inflated.data());
     }
 
     #[test]

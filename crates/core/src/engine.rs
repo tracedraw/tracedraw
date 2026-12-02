@@ -158,6 +158,33 @@ fn isolated_text_shape(doc: &Document, cmd: &Command) -> Option<ShapeId> {
         .then_some(*shape)
 }
 
+/// When `cmd` only replaces the outline of an existing curve with another
+/// curve, and nothing follows that outline (no content link, no text
+/// wrapped around it or around a group holding it, no text fitted to it),
+/// return that shape's id (#4904). Dragging a node of one curve on a page
+/// of hundreds of long ones copied the whole drawing, every curve's
+/// nodes, at every move of the pointer; such a change needs none of the
+/// passes over the whole drawing either.
+fn isolated_path_shape(doc: &Document, cmd: &Command) -> Option<ShapeId> {
+    let Command::SetShapeKind {
+        shape,
+        kind: crate::document::ShapeKind::Path { .. },
+    } = cmd
+    else {
+        return None;
+    };
+    let s = doc.find_shape(*shape)?;
+    if !matches!(s.kind, crate::document::ShapeKind::Path { .. })
+        || s.content_link.is_some()
+        || s.wrap_text
+        || doc.shape_or_ancestor_wraps_text(*shape)
+        || doc.text_follows_path(*shape)
+    {
+        return None;
+    }
+    Some(*shape)
+}
+
 /// When `cmd` only alters the paint, opacity or hyperlink of a single
 /// existing shape, return that shape's id (#3904).
 fn single_shape_paint_or_link(doc: &Document, cmd: &Command) -> Option<ShapeId> {
@@ -468,6 +495,14 @@ impl Engine {
             self.note_single_shape_edit(id, before_rev);
             return Ok(());
         }
+        // The same for a curve's outline replaced (a node dragged, #4904).
+        if let Some(id) = isolated_path_shape(&self.doc, cmd) {
+            cmd.apply(self.doc_mut())?;
+            self.revision += 1;
+            self.step_revision = self.revision;
+            self.note_single_shape_edit(id, before_rev);
+            return Ok(());
+        }
         let single = single_shape_paint_or_link(&self.doc, cmd);
         let palette_only = matches!(cmd, Command::SetDocumentPalette { .. });
         // The step keeps the drawing from before it; the change joins it.
@@ -531,6 +566,19 @@ impl Engine {
         }
         if self.revision != self.step_revision || self.undo.is_empty() {
             return self.run_batch(label, cmds);
+        }
+        // One curve's outline replaced: changed in place, as in
+        // [`Self::amend`] (#4904).
+        if let [cmd] = cmds {
+            if let Some(id) = isolated_path_shape(&self.doc, cmd) {
+                let before_rev = self.revision;
+                cmd.apply(self.doc_mut())?;
+                self.clear_redo();
+                self.revision += 1;
+                self.step_revision = self.revision;
+                self.note_single_shape_edit(id, before_rev);
+                return Ok(());
+            }
         }
         let mut doc = Document::clone(&self.doc);
         if let Some(ids) = self.ids_ahead.clone() {
@@ -1937,6 +1985,89 @@ mod tests {
         e.redo().unwrap();
         e.redo().unwrap();
         assert!(e.redo().is_err());
+    }
+
+    /// A node dragged on one curve: the amends change that curve in place
+    /// once the drawing is not shared, the other curves keep their nodes
+    /// where they are, a picture still holding the drawing keeps it as it
+    /// was, and one Undo takes the whole drag back (#4904). A curve that
+    /// text follows takes the full path.
+    #[test]
+    fn isolated_curve_amends_change_the_curve_in_place() {
+        use crate::document::{Shape, ShapeKind};
+        use crate::geometry::BezPath;
+        let mut e = Engine::default();
+        let layer = e.document().pages[0].layers[0].id;
+        let curve = |n: usize, y: f64| {
+            let mut p = BezPath::new();
+            p.move_to((0.0, y));
+            for i in 1..n {
+                p.line_to((i as f64 * 0.1, y + (i % 2) as f64));
+            }
+            ShapeKind::Path { path: p, closed: false }
+        };
+        let mut ids = Vec::new();
+        for k in 0..3 {
+            let id = e.new_shape_id();
+            e.run(&Command::AddShape {
+                layer,
+                shape: Shape::new(id, curve(10_000, k as f64 * 5.0)),
+            })
+            .unwrap();
+            ids.push(id);
+        }
+        let ptr = |doc: &Document, id: ShapeId| match &doc.find_shape(id).unwrap().kind {
+            ShapeKind::Path { path, .. } => path.elements().as_ptr() as usize,
+            _ => panic!("a curve"),
+        };
+        let original = e.shared_document();
+        let moved = |y: f64| Command::SetShapeKind { shape: ids[0], kind: curve(10_000, y) };
+        e.run(&moved(1.0)).unwrap();
+        let rev = e.revision();
+        // A picture holds the drawing as the step left it.
+        let held = e.shared_document();
+        e.amend(&moved(2.0)).unwrap();
+        let bystander = ptr(e.document(), ids[1]);
+        for y in [3.0, 4.0, 5.0] {
+            e.amend(&moved(y)).unwrap();
+            assert_eq!(ptr(e.document(), ids[1]), bystander, "the other curves are not copied");
+            assert!(e.unchanged_except(ids[0], rev));
+        }
+        let b = e.document().find_shape(ids[0]).unwrap().bounds();
+        assert!((b.y0 - 5.0).abs() < 1e-9, "the last outline stands");
+        let hb = held.find_shape(ids[0]).unwrap().bounds();
+        assert!((hb.y0 - 1.0).abs() < 1e-9, "the held drawing is as it was");
+        e.undo().unwrap();
+        let ob = original.find_shape(ids[0]).unwrap().bounds();
+        let ub = e.document().find_shape(ids[0]).unwrap().bounds();
+        assert_eq!(ub, ob, "one Undo takes the drag back");
+        e.redo().unwrap();
+        let rb = e.document().find_shape(ids[0]).unwrap().bounds();
+        assert!((rb.y0 - 5.0).abs() < 1e-9, "Redo brings the last outline");
+        // Text fitted to the curve follows it: not the isolated path.
+        let mut doc = e.document().clone();
+        let text = Shape::new(
+            ShapeId(9_999),
+            ShapeKind::Text {
+                spans: Vec::new(),
+                origin: crate::geometry::Point::ZERO,
+                frame: None,
+                align: Default::default(),
+                para: Default::default(),
+                on_path: Some(crate::document::TextOnPath {
+                    path: BezPath::new(),
+                    source: Some(crate::text_path::PathSource {
+                        shape: ids[2],
+                        uid: crate::document::Uid(1),
+                    }),
+                    ..Default::default()
+                }),
+            },
+        );
+        doc.layer_mut(layer).unwrap().shapes.push(text);
+        assert!(doc.text_follows_path(ids[2]));
+        assert!(isolated_path_shape(&doc, &Command::SetShapeKind { shape: ids[2], kind: curve(10, 0.0) }).is_none());
+        assert!(isolated_path_shape(&doc, &Command::SetShapeKind { shape: ids[1], kind: curve(10, 0.0) }).is_some());
     }
 
     /// A preview moves the redo stack aside instead of copying it, and

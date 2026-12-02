@@ -7265,12 +7265,16 @@ fn decode_bitmap(
         let planes = encode_gray_png(width, height.saturating_mul(4), &planes);
         tracedraw_core::picture_inks::PictureInks::cmyk(&png, planes.into())
     });
+    let png: tracedraw_core::SharedBytes = png.into();
+    // The first draw takes these pixels instead of inflating the PNG
+    // just written from them (#4292).
+    tracedraw_core::bytes::offer_pixels(&png, out_w, out_h, rgba);
     Some(Ok((
         image_id,
         BitmapDef {
             width_px: out_w,
             height_px: out_h,
-            png: png.into(),
+            png,
             cmyk,
             inks,
             mono: (bpp == 1).then(|| {

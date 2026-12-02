@@ -15,6 +15,9 @@ full, row-by-row status.
 - Layout > Edit Across Layers switches the Objects panel's setting and can take a shortcut (#4873).
 - Text: the Character section's OpenType row has a numbered toggle for each stylistic set the font has (ss01 to ss20) (#4893).
 - Export: PDF compression (Compress pictures, Target file size and page size) starts off at each export instead of being kept (#4617).
+- Curves: dragging a node or handle of one curve no longer copies the whole drawing at every move of the pointer when nothing follows that curve (#4904).
+- .cdr import: the first draw of an embedded picture takes the pixels the import already decoded instead of inflating the PNG again (#4292).
+- Canvas: a test now covers a quick or outline-view move keeping the picture from before the move on screen until the moved drawing's picture is ready (#4554).
 - Objects panel: in a long layer the rows out of sight are laid out together, a collapsed layer no longer walks its objects with nothing selected, and the Properties fill winding and Summary no longer copy or rescan the selection every frame (#4521).
 - Drawing: an instance of a plain symbol off the view is left out of the bands' lists like any plain object, instead of being queued in every band (#4557).
 - Canvas: once the view rests, a page with large meshes, conical, square or point gradients or textures is drawn once more at full quality, so the picture left on screen is as sharp as an export (#4902).
