@@ -91,6 +91,7 @@ full, row-by-row status.
 - A symbol copy's right-click menu has Revert to Objects beside Edit Symbol (#4844).
 - An object with a contour selected with the Pick tool shows the contour's controls on the property bar, so its steps, offset and colours change without the Contour tool (#4836).
 - Windows 32-bit: the build compiles again (the docked outside-panel code passed a 64-bit window style where 32-bit Windows takes a 32-bit one), so the 32-bit setup and portable are back in the release.
+- Property bar: a bar longer than the window no longer starts with an empty gap before its first item; the gap for the back button shows only once the bar is slid, so the items stay put when the tool changes (#4759).
 
 ## 0.56.0 (2026-12-01)
 
