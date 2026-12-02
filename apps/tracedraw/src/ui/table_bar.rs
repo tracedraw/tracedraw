@@ -90,10 +90,45 @@ pub fn table_bar(app: &mut App, ui: &mut Ui, drawing: bool) {
     if cells {
         vsep(ui);
         cell_text(app, ui);
+        // After the text settings, so the size box keeps its place.
+        vsep(ui);
+        merge_split(app, ui);
     }
     if drawing {
         vsep(ui);
         dim(ui, "toolbar.drag_to_draw_table");
+    }
+}
+
+/// Merge, Unmerge and Split of the selected cells, as on the Table
+/// menu, as pictures with their names in the tips (#3393).
+fn merge_split(app: &mut App, ui: &mut Ui) {
+    for key in MERGE_SPLIT {
+        let clicked = crate::ui::btn_icons::with_icons_only(true, || {
+            ui.add(crate::ui::btn_icons::Ib::new(key))
+                .rich_tip(tr(key).trim_end_matches(['.', '…']).to_string())
+                .clicked()
+        });
+        if clicked {
+            merge_split_run(app, key);
+        }
+    }
+}
+
+/// The Table menu's commands the bar offers for selected cells.
+pub(crate) const MERGE_SPLIT: [&str; 4] = [
+    "menu.table.merge_cells",
+    "menu.table.unmerge_cells",
+    "menu.table.split_into_rows",
+    "menu.table.split_into_columns",
+];
+
+fn merge_split_run(app: &mut App, key: &str) {
+    match key {
+        "menu.table.merge_cells" => app.table_op(crate::table::TableOp::Merge),
+        "menu.table.unmerge_cells" => app.table_op(crate::table::TableOp::Unmerge),
+        "menu.table.split_into_rows" => app.open_table_count(TableCountKind::SplitRows),
+        _ => app.open_table_count(TableCountKind::SplitCols),
     }
 }
 
@@ -701,6 +736,30 @@ mod tests {
             texts.contains(&crate::i18n::tr("toolbar.drag_to_draw_table")),
             "{texts:?}"
         );
+    }
+
+    /// #3393: with cells selected the bar offers Merge, Unmerge and
+    /// Split as on the Table menu, and Merge merges them.
+    #[test]
+    fn the_bar_merges_and_splits_selected_cells() {
+        let mut app = App::headless();
+        app.tool = crate::tools::Tool::Table;
+        let t = Table::new(Rect::new(0.0, 0.0, 40.0, 20.0), 2, 2, None);
+        let id = app.new_shape(ShapeKind::Table(t)).unwrap();
+        app.select(vec![id]);
+        app.table_click(id, tracedraw_core::Point::new(5.0, 15.0), false);
+        app.table_click(id, tracedraw_core::Point::new(35.0, 15.0), true);
+        let _ = bar_texts(&mut app);
+        merge_split_run(&mut app, MERGE_SPLIT[0]);
+        assert!(
+            table(&app).cells.iter().any(|c| c.col_span == 2),
+            "the two cells merged"
+        );
+        merge_split_run(&mut app, MERGE_SPLIT[3]);
+        assert!(matches!(
+            &app.dialog,
+            Dialog::TableCount(st) if st.kind == TableCountKind::SplitCols
+        ));
     }
 
     #[test]

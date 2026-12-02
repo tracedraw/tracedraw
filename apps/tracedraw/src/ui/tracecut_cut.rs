@@ -517,6 +517,22 @@ fn cnc_settings(ui: &mut Ui, units: Units, s: &mut CncSpec) {
             )
         });
     }
+    // The machine's own commands round the job (#4343).
+    for (text, key, hint) in [
+        (&mut s.header, "tracecut.cnc_header", "M8"),
+        (&mut s.footer, "tracecut.cnc_footer", "M9"),
+    ] {
+        row(ui, &tr(key), |ui| {
+            ui.add_sized(
+                [200.0, 48.0],
+                egui::TextEdit::multiline(text)
+                    .code_editor()
+                    .desired_rows(2)
+                    .hint_text(hint),
+            )
+            .rich_tip(crate::ui::tips::keyed(key));
+        });
+    }
 }
 
 /// The i18n key of a laser mode's name.

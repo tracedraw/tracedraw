@@ -105,6 +105,12 @@ Split into Rows or Columns, acting the same way (#2976,
 `table::tests::the_context_menu_has_the_table_commands`); Cut, Copy,
 Paste and Delete stay where the menu has them.
 
+With cells selected, the Table tool's property bar (and the bar of a
+table picked with the Pick tool) has Merge Cells, Unmerge Cells, Split
+into Rows and Split into Columns as pictures after the cell size, their
+names in the tips, doing what the menu items do (#3393,
+`ui::table_bar::tests::the_bar_merges_and_splits_selected_cells`).
+
 - Insert: Row Above, Row Below, Column Left, Column Right insert as many
   rows (columns) as the selected cells cover, above the first or below
   the last of them (left of the first, right of the last); without a

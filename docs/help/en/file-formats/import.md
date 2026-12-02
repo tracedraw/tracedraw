@@ -19,6 +19,14 @@ pointer shows how many. When you let go, each file comes in fitted in its
 own cell, its proportions kept, in the middle of it; files beyond the last
 cell wait for their own place as before.
 
+**File > Import as Contact Sheet** brings many files in at once, laid out
+in a grid on the current page: set the number of **columns** (the rows
+follow from the number of files), the **gap** between cells and the
+**page margin**, and whether each file's **name** goes under its picture,
+at what size. OK asks for the files; each comes in fitted in its cell, its
+proportions kept, in the order chosen, and they end up selected. Use it for
+contact sheets, catalogues and proof pages of pictures or drawings.
+
 ## Notes on some formats {#formats}
 
 - **PDF and AI**: the [[pdf_import.title]] dialog box asks how to read the

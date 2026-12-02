@@ -318,6 +318,7 @@ mod spreadsheet_import;
 mod table;
 mod table_clipboard;
 mod table_external;
+mod table_graphics;
 mod master_pages;
 mod page_batch;
 mod table_parts;

@@ -129,6 +129,8 @@ const NOT_CARRIED: &[&str] = &[
     "plugins",
     "object_apps",
     "workspace_parts",
+    "custom_workspace",
+    "custom_workspace_on",
     // The other parts.
     "workspace",
     "shortcuts",
@@ -516,7 +518,53 @@ fn file_name(path: &Path) -> String {
         .unwrap_or_default()
 }
 
+/// What Window > Workspace > Custom keeps: where the bars and panels sit
+/// and which show.
+const LAYOUT: WorkspaceParts = WorkspaceParts {
+    shortcuts: false,
+    bars: true,
+    palette: false,
+    appearance: false,
+    preferences: false,
+};
+
 impl App {
+    /// Window > Workspace > Custom: the layout kept as the custom
+    /// workspace comes back (the one in use is kept when none was yet), and
+    /// it is the workspace in use until a built-in one is chosen.
+    pub fn pick_custom_workspace(&mut self) {
+        if !self.custom_workspace_on {
+            match self.custom_workspace.clone() {
+                Some(f) => {
+                    self.import_workspace(&f, LAYOUT);
+                }
+                None => self.custom_workspace = Some(self.export_workspace(LAYOUT)),
+            }
+            self.custom_workspace_on = true;
+        }
+        self.save_settings();
+    }
+
+    /// Window > Workspace > Save Layout as Custom: the bars and panels as
+    /// they are become the custom workspace, now in use.
+    pub fn save_custom_workspace(&mut self) {
+        self.custom_workspace = Some(self.export_workspace(LAYOUT));
+        self.custom_workspace_on = true;
+        self.save_settings();
+        self.status = tr("status.workspace_custom_saved");
+    }
+
+    /// A built-in workspace chosen in the menu or in Options. Leaving the
+    /// custom one keeps its layout as it was left first, so choosing
+    /// Custom again brings it back.
+    pub fn pick_workspace(&mut self, ws: Workspace) {
+        if self.custom_workspace_on {
+            self.custom_workspace = Some(self.export_workspace(LAYOUT));
+            self.custom_workspace_on = false;
+        }
+        self.set_workspace(ws);
+    }
+
     /// The chosen `parts` of the workspace as it is now.
     pub fn export_workspace(&mut self, parts: WorkspaceParts) -> WorkspaceFile {
         self.sync_settings();
@@ -752,6 +800,36 @@ fn with_extension(path: PathBuf) -> PathBuf {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Window > Workspace > Custom: the user's own layout comes back
+    /// after a built-in workspace was used, with the changes made while it
+    /// was in use, and it is kept in the settings.
+    #[test]
+    fn the_custom_workspace_keeps_its_layout() {
+        let mut app = App::headless();
+        app.pick_workspace(Workspace::Default);
+        app.show_rulers = false;
+        app.show_status_bar = false;
+        app.save_custom_workspace();
+        assert!(app.custom_workspace_on);
+        app.pick_workspace(Workspace::Classic);
+        assert!(!app.custom_workspace_on);
+        app.pick_workspace(Workspace::Default);
+        assert!(app.show_rulers && app.show_status_bar);
+        app.pick_custom_workspace();
+        assert!(app.custom_workspace_on);
+        assert!(!app.show_rulers && !app.show_status_bar);
+        app.show_rulers = true;
+        app.pick_workspace(Workspace::Lite);
+        app.pick_custom_workspace();
+        assert!(app.show_rulers && !app.show_status_bar);
+        app.sync_settings();
+        assert!(app.settings.custom_workspace_on && app.settings.custom_workspace.is_some());
+        // A workspace file carries none of it.
+        let f = app.export_workspace(WorkspaceParts::ALL);
+        let prefs = f.preferences.expect("preferences");
+        assert!(!prefs.contains_key("custom_workspace") && !prefs.contains_key("custom_workspace_on"));
+    }
     use crate::ui::bars::Dock;
 
     /// A workspace changed in every part.

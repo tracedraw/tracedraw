@@ -2880,6 +2880,10 @@ pub struct TableCell {
     /// Where the text sits in the cell from top to bottom (#3859).
     #[serde(default, skip_serializing_if = "crate::table::is_top")]
     pub valign: VerticalAlign,
+    /// A picture or drawing in the cell (#4919), behind its text, placed
+    /// in the cell's margins by the cell's alignment.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub graphic: Option<Box<crate::table::CellGraphic>>,
 }
 
 fn one_u32() -> u32 {
@@ -5062,6 +5066,12 @@ impl Shape {
                         bg.fill = fill;
                         bg.stroke = None;
                         out.push(bg);
+                    }
+                    if let Some(g) = cell.graphic.as_deref() {
+                        if let Some(mut s) = g.placed(t.cell_inner(cell), cell.align, cell.valign) {
+                            s.id = placeholder;
+                            out.push(s);
+                        }
                     }
                     if !cell.text.is_empty() {
                         let inner = t.cell_inner(cell);

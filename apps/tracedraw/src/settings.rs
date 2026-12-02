@@ -341,6 +341,13 @@ pub struct Settings {
     /// leave out the specialist commands and tools (#4569, ui/simple.rs).
     #[serde(default)]
     pub simple_interface: bool,
+    /// Window > Workspace > Custom: the user's own layout of bars and
+    /// panels, kept apart from the built-in workspaces.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub custom_workspace: Option<crate::workspace_file::WorkspaceFile>,
+    /// The custom workspace is the one in use.
+    #[serde(default)]
+    pub custom_workspace_on: bool,
     /// Find Functions: the rows chosen last, newest first (#4574).
     #[serde(default)]
     pub search_recent: Vec<String>,
@@ -413,6 +420,10 @@ pub struct Settings {
     /// The folder of pictures the bitmap pattern picker lists as tiles
     /// (#3323).
     pub pattern_folder: Option<PathBuf>,
+    /// The pattern folder's pictures show their file names in Edit Fill,
+    /// else only larger thumbnails (#3323).
+    #[serde(default = "default_true")]
+    pub pattern_folder_names: bool,
     /// The folder exported to last: File > Export's dialog opens there
     /// (#1817).
     pub last_export_dir: Option<PathBuf>,
@@ -1080,6 +1091,10 @@ pub struct Settings {
     /// time, picked by the tabs at the top, the outline in short rows.
     #[serde(default)]
     pub properties_classic: bool,
+    /// Properties > Effects lists the stackable effects of the Effects
+    /// docker too (#4982). Off by default.
+    #[serde(default)]
+    pub props_layer_effects: bool,
     /// The section the classic layout shows ("outline", "fill" ...).
     #[serde(default)]
     pub properties_tab: String,
@@ -2909,6 +2924,8 @@ impl Default for Settings {
             recent_files: Vec::new(),
             recent_documents: default_recent_documents(),
             workspace: "default".into(),
+            custom_workspace: None,
+            custom_workspace_on: false,
             simple_interface: false,
             search_recent: Vec::new(),
             search_favorites: Vec::new(),
@@ -2940,6 +2957,7 @@ impl Default for Settings {
             spreadsheet_editor: String::new(),
             last_dir: None,
             pattern_folder: None,
+            pattern_folder_names: true,
             last_export_dir: None,
             quick_export_folders: Vec::new(),
             folder_bookmarks: Vec::new(),
@@ -3108,6 +3126,7 @@ impl Default for Settings {
             recent_font_count: default_recent_font_count(),
             properties_closed: Vec::new(),
             properties_classic: false,
+            props_layer_effects: false,
             properties_tab: String::new(),
             style_indicators: true,
             saved_transparencies: Vec::new(),
@@ -3376,14 +3395,16 @@ impl Settings {
         #[cfg(target_arch = "wasm32")]
         {
             // The browser build keeps settings in local storage.
-            return crate::web::storage_get(WEB_KEY)
-                .and_then(|s| serde_json::from_str::<Settings>(&s).ok())
-                .map(Settings::upgrade)
-                .unwrap_or_default();
+            return match crate::web::storage_get(WEB_KEY) {
+                Some(s) => serde_json::from_str::<Settings>(&s)
+                    .map(Settings::upgrade)
+                    .unwrap_or_default(),
+                None => Settings::first_run(),
+            };
         }
         #[allow(unreachable_code)]
         let Some(p) = Self::path() else {
-            return Settings::default();
+            return Settings::first_run();
         };
         match std::fs::read_to_string(&p) {
             Ok(s) => {
@@ -3397,7 +3418,19 @@ impl Settings {
                 }
                 settings.upgrade()
             }
-            Err(_) => Settings::default(),
+            Err(_) => Settings::first_run(),
+        }
+    }
+
+    /// The settings of a new install, before any were saved: the dark
+    /// theme and tool icons in colour. Settings already saved keep what
+    /// they hold, the light theme included; [`Settings::default`] stays
+    /// as it was for them and for the tests.
+    pub fn first_run() -> Settings {
+        Settings {
+            theme: crate::theme::Theme::Dark.id().to_string(),
+            colored_icons: true,
+            ..Settings::default()
         }
     }
 
@@ -3846,6 +3879,26 @@ mod tests {
         s.ui_size = 3.0;
         assert!(effective_ui_size_with(&s, big) <= 4.0);
         assert_eq!(effective_theme_with(&s, SystemPrefs::default()), s.theme);
+    }
+
+    /// A new install starts dark with tool icons in colour; settings
+    /// saved before, the light theme or none picked, are read as they
+    /// were.
+    #[test]
+    fn a_new_install_starts_dark_with_coloured_icons_and_saved_ones_stay() {
+        let s = Settings::first_run();
+        assert_eq!(s.theme, "dark");
+        assert!(s.colored_icons);
+        assert_eq!(effective_theme_with(&s, crate::system_prefs::SystemPrefs::default()), "dark");
+        let saved = Settings {
+            theme: "light".into(),
+            ..Settings::default()
+        };
+        let back: Settings = serde_json::from_str(&serde_json::to_string(&saved).expect("json")).expect("read");
+        assert_eq!(back.theme, "light");
+        assert!(!back.colored_icons);
+        let none: Settings = serde_json::from_str(&serde_json::to_string(&Settings::default()).expect("json")).expect("read");
+        assert!(none.theme.is_empty() && !none.colored_icons);
     }
 
     /// #2748: with no theme picked, a dark desktop gives the dark theme;

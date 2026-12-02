@@ -190,10 +190,13 @@ G-code for CNC routers and mills, from the outlines of the selection
   from X0 Y0, inner ones first), so holes are cut before the outline
   that frees the part.
 
-The program: comments, `G21`, `G90`, `G94`, `G0 Z<safe>`, `M3 S<rpm>`;
+- **Start code** and **End code** (empty): the user's own lines, as
+  typed (trailing spaces trimmed, blank lines and a lone `%` left out).
+
+The program: comments, `G21`, `G90`, `G94`, the start code, `G0 Z<safe>`, `M3 S<rpm>`;
 for each toolpath `G0 X Y` to its start, `G1 Z F<plunge>` down and
 `G1 X Y F<feed>` along (the feed written when it changes), `G0
-Z<safe>` up; then `M5`, `G0` back over X0 Y0 and `M30`. Coordinates in
+Z<safe>` up; then `M5`, `G0` back over X0 Y0, the end code and `M30`. Coordinates in
 millimetres with three decimals. Apply shows the toolpaths in red and
 the moves at the safe height in blue; the status line gives the
 toolpaths, the passes, the length milled and the time at the feed and
@@ -641,7 +644,12 @@ needs no selection. The geometry is `tracedraw_tracecut::boxes`.
   cross they are halved into each other: the ones across the width
   slotted from the top, the others from the bottom, half the height
   each, the slots a thickness plus the play wide. They stand loose on
-  the bottom.
+  the bottom, unless **Divider tabs through the walls** is on (off at
+  first): then each divider ends in a tab a thickness plus half the play
+  long over the middle third of its height, and the front and back (for
+  those across the width) or the sides (for the others) get a hole for
+  each tab, a thickness plus the play wide and the third plus the play
+  tall, at the divider's place, less twice the burn.
 
 The designed outline (`Panel::outline`) keeps the fingers at their size
 and the corners square; what is cut (`Panel::path`) has the play, the

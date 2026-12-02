@@ -158,42 +158,10 @@ impl App {
     /// pattern on the selection (one undo step), its tile as wide as the
     /// picture at the resolution the file records (else 96 dpi).
     pub fn import_pattern_bitmap(&mut self, path: &std::path::Path) {
-        let bytes = match crate::files::read(path) {
-            Ok(b) => b,
-            Err(e) => {
-                self.status = trf(
-                    "status.could_not_read",
-                    &[("p", &path.display().to_string()), ("e", &e.to_string())],
-                );
-                return;
-            }
-        };
-        let img = match image::load_from_memory(&bytes) {
-            Ok(i) => i.to_rgba8(),
-            Err(e) => {
-                self.status = trf(
-                    "status.could_not_read",
-                    &[("p", &path.display().to_string()), ("e", &e.to_string())],
-                );
-                return;
-            }
-        };
-        let (w, h) = (img.width(), img.height());
-        let Some(png) = crate::bitmap_fx::encode(&img) else {
-            return;
-        };
-        let dpi = crate::image_dpi::resolution(&bytes)
-            .map(|(x, _)| x)
-            .filter(|d| d.is_finite() && *d > 1.0)
-            .unwrap_or(96.0);
-        let fill = Fill::Pattern(Pattern::Bitmap {
-            png: png.into(),
-            width_px: w,
-            height_px: h,
-            size_mm: (f64::from(w) * 25.4 / dpi).max(0.1),
-            placement: Default::default(),
-        });
-        self.apply_fill(fill);
+        match bitmap_pattern_from_file(path) {
+            Ok(p) => self.apply_fill(Fill::Pattern(p)),
+            Err(e) => self.status = e,
+        }
     }
 
     /// Run what a pattern picker asked for.
@@ -223,6 +191,35 @@ impl App {
             }
         }
     }
+}
+
+/// A picture file as a bitmap pattern, its tile as wide as the picture
+/// at the resolution the file records (else 96 dpi); the error is the
+/// status line's message.
+pub fn bitmap_pattern_from_file(path: &std::path::Path) -> Result<Pattern, String> {
+    let fail = |e: String| {
+        trf(
+            "status.could_not_read",
+            &[("p", &path.display().to_string()), ("e", &e)],
+        )
+    };
+    let bytes = crate::files::read(path).map_err(|e| fail(e.to_string()))?;
+    let img = image::load_from_memory(&bytes)
+        .map_err(|e| fail(e.to_string()))?
+        .to_rgba8();
+    let (w, h) = (img.width(), img.height());
+    let png = crate::bitmap_fx::encode(&img).ok_or_else(|| fail(String::new()))?;
+    let dpi = crate::image_dpi::resolution(&bytes)
+        .map(|(x, _)| x)
+        .filter(|d| d.is_finite() && *d > 1.0)
+        .unwrap_or(96.0);
+    Ok(Pattern::Bitmap {
+        png: png.into(),
+        width_px: w,
+        height_px: h,
+        size_mm: (f64::from(w) * 25.4 / dpi).max(0.1),
+        placement: Default::default(),
+    })
 }
 
 /// The picture files of the pattern folder `dir` (not its subfolders),
@@ -261,6 +258,21 @@ const THUMB: f32 = 32.0;
 /// The list is read again every two seconds while shown, and the
 /// thumbnails are made a few a frame, kept until the folder changes.
 pub fn folder_rows(ui: &mut Ui, dir: &std::path::Path) -> Option<std::path::PathBuf> {
+    folder_pictures_shown(ui, dir, true)
+}
+
+/// The side of a folder picture in the grid of Edit Fill's folder
+/// column, points.
+const GRID_THUMB: f32 = 52.0;
+
+/// The pattern folder's pictures as a column (#3323): with `names`, a
+/// row each with its thumbnail and file name; without, a grid of larger
+/// thumbnails, the name in the tip. The one clicked is returned.
+pub fn folder_pictures_shown(
+    ui: &mut Ui,
+    dir: &std::path::Path,
+    names: bool,
+) -> Option<std::path::PathBuf> {
     type Listing = (std::path::PathBuf, f64, Vec<std::path::PathBuf>);
     type Thumbs = (
         std::path::PathBuf,
@@ -290,45 +302,67 @@ pub fn folder_rows(ui: &mut Ui, dir: &std::path::Path) -> Option<std::path::Path
     if files.is_empty() {
         ui.weak(tr("docker.pattern_folder_empty"));
     }
-    for f in &files {
-        if !thumbs.1.contains_key(f) && made < 3 {
-            made += 1;
-            thumbs.1.insert(f.clone(), thumbnail(&ctx, f));
+    let draw = |ui: &mut Ui, rect: Rect, t: Option<&Option<egui::TextureHandle>>| match t {
+        Some(Some(t)) => {
+            let size = t.size_vec2();
+            let scale = (rect.width() / size.x.max(size.y)).min(1.0);
+            let r = Rect::from_center_size(rect.center(), size * scale);
+            ui.painter().image(
+                t.id(),
+                r,
+                Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)),
+                egui::Color32::WHITE,
+            );
         }
-        let name = f
-            .file_name()
-            .map(|n| n.to_string_lossy().into_owned())
-            .unwrap_or_default();
-        let clicked = ui
-            .horizontal(|ui| {
-                let (rect, _) = ui.allocate_exact_size(Vec2::splat(THUMB), egui::Sense::hover());
-                match thumbs.1.get(f) {
-                    Some(Some(t)) => {
-                        let size = t.size_vec2();
-                        let scale = (THUMB / size.x.max(size.y)).min(1.0);
-                        let r = Rect::from_center_size(rect.center(), size * scale);
-                        ui.painter().image(
-                            t.id(),
-                            r,
-                            Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)),
-                            egui::Color32::WHITE,
-                        );
-                    }
-                    _ => {
-                        ui.painter().rect_stroke(
-                            rect.shrink(4.0),
-                            2.0,
-                            egui::Stroke::new(1.0, ui.visuals().weak_text_color()),
-                            egui::StrokeKind::Inside,
-                        );
-                    }
+        _ => {
+            ui.painter().rect_stroke(
+                rect.shrink(4.0),
+                2.0,
+                egui::Stroke::new(1.0, ui.visuals().weak_text_color()),
+                egui::StrokeKind::Inside,
+            );
+        }
+    };
+    let mut cells = |ui: &mut Ui| {
+        for f in &files {
+            if !thumbs.1.contains_key(f) && made < 3 {
+                made += 1;
+                thumbs.1.insert(f.clone(), thumbnail(&ctx, f));
+            }
+            let name = f
+                .file_name()
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_default();
+            let clicked = if names {
+                ui.horizontal(|ui| {
+                    let (rect, _) =
+                        ui.allocate_exact_size(Vec2::splat(THUMB), egui::Sense::hover());
+                    draw(ui, rect, thumbs.1.get(f));
+                    ui.selectable_label(false, name).clicked()
+                })
+                .inner
+            } else {
+                use crate::ui::tips::RichTip;
+                let (rect, resp) =
+                    ui.allocate_exact_size(Vec2::splat(GRID_THUMB), egui::Sense::click());
+                if resp.hovered() {
+                    ui.painter().rect_filled(rect, 3.0, Tokens::tool_hover());
                 }
-                ui.selectable_label(false, name).clicked()
-            })
-            .inner;
-        if clicked {
-            picked = Some(f.clone());
+                draw(ui, rect.shrink(2.0), thumbs.1.get(f));
+                resp.rich_tip(name).clicked()
+            };
+            if clicked {
+                picked = Some(f.clone());
+            }
         }
+    };
+    if names {
+        cells(ui);
+    } else {
+        ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing = Vec2::splat(2.0);
+            cells(ui)
+        });
     }
     if files.iter().any(|f| !thumbs.1.contains_key(f)) {
         ctx.request_repaint();
@@ -342,7 +376,7 @@ pub fn folder_rows(ui: &mut Ui, dir: &std::path::Path) -> Option<std::path::Path
 fn thumbnail(ctx: &egui::Context, path: &std::path::Path) -> Option<egui::TextureHandle> {
     let bytes = crate::files::read(path).ok()?;
     let img = image::load_from_memory(&bytes).ok()?;
-    let side = (THUMB * 2.0) as u32;
+    let side = (GRID_THUMB * 2.0) as u32;
     let small = img.thumbnail(side, side).to_rgba8();
     let size = [small.width() as usize, small.height() as usize];
     let color = egui::ColorImage::from_rgba_unmultiplied(size, small.as_raw());

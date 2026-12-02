@@ -1510,6 +1510,10 @@ pub struct App {
     pub last_calendar: crate::ui::calendar::Calendar,
     /// Object > Insert > Impact Lines' settings (#4850).
     pub last_impact: crate::ui::impact::Impact,
+    /// File > Import as Contact Sheet's settings (#4977).
+    pub last_contact_sheet: crate::ui::contact_sheet::ContactSheet,
+    /// Object > Clip Frame > Photo Collage's settings (#4903).
+    pub last_collage: crate::ui::collage::Collage,
     /// The Serial Numbers settings used last.
     pub last_serials: crate::ui::serials::Serials,
     /// The settings of the chart inserted last.
@@ -2271,6 +2275,11 @@ pub struct App {
     /// after the number of commands recorded before it.
     pub recorded_lines: Vec<(usize, String)>,
     pub workspace: Workspace,
+    /// Window > Workspace > Custom: the layout kept and whether it is the
+    /// one in use (kept here as well as in the settings, which Options
+    /// replaces with its own copy on OK).
+    pub custom_workspace: Option<crate::workspace_file::WorkspaceFile>,
+    pub custom_workspace_on: bool,
     pub palettes: Vec<crate::palette::Palette>,
     pub visible_palettes: Vec<usize>,
     /// The palettes locked in the Palette Manager (indices into
@@ -3741,6 +3750,8 @@ impl App {
             last_flare: Default::default(),
             last_calendar: Default::default(),
             last_impact: Default::default(),
+            last_contact_sheet: Default::default(),
+            last_collage: Default::default(),
             last_serials: Default::default(),
             last_chart: None,
             blend_steps: 20,
@@ -4066,6 +4077,8 @@ impl App {
             recording: None,
             recorded_lines: Vec::new(),
             workspace: Workspace::Default,
+            custom_workspace: None,
+            custom_workspace_on: false,
             palettes: crate::palette::builtin_palettes(),
             visible_palettes: vec![0],
             locked_palettes: Vec::new(),
@@ -4614,6 +4627,8 @@ impl App {
         crate::i18n::set_language(crate::i18n::startup_language_here(&s.language));
         self.workspace = Workspace::from_id(&s.workspace);
         self.set_workspace(self.workspace);
+        self.custom_workspace = s.custom_workspace.clone();
+        self.custom_workspace_on = s.custom_workspace_on && self.custom_workspace.is_some();
         // The bars as they were left, over the workspace's own.
         if let Some(shown) = s.shown_bars {
             self.set_shown_bars(shown);
@@ -4812,6 +4827,8 @@ impl App {
     pub fn sync_settings(&mut self) {
         self.store_user_palettes();
         self.settings.workspace = self.workspace.id().into();
+        self.settings.custom_workspace = self.custom_workspace.clone();
+        self.settings.custom_workspace_on = self.custom_workspace_on;
         self.settings.snap.grid = self.snap.grid;
         self.settings.snap.guides = self.snap.guides;
         self.settings.snap.objects = self.snap.objects;
