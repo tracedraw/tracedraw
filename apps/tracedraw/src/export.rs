@@ -988,40 +988,50 @@ fn streamed_picture(
     Ok(file.into_inner())
 }
 
-/// The output intent's profile for a PDF/X file: the CMYK profile picked
-/// under Colour Management, when there is one and it can be read.
+/// The output intent's profile for a PDF/X file: the drawing's own CMYK
+/// profile when it carries one, else the one picked under Colour
+/// Management when the file is made for it; none when the drawing names
+/// another press, whose registered name then stands alone (#3829).
 pub(crate) fn pdfx_profile(app: &App, standard: tracedraw_io::pdf::PdfStandard) -> Option<Vec<u8>> {
     if standard == tracedraw_io::pdf::PdfStandard::None {
         return None;
     }
-    let p = app.settings.color.cmyk_profile_path.trim().to_string();
-    (!p.is_empty())
+    if let Some(p) = app.doc().cmyk_profile.as_ref() {
+        return Some(p.data.to_vec());
+    }
+    let c = &app.settings.color;
+    let p = c.cmyk_profile_path.trim().to_string();
+    (!p.is_empty() && drawing_output_condition(app) == c.cmyk_profile.trim())
         .then(|| crate::files::read(&p).ok())
         .flatten()
 }
 
+/// The name of the built-in CMYK conversion, which stands for no press.
+const GENERIC_CMYK: &str = "Generic CMYK (open)";
+
 /// The printing condition a PDF/X file is made for when none is typed
-/// (#3829): the CMYK profile embedded as its output intent, the one
-/// picked under Colour Management, else the drawing's own CMYK profile,
-/// the one its CMYK colours were chosen in (File > New's colour settings,
-/// or the profile a `.cdr` carries). It was "FOGRA39" whatever the
-/// drawing's profile.
+/// (#3829): the drawing's own CMYK profile, the one its CMYK colours
+/// were chosen in (the profile a `.cdr` carries or that Colour
+/// Management assigned, else File > New's colour settings), else the one
+/// picked under Colour Management. It was "FOGRA39" whatever the
+/// drawing's profile, and then the profile picked under Colour
+/// Management even for a drawing made for another press.
 pub(crate) fn drawing_output_condition(app: &App) -> String {
     let c = &app.settings.color;
     let picked = c.cmyk_profile.trim();
-    if !c.cmyk_profile_path.trim().is_empty() && !picked.is_empty() {
-        return picked.to_string();
-    }
     let doc = app.doc();
-    [
-        doc.cmyk_profile.as_ref().map(|p| p.name.trim()).unwrap_or(""),
-        doc.metadata.cmyk_profile.trim(),
-        picked,
-    ]
-    .into_iter()
-    .find(|n| !n.is_empty())
-    .unwrap_or("")
-    .to_string()
+    let carried = doc.cmyk_profile.as_ref().map(|p| p.name.trim()).unwrap_or("");
+    let named = doc.metadata.cmyk_profile.trim();
+    let named = if named == GENERIC_CMYK && !picked.is_empty() {
+        ""
+    } else {
+        named
+    };
+    [carried, named, picked]
+        .into_iter()
+        .find(|n| !n.is_empty())
+        .unwrap_or("")
+        .to_string()
 }
 
 /// The output condition typed, else the one the drawing stands for
@@ -4815,6 +4825,28 @@ mod tests {
         assert!(text.contains("/OutputConditionIdentifier (CGATS TR 001)"));
         assert!(text.contains("/OutputCondition (U.S. Web Coated \\(SWOP\\) v2)"));
         assert!(!text.contains("FOGRA39"));
+        // A CMYK profile picked under Colour Management for every
+        // drawing does not take the place of this drawing's own press,
+        // nor go in as its output intent (#3829, again in 0.51).
+        let icc = std::env::temp_dir().join("td-3829-fogra39.icc");
+        std::fs::write(&icc, b"not read for the condition").expect("icc");
+        app.settings.color.cmyk_profile = "Coated FOGRA39 (ISO 12647-2:2004)".into();
+        app.settings.color.cmyk_profile_path = icc.display().to_string();
+        assert_eq!(drawing_output_condition(&app), "U.S. Web Coated (SWOP) v2");
+        assert!(pdfx_profile(&app, tracedraw_io::pdf::PdfStandard::X1a).is_none());
+        let text = pdf(&app, &st);
+        assert!(text.contains("/OutputConditionIdentifier (CGATS TR 001)"));
+        assert!(!text.contains("FOGRA39"));
+        // A drawing with the built-in conversion is made for the picked one.
+        let plain = crate::new_document::NewDocSettings::default();
+        app.engine.replace(plain.build("Plain".into()));
+        assert_eq!(
+            drawing_output_condition(&app),
+            "Coated FOGRA39 (ISO 12647-2:2004)"
+        );
+        assert!(pdfx_profile(&app, tracedraw_io::pdf::PdfStandard::X1a).is_some());
+        app.settings.color.cmyk_profile_path.clear();
+        app.engine.replace(settings.build("Press".into()));
         let typed = ExportState {
             output_condition: "FOGRA51".into(),
             ..st

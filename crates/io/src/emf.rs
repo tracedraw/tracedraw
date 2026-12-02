@@ -2788,6 +2788,16 @@ fn text_as_records(shape: &Shape, transform: Affine) -> bool {
         })
 }
 
+/// The font a text names in the file: its own family when installed,
+/// else the installed one that draws it here, so that a program reading
+/// the file shows the text in the font the export showed rather than its
+/// own stand-in for one it lacks (#3818).
+fn drawn_family(family: &str) -> String {
+    tracedraw_text::fonts()
+        .substitute(family)
+        .unwrap_or_else(|| family.to_string())
+}
+
 /// Write one page as an enhanced metafile. One logical unit is 0.01 mm
 /// (MM_TEXT on a 2540 dpi device), paths are written as GDI paths with
 /// geometric pens and solid brushes, fountain fills as clipped bands,
@@ -3256,7 +3266,8 @@ impl EmfWriter<'_> {
         body.push(u8::from(first.underline.is_on()));
         body.push(u8::from(first.strikethrough.is_on()));
         body.extend_from_slice(&[1, 0, 0, 0, 0]);
-        let mut face: Vec<u16> = first.font_family.encode_utf16().take(31).collect();
+        let family = drawn_family(&first.font_family);
+        let mut face: Vec<u16> = family.encode_utf16().take(31).collect();
         face.resize(32, 0);
         for u in face {
             body.extend_from_slice(&u.to_le_bytes());
@@ -4329,7 +4340,8 @@ impl WmfWriter<'_> {
         lf.push(u8::from(first.underline.is_on()));
         lf.push(u8::from(first.strikethrough.is_on()));
         lf.extend_from_slice(&[charset, 0, 0, 0, 0]);
-        let (face_cow, _, _) = enc.encode(&first.font_family);
+        let family = drawn_family(&first.font_family);
+        let (face_cow, _, _) = enc.encode(&family);
         let mut face: Vec<u8> = face_cow.iter().copied().take(31).collect();
         face.resize(32, 0);
         lf.extend_from_slice(&face);
@@ -4899,6 +4911,45 @@ mod wmf_export_tests {
         );
         // A small page keeps the usual 1440 units per inch.
         assert_eq!(wmf_units_per_inch(100.0, 50.0), 1440);
+    }
+
+    /// #3818: a text whose font is not installed names in the WMF and
+    /// EMF the font that drew it here, so a word processor showing the
+    /// file uses that one instead of its own stand-in.
+    #[test]
+    fn metafiles_name_the_font_that_draws_a_missing_one() {
+        let missing = "No Such Face 3818";
+        let mut doc = Document::new("t", Size::new(120.0, 40.0));
+        let mut ids = doc.ids().clone();
+        let mut t = Shape::new(
+            ids.shape(),
+            ShapeKind::Text {
+                spans: vec![TextSpan::new("Missing", missing, 12.0)],
+                origin: Point::new(10.0, 20.0),
+                frame: None,
+                align: TextAlign::Left,
+                para: ParagraphStyle::default(),
+                on_path: None,
+            },
+        );
+        t.fill = Fill::Solid(Color::BLACK);
+        t.stroke = None;
+        doc.pages[0].layers[0].shapes.push(t);
+        doc.set_ids(ids);
+        let drawn = tracedraw_text::fonts().substitute(missing);
+        let want = drawn.clone().unwrap_or_else(|| missing.to_string());
+        for file in [page_to_wmf(&doc, 0), page_to_emf(&doc, 0)] {
+            let mut ids2 = IdSource::default();
+            let imp = parse(&file, &mut ids2).expect("parses");
+            match &imp.shapes[0].kind {
+                ShapeKind::Text { spans, .. } => assert_eq!(spans[0].font_family, want),
+                other => panic!("text expected, got {other:?}"),
+            }
+        }
+        // With a font installed here the file names another one.
+        if let Some(d) = drawn {
+            assert_ne!(d, missing);
+        }
     }
 
     #[test]
