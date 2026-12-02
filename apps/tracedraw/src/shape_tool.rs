@@ -90,8 +90,10 @@ impl App {
         let exclude: Vec<ShapeId> = start.iter().map(|c| c.shape).collect();
         // The rest of the curve being edited stays put: the node snaps to
         // its other nodes and segments too (#673).
-        let still =
-            still.unwrap_or_else(|| std::rc::Rc::new(crate::snap::StillGeometry::of(&start)));
+        let gap = 2.0 * self.snap_tolerance();
+        let still = still.unwrap_or_else(|| {
+            std::rc::Rc::new(crate::snap::StillGeometry::of_with_gap(&start, gap))
+        });
         // Where the node goes once Ctrl keeps the move on one axis.
         let mut along = d;
         constrain_axis(&mut along, horizontal);

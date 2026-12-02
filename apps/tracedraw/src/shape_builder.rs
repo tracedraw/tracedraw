@@ -560,7 +560,7 @@ impl App {
         // straight lines of the plain grid cut before (#4743).
         let geom = self.grid_geom();
         if !geom.rectilinear() {
-            return angled_grid_lines(&geom, r);
+            return angled_grid_lines(&geom, r, self.view.zoom as f64);
         }
         let steps = |lo: f64, hi: f64, step: f64, from: f64| -> Option<Vec<f64>> {
             if !(step.is_finite() && step > 1e-6) {
@@ -1747,6 +1747,7 @@ fn clip_line(part: &BezPath, a: Point, z: Point) -> Vec<(Point, Point)> {
 fn angled_grid_lines(
     geom: &crate::grid_geom::GridGeom,
     r: tracedraw_core::geometry::Rect,
+    zoom: f64,
 ) -> Vec<tracedraw_core::document::GuideLine> {
     use tracedraw_core::document::GuideLine;
     use tracedraw_core::geometry::{Point, Vec2};
@@ -1770,13 +1771,21 @@ fn angled_grid_lines(
     let [a, b] = geom.axes;
     let (u0, u1) = span(&|p| p.0);
     let (v0, v1) = span(&|p| p.1);
+    // A cell's subdivisions cut only while the window shows them: hidden
+    // at the zoom in use, they cut the objects along lines that were not
+    // there (#4853, #4855).
+    let sin = geom.skew_sine();
+    let shows_sub = |axis: &crate::grid_geom::Axis| {
+        let sub_px = axis.spacing / f64::from(axis.divisions.max(1)) * sin * zoom;
+        axis.divisions > 1 && sub_px >= crate::canvas::GRID_MIN_SUB
+    };
     let mut out: Vec<GuideLine> = a
-        .lines_between(u0, u1, 1.0, true, 400)
+        .lines_between(u0, u1, 1.0, shows_sub(&a), 400)
         .into_iter()
         .map(|(u, _)| line(geom.from_uv(u, 0.0), b.dir))
         .collect();
     out.extend(
-        b.lines_between(v0, v1, 1.0, true, 400)
+        b.lines_between(v0, v1, 1.0, shows_sub(&b), 400)
             .into_iter()
             .map(|(v, _)| line(geom.from_uv(0.0, v), a.dir)),
     );
@@ -2191,7 +2200,8 @@ mod tests {
         };
         let geom = crate::grid_geom::GridGeom::of(&g, Point::ZERO, 1.0, 1.0);
         assert!(!geom.rectilinear());
-        let lines = angled_grid_lines(&geom, tracedraw_core::geometry::Rect::new(0.0, 0.0, 100.0, 100.0));
+        let r = tracedraw_core::geometry::Rect::new(0.0, 0.0, 100.0, 100.0);
+        let lines = angled_grid_lines(&geom, r, 1.0);
         let angles: Vec<f64> = lines
             .iter()
             .filter_map(|l| match l {

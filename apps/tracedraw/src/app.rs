@@ -1568,6 +1568,10 @@ pub struct App {
     pub eyedropper_groups: crate::eyedropper::AttrGroups,
     /// Apply mode (after a sample) versus Select mode.
     pub eyedropper_apply: bool,
+    /// Shift held alone with the Colour Eyedropper since it went down
+    /// (no click or other key yet): let go, it switches Select and Apply
+    /// (#4723). `None` while Shift is up.
+    pub eyedropper_shift_tap: Option<bool>,
     /// Bitmap sample box side in pixels: 1, 2 or 5.
     pub eyedropper_sample: u32,
     /// Sample from Screen: the next click anywhere in the window samples
@@ -3746,6 +3750,7 @@ impl App {
             eyedropper_attrs: None,
             eyedropper_groups: Default::default(),
             eyedropper_apply: false,
+            eyedropper_shift_tap: None,
             eyedropper_sample: 1,
             eyedropper_screen: false,
             eyedropper_to_outline: false,
@@ -4926,6 +4931,10 @@ impl App {
         self.polygon_points = t.polygon_points.clamp(3, 500);
         // Negative: inverted stars (#1331).
         self.star_sharpness = finite(t.star_sharpness, -1.0, 1.0, 0.5);
+        // A 0 saved by an older version drew polygons with the Star tool.
+        if !tracedraw_core::geometry::is_star_sharpness(self.star_sharpness) {
+            self.star_sharpness = 0.5;
+        }
         self.star_complex = t.star_complex;
         // The Shape Builder's options stay as they were left (#4684).
         self.builder.keep_originals = t.builder_keep;

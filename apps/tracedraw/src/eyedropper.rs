@@ -487,6 +487,42 @@ impl App {
         self.eyedropper_sampling(resample) || self.pending_palette_sample
     }
 
+    /// Shift pressed and let go with nothing else (no click, no other key
+    /// or modifier) while the Colour Eyedropper is the tool: Select
+    /// becomes Apply (once a colour was sampled) and Apply becomes Select
+    /// (#4723). Shift+click still puts the colour on the outline.
+    pub fn eyedropper_shift_tap_frame(&mut self, ctx: &egui::Context) {
+        if self.tool != crate::tools::Tool::ColorEyedropper || ctx.text_edit_focused() {
+            self.eyedropper_shift_tap = None;
+            return;
+        }
+        let (shift, other) = ctx.input(|i| {
+            let m = i.modifiers;
+            let other = m.ctrl
+                || m.alt
+                || m.command
+                || i.pointer.any_down()
+                || i.pointer.any_pressed()
+                || i.events.iter().any(|e| {
+                    matches!(e, egui::Event::Key { .. } | egui::Event::Text(_))
+                });
+            (m.shift, other)
+        });
+        match (self.eyedropper_shift_tap, shift) {
+            (None, true) => self.eyedropper_shift_tap = Some(!other),
+            (Some(clean), true) => self.eyedropper_shift_tap = Some(clean && !other),
+            (Some(true), false) if !other => {
+                self.eyedropper_shift_tap = None;
+                if self.eyedropper_apply {
+                    self.eyedropper_apply = false;
+                } else if self.eyedropper_color.is_some() {
+                    self.eyedropper_apply = true;
+                }
+            }
+            (_, false) => self.eyedropper_shift_tap = None,
+        }
+    }
+
     /// Does the Colour Eyedropper wait to sample (Select mode)?
     pub fn eyedropper_sampling(&self, resample: bool) -> bool {
         self.tool == crate::tools::Tool::ColorEyedropper
@@ -1871,6 +1907,49 @@ mod tests {
     /// Ctrl+click in Apply mode samples again, with either eyedropper,
     /// and changes nothing on the drawing; the colour eyedropper's
     /// Ctrl+Shift+click reads the outline first (#1302).
+    /// #4723: Shift pressed and let go alone switches Apply and Select;
+    /// Shift held through a click does not.
+    #[test]
+    fn a_shift_tap_switches_select_and_apply() {
+        let mut app = App::headless();
+        app.tool = crate::tools::Tool::ColorEyedropper;
+        app.eyedropper_color = Some(Color::rgb8(10, 20, 30));
+        app.eyedropper_apply = true;
+        let ctx = egui::Context::default();
+        let mut step = |app: &mut App, shift: bool, events: Vec<egui::Event>| {
+            let mods = egui::Modifiers {
+                shift,
+                ..Default::default()
+            };
+            let mut all = vec![egui::Event::ModifiersChanged(mods)];
+            all.extend(events);
+            let input = egui::RawInput {
+                events: all,
+                ..Default::default()
+            };
+            let mut out = ctx.run_ui(input, |ui| app.eyedropper_shift_tap_frame(ui.ctx()));
+            out.textures_delta.clear();
+        };
+        step(&mut app, true, Vec::new());
+        step(&mut app, false, Vec::new());
+        assert!(!app.eyedropper_apply, "to Select");
+        step(&mut app, true, Vec::new());
+        step(&mut app, false, Vec::new());
+        assert!(app.eyedropper_apply, "back to Apply");
+        // Shift with a key pressed meanwhile: no switch.
+        step(&mut app, true, Vec::new());
+        let key = egui::Event::Key {
+            key: egui::Key::A,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: egui::Modifiers::SHIFT,
+        };
+        step(&mut app, true, vec![key]);
+        step(&mut app, false, Vec::new());
+        assert!(app.eyedropper_apply, "kept");
+    }
+
     #[test]
     fn ctrl_click_samples_again_in_apply_mode() {
         let mut app = App::headless();

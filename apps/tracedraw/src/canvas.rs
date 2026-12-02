@@ -166,6 +166,43 @@ pub fn page_border_stroke(app: &App) -> EStroke {
     EStroke::new(look.border_width, color)
 }
 
+/// `r` with its sides on whole pixels of the screen: with the display
+/// scaled (125 %, 150 %), whole points fall between pixels, so the page's
+/// sides were smeared over two pixels, some more than others (#4883).
+pub fn snap_to_pixels(painter: &Painter, r: ERect) -> ERect {
+    let ppp = painter.ctx().pixels_per_point().max(0.01);
+    let snap = |v: f32| (v * ppp).round() / ppp;
+    ERect::from_min_max(
+        Pos2::new(snap(r.min.x), snap(r.min.y)),
+        Pos2::new(snap(r.max.x), snap(r.max.y)),
+    )
+}
+
+/// The page border around `paper` (on whole pixels): four bands of
+/// whole pixels outside it, so each side shows the same thickness at
+/// every zoom and place (#4883); a stroked line of one point covered one
+/// pixel or two depending on where it fell.
+pub fn page_frame(painter: &Painter, paper: ERect, stroke: EStroke) {
+    if stroke.width <= 0.0 || stroke.color == Color32::TRANSPARENT {
+        return;
+    }
+    let ppp = painter.ctx().pixels_per_point().max(0.01);
+    let w = (stroke.width * ppp).round().max(1.0) / ppp;
+    let c = stroke.color;
+    let (a, b) = (paper.min, paper.max);
+    let band = |x0: f32, y0: f32, x1: f32, y1: f32| {
+        painter.rect_filled(
+            ERect::from_min_max(Pos2::new(x0, y0), Pos2::new(x1, y1)),
+            0.0,
+            c,
+        );
+    };
+    band(a.x - w, a.y - w, b.x + w, a.y);
+    band(a.x - w, b.y, b.x + w, b.y + w);
+    band(a.x - w, a.y, a.x, b.y);
+    band(b.x, a.y, b.x + w, b.y);
+}
+
 /// True when a screen point is on the page border (within 3 px) or on
 /// its shadow: double-clicking there opens the page size options.
 pub fn on_page_frame(app: &App, s: Pos2) -> bool {
@@ -755,12 +792,7 @@ fn draw_page_margins(app: &App, painter: &Painter) {
 /// (`above` false), or those Options asks over it (`above` true, #4527).
 fn paint_border_and_bleed(app: &App, painter: &Painter, paper: ERect, shown: Rect, above: bool) {
     if app.show_page_border && app.settings.page_border_above == above {
-        painter.rect_stroke(
-            paper,
-            0.0,
-            page_border_stroke(app),
-            epaint::StrokeKind::Outside,
-        );
+        page_frame(painter, paper, page_border_stroke(app));
         // Over the drawing, the other pages shown (a spread, the
         // Multipage View) get theirs again too: the drawing across the
         // spine covered them.
@@ -769,13 +801,8 @@ fn paint_border_and_bleed(app: &App, painter: &Painter, paper: ERect, shown: Rec
                 if id == app.page {
                     continue;
                 }
-                let r = app.view.rect_to_screen(r);
-                painter.rect_stroke(
-                    ERect::from_min_max(r.min.round(), r.max.round()),
-                    0.0,
-                    page_border_stroke(app),
-                    epaint::StrokeKind::Outside,
-                );
+                let r = snap_to_pixels(painter, app.view.rect_to_screen(r));
+                page_frame(painter, r, page_border_stroke(app));
             }
         }
     }
@@ -1012,10 +1039,7 @@ fn draw_page(app: &App, painter: &Painter, rect: ERect, preview: Option<Affine>)
     let shown = app
         .autofit_preview_rect(painter.ctx().cumulative_frame_nr())
         .unwrap_or_else(|| app.page_rect());
-    let paper = {
-        let r = view.rect_to_screen(shown);
-        ERect::from_min_max(r.min.round(), r.max.round())
-    };
+    let paper = snap_to_pixels(painter, view.rect_to_screen(shown));
     if !clean_sheet {
         if app.show_page_shadow {
             paint_page_shadow(app, painter, paper);
@@ -3673,7 +3697,7 @@ pub fn grid_colors(
 const GRID_MAX_LINES: usize = 4000;
 const GRID_MAX_DOTS: usize = 200_000;
 /// Fewest screen points between two subdivision lines drawn.
-const GRID_MIN_SUB: f64 = 5.0;
+pub(crate) const GRID_MIN_SUB: f64 = 5.0;
 
 /// A grid with subdivisions, gutters or angled axes (#4395): each family
 /// of lines from one edge of the window to the other, thinned out and
@@ -6856,6 +6880,18 @@ mod tests {
     /// #1906: View > Page > Page Border and Page Shadow are two options:
     /// each draws its part of the page's edge alone, and both are kept
     /// with the view's preferences.
+    /// The page border's top band over `paper` (see [`page_frame`]), as
+    /// the stroke it stands for.
+    fn border_band(r: &epaint::RectShape, paper: ERect) -> Option<EStroke> {
+        let w = paper.min.y - r.rect.min.y;
+        (w > 0.0
+            && r.fill != Color32::TRANSPARENT
+            && (r.rect.max.y - paper.min.y).abs() < 1e-3
+            && (r.rect.min.x - (paper.min.x - w)).abs() < 1e-3
+            && (r.rect.max.x - (paper.max.x + w)).abs() < 1e-3)
+            .then(|| EStroke::new(w, r.fill))
+    }
+
     #[test]
     fn the_page_border_and_its_shadow_are_separate_options() {
         let ctx = crate::theme::ui_context();
@@ -6880,9 +6916,9 @@ mod tests {
                         egui::Shape::Rect(r) => {
                             let shadow = paper.expand(1.0).translate(Tokens::PAGE_SHADOW_OFFSET);
                             seen.0 |= r.fill == Tokens::page_shadow() && r.rect == shadow;
-                            seen.1 |= r.stroke.width > 0.0
-                                && r.stroke.color == Tokens::page_border()
-                                && r.rect == paper;
+                            // The border's top band (#4883: four bands).
+                            seen.1 |= border_band(r, paper)
+                                .is_some_and(|b| b.color == Tokens::page_border());
                         }
                         _ => {}
                     }
@@ -6966,8 +7002,8 @@ mod tests {
                                     found.0 = Some(r.fill);
                                 }
                             }
-                            if r.rect == paper && r.stroke.width > 0.0 {
-                                found.2 = Some(r.stroke);
+                            if let Some(b) = border_band(r, paper) {
+                                found.2 = Some(b);
                             }
                         }
                         _ => {}

@@ -1163,11 +1163,10 @@ pub fn draw_other_pages(
                 }
             }
             if app.show_page_border {
-                painter.rect_stroke(
-                    paper,
-                    0.0,
+                crate::canvas::page_frame(
+                    painter,
+                    crate::canvas::snap_to_pixels(painter, paper),
                     crate::canvas::page_border_stroke(app),
-                    egui::StrokeKind::Outside,
                 );
             }
         }

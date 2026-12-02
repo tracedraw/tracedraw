@@ -2109,6 +2109,27 @@ fn seg_end(el: &PathEl) -> Point {
     end_point(el).unwrap_or(Point::ZERO)
 }
 
+/// The straight segments (closing lines too) whose end nodes `pick`
+/// takes (start node, end node), as their start and end points.
+pub fn line_segments_where(
+    path: &BezPath,
+    pick: impl Fn(usize, usize) -> bool,
+) -> Vec<(Point, Point)> {
+    let mut out = Vec::new();
+    for sub in split_segments(path) {
+        let mut at = sub.start;
+        for (el, from, to, _) in &sub.segs {
+            if let PathEl::LineTo(p) = el {
+                if pick(*from, *to) {
+                    out.push((at, *p));
+                }
+            }
+            at = seg_end(el);
+        }
+    }
+    out
+}
+
 /// The segments whose two end nodes are both among `indices`, as open
 /// subpaths: what the Shape tool copies.
 pub fn selected_segments(path: &BezPath, indices: &[usize]) -> BezPath {

@@ -18,6 +18,15 @@ full, row-by-row status.
 - Curves: dragging a node or handle of one curve no longer copies the whole drawing at every move of the pointer when nothing follows that curve (#4904).
 - .cdr import: the first draw of an embedded picture takes the pixels the import already decoded instead of inflating the PNG again (#4292).
 - Canvas: a test now covers a quick or outline-view move keeping the picture from before the move on screen until the moved drawing's picture is ready (#4554).
+- Star tool: draws stars again after the points of a selected polygon were changed on the property bar; that set the star sharpness to 0, and the Star tool drew plain polygons from then on, also after a restart (#4857).
+- Page size: after the page size changes, the page fills the window again, centred, as a new drawing of that size opens; turning it to Portrait or Landscape still keeps the zoom (#4896).
+- Snapping: objects, text frames and nodes snap to the page margins set in Document Setup > Layout, as to the page's edges, and the alignment guides line up with them (#4894).
+- Page border: every side shows the same thickness at every zoom and place when the display is scaled (125 %, 150 %); a side fell between two pixels and looked thicker or fainter (#4883).
+- Shortcuts: Zoom to Selected, Zoom to Page, Zoom to Page Width and Zoom to Page Height, and the AI Generate button, take a key in Options > Customization > Commands (#4727).
+- Shape tool: a dragged node snaps onto the line of its own straight side, past the side's end, so the side gets longer or shorter in line (#4851).
+- Dialogs: a dialog whose height changes with its options (Export) keeps its title bar in place and grows or shrinks at the bottom, instead of jumping as it was centred again (#4879).
+- Shape Builder with an angled grid (isometric and the like): a cell's subdivisions cut the objects only while the window shows them; hidden, they made parts along lines that were not there (#4853, #4855).
+- Colour Eyedropper: Shift pressed and let go on its own switches between Select and Apply; Shift held while clicking still puts the colour on the outline (#4723).
 - Objects panel: in a long layer the rows out of sight are laid out together, a collapsed layer no longer walks its objects with nothing selected, and the Properties fill winding and Summary no longer copy or rescan the selection every frame (#4521).
 - Drawing: an instance of a plain symbol off the view is left out of the bands' lists like any plain object, instead of being queued in every band (#4557).
 - Canvas: once the view rests, a page with large meshes, conical, square or point gradients or textures is drawn once more at full quality, so the picture left on screen is as sharp as an export (#4902).

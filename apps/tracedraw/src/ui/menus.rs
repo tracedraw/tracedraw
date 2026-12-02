@@ -4043,6 +4043,23 @@ fn view_menu(app: &mut App, ui: &mut Ui) {
     if item(ui, "menu.view.zoom_1to1", "", true) {
         app.set_zoom_percent(100.0);
     }
+    // The Zoom bar's buttons as commands, listed for Options >
+    // Customization > Commands so each can take a key (#4727); the menu
+    // itself does not show them.
+    if invoke::active() {
+        if item(ui, "menu.view.zoom_to_selected", "", true) {
+            app.zoom_to_selection();
+        }
+        if item(ui, "menu.view.zoom_to_page", "", true) {
+            app.zoom_to_page();
+        }
+        if item(ui, "menu.view.zoom_to_page_width", "", true) {
+            app.zoom_to_page_width();
+        }
+        if item(ui, "menu.view.zoom_to_page_height", "", true) {
+            app.zoom_to_page_height();
+        }
+    }
     // The key held shows the Navigator while it is down (`view_navigator`);
     // the menu row opens it until a click.
     if item(

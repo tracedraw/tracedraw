@@ -428,8 +428,23 @@ impl App {
         if cmds.is_empty() {
             return;
         }
+        let old = self.page_size();
         if let Err(e) = self.engine.run_batch(label, &cmds) {
             self.status = e.to_string();
+            return;
+        }
+        // The page in use with its new size fills the window, centred,
+        // as a new drawing of that size opens (#4896). A page only turned
+        // (Portrait, Landscape) keeps the zoom (#3434).
+        let turned =
+            (old.width - size.height).abs() < 1e-6 && (old.height - size.width).abs() < 1e-6;
+        if pages.contains(&self.page) && !turned {
+            if self.multipage && self.canvas_rect.is_positive() {
+                let page = self.page_rect();
+                self.view.fit(page, self.canvas_rect);
+            } else {
+                self.fit_pending = true;
+            }
         }
     }
 
@@ -7709,7 +7724,10 @@ mod tests {
         app.insert_page(true);
         let second = app.page;
         let size = Size::new(old.width + 100.0, old.height - 40.0);
+        app.fit_pending = false;
         app.resize_pages_about_centre(&[first, second], size, "Page Size");
+        // The page in use is fitted to the window again (#4896).
+        assert!(app.fit_pending);
         assert_eq!(app.doc().page(first).expect("page").size, size);
         assert_eq!(app.doc().page(second).expect("page").size, size);
         app.select(vec![id]);

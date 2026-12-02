@@ -169,6 +169,17 @@ pub fn drag_reach(screen: Rect, size: Vec2) -> Rect {
 /// main window, or, with Center dialog boxes off, where it was left;
 /// while open it stays where the user put it.
 fn placed<'a>(window: egui::Window<'a>, ctx: &Context, id: egui::Id) -> egui::Window<'a> {
+    placed_with(window, ctx, id, false)
+}
+
+/// [`placed`]; with `keep_top`, the window's top stays put once it is
+/// open (auto-sized dialogs, #4879).
+fn placed_with<'a>(
+    window: egui::Window<'a>,
+    ctx: &Context,
+    id: egui::Id,
+    keep_top: bool,
+) -> egui::Window<'a> {
     let frame = ctx.cumulative_frame_nr();
     let key = id.with("chrome_last_frame");
     let last: Option<u64> = ctx.data(|d| d.get_temp(key));
@@ -180,11 +191,43 @@ fn placed<'a>(window: egui::Window<'a>, ctx: &Context, id: egui::Id) -> egui::Wi
         Some(r) if !opened && r.is_finite() => drag_reach(screen, r.size()),
         _ => screen,
     };
+    // Opened about its middle; once its real size is known (two frames
+    // on) its top stays where it is, so a dialog that grows or shrinks
+    // as its options change (Export) keeps its title bar in place and
+    // changes at the bottom only, instead of jumping (#4879).
+    let opened_at_key = id.with("chrome_opened_at");
+    if opened {
+        ctx.data_mut(|d| d.insert_temp(opened_at_key, frame));
+    }
+    let opened_at: u64 = ctx.data(|d| d.get_temp(opened_at_key)).unwrap_or(frame);
+    let top_key = id.with("chrome_top_pinned");
+    let pinned =
+        keep_top && !opened && ctx.data(|d| d.get_temp::<bool>(top_key)).unwrap_or(false);
     let window = window
         .movable(true)
-        .pivot(Align2::CENTER_CENTER)
         .default_pos(screen.center())
         .constrain_to(reach);
+    if pinned {
+        return window.pivot(Align2::CENTER_TOP);
+    }
+    if keep_top && !opened && frame >= opened_at + 2 {
+        if let Some(r) = ctx.memory(|m| m.area_rect(id)).filter(|r| r.is_finite()) {
+            ctx.data_mut(|d| d.insert_temp(top_key, true));
+            return window.pivot(Align2::CENTER_TOP).current_pos(r.center_top());
+        }
+    }
+    let was_pinned =
+        keep_top && opened && ctx.data(|d| d.get_temp::<bool>(top_key)) == Some(true);
+    if opened {
+        ctx.data_mut(|d| d.insert_temp(top_key, false));
+    }
+    let window = window.pivot(Align2::CENTER_CENTER);
+    // Opened again where it was left: its place was kept by its top.
+    if was_pinned && !center_dialogs(ctx) {
+        if let Some(r) = ctx.memory(|m| m.area_rect(id)).filter(|r| r.is_finite()) {
+            return window.current_pos(r.center());
+        }
+    }
     if opened && center_dialogs(ctx) {
         window.current_pos(ctx.content_rect().center())
     } else {
@@ -384,7 +427,7 @@ impl Window {
             && ctx
                 .data(|d| d.get_temp::<u64>(self.id.with("chrome_last_frame")))
                 .is_none_or(|l| l + 1 < ctx.cumulative_frame_nr());
-        let mut window = placed(window, ctx, self.id);
+        let mut window = placed_with(window, ctx, self.id, true);
         if opening {
             let screen = ctx.content_rect();
             window = window.current_pos(beside_pos(screen));

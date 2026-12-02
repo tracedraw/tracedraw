@@ -3453,7 +3453,11 @@ pub fn polygon_part(app: &mut App, ui: &mut Ui, star: bool) {
     }
     if n != n0 || (sharp - s0).abs() > 1e-9 {
         app.polygon_points = n;
-        app.star_sharpness = sharp;
+        // A plain polygon's 0 is not a star sharpness: keeping it made
+        // the Star tool draw polygons afterwards (#4857).
+        if tracedraw_core::geometry::is_star_sharpness(sharp) {
+            app.star_sharpness = sharp;
+        }
         let cmds: Vec<Command> = selected
             .iter()
             .filter(|s| s.4.is_none())
