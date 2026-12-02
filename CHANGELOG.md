@@ -6,6 +6,7 @@ full, row-by-row status.
 
 ## Unreleased
 
+- Copy on Windows: the copy also goes as an old metafile of our own, fine-grained; programs that paste that kind got one Windows made at the screen's pixels, and curves came in as steps (#4835).
 - Master pages: Layout > Master Pages and the top of the Pages panel make A, B, C... master pages, each with a picture of it (the left and the right page side by side with facing pages). A master page goes on every page at first and is applied to the current page, to pages typed such as 1-4, 7, or from the page's right-click menu; whatever is drawn on it shows at once on all its pages, and a page added after another takes its master page (#4733).
 - Pages chosen together: tick pages in the Pages panel (Shift for a range), Layout > Select All Pages, or Layout > Select Pages to click or drag over pages in the Multipage View; the chosen pages are turned a quarter, upside down or by any angle, flipped, scaled, given one size or deleted in one undo step (#4739).
 - Tables in parts: Text > Table > Split Table makes the rows from the active cell a table of its own just below, header rows repeated on top; Attach Table Parts joins them again and Flow Table to Pages carries a long table on over the next pages, adding pages when needed. A dashed line links the parts, with "Continues on page N" (#4691).

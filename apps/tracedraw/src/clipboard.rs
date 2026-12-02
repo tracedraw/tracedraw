@@ -1022,6 +1022,16 @@ impl App {
         let picture = alone.is_some();
         if let Some(alone) = alone {
             items.push(Item::Metafile(tracedraw_io::emf::page_to_emf(&alone, 0)));
+            // An old metafile of our own, fine-grained: the one Windows
+            // would make from the enhanced one is at the screen's pixels,
+            // and programs that paste it drew curves as steps (#4835).
+            if let Some(page) = alone.pages.first() {
+                items.push(Item::OldMetafile(
+                    tracedraw_io::emf::page_to_wmf(&alone, 0),
+                    page.size.width,
+                    page.size.height,
+                ));
+            }
             items.push(Item::Named(
                 "Portable Document Format",
                 tracedraw_io::pdf::document_to_pdf(&alone),
