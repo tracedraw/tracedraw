@@ -1922,6 +1922,9 @@ pub struct App {
     pub print_preview: Option<crate::ui::print_preview::PrintPreview>,
     /// The Print dialog's own preview, while it shows (#4837).
     pub print_inline: Option<crate::ui::print_preview::InlinePreview>,
+    /// The poster's tiles shown on the page, set in the Print dialog:
+    /// the tiling and the print scale (#4562).
+    pub print_tiles: Option<(crate::imposition::Tiling, f64)>,
     /// The printer list being read off the interface's thread for the
     /// Print dialog, and the last list read (#614).
     pub printer_fetch: Option<std::sync::mpsc::Receiver<Vec<crate::printers::Printer>>>,
@@ -3904,6 +3907,7 @@ impl App {
             preview_session: None,
             print_preview: None,
             print_inline: None,
+            print_tiles: None,
             printer_fetch: None,
             print_job: None,
             print_progress: Default::default(),
@@ -11973,6 +11977,7 @@ impl App {
         // to last, else the default one. Reading them can take seconds, so
         // it happens off the interface's thread; the list read last shows
         // meanwhile (#614).
+        st.show_tiles = self.print_tiles.is_some();
         st.printers = self.printers_seen.clone();
         if self.printer_last.is_some() {
             st.printer = self.printer_last.clone();

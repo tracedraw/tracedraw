@@ -264,6 +264,8 @@ fn settings_key(st: &PrintState) -> String {
     let mut st = st.clone();
     st.preflight = None;
     st.copies = 1;
+    // The tiles on the page change no sheet.
+    st.show_tiles = false;
     // Naming, deleting or choosing a layout preset changes no sheet.
     st.layout_preset.clear();
     st.layout_preset_typed = None;

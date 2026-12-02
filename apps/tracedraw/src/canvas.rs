@@ -782,6 +782,42 @@ pub fn printable_rect(
     )
 }
 
+/// The poster's tiles set in the Print dialog over the page (#4562):
+/// each tile's printed part, dashed, with its name in its top left
+/// corner, at the print scale `k`.
+fn paint_print_tiles(
+    painter: &Painter,
+    view: &crate::view::View,
+    t: &crate::imposition::Tiling,
+    k: f64,
+    shown: tracedraw_core::geometry::Rect,
+) {
+    let k = if k.is_finite() && k > 1e-6 { k } else { 1.0 };
+    let size = tracedraw_core::geometry::Size::new(shown.width() * k, shown.height() * k);
+    let parts = crate::imposition::tile_parts(t, size);
+    // A single tile holds the whole page: nothing to show.
+    if parts.len() < 2 {
+        return;
+    }
+    for (part, name) in parts {
+        let r = tracedraw_core::geometry::Rect::new(
+            shown.x0 + part.x0 / k,
+            shown.y0 + part.y0 / k,
+            shown.x0 + part.x1 / k,
+            shown.y0 + part.y1 / k,
+        );
+        let r = view.rect_to_screen(r);
+        dashed_rect(painter, r, Tokens::ACCENT);
+        painter.text(
+            r.left_top() + egui::vec2(4.0, 3.0),
+            egui::Align2::LEFT_TOP,
+            name,
+            egui::FontId::proportional(11.0),
+            Tokens::ACCENT,
+        );
+    }
+}
+
 /// A rectangle drawn in dashes of 4 points, one pixel wide.
 fn dashed_rect(painter: &Painter, r: ERect, color: Color32) {
     let dash = 4.0;
@@ -1115,6 +1151,9 @@ fn draw_page(app: &App, painter: &Painter, rect: ERect, preview: Option<Affine>)
             // the system reports them, else a typical 5 mm (#1924).
             let r = view.rect_to_screen(printable_rect(app, shown));
             dashed_rect(painter, r, Tokens::text_dim());
+        }
+        if let Some((t, k)) = &app.print_tiles {
+            paint_print_tiles(painter, view, t, *k, shown);
         }
     } else if let Some(origin) = app.symbol_edit_origin() {
         let o = view.to_screen(origin).round();

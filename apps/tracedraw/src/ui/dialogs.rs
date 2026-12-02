@@ -828,6 +828,9 @@ pub struct PrintState {
     pub tile_overlap: f64,
     /// Trim marks and each tile's name in the paper's margins.
     pub tile_marks: bool,
+    /// The tiles drawn on the page in the drawing window, where each
+    /// one's part of the poster falls (#4562).
+    pub show_tiles: bool,
     /// The printer's colour profile (a file's path) the composite
     /// output is converted to, and the intent; `None` prints the colours
     /// as they are (#3374).
@@ -1170,6 +1173,7 @@ impl Default for PrintState {
             tile: false,
             tile_overlap: 10.0,
             tile_marks: true,
+            show_tiles: false,
             output_profile: None,
             output_intent: tracedraw_core::icc::Intent::Perceptual,
             output_profiles: None,
@@ -7195,6 +7199,10 @@ fn tile_rows(app: &App, ui: &mut Ui, st: &mut PrintState) {
     ui.checkbox(&mut st.tile_marks, tr("print.tile_marks"))
         .rich_tip(crate::ui::tips::keyed("print.tile_marks"));
     ui.end_row();
+    ui.label("");
+    ui.checkbox(&mut st.show_tiles, tr("print.tile_show"))
+        .rich_tip(crate::ui::tips::keyed("print.tile_show"));
+    ui.end_row();
 }
 
 /// The Pages per sheet menu beside the grid (#4735): 2 up to 108 up,
@@ -7941,6 +7949,16 @@ fn print_dialog(app: &mut App, ctx: &Context, st: &mut PrintState, close: &mut b
     if *close || !app.settings.printing.inline_preview {
         app.print_inline = None;
     }
+    // The tiles on the page stay after the dialog closes, until turned
+    // off here (#4562).
+    app.print_tiles = (st.tile && st.show_tiles).then(|| {
+        let k = if st.fit_to_page {
+            1.0
+        } else {
+            st.scale / 100.0
+        };
+        (st.tiling(), k)
+    });
 }
 
 /// The prompt between the two sides of a manual two-sided print: turn
@@ -10620,6 +10638,65 @@ pub(crate) mod tests {
         assert!(!app.settings.printing.inline_preview);
         run(&mut app, Vec::new());
         assert!(app.print_inline.is_none(), "off again: the sheets go");
+    }
+
+    /// #4562: the Print dialog's tiles of a poster can show on the page
+    /// in the drawing window, named, and stay there after the dialog
+    /// closes until turned off in it.
+    #[test]
+    fn the_poster_tiles_show_on_the_page() {
+        let ctx = crate::theme::ui_context();
+        let mut app = App::headless();
+        let run = |app: &mut App| {
+            let input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(1600.0, 1000.0),
+                )),
+                ..Default::default()
+            };
+            let mut out = ctx.run_ui(input, |ui| crate::ui::root(app, ui));
+            out.textures_delta.clear();
+            let mut texts = Vec::new();
+            fn walk(s: &egui::Shape, out: &mut Vec<String>) {
+                match s {
+                    egui::Shape::Text(t) => out.push(t.galley.text().to_string()),
+                    egui::Shape::Vec(v) => v.iter().for_each(|s| walk(s, out)),
+                    _ => {}
+                }
+            }
+            for c in &out.shapes {
+                walk(&c.shape, &mut texts);
+            }
+            texts
+        };
+        let mut st = PrintState::default();
+        st.tile = true;
+        st.fit_to_page = false;
+        st.scale = 300.0;
+        app.dialog = Dialog::Print(st.clone());
+        run(&mut app);
+        assert!(app.print_tiles.is_none(), "off unless asked");
+        st.show_tiles = true;
+        app.dialog = Dialog::Print(st.clone());
+        run(&mut app);
+        let (t, k) = app.print_tiles.expect("the tiles to show");
+        assert_eq!((t, k), (st.tiling(), 3.0));
+        app.dialog = Dialog::None;
+        let texts = run(&mut app);
+        assert!(texts.iter().any(|t| t == "A1") && texts.iter().any(|t| t == "B2"));
+        // Opened again, the box is still ticked; unticked, they go.
+        app.print();
+        let Dialog::Print(st) = &mut app.dialog else {
+            panic!("print dialog");
+        };
+        assert!(st.show_tiles);
+        st.show_tiles = false;
+        run(&mut app);
+        assert!(app.print_tiles.is_none());
+        app.dialog = Dialog::None;
+        let texts = run(&mut app);
+        assert!(!texts.iter().any(|t| t == "A1"));
     }
 
     /// #3183: the Data Merge dialog's button that opens the docker reads

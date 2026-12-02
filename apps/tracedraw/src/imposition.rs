@@ -1674,11 +1674,7 @@ pub fn tile_sheets(doc: &Document, t: &Tiling) -> Document {
     let mut ids = out.ids().clone();
     for (n, sheet) in doc.pages.iter().enumerate() {
         let (nx, ny) = t.count(sheet.size);
-        // The grid's extent over the sheet, centred on it.
-        let gw = nx as f64 * step_x + o;
-        let gh = ny as f64 * step_y + o;
-        let left = (sheet.size.width - gw) / 2.0;
-        let top = sheet.size.height + (gh - sheet.size.height) / 2.0;
+        let (left, top) = tile_origin(t, sheet.size);
         let contents: Vec<Shape> = sheet
             .layers
             .iter()
@@ -1732,6 +1728,38 @@ pub fn tile_sheets(doc: &Document, t: &Tiling) -> Document {
         }
     }
     out.set_ids(ids);
+    out
+}
+
+/// The top left corner of the tiles' grid over a sheet of `size`, the
+/// grid centred on the sheet.
+fn tile_origin(t: &Tiling, size: Size) -> (f64, f64) {
+    let area = t.area();
+    let o = t.overlap_for(area);
+    let (nx, ny) = t.count(size);
+    let gw = nx as f64 * (area.width() - o) + o;
+    let gh = ny as f64 * (area.height() - o) + o;
+    ((size.width - gw) / 2.0, size.height + (gh - size.height) / 2.0)
+}
+
+/// The part of a sheet of `size` each tile prints, with its name, left
+/// to right and top to bottom, as `tile_sheets` cuts them (#4562).
+pub fn tile_parts(t: &Tiling, size: Size) -> Vec<(Rect, String)> {
+    let area = t.area();
+    let o = t.overlap_for(area);
+    let (nx, ny) = t.count(size);
+    let (left, top) = tile_origin(t, size);
+    let mut out = Vec::with_capacity(nx * ny);
+    for row in 0..ny {
+        for col in 0..nx {
+            let x0 = left + col as f64 * (area.width() - o);
+            let y1 = top - row as f64 * (area.height() - o);
+            out.push((
+                Rect::new(x0, y1 - area.height(), x0 + area.width(), y1),
+                tile_name(row, col),
+            ));
+        }
+    }
     out
 }
 
@@ -3183,6 +3211,12 @@ mod tests {
         )));
         assert_eq!(tile_name(25, 0), "Z1");
         assert_eq!(tile_name(26, 9), "AA10");
+        // The parts shown on the page in the drawing window are the ones
+        // printed (#4562).
+        let parts = tile_parts(&t, Size::new(400.0, 300.0));
+        assert_eq!(parts.len(), 6);
+        assert_eq!((parts[0].0, parts[0].1.as_str()), (a1, "A1"));
+        assert_eq!((parts[1].0, parts[3].0, parts[5].1.as_str()), (a2, b1, "B3"));
     }
 
     /// #4515: a booklet bound at the top puts a spread's pages one above
