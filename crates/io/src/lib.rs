@@ -76,26 +76,81 @@ pub(crate) fn nonzero_matters(path: &tracedraw_core::geometry::BezPath) -> bool 
     pts.dedup_by(|a, b| (*a - *b).hypot() < 1e-12);
     let n = pts.len().saturating_sub(1);
     // Too long an outline to check: the rule that fills it right.
-    if n > 4000 {
+    if n > NONZERO_SWEEP_SEGMENTS {
         return true;
     }
-    let cross = |o: Point, a: Point, b: Point| (a - o).cross(b - o);
-    for i in 0..n {
+    self_crosses(&pts).unwrap_or(true)
+}
+
+/// The most segments [`nonzero_matters`] checks one by one.
+const NONZERO_SWEEP_SEGMENTS: usize = 200_000;
+/// The most pairs of segments with overlapping boxes it tests before
+/// taking the rule that fills any outline right.
+const NONZERO_SWEEP_PAIRS: usize = 4_000_000;
+
+/// Whether the closed polyline `pts` (last point = first) crosses itself:
+/// two segments, not neighbours, crossing properly. Segments are swept
+/// along the longer axis of the outline by their boxes, so only those
+/// whose boxes overlap are tested (#4926: every pair was, so a long
+/// imported contour took a quadratic check); the answer is that of the
+/// test of every pair. `None` when more than [`NONZERO_SWEEP_PAIRS`]
+/// pairs would be tested.
+fn self_crosses(pts: &[tracedraw_core::geometry::Point]) -> Option<bool> {
+    use tracedraw_core::geometry::Point;
+    let n = pts.len().saturating_sub(1);
+    if n < 3 {
+        return Some(false);
+    }
+    let (mut x0, mut x1, mut y0, mut y1) = (f64::MAX, f64::MIN, f64::MAX, f64::MIN);
+    for p in pts {
+        x0 = x0.min(p.x);
+        x1 = x1.max(p.x);
+        y0 = y0.min(p.y);
+        y1 = y1.max(p.y);
+    }
+    let along_x = x1 - x0 >= y1 - y0;
+    // Each segment's extent on the sweep axis and across it.
+    let span = |i: usize| {
         let (a, b) = (pts[i], pts[i + 1]);
-        for j in i + 2..n {
-            // The last segment meets the first at the start.
-            if i == 0 && j == n - 1 {
+        let (u0, u1, v0, v1) = if along_x {
+            (a.x.min(b.x), a.x.max(b.x), a.y.min(b.y), a.y.max(b.y))
+        } else {
+            (a.y.min(b.y), a.y.max(b.y), a.x.min(b.x), a.x.max(b.x))
+        };
+        (u0, u1, v0, v1)
+    };
+    let mut order: Vec<usize> = (0..n).collect();
+    order.sort_by(|&a, &b| span(a).0.total_cmp(&span(b).0));
+    let cross = |o: Point, a: Point, b: Point| (a - o).cross(b - o);
+    let neighbours = |i: usize, j: usize| {
+        let (i, j) = (i.min(j), i.max(j));
+        j == i + 1 || (i == 0 && j == n - 1)
+    };
+    let mut active: Vec<usize> = Vec::new();
+    let mut tested = 0usize;
+    for &j in &order {
+        let (u0, _, v0, v1) = span(j);
+        active.retain(|&i| span(i).1 >= u0);
+        for &i in &active {
+            let (_, _, w0, w1) = span(i);
+            if w1 < v0 || w0 > v1 || neighbours(i, j) {
                 continue;
             }
+            tested += 1;
+            if tested > NONZERO_SWEEP_PAIRS {
+                return None;
+            }
+            let (a, b) = (pts[i], pts[i + 1]);
             let (c, d) = (pts[j], pts[j + 1]);
             let (d1, d2) = (cross(a, b, c), cross(a, b, d));
             let (d3, d4) = (cross(c, d, a), cross(c, d, b));
             if d1 * d2 < 0.0 && d3 * d4 < 0.0 {
-                return true;
+                return Some(true);
             }
         }
+        active.push(j);
     }
-    false
+    Some(false)
 }
 
 /// The document as vector exports should see it: unless the document
@@ -530,6 +585,72 @@ mod tests {
         let mut two = square.clone();
         two.extend(poly(&[(2.0, 2.0), (4.0, 2.0), (4.0, 4.0)]));
         assert!(nonzero_matters(&two));
+    }
+
+    /// #4926: the swept check gives the answer of testing every pair of
+    /// segments, on outlines small enough to test both ways (random
+    /// zigzags that often cross themselves, a star, touching ends and a
+    /// long simple outline past the old 4,000 segment limit).
+    #[test]
+    fn the_swept_self_crossing_check_matches_every_pair() {
+        use tracedraw_core::geometry::Point;
+        fn every_pair(pts: &[Point]) -> bool {
+            let n = pts.len() - 1;
+            let cross = |o: Point, a: Point, b: Point| (a - o).cross(b - o);
+            for i in 0..n {
+                for j in i + 2..n {
+                    if i == 0 && j == n - 1 {
+                        continue;
+                    }
+                    let (a, b, c, d) = (pts[i], pts[i + 1], pts[j], pts[j + 1]);
+                    if cross(a, b, c) * cross(a, b, d) < 0.0 && cross(c, d, a) * cross(c, d, b) < 0.0 {
+                        return true;
+                    }
+                }
+            }
+            false
+        }
+        let mut seed = 0x2545_f491_4f6c_dd1du64;
+        let mut next = || {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            (seed % 1000) as f64 / 10.0
+        };
+        let (mut crossing, mut simple) = (0, 0);
+        for k in 0..400 {
+            let len = 3 + k % 40;
+            let mut pts: Vec<Point> = (0..len).map(|_| Point::new(next(), next())).collect();
+            if k % 3 == 0 {
+                // Points on a circle: a simple outline.
+                pts = (0..len)
+                    .map(|i| {
+                        let a = i as f64 / len as f64 * std::f64::consts::TAU;
+                        Point::new(50.0 + 40.0 * a.cos(), 50.0 + 40.0 * a.sin())
+                    })
+                    .collect();
+            }
+            pts.push(pts[0]);
+            let want = every_pair(&pts);
+            assert_eq!(self_crosses(&pts), Some(want), "outline {k}");
+            if want {
+                crossing += 1;
+            } else {
+                simple += 1;
+            }
+        }
+        assert!(crossing > 50 && simple > 50, "{crossing} crossing, {simple} simple");
+        // A long simple outline is checked now, not taken as crossing.
+        let long: Vec<Point> = (0..=20_000)
+            .map(|i| {
+                let a = (i % 20_000) as f64 / 20_000.0 * std::f64::consts::TAU;
+                Point::new(a.cos() * 100.0, a.sin() * 100.0)
+            })
+            .collect();
+        assert_eq!(self_crosses(&long), Some(false));
+        let t = std::time::Instant::now();
+        assert_eq!(self_crosses(&long), Some(false));
+        assert!(t.elapsed().as_secs_f64() < 0.5, "{:?}", t.elapsed());
     }
 
     /// #1331: an inverted star (negative sharpness) reopens as it was

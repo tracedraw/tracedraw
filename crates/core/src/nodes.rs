@@ -129,6 +129,49 @@ pub fn normalize(path: &BezPath) -> BezPath {
     out
 }
 
+/// The start of each subpath of `path` (its MoveTo points): the nodes
+/// [`nodes`] marks `is_start`, read without listing every node (#4928).
+pub fn start_points(path: &BezPath) -> impl Iterator<Item = Point> + '_ {
+    path.elements().iter().filter_map(|el| match *el {
+        PathEl::MoveTo(p) => Some(p),
+        _ => None,
+    })
+}
+
+/// The index and position of each node of `path`, as [`nodes`] lists
+/// them (the end of a closed subpath's last segment lying on its start
+/// is not listed again), without making the list (#4929).
+pub fn node_points(path: &BezPath) -> impl Iterator<Item = (usize, Point)> + '_ {
+    let els = path.elements();
+    let twins = closing_twins(els);
+    let mut next_twin = 0;
+    els.iter().enumerate().filter_map(move |(i, el)| {
+        while next_twin < twins.len() && twins[next_twin].1 < i {
+            next_twin += 1;
+        }
+        if twins.get(next_twin).is_some_and(|&(_, last)| last == i) {
+            return None;
+        }
+        match *el {
+            PathEl::MoveTo(p) | PathEl::LineTo(p) | PathEl::QuadTo(_, p) | PathEl::CurveTo(_, _, p) => {
+                Some((i, p))
+            }
+            PathEl::ClosePath => None,
+        }
+    })
+}
+
+/// The position of the first node of `path` (the first of [`nodes`]),
+/// without listing the others (#4928).
+pub fn first_node_pos(path: &BezPath) -> Option<Point> {
+    path.elements().iter().find_map(|el| match *el {
+        PathEl::MoveTo(p) | PathEl::LineTo(p) | PathEl::QuadTo(_, p) | PathEl::CurveTo(_, _, p) => {
+            Some(p)
+        }
+        PathEl::ClosePath => None,
+    })
+}
+
 /// The nodes of `path`. The start of a closed subpath whose last segment
 /// ends on it is one node (that segment's end is not listed again); its
 /// incoming handle is the last segment's.
@@ -260,6 +303,46 @@ pub fn move_node(path: &BezPath, index: usize, d: Vec2) -> BezPath {
             // `t` is the start: its outgoing handle moves as well.
             if let Some(PathEl::CurveTo(c1, _, _)) = els.get_mut(t + 1) {
                 *c1 += d;
+            }
+        }
+    }
+    BezPath::from_vec(els)
+}
+
+/// Move several nodes at once: each `(index, d)` moves node `index` (and
+/// its two handles) by `d`, as [`move_node`] one after another would, but
+/// the path is normalized and copied once and the closing twins are
+/// found once, on the path as it was (#4929: a drag of 2,000 nodes of a
+/// long curve copied the whole path 2,000 times at every pointer move).
+pub fn move_nodes(path: &BezPath, deltas: &[(usize, Vec2)]) -> BezPath {
+    let mut els: Vec<PathEl> = normalize(path).elements().to_vec();
+    let twins: std::collections::HashMap<usize, usize> = closing_twins(&els)
+        .into_iter()
+        .flat_map(|(a, b)| [(a, b), (b, a)])
+        .collect();
+    let shift = |el: &mut PathEl, d: Vec2| {
+        *el = match *el {
+            PathEl::MoveTo(p) => PathEl::MoveTo(p + d),
+            PathEl::LineTo(p) => PathEl::LineTo(p + d),
+            PathEl::CurveTo(c1, c2, p) => PathEl::CurveTo(c1, c2 + d, p + d),
+            other => other,
+        };
+    };
+    for &(index, d) in deltas {
+        if let Some(el) = els.get_mut(index) {
+            shift(el, d);
+        }
+        if let Some(PathEl::CurveTo(c1, _, _)) = els.get_mut(index + 1) {
+            *c1 += d;
+        }
+        if let Some(&t) = twins.get(&index) {
+            if let Some(el) = els.get_mut(t) {
+                shift(el, d);
+            }
+            if t < index {
+                if let Some(PathEl::CurveTo(c1, _, _)) = els.get_mut(t + 1) {
+                    *c1 += d;
+                }
             }
         }
     }
@@ -2510,6 +2593,74 @@ fn subpath_start(els: &[PathEl], index: usize) -> Point {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// #4929: moving many nodes at once gives what moving them one after
+    /// another gave, closing twins included (a closed seam, curves and
+    /// lines, a quadratic made a cubic), with the path copied once.
+    #[test]
+    fn moving_many_nodes_at_once_matches_one_at_a_time() {
+        let mut path = BezPath::new();
+        path.move_to(Point::new(0.0, 0.0));
+        for i in 0..300 {
+            let x = i as f64;
+            match i % 3 {
+                0 => path.line_to(Point::new(x + 1.0, 1.0)),
+                1 => path.quad_to(Point::new(x + 0.5, 3.0), Point::new(x + 1.0, 0.0)),
+                _ => path.curve_to(
+                    Point::new(x + 0.2, 2.0),
+                    Point::new(x + 0.8, -2.0),
+                    Point::new(x + 1.0, 0.5),
+                ),
+            }
+        }
+        path.curve_to(Point::new(200.0, 50.0), Point::new(10.0, 50.0), Point::new(0.0, 0.0));
+        path.close_path();
+        let all = nodes(&path);
+        for pick in [1usize, 2, 7] {
+            let deltas: Vec<(usize, Vec2)> = all
+                .iter()
+                .enumerate()
+                .filter(|(k, _)| k % pick == 0)
+                .map(|(k, n)| (n.index, Vec2::new(0.5 + k as f64 * 0.001, -0.25)))
+                .collect();
+            let mut one = path.clone();
+            for &(i, d) in &deltas {
+                one = move_node(&one, i, d);
+            }
+            assert_eq!(move_nodes(&path, &deltas), one, "every {pick}th node");
+        }
+        assert_eq!(start_points(&path).collect::<Vec<_>>(), vec![Point::new(0.0, 0.0)]);
+        assert_eq!(first_node_pos(&path), Some(all[0].pos));
+        let mut two = path.clone();
+        two.extend(path.iter().map(|el| match el {
+            PathEl::MoveTo(p) => PathEl::MoveTo(p + Vec2::new(0.0, 99.0)),
+            other => other,
+        }));
+        for p in [&path, &two] {
+            let listed: Vec<(usize, Point)> = nodes(p).iter().map(|n| (n.index, n.pos)).collect();
+            assert_eq!(node_points(p).collect::<Vec<_>>(), listed);
+        }
+        // 2,000 nodes of a 10,000 node curve, one pointer move.
+        let mut long = BezPath::new();
+        long.move_to(Point::ZERO);
+        for i in 0..10_000 {
+            let x = i as f64;
+            long.curve_to(Point::new(x + 0.3, 1.0), Point::new(x + 0.7, -1.0), Point::new(x + 1.0, 0.0));
+        }
+        let deltas: Vec<(usize, Vec2)> = (0..2_000).map(|k| (k * 5 + 1, Vec2::new(0.1, 0.2))).collect();
+        let t = std::time::Instant::now();
+        let once = move_nodes(&long, &deltas);
+        let now = t.elapsed();
+        let t = std::time::Instant::now();
+        let mut one = long.clone();
+        for &(i, d) in &deltas[..200] {
+            one = move_node(&one, i, d);
+        }
+        let before = t.elapsed() * 10;
+        assert_eq!(once.elements()[..1001], move_nodes(&long, &deltas[..200]).elements()[..1001]);
+        eprintln!("#4929 2,000 of 10,000 nodes moved: {now:?} at once, about {before:?} one at a time");
+        assert!(now * 20 < before, "{now:?} vs {before:?}");
+    }
 
     /// #4337: one chosen node shows its handles and its neighbours'; the
     /// first and last nodes of a closed subpath are neighbours.

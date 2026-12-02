@@ -2834,11 +2834,11 @@ impl Renderer<'_> {
                 return;
             }
             if let Some(band) =
-                tracedraw_core::shaping::outline_band(page_path, stroke, object_scale)
+                tracedraw_core::shaping::outline_band_shared(page_path, stroke, object_scale)
             {
                 // Calligraphic nib or variable width: fill the band instead
                 // of stroking, with the outline's own fill when it has one.
-                if let Some(bp) = to_sk_path(&(self.screen * band.clone())) {
+                if let Some(bp) = to_sk_path(&(self.screen * &*band)) {
                     match outline_paint(stroke, transform) {
                         Some(fill) => {
                             use tracedraw_core::geometry::Shape as _;
@@ -5573,8 +5573,10 @@ fn paint_shown(
     } else {
         1.0
     };
-    if let Some(band) = tracedraw_core::shaping::outline_band(shown.path, stroke, object_scale) {
-        if let Some(bp) = to_sk_path(&(to_screen * band)) {
+    if let Some(band) =
+        tracedraw_core::shaping::outline_band_shared(shown.path, stroke, object_scale)
+    {
+        if let Some(bp) = to_sk_path(&(to_screen * &*band)) {
             layer.fill_path(&bp, &paint, FillRule::Winding, Transform::identity(), clip);
         }
     } else {

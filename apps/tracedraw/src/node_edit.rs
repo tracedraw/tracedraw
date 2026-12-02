@@ -341,10 +341,14 @@ impl App {
         let keep = self.keeps_rounded_corners();
         for c in start {
             let inv = c.transform.inverse();
+            // Every moved node's step is worked out first and the path is
+            // moved once with them all (#4929); the chosen nodes are
+            // looked up in a set, not searched in a list a node.
             let move_on = |from: &BezPath, indices: &[usize]| {
-                let mut path = from.clone();
+                let chosen: std::collections::HashSet<usize> = indices.iter().copied().collect();
+                let mut deltas = Vec::with_capacity(chosen.len());
                 for n in nodes::nodes(from) {
-                    if !indices.contains(&n.index) {
+                    if !chosen.contains(&n.index) {
                         continue;
                     }
                     let p = c.transform * n.pos;
@@ -363,9 +367,12 @@ impl App {
                         dd *= w;
                     }
                     let ld = (inv * (Point::ZERO + dd)) - (inv * Point::ZERO);
-                    path = nodes::move_node(&path, n.index, ld);
+                    deltas.push((n.index, ld));
                 }
-                path
+                if deltas.is_empty() {
+                    return from.clone();
+                }
+                nodes::move_nodes(from, &deltas)
             };
             // Rounded corners beside the moved nodes stay round (#3265).
             let path = if keep(&c.path) {

@@ -500,7 +500,13 @@ impl App {
                     if !placed.bounds().inflate(tol, tol).contains(p) {
                         return;
                     }
-                    if let Some((q, d)) = crate::canvas::nearest_on_path(&placed.page_path(), p) {
+                    // Only parts inside the pick radius, and nearer than
+                    // the best found on earlier objects, are looked at
+                    // (#4931); an equal distance keeps the earlier one.
+                    let limit = best.map_or(tol, |(_, bd)| bd);
+                    if let Some((q, d)) =
+                        crate::canvas::nearest_on_path_within(&placed.page_path(), p, limit)
+                    {
                         if best.is_none_or(|(_, bd)| d < bd) {
                             *best = Some((q, d));
                         }

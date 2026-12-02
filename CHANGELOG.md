@@ -6,6 +6,12 @@ full, row-by-row status.
 
 ## Unreleased
 
+- Selection: a click near a long curve tests only the segments whose control points come within the pick distance, and stops at the first close enough; nearest points skip segments farther than the best found (#4930).
+- Contour tool: dragging a contour guide past many curves looks only at outline parts inside the pick radius and nearer than the best found so far (#4931).
+- Pick tool: the first-node marks of long curves are read from the subpath starts without listing every node (#4928).
+- Shape tool: on curves with many nodes, markers and outline pieces off the canvas are not drawn, chosen nodes are looked up in a set, the node under the pointer is found without copying the curve, and a drag of many nodes moves the curve once per pointer move (#4929).
+- Import: the check whether a single outline crosses itself sweeps its segments by their boxes instead of testing every pair, and checks outlines of up to 200,000 segments (#4926).
+- Variable-width and brush outlines: a kept outline band is handed over without copying, and its key takes about 2.5 times less time (#4927).
 - Object > Insert > Impact Lines: rays round an empty middle or parallel speed lines as one filled curve, with the number of rays, size, width, random length and width variation, tapered or even rays, rotation and colour (#4850).
 - .cdr: text fitted to a curve and stretched sideways follows the curve on the page with its letters unstretched, sitting where the file has them (#4818).
 - .cdr: a tinted grayscale lens opens as that lens, in its colour, instead of a solid object over the drawing (#4252).

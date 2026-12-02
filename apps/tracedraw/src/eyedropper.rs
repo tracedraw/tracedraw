@@ -1006,7 +1006,7 @@ impl App {
             let reach = crate::interaction::outline_reach(s, s.transform);
             let tol = self.object_pick_tol();
             if reach > 0.0
-                && crate::canvas::distance_to_path(&s.page_path(), p) <= reach.max(tol * 0.5)
+                && crate::canvas::path_within(&s.page_path(), p, reach.max(tol * 0.5))
             {
                 return Some(st.color);
             }
@@ -1023,7 +1023,7 @@ impl App {
                 let st = s.stroke.as_ref()?;
                 let reach = crate::interaction::outline_reach(s, s.transform);
                 let tol = self.object_pick_tol();
-                (crate::canvas::distance_to_path(&s.page_path(), p) <= (tol * 1.5).max(reach + tol))
+                crate::canvas::path_within(&s.page_path(), p, (tol * 1.5).max(reach + tol))
                     .then_some(st.color)
             }
         }

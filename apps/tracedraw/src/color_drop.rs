@@ -72,7 +72,7 @@ impl App {
         // Anywhere on a thick outline as it shows, too (#1935).
         let tol = OUTLINE_PX / f64::from(self.view.zoom.max(1e-6))
             + crate::interaction::outline_reach(shape, shape.transform);
-        if crate::canvas::distance_to_path(&shape.page_path(), p) <= tol {
+        if crate::canvas::path_within(&shape.page_path(), p, tol) {
             ColorTarget::Outline(id)
         } else {
             ColorTarget::Fill(id)

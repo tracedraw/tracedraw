@@ -6,6 +6,7 @@ use crate::theme::Tokens;
 use crate::tools::Tool;
 use crate::view::View;
 use egui::{epaint, Color32, Painter, Pos2, Rect as ERect, Stroke as EStroke};
+use kurbo::ParamCurve as _;
 use tracedraw_core::{
     document::ShapeKind,
     geometry::{Affine, BezPath, PathEl, Point, Rect},
@@ -40,72 +41,116 @@ pub fn flatten(path: &BezPath, view: &View) -> Vec<(Vec<Pos2>, bool)> {
     out
 }
 
+/// The box of a segment's control points: the segment lies inside it.
+fn seg_hull(seg: &kurbo::PathSeg) -> Rect {
+    match *seg {
+        kurbo::PathSeg::Line(l) => Rect::from_points(l.p0, l.p1),
+        kurbo::PathSeg::Quad(q) => Rect::from_points(q.p0, q.p2)
+            .union_pt(q.p1),
+        kurbo::PathSeg::Cubic(c) => Rect::from_points(c.p0, c.p3)
+            .union_pt(c.p1)
+            .union_pt(c.p2),
+    }
+}
+
+/// Distance from `p` to the rectangle `r` (0 inside it).
+fn rect_dist(r: Rect, p: Point) -> f64 {
+    let dx = (r.x0 - p.x).max(p.x - r.x1).max(0.0);
+    let dy = (r.y0 - p.y).max(p.y - r.y1).max(0.0);
+    dx.hypot(dy)
+}
+
+/// The pieces of the flattened segment `seg` (at `tol` mm) as pairs of
+/// ends. kurbo flattens a path one element at a time, so the pieces are
+/// those the whole path flattened gives for this segment.
+fn flat_pieces(seg: &kurbo::PathSeg, tol: f64, mut f: impl FnMut(Point, Point)) {
+    let mut last = seg.start();
+    kurbo::flatten(
+        [PathEl::MoveTo(seg.start()), seg.as_path_el()],
+        tol,
+        &mut |el| {
+            if let PathEl::LineTo(q) = el {
+                f(last, q);
+                last = q;
+            }
+        },
+    );
+}
+
 /// The point of a flattened path nearest to `p` and its distance (mm);
 /// `None` for a path with no segment.
+///
+/// Segments whose control box lies farther than the nearest point found
+/// so far are passed over without being flattened (#4930); the result is
+/// the one the whole path flattened gives (the first nearest piece).
 pub fn nearest_on_path(path: &BezPath, p: Point) -> Option<(Point, f64)> {
+    nearest_on_path_within(path, p, f64::INFINITY)
+}
+
+/// [`nearest_on_path`] limited to `limit` mm: `None` when no part of the
+/// path is that near (a part exactly `limit` away counts). Segments
+/// whose control box lies beyond the limit, or beyond the nearest point
+/// found so far, are passed over (#4931).
+pub fn nearest_on_path_within(path: &BezPath, p: Point, limit: f64) -> Option<(Point, f64)> {
     let mut best: Option<(Point, f64)> = None;
-    let mut last: Option<Point> = None;
-    let mut start: Option<Point> = None;
-    let take = |a: Point, b: Point, best: &mut Option<(Point, f64)>| {
-        let ab = b - a;
-        let len2 = ab.hypot2();
-        let t = if len2 > 0.0 {
-            ((p - a).dot(ab) / len2).clamp(0.0, 1.0)
-        } else {
-            0.0
-        };
-        let q = a + ab * t;
-        let d = (p - q).hypot();
-        if best.is_none_or(|(_, bd)| d < bd) {
-            *best = Some((q, d));
+    for seg in path.segments() {
+        let reach = best.map_or(limit, |(_, d)| d);
+        let hd = rect_dist(seg_hull(&seg), p);
+        if hd > limit || (best.is_some() && hd >= reach) {
+            continue;
         }
-    };
-    kurbo::flatten(path.elements().iter().copied(), 0.02, &mut |el| match el {
-        PathEl::MoveTo(q) => {
-            last = Some(q);
-            start = Some(q);
-        }
-        PathEl::LineTo(q) => {
-            if let Some(a) = last {
-                take(a, q, &mut best);
+        flat_pieces(&seg, 0.02, |a, b| {
+            let ab = b - a;
+            let len2 = ab.hypot2();
+            let t = if len2 > 0.0 {
+                ((p - a).dot(ab) / len2).clamp(0.0, 1.0)
+            } else {
+                0.0
+            };
+            let q = a + ab * t;
+            let d = (p - q).hypot();
+            if d <= limit && best.is_none_or(|(_, bd)| d < bd) {
+                best = Some((q, d));
             }
-            last = Some(q);
-        }
-        PathEl::ClosePath => {
-            if let (Some(a), Some(s)) = (last, start) {
-                take(a, s, &mut best);
-            }
-            last = start;
-        }
-        _ => {}
-    });
+        });
+    }
     best
 }
 
 /// Distance from a point to the nearest segment of a flattened path (mm).
+/// Segments whose control box lies farther than the nearest piece found
+/// so far are not flattened (#4930).
 pub fn distance_to_path(path: &BezPath, p: Point) -> f64 {
     let mut best = f64::MAX;
-    let mut last: Option<Point> = None;
-    let mut start: Option<Point> = None;
-    kurbo::flatten(path.elements().iter().copied(), 0.05, &mut |el| match el {
-        PathEl::MoveTo(q) => {
-            last = Some(q);
-            start = Some(q);
+    for seg in path.segments() {
+        if rect_dist(seg_hull(&seg), p) >= best {
+            continue;
         }
-        PathEl::LineTo(q) => {
-            if let Some(a) = last {
-                best = best.min(seg_dist(a, q, p));
-            }
-            last = Some(q);
-        }
-        PathEl::ClosePath => {
-            if let (Some(a), Some(s)) = (last, start) {
-                best = best.min(seg_dist(a, s, p));
-            }
-        }
-        _ => {}
-    });
+        flat_pieces(&seg, 0.05, |a, b| best = best.min(seg_dist(a, b, p)));
+    }
     best
+}
+
+/// `distance_to_path(path, p) <= radius`, stopping at the first piece
+/// that near and flattening only the segments whose control box comes
+/// within `radius` of `p` (#4930): a click inside the box of a long curve
+/// but far from its outline flattens nothing.
+pub fn path_within(path: &BezPath, p: Point, radius: f64) -> bool {
+    for seg in path.segments() {
+        if rect_dist(seg_hull(&seg), p) > radius {
+            continue;
+        }
+        let mut hit = false;
+        flat_pieces(&seg, 0.05, |a, b| {
+            if !hit && seg_dist(a, b, p) <= radius {
+                hit = true;
+            }
+        });
+        if hit {
+            return true;
+        }
+    }
+    false
 }
 
 fn seg_dist(a: Point, b: Point, p: Point) -> f64 {
@@ -3119,6 +3164,11 @@ pub(crate) fn pick_node_marks_every(shapes: &[tracedraw_core::Shape]) -> Vec<Poi
             // A formula is set like a text: no marks, the letters' nodes
             // would cover it (#4453).
             ShapeKind::Path { .. } if crate::formula::FormulaSpec::of_shape(s).is_some() => {}
+            // One mark an object: the first node, read without listing
+            // every node of a long curve (#4928).
+            ShapeKind::Path { path, .. } if s.spline.is_none() && limit == 1 => {
+                out.extend(tracedraw_core::nodes::first_node_pos(path).map(|p| transform * p));
+            }
             ShapeKind::Path { path, .. } if s.spline.is_none() => {
                 out.extend(
                     tracedraw_core::nodes::nodes(path)
@@ -3165,11 +3215,12 @@ pub(crate) fn pick_node_marks_first(shapes: &[tracedraw_core::Shape]) -> Vec<Poi
     for s in shapes {
         match &s.kind {
             ShapeKind::Path { path, .. } if s.spline.is_none() => {
+                // The subpath starts are the MoveTo points: no list of
+                // every node of a long curve is made (#4928).
                 out.extend(
-                    tracedraw_core::nodes::nodes(path)
-                        .into_iter()
-                        .filter(|n| n.is_start)
-                        .map(|n| s.transform * n.pos),
+                    tracedraw_core::nodes::start_points(path)
+                        .take(PICK_NODE_MARKS_MAX + 1 - out.len())
+                        .map(|p| s.transform * p),
                 );
             }
             _ => out.extend(crate::kind_nodes::nodes(s).first().map(|(_, p)| *p)),
@@ -4517,15 +4568,35 @@ fn draw_nodes(app: &App, painter: &Painter) {
         // The curve being edited shows its outline in the node colour
         // (the second colour for the objects picked before the last one).
         let outline = outline_of(s.id);
-        for (mut pts, closed) in flatten(&s.page_path(), view) {
-            if closed {
-                if let Some(first) = pts.first().copied() {
-                    pts.push(first);
-                }
+        // What shows of the canvas, in page space, a little wider than the
+        // window: a long curve's markers and outline pieces outside it are
+        // not drawn (#4929).
+        let seen = view.visible_page_rect(painter.clip_rect().expand(size + 8.0));
+        let page_path = s.page_path();
+        if page_path.elements().len() > DENSE_CURVE_ELEMENTS {
+            for pts in flatten_seen(&page_path, view, seen) {
+                painter.add(egui::Shape::line(pts, EStroke::new(1.0, outline)));
             }
-            painter.add(egui::Shape::line(pts, EStroke::new(1.0, outline)));
+        } else {
+            for (mut pts, closed) in flatten(&page_path, view) {
+                if closed {
+                    if let Some(first) = pts.first().copied() {
+                        pts.push(first);
+                    }
+                }
+                painter.add(egui::Shape::line(pts, EStroke::new(1.0, outline)));
+            }
         }
         let all = nodes::nodes(path);
+        let dense = all.len() > DENSE_CURVE_ELEMENTS;
+        // The chosen nodes of this curve, looked up in a set rather than
+        // searched in the whole selection at every node (#4929).
+        let chosen: std::collections::HashSet<usize> = app
+            .node_selection
+            .iter()
+            .filter(|(id, _)| *id == s.id)
+            .map(|(_, i)| *i)
+            .collect();
         // The nodes whose handles show (#4337): one chosen node and its
         // neighbours, none while several are chosen.
         let shown = app.handle_nodes();
@@ -4553,10 +4624,16 @@ fn draw_nodes(app: &App, painter: &Painter) {
                 .map(|(_, d, _)| *d)
         };
         for n in all {
+            let page_pos = s.transform * n.pos;
+            // Off the canvas: nothing of a dense curve's node shows, unless
+            // its handles do (they can reach into sight).
+            if dense && !seen.contains(page_pos) && !shown.contains(&(s.id, n.index)) {
+                continue;
+            }
             // A chosen segment shows as the segment, not as its end node.
-            let selected = app.node_selection.contains(&(s.id, n.index))
-                && chosen_segment != Some((s.id, n.index));
-            let p = view.to_screen(s.transform * n.pos);
+            let selected =
+                chosen.contains(&n.index) && chosen_segment != Some((s.id, n.index));
+            let p = view.to_screen(page_pos);
             if shown.contains(&(s.id, n.index)) && chosen_segment != Some((s.id, n.index)) {
                 for c in [n.ctrl_in, n.ctrl_out].into_iter().flatten() {
                     let cp = view.to_screen(s.transform * c);
@@ -4641,6 +4718,35 @@ fn draw_nodes(app: &App, painter: &Painter) {
     }
     draw_node_marquees(app, painter);
     crate::corner_widgets::draw(app, painter, main);
+}
+
+/// Past this many elements (or nodes) a curve edited with the Shape tool
+/// draws only the markers and outline pieces near what shows (#4929).
+const DENSE_CURVE_ELEMENTS: usize = 512;
+
+/// The outline of `path` (page space) on screen, as [`flatten`] draws it,
+/// but only the segments whose control box meets `seen` (page space): a
+/// curve crossing it with both ends outside still shows. Consecutive
+/// pieces join into one line (#4929).
+fn flatten_seen(path: &BezPath, view: &View, seen: Rect) -> Vec<Vec<Pos2>> {
+    let tol = 0.25 / view.zoom.max(0.05) as f64;
+    let mut out: Vec<Vec<Pos2>> = Vec::new();
+    let mut end: Option<Point> = None;
+    for seg in path.segments() {
+        let h = seg_hull(&seg);
+        if h.x1 < seen.x0 || h.x0 > seen.x1 || h.y1 < seen.y0 || h.y0 > seen.y1 {
+            end = None;
+            continue;
+        }
+        let start = seg.start();
+        if end.is_none_or(|e| (e - start).hypot() > 1e-12) {
+            out.push(vec![view.to_screen(start)]);
+        }
+        let line = out.last_mut().expect("a line was started");
+        flat_pieces(&seg, tol, |_, b| line.push(view.to_screen(b)));
+        end = Some(seg.end());
+    }
+    out
 }
 
 /// A line of `pattern` (on and off lengths in pixels; empty for solid).
@@ -5650,6 +5756,180 @@ mod node_look_tests {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The whole-path flattening the outline distance and nearest point
+    /// used before #4930, kept to check the pruned ones against.
+    fn whole_path_distance(path: &BezPath, p: Point, tol: f64) -> (Option<(Point, f64)>, f64) {
+        let mut best: Option<(Point, f64)> = None;
+        let mut last: Option<Point> = None;
+        let mut start: Option<Point> = None;
+        let mut take = |a: Point, b: Point| {
+            let ab = b - a;
+            let len2 = ab.hypot2();
+            let t = if len2 > 0.0 { ((p - a).dot(ab) / len2).clamp(0.0, 1.0) } else { 0.0 };
+            let q = a + ab * t;
+            let d = (p - q).hypot();
+            if best.is_none_or(|(_, bd)| d < bd) {
+                best = Some((q, d));
+            }
+        };
+        kurbo::flatten(path.elements().iter().copied(), tol, &mut |el| match el {
+            PathEl::MoveTo(q) => {
+                last = Some(q);
+                start = Some(q);
+            }
+            PathEl::LineTo(q) => {
+                if let Some(a) = last {
+                    take(a, q);
+                }
+                last = Some(q);
+            }
+            PathEl::ClosePath => {
+                if let (Some(a), Some(s)) = (last, start) {
+                    take(a, s);
+                }
+                last = start;
+            }
+            _ => {}
+        });
+        (best, best.map_or(f64::MAX, |(_, d)| d))
+    }
+
+    /// A long wavy curve of `n` cubic segments across `width` mm, closed
+    /// or not.
+    fn long_curve(n: usize, width: f64, closed: bool) -> BezPath {
+        let mut path = BezPath::new();
+        let step = width / n as f64;
+        path.move_to(Point::new(0.0, 0.0));
+        for i in 0..n {
+            let x = i as f64 * step;
+            let y = if i % 2 == 0 { 3.0 } else { -3.0 };
+            path.curve_to(
+                Point::new(x + step * 0.3, y),
+                Point::new(x + step * 0.7, -y),
+                Point::new(x + step, (i as f64 * 0.37).sin()),
+            );
+        }
+        if closed {
+            path.line_to(Point::new(width, 40.0));
+            path.line_to(Point::new(0.0, 40.0));
+            path.close_path();
+        }
+        path
+    }
+
+    /// #4930, #4931: the pruned outline distance, hit test and nearest
+    /// point give what flattening the whole path gave, on a cubic's inside,
+    /// the closing edge, exactly at the radius, just outside it, an empty
+    /// path and a compound path; a miss inside the box of a curve of
+    /// 10,000 segments flattens nothing.
+    #[test]
+    fn pruned_outline_distance_matches_the_whole_path() {
+        let open = long_curve(200, 400.0, false);
+        let closed = long_curve(200, 400.0, true);
+        let mut compound = closed.clone();
+        compound.extend(kurbo::Shape::path_elements(&kurbo::Circle::new((200.0, 20.0), 8.0), 0.01));
+        let points = [
+            Point::new(101.0, 0.4),
+            Point::new(200.0, 39.5),
+            Point::new(0.2, 20.0),
+            Point::new(250.0, 15.0),
+            Point::new(-5.0, -5.0),
+            Point::new(208.5, 20.0),
+            Point::new(399.0, 30.0),
+        ];
+        for path in [&open, &closed, &compound] {
+            for &p in &points {
+                let (near, d) = whole_path_distance(path, p, 0.02);
+                assert_eq!(nearest_on_path(path, p), near, "{p:?}");
+                let (_, d05) = whole_path_distance(path, p, 0.05);
+                assert_eq!(distance_to_path(path, p), d05, "{p:?}");
+                for r in [0.5, 2.0, d05, d05 - 1e-9] {
+                    assert_eq!(path_within(path, p, r), d05 <= r, "{p:?} r {r}");
+                }
+                // Inside the limit (an exact limit counts), else none.
+                assert_eq!(nearest_on_path_within(path, p, d), near);
+                assert_eq!(nearest_on_path_within(path, p, d - 1e-9), None);
+            }
+        }
+        let empty = BezPath::new();
+        assert_eq!(nearest_on_path(&empty, Point::ZERO), None);
+        assert!(!path_within(&empty, Point::ZERO, 1e9));
+        // A miss in the box of a long curve, and a hit near one piece.
+        let long = long_curve(10_000, 2_000.0, true);
+        let far = Point::new(1_000.0, 25.0);
+        let t = std::time::Instant::now();
+        for _ in 0..20 {
+            assert!(!path_within(&long, far, 1.0));
+        }
+        let pruned = t.elapsed();
+        let t = std::time::Instant::now();
+        for _ in 0..20 {
+            assert!(whole_path_distance(&long, far, 0.05).1 > 1.0);
+        }
+        let whole = t.elapsed();
+        eprintln!("#4930 miss on 10,000 segments: {pruned:?} pruned, {whole:?} whole path (20 picks)");
+        assert!(pruned * 5 < whole, "{pruned:?} vs {whole:?}");
+        assert!(path_within(&long, Point::new(1_000.1, 0.5), 2.0));
+    }
+
+    /// #4928: the Pick tool's marks on 200 curves of 10,000 nodes are the
+    /// same as listing every node gave (each subpath start by default, one
+    /// first node an object with the every-node option on a multiple
+    /// selection), without listing the nodes.
+    #[test]
+    fn pick_marks_on_long_curves_need_no_node_lists() {
+        let curve = |dx: f64, compound: bool| {
+            let mut path = long_curve(10_000, 500.0, false);
+            if compound {
+                path.move_to(Point::new(0.0, 50.0));
+                path.line_to(Point::new(10.0, 50.0));
+            }
+            let mut s = tracedraw_core::Shape::new(
+                tracedraw_core::ShapeId(1),
+                ShapeKind::Path { path, closed: false },
+            );
+            s.transform = Affine::translate((dx, 0.0));
+            s
+        };
+        let few: Vec<_> = (0..3).map(|i| curve(i as f64, i == 1)).collect();
+        let starts: Vec<Point> = few
+            .iter()
+            .flat_map(|s| {
+                let ShapeKind::Path { path, .. } = &s.kind else { unreachable!() };
+                tracedraw_core::nodes::nodes(path)
+                    .into_iter()
+                    .filter(|n| n.is_start)
+                    .map(|n| s.transform * n.pos)
+                    .collect::<Vec<_>>()
+            })
+            .collect();
+        assert_eq!(pick_node_marks_first(&few), starts);
+        assert_eq!(starts.len(), 4, "the compound curve marks both starts");
+        let firsts: Vec<Point> = few
+            .iter()
+            .map(|s| {
+                let ShapeKind::Path { path, .. } = &s.kind else { unreachable!() };
+                s.transform * tracedraw_core::nodes::nodes(path)[0].pos
+            })
+            .collect();
+        assert_eq!(pick_node_marks_every(&few), firsts);
+        let many: Vec<_> = (0..200).map(|i| curve(i as f64, false)).collect();
+        let t = std::time::Instant::now();
+        assert_eq!(pick_node_marks_first(&many).len(), 200);
+        assert_eq!(pick_node_marks_every(&many).len(), 200);
+        let now = t.elapsed();
+        // What listing every node of each curve took, as before.
+        let t = std::time::Instant::now();
+        for s in &many {
+            let ShapeKind::Path { path, .. } = &s.kind else { unreachable!() };
+            let list = tracedraw_core::nodes::nodes(path);
+            assert!(list.iter().filter(|n| n.is_start).count() == 1 && !list.is_empty());
+        }
+        let before = t.elapsed();
+        eprintln!("#4928 marks for 200 curves of 10,000 nodes: {now:?} (node lists {before:?})");
+        assert!(now * 3 < before, "{now:?} vs {before:?}");
+    }
 
     /// The colour drag fast path only takes what it can bound: a
     /// selection with a live effect renders as always, a plain one gives

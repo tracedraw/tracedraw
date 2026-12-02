@@ -169,6 +169,18 @@ impl App {
         }
     }
 
+    /// [`Self::path_of`] borrowed: the curve as it is in the document,
+    /// not a copy (#4929).
+    fn path_ref(&self, id: ShapeId) -> Option<(&BezPath, tracedraw_core::geometry::Affine)> {
+        let s = self.doc().find_shape(id)?;
+        let parent = self.doc().parent_transform(id)?;
+        match &s.kind {
+            ShapeKind::Path { .. } if s.spline.is_some() || shows_handles(s) => None,
+            ShapeKind::Path { path, .. } => Some((path, parent * s.transform)),
+            _ => None,
+        }
+    }
+
     /// The curve whose nodes the Shape tool shows for the selected object
     /// `id`: the object itself, or for a clip frame (a cropped picture)
     /// its frame.
@@ -381,15 +393,18 @@ impl App {
         let tol = self.settings.nodes.pick_px() / self.view.zoom as f64;
         let mut best: Option<(NodeHit, f64)> = None;
         for id in &self.node_targets() {
-            let Some((path, _, t)) = self.path_of(*id) else {
+            // The curve's own nodes, each placed on the page: no copy of
+            // the curve and no list of its nodes at every pointer move
+            // (#4929).
+            let Some((path, t)) = self.path_ref(*id) else {
                 continue;
             };
-            for n in nodes::nodes(&(t * path)) {
-                let d = (n.pos - p).hypot();
+            for (index, pos) in nodes::node_points(path) {
+                let d = (t * pos - p).hypot();
                 if d <= tol && best.as_ref().is_none_or(|b| d < b.1) {
                     let hit = NodeHit {
                         shape: *id,
-                        index: n.index,
+                        index,
                     };
                     best = Some((hit, d));
                 }
