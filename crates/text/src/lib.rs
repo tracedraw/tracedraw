@@ -5396,9 +5396,14 @@ impl FontSystem {
             // a quarter of its size; the indent alone let them overlap
             // (#4182).
             let bullet = if ps.bullets {
+                // An empty paragraph measures its bullet in the first
+                // span's style, as its line does: measured as nothing,
+                // the caret stood over a bullet wider than its indent
+                // (#4887).
                 let fit = glyphs
                     .first()
                     .and_then(|g| spans.get(g.span))
+                    .or_else(|| spans.first())
                     .map_or(0.0, |span| {
                         let bspan = bullet_span(span, ps);
                         let label = ps
@@ -8395,6 +8400,34 @@ mod tests {
         let x = |i: usize| layout.glyphs[i].transform.as_coeffs()[4];
         assert!(n >= 2);
         assert!(x(n - 1) > x(n - 2) + 1.0, "{} vs {}", x(n - 1), x(n - 2));
+    }
+
+    /// #4887: in an empty bulleted paragraph the caret stands where the
+    /// text will start, past the bullet, as in a paragraph with text.
+    #[test]
+    fn the_caret_of_an_empty_bulleted_paragraph_is_past_its_bullet() {
+        if !has_fonts() {
+            return;
+        }
+        let f = fonts();
+        let mut big = ParagraphStyle {
+            bullets: true,
+            bullet_indent: 1.0,
+            ..Default::default()
+        };
+        big.bullet.numbering = tracedraw_core::Numbering::Arabic;
+        big.bullet.start = 1000;
+        big.bullet.size_pct = 300.0;
+        let layout = f.layout(&TextRequest {
+            spans: &[span("a\n")],
+            frame: Some(Size::new(200.0, 200.0)),
+            align: TextAlign::Left,
+            para: &big,
+            on_path: None,
+        });
+        let first = layout.caret(0).expect("caret").0;
+        let empty = layout.caret(2).expect("caret").0;
+        assert!((first - empty).abs() < 1.0, "text at {first}, empty paragraph caret at {empty}");
     }
 
     #[test]

@@ -890,6 +890,15 @@ impl App {
         let Some(mut spans) = self.edit_spans() else {
             return;
         };
+        // A text with no run at all (a linked frame left empty) takes the
+        // new text's style: there was nothing to type into (#4889).
+        if spans.is_empty() {
+            spans.push(TextSpan {
+                bold: self.text_bold,
+                italic: self.text_italic,
+                ..TextSpan::new("", self.text_font.clone(), self.text_size_pt)
+            });
+        }
         let (a, b) = te.selection();
         spans_delete(&mut spans, a, b);
         spans_insert(&mut spans, a, s);

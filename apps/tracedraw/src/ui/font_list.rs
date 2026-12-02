@@ -508,6 +508,23 @@ fn font_list_with(
             ]
         })
     });
+    // Not being typed in, a name longer than the box shows from its
+    // start: the box kept the place of its last cursor, at the end, and
+    // showed "ial Black" for Arial Black (#4890).
+    if !ctx.memory(|m| m.has_focus(field_id)) {
+        if let Some(mut state) = egui::TextEdit::load_state(&ctx, field_id) {
+            let at_start = state
+                .cursor
+                .char_range()
+                .is_none_or(|r| r.primary == egui::text::CCursor::new(0) && r.secondary == egui::text::CCursor::new(0));
+            if !at_start {
+                state
+                    .cursor
+                    .set_char_range(Some(egui::text::CCursorRange::one(egui::text::CCursor::new(0))));
+                state.store(&ctx, field_id);
+            }
+        }
+    }
     let row = ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = 0.0;
         let field = ui.add(

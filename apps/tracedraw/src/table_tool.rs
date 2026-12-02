@@ -75,7 +75,7 @@ impl Default for TableUi {
             drag: None,
             border_set: BorderSet::default(),
             margins_separate: false,
-            repeat_header: 1,
+            repeat_header: 0,
         }
     }
 }
@@ -624,11 +624,17 @@ impl App {
             return;
         };
         let count = count.clamp(1, 1000);
+        let keep = t.rows();
         if below {
             t.insert_rows(r1 + 1, count, r1);
         } else {
             t.insert_rows(r0, count, r0);
             self.shift_table_selection(count as i64, 0);
+        }
+        // A part of a split table keeps its size: its last rows go on
+        // into the next part (#4882).
+        if self.table_store_passing_rows(id, t.clone(), keep, "Insert Rows") {
+            return;
         }
         self.set_table_as(id, t, "Insert Rows");
     }

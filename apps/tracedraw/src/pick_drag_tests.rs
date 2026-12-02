@@ -33231,3 +33231,41 @@ fn break_apart_keeping_holes_converts_a_text_first() {
         .all(|s| matches!(s.kind, ShapeKind::Path { .. })));
     assert_eq!(app.engine.undo_label(), Some("Break Apart"));
 }
+
+/// An Alt combination set for Change Case in Options > Customization
+/// runs it while a word of the typed text is selected, instead of typing
+/// its letter over the word (#4871).
+#[test]
+fn an_own_alt_shortcut_runs_while_typing_and_types_nothing() {
+    let (ctx, mut app, _rect) = setup();
+    tracedraw_text::install();
+    app.settings
+        .shortcuts
+        .push(("menu.text.change_case".to_string(), "Alt+Shift+T".to_string()));
+    app.start_text(Point::new(20.0, 100.0), None);
+    app.text_insert("hello world");
+    let id = app.text_edit.as_ref().expect("editing").shape;
+    if let Some(te) = app.text_edit.as_mut() {
+        te.anchor = 6;
+        te.caret = 11;
+    }
+    let mods = Modifiers::ALT | Modifiers::SHIFT;
+    frame(
+        &ctx,
+        &mut app,
+        vec![key(egui::Key::T, mods), egui::Event::Text("T".into())],
+        mods,
+    );
+    let text = match &app.doc().find_shape(id).expect("text").kind {
+        ShapeKind::Text { spans, .. } => tracedraw_core::spans_text(spans),
+        _ => String::new(),
+    };
+    assert_eq!(text, "hello world", "nothing typed");
+    assert!(
+        app.pending_command.as_deref() == Some("menu.text.change_case")
+            || matches!(app.dialog, crate::ui::dialogs::Dialog::ChangeCase(_)),
+        "{:?} {:?}",
+        app.pending_command,
+        app.dialog
+    );
+}

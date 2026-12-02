@@ -923,7 +923,11 @@ pub(crate) fn character_panel(
             text_fill.as_ref(),
             &mut more_fill,
         ) {
-            set_text_fill(app, f);
+            // Dragging in the picker: one step, and the colour joins the
+            // document palette on release, not every shade passed over
+            // (#4869).
+            let live = app.live_fill.is_some() || ui.input(|i| i.pointer.any_down());
+            set_text_fill(app, f, live);
         }
         row_check_when(app, ui, "fill", show_checks);
     });
@@ -1608,14 +1612,19 @@ pub(crate) fn font_axes_button(app: &mut App, ui: &mut Ui, salt: &str) {
 /// The text fill: the selected characters' colour while editing (or the
 /// characters chosen with the Shape tool), else the text objects' fill
 /// (span colours give way to it).
-fn set_text_fill(app: &mut App, fill: Option<Fill>) {
+fn set_text_fill(app: &mut App, fill: Option<Fill>, live: bool) {
     if app.table_edit.is_some() {
         let f = Some(fill.unwrap_or(Fill::None));
         app.cells_apply_style(move |sp| sp.fill = f.clone());
         return;
     }
+    let solid = matches!(fill, Some(Fill::Solid(_)));
     if app.text_selection_active() || app.chosen_chars_active() {
-        app.apply_fill(fill.unwrap_or(Fill::None));
+        if live && solid {
+            app.apply_fill_live(fill.unwrap_or(Fill::None));
+        } else {
+            app.apply_fill(fill.unwrap_or(Fill::None));
+        }
         return;
     }
     let has_span_fills = app.selected_shapes().iter().any(|s| match &s.kind {
@@ -1625,7 +1634,11 @@ fn set_text_fill(app: &mut App, fill: Option<Fill>) {
     if has_span_fills {
         edit_spans(app, |sp| sp.fill = None);
     }
-    app.apply_fill(fill.unwrap_or(Fill::None));
+    if live && solid && !has_span_fills {
+        app.apply_fill_live(fill.unwrap_or(Fill::None));
+    } else {
+        app.apply_fill(fill.unwrap_or(Fill::None));
+    }
 }
 
 pub(crate) fn paragraph_panel(
@@ -2171,6 +2184,34 @@ pub(crate) fn para_icon_shapes(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// #4869: dragging in the text's fill picker adds only the colour let
+    /// go on to the document palette, not every shade passed over.
+    #[test]
+    fn a_drag_in_the_text_fill_picker_adds_one_palette_colour() {
+        let mut app = App::headless();
+        let id = app
+            .new_shape(ShapeKind::Text {
+                spans: vec![tracedraw_core::TextSpan::new("Hi", "Sans", 24.0)],
+                origin: tracedraw_core::geometry::Point::new(10.0, 10.0),
+                frame: None,
+                align: TextAlign::Left,
+                para: Default::default(),
+                on_path: None,
+            })
+            .unwrap();
+        app.select(vec![id]);
+        let before = app.doc().palette.len();
+        for g in 0..20u8 {
+            let c = tracedraw_core::Color::rgb8(200, g * 10, 40);
+            set_text_fill(&mut app, Some(Fill::Solid(c)), true);
+        }
+        assert_eq!(app.doc().palette.len(), before);
+        app.end_live_fill();
+        assert_eq!(app.doc().palette.len(), before + 1);
+        assert_eq!(app.doc().palette.last(), Some(&tracedraw_core::Color::rgb8(200, 190, 40)));
+        assert_eq!(app.doc().find_shape(id).unwrap().fill, Fill::Solid(tracedraw_core::Color::rgb8(200, 190, 40)));
+    }
 
     /// Every text icon of the panel is in the fonts the app bundles, so
     /// none draws as an empty box or nothing where no system font has it:

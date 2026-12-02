@@ -2421,6 +2421,44 @@ fn draw_frame_links(app: &App, painter: &Painter) {
     // Each chain once, however many of its frames are selected (#4775:
     // its links were drawn again for each selected member).
     let mut drawn: std::collections::HashSet<tracedraw_core::ShapeId> = Default::default();
+    // Only the frames of the page shown are joined by a line: frames of
+    // other pages share its coordinates, so a chain over ten pages drew
+    // ten lines across this one (#4891). A link to or from another page
+    // is a short arrow at the frame, with that page's number.
+    let doc = app.doc();
+    let layers = app.page_layers();
+    let on_page = |id| {
+        doc.top_level_of(id)
+            .is_some_and(|top| layers.iter().any(|l| l.shapes.iter().any(|s| s.id == top)))
+    };
+    let page_no = |id| {
+        let top = doc.top_level_of(id)?;
+        doc.pages
+            .iter()
+            .position(|p| p.layers.iter().any(|l| l.shapes.iter().any(|s| s.id == top)))
+            .map(|i| i + 1)
+    };
+    let arrow = |from: egui::Pos2, to: egui::Pos2| {
+        painter.line_segment([from, to], stroke);
+        let d = (to - from).normalized();
+        let n = egui::vec2(-d.y, d.x);
+        painter.add(epaint::PathShape::convex_polygon(
+            vec![to, to - d * 8.0 + n * 4.0, to - d * 8.0 - n * 4.0],
+            Tokens::SELECTION,
+            EStroke::NONE,
+        ));
+    };
+    let label = |at: egui::Pos2, page: Option<usize>, align: egui::Align2| {
+        if let Some(n) = page {
+            painter.text(
+                at,
+                align,
+                format!("{} {n}", crate::i18n::tr("docker.link_page")),
+                egui::FontId::proportional(11.0),
+                Tokens::SELECTION,
+            );
+        }
+    };
     for id in &linked {
         if drawn.contains(id) {
             continue;
@@ -2428,22 +2466,30 @@ fn draw_frame_links(app: &App, painter: &Painter) {
         let chain = app.chain_of(*id);
         drawn.extend(chain.iter().copied());
         for pair in chain.windows(2) {
-            let (Some(a), Some(b)) = (app.doc().find_shape(pair[0]), app.doc().find_shape(pair[1]))
-            else {
+            let (Some(a), Some(b)) = (doc.find_shape(pair[0]), doc.find_shape(pair[1])) else {
                 continue;
             };
             let (ba, bb) = (a.bounds(), b.bounds());
             let from = view.to_screen(Point::new(ba.x1, ba.y0));
             let to = view.to_screen(Point::new(bb.x0, bb.y1));
-            painter.line_segment([from, to], stroke);
-            painter.circle_filled(from, 3.0, Tokens::SELECTION);
-            let d = (to - from).normalized();
-            let n = egui::vec2(-d.y, d.x);
-            painter.add(epaint::PathShape::convex_polygon(
-                vec![to, to - d * 8.0 + n * 4.0, to - d * 8.0 - n * 4.0],
-                Tokens::SELECTION,
-                EStroke::NONE,
-            ));
+            match (on_page(a.id), on_page(b.id)) {
+                (true, true) => {
+                    arrow(from, to);
+                    painter.circle_filled(from, 3.0, Tokens::SELECTION);
+                }
+                (true, false) => {
+                    painter.circle_filled(from, 3.0, Tokens::SELECTION);
+                    let end = from + egui::vec2(24.0, 0.0);
+                    arrow(from, end);
+                    label(end + egui::vec2(4.0, 0.0), page_no(b.id), egui::Align2::LEFT_CENTER);
+                }
+                (false, true) => {
+                    let start = to - egui::vec2(24.0, 0.0);
+                    arrow(start, to);
+                    label(start - egui::vec2(4.0, 0.0), page_no(a.id), egui::Align2::RIGHT_CENTER);
+                }
+                (false, false) => {}
+            }
         }
     }
 }

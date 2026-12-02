@@ -4610,6 +4610,16 @@ fn object_menu(app: &mut App, ui: &mut Ui) {
         ) {
             app.frames_to_objects();
         }
+        // And Frame Type > Empty Clip Frame, so the menu turns the
+        // selected objects into frames too (#4859).
+        if item(
+            ui,
+            "context.frame_empty_clip_frame",
+            "",
+            !app.framable().is_empty(),
+        ) {
+            app.objects_to_clip_frames();
+        }
         // Walked for the list of commands (Options > Customization >
         // Commands) both rows count, so each can take a shortcut (#1148).
         let editing = app.clip_frame_edit.is_some();

@@ -830,6 +830,7 @@ fn flow_kinds(
 ) -> Vec<(ShapeId, ShapeKind)> {
     let fonts = tracedraw_text::fonts();
     let mut out = Vec::new();
+    let style = all.first().cloned();
     let mut rest = all;
     let n = chain.len();
     for (i, (id, kind)) in chain.iter().zip(kinds).enumerate() {
@@ -844,7 +845,7 @@ fn flow_kinds(
         else {
             continue;
         };
-        let mine = if i + 1 == n {
+        let mut mine = if i + 1 == n {
             std::mem::take(&mut rest)
         } else {
             let layout = fonts.layout(&TextRequest {
@@ -858,6 +859,16 @@ fn flow_kinds(
             rest = tail;
             head
         };
+        // A frame left with no text keeps an empty run in its own style
+        // (else the chain's): with no run at all, typing into it put
+        // nothing in, so two empty frames linked took no text (#4889).
+        if mine.is_empty() {
+            if let Some(style) = old.first().or(style.as_ref()) {
+                let mut empty = style.clone();
+                empty.text.clear();
+                mine.push(empty);
+            }
+        }
         if mine == old {
             continue;
         }
@@ -1197,6 +1208,49 @@ mod tests {
         app.select(vec![d, c]);
         app.link_text_frames();
         assert_eq!(app.next_frame(d), Some(c));
+    }
+
+    /// Two empty frames linked take typing (#4889): in the first one the
+    /// text shows there; in the second one it shows too, at the start of
+    /// the chain since nothing comes before it.
+    #[test]
+    fn typing_in_linked_empty_frames_shows_the_text() {
+        tracedraw_text::install();
+        let mut app = App::headless();
+        let a = frame(&mut app, "", 60.0, 30.0);
+        let b = frame(&mut app, "", 60.0, 30.0);
+        app.select(vec![a, b]);
+        app.link_text_frames();
+        assert_eq!(app.next_frame(a), Some(b), "{}", app.status);
+        app.begin_text_edit(b);
+        app.text_insert("Hello");
+        assert_eq!(format!("{}{}", text_of(&app, a), text_of(&app, b)), "Hello");
+        app.text_insert(" world");
+        assert_eq!(format!("{}{}", text_of(&app, a), text_of(&app, b)), "Hello world");
+        app.finish_text();
+        assert_eq!(format!("{}{}", text_of(&app, a), text_of(&app, b)), "Hello world");
+        app.begin_text_edit(a);
+        app.text_set_caret_at(0, false);
+        app.text_insert("X");
+        assert_eq!(format!("{}{}", text_of(&app, a), text_of(&app, b)), "XHello world");
+        // Frames with no run at all take typing too.
+        let bare = |app: &mut App| {
+            app.new_shape(ShapeKind::Text {
+                spans: Vec::new(),
+                origin: Point::new(10.0, 10.0),
+                frame: Some(Size::new(60.0, 30.0)),
+                align: TextAlign::Left,
+                para: Default::default(),
+                on_path: None,
+            })
+            .unwrap()
+        };
+        let (c, d) = (bare(&mut app), bare(&mut app));
+        app.select(vec![c, d]);
+        app.link_text_frames();
+        app.begin_text_edit(d);
+        app.text_insert("Hi");
+        assert_eq!(format!("{}{}", text_of(&app, c), text_of(&app, d)), "Hi");
     }
 
     /// The flow tab (#371): a click on it, then a click on another page's

@@ -351,17 +351,16 @@ fn table_options(app: &mut App, ui: &mut Ui) {
     egui::Grid::new("table_rounding")
         .num_columns(2)
         .show(ui, |ui| {
+            // The choices are listed in place: a drop-down list opened
+            // from inside this menu closed at once with it (#4884).
             ui.label(tr("table.round_which"));
-            crate::ui::keynav::ComboBox::from_id_salt("table_round_which")
-                .width(170.0)
-                .selected_text(tr(current.key()))
-                .show_ui(ui, |ui| {
-                    for c in RoundChoice::ALL {
-                        if ui.selectable_label(c == current, tr(c.key())).clicked() {
-                            app.table_set_rounding(c, radius);
-                        }
+            ui.vertical(|ui| {
+                for c in RoundChoice::ALL {
+                    if ui.radio(c == current, tr(c.key())).clicked() && c != current {
+                        app.table_set_rounding(c, radius);
                     }
-                });
+                }
+            });
             ui.end_row();
             if current != RoundChoice::None {
                 ui.label(tr("table.round_radius"));

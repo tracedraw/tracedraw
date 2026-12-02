@@ -5309,6 +5309,17 @@ impl App {
     /// nothing. The keys are taken from the input; true when one ran, and
     /// the typing then waits for the next frame.
     pub(crate) fn text_command_keys(&mut self, ctx: &egui::Context) -> bool {
+        // An Alt combination given to a command in Options > Customization
+        // runs it while typing too (Alt without Ctrl types nothing on
+        // Windows and Linux): Alt+Shift+T set for Change Case typed a "T"
+        // over the chosen word (#4871).
+        let own_alt = |key: Key, mods: Modifiers| {
+            mods.alt
+                && !mods.command
+                && !crate::shortcuts::is_modifier(key)
+                && self.own_shortcut(&crate::shortcuts::format(mods, key)).is_some()
+        };
+        let is_command = |key: Key, mods: Modifiers| text_command_key(key, mods) || own_alt(key, mods);
         let presses: Vec<(Key, Modifiers)> = ctx.input(|i| {
             i.events
                 .iter()
@@ -5318,7 +5329,7 @@ impl App {
                         pressed: true,
                         modifiers,
                         ..
-                    } if text_command_key(*key, *modifiers) => Some((*key, *modifiers)),
+                    } if is_command(*key, *modifiers) => Some((*key, *modifiers)),
                     _ => None,
                 })
                 .collect()
@@ -5326,10 +5337,22 @@ impl App {
         if presses.is_empty() {
             return false;
         }
+        // The letter an Alt combination also sent is not typed.
+        let alt_letters: Vec<String> = presses
+            .iter()
+            .filter(|(k, m)| own_alt(*k, *m))
+            .map(|(k, _)| k.name().to_lowercase())
+            .collect();
         ctx.input_mut(|i| {
-            i.events.retain(|e| {
-                !matches!(e, egui::Event::Key { key, pressed: true, modifiers, .. }
-                    if text_command_key(*key, *modifiers))
+            i.events.retain(|e| match e {
+                egui::Event::Key {
+                    key,
+                    pressed: true,
+                    modifiers,
+                    ..
+                } => !is_command(*key, *modifiers),
+                egui::Event::Text(t) => !alt_letters.iter().any(|l| t.to_lowercase() == *l),
+                _ => true,
             })
         });
         let cmd = Modifiers::COMMAND;
