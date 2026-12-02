@@ -13328,3 +13328,7 @@ impact.taper = "收尖" # mt
 impact.taper_desc = "每條射線在內端收成尖點；關閉時保持寬度。" # mt
 impact.shuffle = "打亂" # mt
 impact.shuffle_desc = "選擇另一種隨機的長度和寬度分佈。" # mt
+menu.window.workspace_custom = "自訂" # mt
+menu.window.workspace_save_custom = "將版面配置儲存為自訂" # mt
+options.workspace_custom_tip = "您自己的工具列和面板版面配置：選擇它會恢復用「將版面配置儲存為自訂」儲存的版面配置，包括使用期間所做的變更。" # mt
+status.workspace_custom_saved = "工具列和面板的版面配置已儲存為自訂工作區。" # mt

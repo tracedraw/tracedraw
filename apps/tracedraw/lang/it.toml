@@ -13328,3 +13328,7 @@ impact.taper = "Appuntisci" # mt
 impact.taper_desc = "Ogni raggio si restringe a punta all'estremità interna; disattivato, mantiene la larghezza." # mt
 impact.shuffle = "Mescola" # mt
 impact.shuffle_desc = "Sceglie un'altra distribuzione casuale di lunghezze e larghezze." # mt
+menu.window.workspace_custom = "Personalizzato" # mt
+menu.window.workspace_save_custom = "Salva layout come personalizzato" # mt
+options.workspace_custom_tip = "La tua disposizione di barre e pannelli: sceglierla ripristina il layout salvato con Salva layout come personalizzato, con le modifiche fatte mentre era in uso." # mt
+status.workspace_custom_saved = "La disposizione di barre e pannelli è salvata come area di lavoro personalizzata." # mt

@@ -10,6 +10,8 @@ full, row-by-row status.
 - Fonts: old Type 1 fonts (.pfb with .pfm) in the font folders no longer slow the start: each folder is read once, the fonts are converted on all cores and kept converted for the next starts (#4025).
 - Export: when a picture is too large for JPEG, GIF or WebP, the Export dialog says so before exporting, with the highest resolution the format holds; PNG and TIFF export it at any resolution (#3039, #3803).
 - Objects panel: while objects dragged from the drawing are over the panel, the drawing no longer scrolls away at the window edge, and the layer row under the mouse is framed to show where they will go when let go (#4838).
+- Window > Workspace > Custom: your own layout of bars and panels, saved with Save Layout as Custom, comes back when Custom is chosen after another workspace, with the changes made while it was in use; it is also in Options > Workspace.
+- Appearance: a new install starts with the Dark theme and coloured tool icons; settings already saved keep their theme and icons, the light theme included.
 - Pick: a click in a hole of a filled curve (a ring, a shape with cut-outs) picks the object that shows through the hole, as the curve is drawn, with "Treat all objects as filled" on too (#4956).
 - Guidelines: a slanted guideline dragged near an object snaps to its nodes, sides and centre, as upright and level ones do; every guideline dragged near a text's baseline snaps to the baseline (#4967).
 - Break Apart Keeping Holes: letters cut out of a shape come apart from it, each keeping its own counters, and parts nested deeper keep their own holes (#3700).

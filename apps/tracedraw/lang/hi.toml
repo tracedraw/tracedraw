@@ -13328,3 +13328,7 @@ impact.taper = "नोक तक पतला" # mt
 impact.taper_desc = "हर किरण भीतरी सिरे पर नोक तक पतली होती है; बंद होने पर चौड़ाई वही रहती है।" # mt
 impact.shuffle = "फेंटें" # mt
 impact.shuffle_desc = "लंबाई और चौड़ाई का दूसरा बेतरतीब बँटवारा चुनता है।" # mt
+menu.window.workspace_custom = "कस्टम" # mt
+menu.window.workspace_save_custom = "लेआउट को कस्टम के रूप में सहेजें" # mt
+options.workspace_custom_tip = "बार और पैनलों का आपका अपना लेआउट: इसे चुनने पर लेआउट को कस्टम के रूप में सहेजें से सहेजा गया लेआउट लौट आता है, इसके उपयोग के दौरान किए गए बदलावों के साथ।" # mt
+status.workspace_custom_saved = "बार और पैनलों का लेआउट कस्टम वर्कस्पेस के रूप में सहेजा गया।" # mt

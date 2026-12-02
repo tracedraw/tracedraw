@@ -13328,3 +13328,7 @@ impact.taper = "Zúžit do špičky" # mt
 impact.taper_desc = "Každý paprsek se na vnitřním konci zúží do špičky; vypnuto si drží šířku." # mt
 impact.shuffle = "Zamíchat" # mt
 impact.shuffle_desc = "Vybere jiné náhodné rozložení délek a šířek." # mt
+menu.window.workspace_custom = "Vlastní" # mt
+menu.window.workspace_save_custom = "Uložit rozvržení jako vlastní" # mt
+options.workspace_custom_tip = "Vaše vlastní rozvržení panelů a lišt: jeho volba vrátí rozvržení uložené příkazem Uložit rozvržení jako vlastní, se změnami provedenými během jeho používání." # mt
+status.workspace_custom_saved = "Rozvržení lišt a panelů je uloženo jako vlastní pracovní prostor." # mt

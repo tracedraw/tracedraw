@@ -13328,3 +13328,7 @@ impact.taper = "先を細く" # mt
 impact.taper_desc = "各線の内側の端を細く尖らせます。オフでは太さを保ちます。" # mt
 impact.shuffle = "シャッフル" # mt
 impact.shuffle_desc = "長さと太さの別のランダムな散らばりを選びます。" # mt
+menu.window.workspace_custom = "カスタム" # mt
+menu.window.workspace_save_custom = "レイアウトをカスタムとして保存" # mt
+options.workspace_custom_tip = "バーとパネルの自分用レイアウト。選ぶと「レイアウトをカスタムとして保存」で保存したレイアウトに、使用中の変更も含めて戻ります。" # mt
+status.workspace_custom_saved = "バーとパネルのレイアウトをカスタムワークスペースとして保存しました。" # mt

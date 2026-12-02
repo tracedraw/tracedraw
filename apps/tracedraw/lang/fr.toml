@@ -13328,3 +13328,7 @@ impact.taper = "Effiler en pointe" # mt
 impact.taper_desc = "Chaque rayon s'amincit en pointe à son bout intérieur ; désactivé, il garde sa largeur." # mt
 impact.shuffle = "Mélanger" # mt
 impact.shuffle_desc = "Choisit une autre répartition au hasard des longueurs et largeurs." # mt
+menu.window.workspace_custom = "Personnalisé" # mt
+menu.window.workspace_save_custom = "Enregistrer la disposition comme personnalisée" # mt
+options.workspace_custom_tip = "Votre propre disposition des barres et des panneaux : la choisir rétablit la disposition enregistrée avec Enregistrer la disposition comme personnalisée, avec les changements faits pendant son utilisation." # mt
+status.workspace_custom_saved = "La disposition des barres et des panneaux est enregistrée comme espace de travail personnalisé." # mt

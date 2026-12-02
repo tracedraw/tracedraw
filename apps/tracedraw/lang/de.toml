@@ -13328,3 +13328,7 @@ impact.taper = "Spitz zulaufen" # mt
 impact.taper_desc = "Jeder Strahl läuft am inneren Ende spitz zu; aus, behält er seine Breite." # mt
 impact.shuffle = "Mischen" # mt
 impact.shuffle_desc = "Wählt eine andere zufällige Verteilung der Längen und Breiten." # mt
+menu.window.workspace_custom = "Benutzerdefiniert" # mt
+menu.window.workspace_save_custom = "Layout als benutzerdefiniert speichern" # mt
+options.workspace_custom_tip = "Ihre eigene Anordnung von Leisten und Andockfenstern: Die Wahl stellt das mit Layout als benutzerdefiniert speichern gesicherte Layout wieder her, mit den Änderungen, die während seiner Nutzung gemacht wurden." # mt
+status.workspace_custom_saved = "Die Anordnung von Leisten und Andockfenstern ist als benutzerdefinierter Arbeitsbereich gespeichert." # mt

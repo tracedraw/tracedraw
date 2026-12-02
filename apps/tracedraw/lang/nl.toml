@@ -13328,3 +13328,7 @@ impact.taper = "Spits toelopen" # mt
 impact.taper_desc = "Elke straal loopt aan het binnenste eind spits toe; uit, houdt hij zijn breedte." # mt
 impact.shuffle = "Schudden" # mt
 impact.shuffle_desc = "Kiest een andere willekeurige spreiding van lengtes en breedtes." # mt
+menu.window.workspace_custom = "Aangepast" # mt
+menu.window.workspace_save_custom = "Indeling opslaan als aangepast" # mt
+options.workspace_custom_tip = "Uw eigen indeling van balken en panelen: kiezen zet de indeling terug die met Indeling opslaan als aangepast is bewaard, met de wijzigingen die tijdens het gebruik zijn gemaakt." # mt
+status.workspace_custom_saved = "De indeling van balken en panelen is opgeslagen als de aangepaste werkruimte." # mt

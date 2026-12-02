@@ -13328,3 +13328,7 @@ impact.taper = "Afilar en punta" # mt
 impact.taper_desc = "Cada rayo se estrecha hasta una punta en su extremo interior; desactivado, mantiene su ancho." # mt
 impact.shuffle = "Mezclar" # mt
 impact.shuffle_desc = "Elige otro reparto al azar de largos y anchos." # mt
+menu.window.workspace_custom = "Personalizado" # mt
+menu.window.workspace_save_custom = "Guardar diseño como personalizado" # mt
+options.workspace_custom_tip = "Su propia disposición de barras y paneles: al elegirla vuelve la disposición guardada con Guardar diseño como personalizado, con los cambios hechos mientras se usaba." # mt
+status.workspace_custom_saved = "La disposición de barras y paneles se ha guardado como espacio de trabajo personalizado." # mt

@@ -13328,3 +13328,7 @@ impact.taper = "تدبيب حتى نقطة" # mt
 impact.taper_desc = "يضيق كل شعاع حتى نقطة عند طرفه الداخلي؛ عند الإيقاف يحتفظ بعرضه." # mt
 impact.shuffle = "خلط" # mt
 impact.shuffle_desc = "يختار توزيعًا عشوائيًا آخر للأطوال والعروض." # mt
+menu.window.workspace_custom = "مخصص" # mt
+menu.window.workspace_save_custom = "حفظ التخطيط كمخصص" # mt
+options.workspace_custom_tip = "تخطيطك الخاص للأشرطة واللوحات: اختياره يعيد التخطيط المحفوظ بأمر حفظ التخطيط كمخصص، مع التغييرات التي أُجريت أثناء استخدامه." # mt
+status.workspace_custom_saved = "حُفظ تخطيط الأشرطة واللوحات كمساحة العمل المخصصة." # mt

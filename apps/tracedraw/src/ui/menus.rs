@@ -6447,9 +6447,16 @@ fn window_menu(app: &mut App, ui: &mut Ui) {
             ),
             ("menu.window.workspace_touch", crate::app::Workspace::Touch),
         ] {
-            if check(ui, key, "", app.workspace == ws) {
-                app.set_workspace(ws);
+            if check(ui, key, "", app.workspace == ws && !app.custom_workspace_on) {
+                app.pick_workspace(ws);
             }
+        }
+        // The user's own layout, kept apart from the built-in ones.
+        if check(ui, "menu.window.workspace_custom", "", app.custom_workspace_on) {
+            app.pick_custom_workspace();
+        }
+        if item(ui, "menu.window.workspace_save_custom", "", true) {
+            app.save_custom_workspace();
         }
         sep(ui);
         // The everyday commands and tools only, or all of them (#4569).

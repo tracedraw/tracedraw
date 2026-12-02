@@ -674,12 +674,12 @@ fn workspace(app: &mut App, ui: &mut Ui) {
                 ui.horizontal(|ui| {
                     if ui
                         .selectable_label(
-                            app.workspace == ws,
+                            app.workspace == ws && !app.custom_workspace_on,
                             egui::RichText::new(tr(key)).size(13.0),
                         )
                         .clicked()
                     {
-                        app.set_workspace(ws);
+                        app.pick_workspace(ws);
                         app.save_settings();
                     }
                     ui.label(

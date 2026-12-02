@@ -6293,7 +6293,7 @@ fn workspace_page(app: &mut App, ui: &mut Ui) {
         for ws in crate::app::Workspace::ALL {
             if ui
                 .selectable_label(
-                    app.workspace == ws,
+                    app.workspace == ws && !app.custom_workspace_on,
                     tr(&format!("menu.window.workspace_{}", ws.id())),
                 )
                 .rich_tip_with(|| {
@@ -6305,8 +6305,21 @@ fn workspace_page(app: &mut App, ui: &mut Ui) {
                 })
                 .clicked()
             {
-                app.set_workspace(ws);
+                app.pick_workspace(ws);
             }
+        }
+        if ui
+            .selectable_label(app.custom_workspace_on, tr("menu.window.workspace_custom"))
+            .rich_tip_with(|| {
+                format!(
+                    "{}\n{}",
+                    tr("menu.window.workspace_custom"),
+                    tr("options.workspace_custom_tip")
+                )
+            })
+            .clicked()
+        {
+            app.pick_custom_workspace();
         }
     });
     ui.add_space(10.0);

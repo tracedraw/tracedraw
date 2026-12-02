@@ -13321,3 +13321,7 @@ impact.taper = "Pintigi" # mt
 impact.taper_desc = "Ĉiu radio mallarĝiĝas al pinto ĉe sia interna fino; malŝaltite ĝi tenas sian larĝon." # mt
 impact.shuffle = "Miksi" # mt
 impact.shuffle_desc = "Elektas alian hazardan dividon de longoj kaj larĝoj." # mt
+menu.window.workspace_custom = "Propra" # mt
+menu.window.workspace_save_custom = "Konservi aranĝon kiel propran" # mt
+options.workspace_custom_tip = "Via propra aranĝo de stangoj kaj paneloj: elekti ĝin remetas la aranĝon konservitan per Konservi aranĝon kiel propran, kun la ŝanĝoj faritaj dum ĝi estis uzata." # mt
+status.workspace_custom_saved = "La aranĝo de stangoj kaj paneloj estas konservita kiel la propra laborspaco." # mt

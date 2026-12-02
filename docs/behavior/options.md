@@ -401,8 +401,10 @@ step (see `multipage-view.md`,
 
 ## Theme
 
-Customization > Appearance > Color > Theme: Light (the default), Medium
-Light, Medium Dark, Dark or High Contrast (`theme.rs`, one palette each). Panels, bars,
+Customization > Appearance > Color > Theme: Light, Medium
+Light, Medium Dark, Dark (a new install's, with no settings saved yet:
+`Settings::first_run`; settings saved before keep their theme, none
+picked following the desktop as before) or High Contrast (`theme.rs`, one palette each). Panels, bars,
 menus, dialogs, lists, rulers, tabs and icons take the theme's colours;
 the page, the drawing, the accent blue and the desktop colour (its own
 setting) do not. The desktop colour is the theme's until one is picked;
@@ -440,7 +442,8 @@ variant where they offer one.
 
 ## Coloured tool icons
 
-Customization > Appearance > Coloured tool icons (off by default): the
+Customization > Appearance > Coloured tool icons (on in a new install,
+off in settings saved before it was set): the
 toolbox, its flyouts and the Hints panel draw each tool in its group's
 colour (pick blue, shape editing purple, crop red, zoom teal, curves
 green, drawing orange, shapes light blue, text grey, dimensions slate,

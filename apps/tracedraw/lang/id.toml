@@ -13328,3 +13328,7 @@ impact.taper = "Meruncing" # mt
 impact.taper_desc = "Setiap sinar meruncing ke titik di ujung dalamnya; mati, lebarnya tetap." # mt
 impact.shuffle = "Acak" # mt
 impact.shuffle_desc = "Memilih sebaran acak lain untuk panjang dan lebar." # mt
+menu.window.workspace_custom = "Kustom" # mt
+menu.window.workspace_save_custom = "Simpan Tata Letak sebagai Kustom" # mt
+options.workspace_custom_tip = "Tata letak bilah dan panel Anda sendiri: memilihnya mengembalikan tata letak yang disimpan dengan Simpan Tata Letak sebagai Kustom, beserta perubahan yang dibuat selama dipakai." # mt
+status.workspace_custom_saved = "Tata letak bilah dan panel disimpan sebagai ruang kerja Kustom." # mt

@@ -13328,3 +13328,7 @@ impact.taper = "Sivrilt" # mt
 impact.taper_desc = "Her ışın iç ucunda sivri bir noktaya daralır; kapalıyken genişliğini korur." # mt
 impact.shuffle = "Karıştır" # mt
 impact.shuffle_desc = "Uzunluk ve genişliklerin başka bir rastgele dağılımını seçer." # mt
+menu.window.workspace_custom = "Özel" # mt
+menu.window.workspace_save_custom = "Düzeni özel olarak kaydet" # mt
+options.workspace_custom_tip = "Çubuk ve panellerin size ait düzeni: seçildiğinde Düzeni özel olarak kaydet ile kaydedilen düzen, kullanılırken yapılan değişikliklerle birlikte geri gelir." # mt
+status.workspace_custom_saved = "Çubuk ve panel düzeni özel çalışma alanı olarak kaydedildi." # mt
