@@ -1468,10 +1468,11 @@ pub(crate) fn drawing_window(app: &mut App, ui: &mut Ui, full: egui::Rect) {
     // move goes on while the left button is held): the pointer keeps
     // being drawn until the move ends.
     if response.hovered() || response.dragged() || app.transforming() {
-        let (shift, ctrl, primary, middle, pos) = ui.input(|i| {
+        let (shift, ctrl, alt, primary, middle, pos) = ui.input(|i| {
             (
                 i.modifiers.shift,
                 i.modifiers.ctrl,
+                i.modifiers.alt,
                 i.pointer.primary_down(),
                 i.pointer.middle_down(),
                 i.pointer.hover_pos().or(i.pointer.latest_pos()),
@@ -1480,7 +1481,8 @@ pub(crate) fn drawing_window(app: &mut App, ui: &mut Ui, full: egui::Rect) {
         let cursor = if text_drop_target.is_some() {
             cursors::ToolCursor::System(egui::CursorIcon::PointingHand)
         } else {
-            cursors::for_tool_with_ctrl(app, shift, ctrl, primary, middle, pos)
+            let c = cursors::for_tool_with_ctrl(app, shift, ctrl, primary, middle, pos);
+            cursors::with_builder_minus(app, c, alt)
         };
         cursors::show(ui.ctx(), cursor, pos);
         if app.settings.crosshair_to_edges {

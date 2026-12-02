@@ -2768,8 +2768,9 @@ impl App {
                     }
                     // The selection takes the mask; an unselected object
                     // pressed outside it is picked and takes it (#1661).
-                    // In the Uniform way a drag lays no gradient.
-                    if self.transparency_uniform_mode {
+                    // In the Uniform way a drag lays no gradient, unless
+                    // the tool does both ways (#4809).
+                    if self.transparency_uniform_mode && !self.settings.one_transparency_tool {
                         return;
                     }
                     if let Some(shape) = self.transparency_drag_target(p) {
@@ -2807,6 +2808,14 @@ impl App {
                             // object (the selection it is in) evenly
                             // transparent by the bar's amount.
                             if self.transparency_uniform_mode {
+                                self.tool_uniform_transparency();
+                            } else if self.settings.one_transparency_tool
+                                && !self.has_transparency(id)
+                            {
+                                // The tool doing both ways: a click on an
+                                // object without transparency makes it
+                                // evenly transparent; one that has a mask
+                                // keeps it (#4809).
                                 self.tool_uniform_transparency();
                             }
                         }
@@ -4702,7 +4711,16 @@ impl App {
     /// covers it, or on no object); an unselected object pressed outside
     /// the selected ones is picked alone; with nothing selected, the
     /// object under the press (#1661).
-    fn transparency_drag_target(&mut self, p: Point) -> Option<ShapeId> {
+    /// Whether `id` has a transparency mask (uniform or a gradient).
+    pub(crate) fn has_transparency(&self, id: ShapeId) -> bool {
+        self.doc().find_shape(id).is_some_and(|s| {
+            s.effects
+                .iter()
+                .any(|e| matches!(e, tracedraw_core::live::Effect::Transparency { .. }))
+        })
+    }
+
+        fn transparency_drag_target(&mut self, p: Point) -> Option<ShapeId> {
         let on_selected = self.selection.iter().copied().find(|id| {
             self.doc()
                 .shape_on_page(*id)

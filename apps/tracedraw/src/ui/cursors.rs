@@ -98,6 +98,10 @@ pub enum ToolCursor {
     /// small frame of text lines and the tab's down arrow beside it; a
     /// press starts flowing the text into another frame (#1986).
     FlowText,
+    /// The Shape Builder's cross hair with a minus in place of the plus
+    /// on its sign: a drag takes the parts away (Alt, or the Delete
+    /// mode), with the Options > Display choice on (#4934).
+    BuilderMinus,
 }
 
 /// What a curve tool's press would do besides drawing.
@@ -138,6 +142,34 @@ pub fn resize_icon(h: Handle) -> egui::CursorIcon {
         Handle::E | Handle::W => C::ResizeHorizontal,
         Handle::NE | Handle::SW => C::ResizeNeSw,
         Handle::NW | Handle::SE => C::ResizeNwSe,
+    }
+}
+
+/// The system resize arrows for handle `which` of the Crop tool's area
+/// (0 to 7: corners and side middles, counterclockwise from the bottom
+/// left, the page's y up).
+pub fn crop_handle_icon(which: usize) -> egui::CursorIcon {
+    use egui::CursorIcon as C;
+    match which % 8 {
+        0 | 4 => C::ResizeNeSw,
+        2 | 6 => C::ResizeNwSe,
+        1 | 5 => C::ResizeVertical,
+        _ => C::ResizeHorizontal,
+    }
+}
+
+/// The Shape Builder's pointer `cursor` with the minus when a drag would
+/// take the parts away: Alt held (`alt`) against the Delete mode, with
+/// Options > Display > the minus choice on (#4934). Other pointers stay.
+pub fn with_builder_minus(app: &App, cursor: ToolCursor, alt: bool) -> ToolCursor {
+    let removes = alt != app.builder.delete_mode;
+    if app.settings.builder_minus_cursor
+        && removes
+        && cursor == ToolCursor::Badge(Tool::ShapeBuilder)
+    {
+        ToolCursor::BuilderMinus
+    } else {
+        cursor
     }
 }
 
@@ -394,6 +426,19 @@ pub fn for_tool_with_ctrl(
             .and_then(|at| app.handle_at(at))
         {
             return ToolCursor::System(resize_icon(h));
+        }
+    }
+    // The Crop tool over a handle of its area (or dragging one): the
+    // resize arrows of the way it goes, with the Options > Display choice
+    // on (#4918).
+    if app.tool == Tool::Crop && app.settings.crop_handle_arrows {
+        let which = match app.crop_drag {
+            Some(crate::crop_tool::CropDrag::Handle { which, .. }) => Some(which),
+            Some(_) => None,
+            None => pos.and_then(|s| app.crop_handle_at(app.view.to_page(s))),
+        };
+        if let Some(w) = which {
+            return ToolCursor::System(crop_handle_icon(w));
         }
     }
     match app.tool {
@@ -916,6 +961,7 @@ pub fn system_icon(cursor: ToolCursor) -> egui::CursorIcon {
         ToolCursor::Pipette
         | ToolCursor::Bucket
         | ToolCursor::Badge(_)
+        | ToolCursor::BuilderMinus
         | ToolCursor::CurveBadge(..)
         | ToolCursor::Cross
         | ToolCursor::PenNib(_)
@@ -944,6 +990,11 @@ pub fn paint(painter: &Painter, cursor: ToolCursor, p: Pos2) {
         ToolCursor::Badge(tool) => {
             cross_hair(painter, p);
             badge(painter, p, tool);
+        }
+        ToolCursor::BuilderMinus => {
+            cross_hair(painter, p);
+            badge(painter, p, Tool::ShapeBuilder);
+            builder_minus(painter, p);
         }
         ToolCursor::CurveBadge(tool, mark) => {
             cross_hair(painter, p);
@@ -1072,6 +1123,7 @@ pub fn has_cross_hair(cursor: ToolCursor) -> bool {
         cursor,
         ToolCursor::Cross
             | ToolCursor::Badge(_)
+            | ToolCursor::BuilderMinus
             | ToolCursor::CurveBadge(..)
             | ToolCursor::Nib { .. }
     )
@@ -1206,6 +1258,16 @@ fn badge(painter: &Painter, p: Pos2, tool: Tool) {
         Color32::from_white_alpha(200),
     );
     crate::ui::icons::draw_on(painter, r, tool, badge_ink(), Color32::WHITE);
+}
+
+/// The Shape Builder's sign with its plus (the top right of the icon,
+/// 16.5 to 21.5 of 24 across, 2 to 7 down) covered and a minus there.
+fn builder_minus(painter: &Painter, p: Pos2) {
+    let r = badge_rect(p);
+    let at = |x: f32, y: f32| r.min + Vec2::new(x, y) * (r.width() / 24.0);
+    let patch = Rect::from_min_max(at(15.0, 0.5), at(23.0, 8.5));
+    painter.rect_filled(patch, CornerRadius::same(1), HALO);
+    painter.line_segment([at(16.0, 4.5), at(22.0, 4.5)], Stroke::new(1.6, INK));
 }
 
 /// The outline of the arrow that picks a command's target object, its
@@ -2325,6 +2387,52 @@ mod tests {
             assert!(luma < 80.0, "{theme:?}: {ink:?}");
             assert_eq!(ink.a(), 255);
         }
+    }
+
+    #[test]
+    fn crop_handles_show_resize_arrows_only_with_the_option() {
+        use tracedraw_core::geometry::Rect as R;
+        let mut app = App::headless();
+        app.tool = Tool::Crop;
+        app.crop_area = Some(R::new(0.0, 0.0, 100.0, 50.0));
+        // The top right corner (page y up) and the right side's middle.
+        let corner = app.view.to_screen(tracedraw_core::geometry::Point::new(100.0, 50.0));
+        let side = app.view.to_screen(tracedraw_core::geometry::Point::new(100.0, 25.0));
+        let off = for_tool(&app, false, false, false, Some(corner));
+        assert!(!matches!(off, ToolCursor::System(egui::CursorIcon::ResizeNeSw)));
+        app.settings.crop_handle_arrows = true;
+        assert_eq!(
+            for_tool(&app, false, false, false, Some(corner)),
+            ToolCursor::System(egui::CursorIcon::ResizeNeSw)
+        );
+        assert_eq!(
+            for_tool(&app, false, false, false, Some(side)),
+            ToolCursor::System(egui::CursorIcon::ResizeHorizontal)
+        );
+        // Away from the handles: the tool's own pointer.
+        let inside = app.view.to_screen(tracedraw_core::geometry::Point::new(50.0, 25.0));
+        assert_eq!(for_tool(&app, false, false, false, Some(inside)), off);
+        assert_eq!(crop_handle_icon(2), egui::CursorIcon::ResizeNwSe);
+        assert_eq!(crop_handle_icon(5), egui::CursorIcon::ResizeVertical);
+    }
+
+    #[test]
+    fn the_shape_builder_shows_a_minus_only_with_the_option() {
+        let mut app = App::headless();
+        app.tool = Tool::ShapeBuilder;
+        let plain = for_tool(&app, false, false, false, None);
+        assert_eq!(plain, ToolCursor::Badge(Tool::ShapeBuilder));
+        // Off by default: Alt keeps the plus.
+        assert_eq!(with_builder_minus(&app, plain, true), plain);
+        app.settings.builder_minus_cursor = true;
+        assert_eq!(with_builder_minus(&app, plain, true), ToolCursor::BuilderMinus);
+        assert_eq!(with_builder_minus(&app, plain, false), plain);
+        // The Delete mode takes parts away without Alt; Alt merges them.
+        app.builder.delete_mode = true;
+        assert_eq!(with_builder_minus(&app, plain, false), ToolCursor::BuilderMinus);
+        assert_eq!(with_builder_minus(&app, plain, true), plain);
+        assert!(has_cross_hair(ToolCursor::BuilderMinus));
+        assert_eq!(system_icon(ToolCursor::BuilderMinus), egui::CursorIcon::Crosshair);
     }
 
     #[test]

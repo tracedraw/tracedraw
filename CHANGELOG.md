@@ -10,6 +10,10 @@ full, row-by-row status.
 - Fonts: old Type 1 fonts (.pfb with .pfm) in the font folders no longer slow the start: each folder is read once, the fonts are converted on all cores and kept converted for the next starts (#4025).
 - Export: when a picture is too large for JPEG, GIF or WebP, the Export dialog says so before exporting, with the highest resolution the format holds; PNG and TIFF export it at any resolution (#3039, #3803).
 - Objects panel: while objects dragged from the drawing are over the panel, the drawing no longer scrolls away at the window edge, and the layer row under the mouse is framed to show where they will go when let go (#4838).
+- Options > Display: "Resize arrows on crop handles" shows the resize arrows when the Crop tool's pointer is over a handle of the crop area. Off by default (#4918).
+- Options > Display: "Minus sign on the Shape Builder pointer" shows a minus in place of the plus while a drag would take parts away (Alt held, or the Delete mode). Off by default (#4934).
+- Options > Display: "One Transparency tool for both ways": a click on an object without transparency makes it evenly transparent by the bar's amount and a drag lays a gradient, in either way of the tool. Off by default (#4809).
+- Toolbars: the Align Centers Vertically and Horizontally buttons added to a toolbar showed each other's picture; they now show what they do, as in the Align panel (D#4816).
 - Pick: a click in a hole of a filled curve (a ring, a shape with cut-outs) picks the object that shows through the hole, as the curve is drawn, with "Treat all objects as filled" on too (#4956).
 - Guidelines: a slanted guideline dragged near an object snaps to its nodes, sides and centre, as upright and level ones do; every guideline dragged near a text's baseline snaps to the baseline (#4967).
 - Break Apart Keeping Holes: letters cut out of a shape come apart from it, each keeping its own counters, and parts nested deeper keep their own holes (#3700).

@@ -24681,6 +24681,51 @@ fn the_transparency_tool_drags_on_the_selection_and_ctrl_constrains() {
     assert_eq!(app.engine.undo_label(), Some("Transparency"));
 }
 
+/// With Options > Display > the one Transparency tool on, the tool does
+/// both ways: a click on an object without transparency makes it evenly
+/// transparent, one with a mask keeps it, and a drag lays a gradient
+/// even in the Uniform way. Off (the default), a click leaves it (#4809).
+#[test]
+fn the_one_transparency_tool_clicks_uniform_and_drags_a_gradient() {
+    let (ctx, mut app, id) = setup();
+    app.set_tool(Tool::Transparency);
+    frame(&ctx, &mut app, Vec::new(), Modifiers::NONE);
+    let at = |app: &App, x: f64, y: f64| app.view.to_screen(Point::new(x, y));
+    let click = |ctx: &egui::Context, app: &mut App, p: Pos2| {
+        frame(ctx, app, vec![Event::PointerMoved(p)], Modifiers::NONE);
+        frame(ctx, app, vec![button(p, true, PointerButton::Primary, Modifiers::NONE)], Modifiers::NONE);
+        frame(ctx, app, vec![button(p, false, PointerButton::Primary, Modifiers::NONE)], Modifiers::NONE);
+        frame(ctx, app, Vec::new(), Modifiers::NONE);
+    };
+    // Off: a click on the object lays nothing.
+    let p = at(&app, 30.0, 25.0);
+    click(&ctx, &mut app, p);
+    assert!(!app.has_transparency(id), "off by default");
+
+    app.settings.one_transparency_tool = true;
+    app.transparency_default.amount = 40.0;
+    // Wait out the double click time between the clicks.
+    std::thread::sleep(std::time::Duration::from_millis(600));
+    click(&ctx, &mut app, p);
+    let t = app.selection_transparency();
+    assert_eq!(t.len(), 1);
+    assert_eq!(t[0].kind, 1, "uniform");
+    assert!((t[0].amount - 40.0).abs() < 1e-9, "{}", t[0].amount);
+
+    // A drag lays a gradient, in the Uniform way too.
+    app.set_transparency_way(true);
+    let (a, b) = (at(&app, 20.0, 25.0), at(&app, 50.0, 25.0));
+    drag(&ctx, &mut app, a, b, Modifiers::NONE, Vec::new());
+    assert!(mask_line(&app, id).is_some(), "a gradient");
+
+    // In the Gradient way a click keeps the mask the object has.
+    app.set_transparency_way(false);
+    std::thread::sleep(std::time::Duration::from_millis(600));
+    let q = at(&app, 30.0, 35.0);
+    click(&ctx, &mut app, q);
+    assert!(mask_line(&app, id).is_some(), "the gradient stays");
+}
+
 /// Ctrl keeps an Interactive Fill drag to the constrain angle, as its
 /// page says (#1661).
 #[test]

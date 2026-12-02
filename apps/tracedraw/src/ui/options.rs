@@ -1487,6 +1487,30 @@ fn display_page(app: &mut App, ui: &mut Ui) {
                 "options.node_tracking_tip",
             ));
         ui.checkbox(
+            &mut app.settings.crop_handle_arrows,
+            tr("options.crop_handle_arrows"),
+        )
+        .rich_tip(crate::ui::tips::pair(
+            "options.crop_handle_arrows",
+            "options.crop_handle_arrows_tip",
+        ));
+        ui.checkbox(
+            &mut app.settings.builder_minus_cursor,
+            tr("options.builder_minus_cursor"),
+        )
+        .rich_tip(crate::ui::tips::pair(
+            "options.builder_minus_cursor",
+            "options.builder_minus_cursor_tip",
+        ));
+        ui.checkbox(
+            &mut app.settings.one_transparency_tool,
+            tr("options.one_transparency_tool"),
+        )
+        .rich_tip(crate::ui::tips::pair(
+            "options.one_transparency_tool",
+            "options.one_transparency_tool_tip",
+        ));
+        ui.checkbox(
             &mut app.settings.live_transform_preview,
             tr("options.live_transform_preview"),
         )

@@ -859,6 +859,22 @@ pub struct Settings {
     /// the edges of the drawing window. Off by default (#2996).
     #[serde(default)]
     pub crosshair_to_edges: bool,
+    /// Options > Display: the Crop tool's pointer over a handle of the
+    /// crop area shows the resize arrows of the way it drags. Off by
+    /// default (#4918).
+    #[serde(default)]
+    pub crop_handle_arrows: bool,
+    /// Options > Display: the Shape Builder's pointer shows a minus in
+    /// place of its plus while a drag would take the parts away (Alt, or
+    /// the Delete mode). Off by default (#4934).
+    #[serde(default)]
+    pub builder_minus_cursor: bool,
+    /// Options > Display: the Transparency tool does both ways at once: a
+    /// click on an object without transparency makes it evenly
+    /// transparent by the bar's amount, a drag lays a gradient, whichever
+    /// way the toolbox shows. Off by default (#4809).
+    #[serde(default)]
+    pub one_transparency_tool: bool,
     /// Options > Display > Ruler calibration: pixels per inch of the
     /// screen at the system's scaling, so that zoom 100% shows real sizes
     /// (96 by default; see `screen_points_per_inch`).
@@ -2951,6 +2967,9 @@ impl Default for Settings {
             upgrades: UPGRADES,
             crosshair_cursor: false,
             crosshair_to_edges: false,
+            crop_handle_arrows: false,
+            builder_minus_cursor: false,
+            one_transparency_tool: false,
             screen_ppi: default_screen_ppi(),
             zoom_right_click_out: true,
             zoom_relative_1to1: true,
