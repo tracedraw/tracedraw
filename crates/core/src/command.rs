@@ -2237,6 +2237,31 @@ impl Command {
                 target.insert(fi.min(target.len()), clip);
             }
             Command::ExtractContents { clip } => {
+                // A clip frame inside a group (a template's): its contents
+                // come out onto the layer above the group, where they show,
+                // and the frame stays in the group, empty, so that Place
+                // Inside puts them back there (#4792: the contents stayed
+                // clipped and the edit misplaced them).
+                if doc.shape(*clip).is_err() {
+                    let nested = doc
+                        .find_shape(*clip)
+                        .filter(|f| matches!(f.kind, ShapeKind::ClipFrame { .. }))
+                        .map(|f| f.transform)
+                        .ok_or(Error::ShapeNotFound(*clip))?;
+                    let space = doc.parent_transform(*clip).unwrap_or(Affine::IDENTITY) * nested;
+                    let top = doc.top_level_of(*clip).ok_or(Error::ShapeNotFound(*clip))?;
+                    let (lid, i) = doc.locate(top)?;
+                    let taken = match doc.find_shape_mut(*clip).map(|f| &mut f.kind) {
+                        Some(ShapeKind::ClipFrame { contents, .. }) => std::mem::take(contents),
+                        _ => Vec::new(),
+                    };
+                    let layer = doc.layer_mut(lid)?;
+                    for (k, mut c) in taken.into_iter().enumerate() {
+                        c.transform_by(space);
+                        layer.shapes.insert(i + 1 + k, c);
+                    }
+                    return Ok(());
+                }
                 let (lid, i) = doc.locate(*clip)?;
                 let s = doc.layer_mut(lid)?.shapes.remove(i);
                 match s.kind {

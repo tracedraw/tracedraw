@@ -525,10 +525,13 @@ fn root_frame(app: &mut App, ui: &mut Ui) {
         // out without closing the window (#1669).
         #[cfg(target_os = "macos")]
         crate::system_quit::SYSTEM_QUIT.frame(app);
-        if ctx.input(|i| i.viewport().close_requested())
-            && !app.quit_now
-            && !app.dirty_documents().is_empty()
-        {
+        let close_asked = ctx.input(|i| i.viewport().close_requested()) && !app.quit_now;
+        // While Print Preview fills the window, its close button sits
+        // where the window's is: closing the window closes the preview
+        // first, back to the Print dialog when it came from there (#4531).
+        if close_asked && crate::ui::print_preview::close_on_window_close(app) {
+            ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+        } else if close_asked && !app.dirty_documents().is_empty() {
             ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
             app.request_exit();
         }

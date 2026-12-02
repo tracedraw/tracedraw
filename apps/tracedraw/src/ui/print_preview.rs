@@ -1826,6 +1826,19 @@ pub fn show(app: &mut App, ui: &mut Ui) {
     }
 }
 
+/// The window asked to close while Print Preview is open: the preview
+/// closes instead, back to the Print dialog when it was opened from
+/// there (#4531). Whether there was a preview to close.
+pub fn close_on_window_close(app: &mut App) -> bool {
+    let Some(pv) = app.print_preview.take() else {
+        return false;
+    };
+    if pv.back_to_print {
+        app.dialog = crate::ui::dialogs::Dialog::Print(pv.st);
+    }
+    true
+}
+
 /// Every page on a sheet with its place: the page's clip frame and its
 /// box (mm, y up).
 pub fn sheet_cells(
@@ -3788,6 +3801,49 @@ mod tests {
         app.print_preview(Some(PrintState::default()));
         let pv = app.print_preview.as_ref().expect("and again");
         assert!(pv.strip && !pv.rulers);
+    }
+
+    /// #4531: the preview's close button sits beside the window's; a
+    /// click on the window's closes the preview, not the program.
+    #[test]
+    fn closing_the_window_closes_the_preview_first() {
+        let ctx = crate::theme::ui_context();
+        let mut app = App::headless();
+        app.print_preview(Some(PrintState::default()));
+        if let Some(pv) = app.print_preview.as_mut() {
+            pv.back_to_print = true;
+            pv.st.copies = 2;
+        }
+        let close = |app: &mut App| {
+            let mut input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(1400.0, 900.0),
+                )),
+                ..Default::default()
+            };
+            input
+                .viewports
+                .entry(egui::ViewportId::ROOT)
+                .or_default()
+                .events
+                .push(egui::ViewportEvent::Close);
+            let mut out = ctx.run_ui(input, |ui| crate::ui::root(app, ui));
+            out.textures_delta.clear();
+            out.viewport_output
+                .get(&egui::ViewportId::ROOT)
+                .is_some_and(|v| v.commands.contains(&egui::ViewportCommand::CancelClose))
+        };
+        assert!(close(&mut app), "the window stays");
+        assert!(app.print_preview.is_none(), "the preview closed");
+        match &app.dialog {
+            crate::ui::dialogs::Dialog::Print(st) => assert_eq!(st.copies, 2),
+            _ => panic!("the Print dialog is back"),
+        }
+        assert!(!app.quit_now);
+        // With no preview open the window closes as before.
+        app.dialog = crate::ui::dialogs::Dialog::None;
+        assert!(!close(&mut app));
     }
 
     /// Print Preview opened from the Print dialog goes back to it when

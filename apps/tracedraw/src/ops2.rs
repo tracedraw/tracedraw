@@ -1753,7 +1753,10 @@ impl App {
         // aside and given back when the editing ends (#4070: the
         // envelope was lost as soon as a content was clicked in the
         // Objects docker).
-        self.clip_edit_shell = Some(clip.clone());
+        // A clip frame inside a group keeps its look: it stays in the
+        // group, empty, while its contents are edited (#4792).
+        let nested = self.doc().top_level_of(clip.id) != Some(clip.id);
+        self.clip_edit_shell = (!nested).then(|| clip.clone());
         self.run(Command::ExtractContents { clip: clip.id });
         self.mark_clip_edit_step(before, clip.id, &outside, true);
         self.clip_frame_edit = Some((clip.id, outside));
@@ -10550,6 +10553,56 @@ mod clip_frame_tests {
             corners: None,
         })
         .expect("a layer")
+    }
+
+    /// #4792: a clip frame inside a group (a template) is edited like
+    /// one on the layer: its contents come out where they show, free to
+    /// move, and Finish puts them back into it, the group whole.
+    #[test]
+    fn a_clip_frame_inside_a_group_is_edited_in_place() {
+        use tracedraw_core::geometry::{Affine, Vec2};
+        let mut app = App::headless();
+        let frame = rect(&mut app, Rect::new(0.0, 0.0, 50.0, 50.0));
+        let art = rect(&mut app, Rect::new(10.0, 10.0, 80.0, 30.0));
+        let other = rect(&mut app, Rect::new(100.0, 0.0, 120.0, 20.0));
+        app.place_inside(vec![art], frame);
+        let clip = app.doc().top_level_of(art).expect("clip frame");
+        app.select(vec![clip, other]);
+        app.group_selection();
+        let group = app.selection[0];
+        // The group moved and scaled: its members carry that.
+        app.engine
+            .run(&tracedraw_core::Command::TransformShapes {
+                shapes: vec![group],
+                transform: Affine::translate(Vec2::new(5.0, 7.0)) * Affine::scale(2.0),
+            })
+            .expect("transform");
+        let on_page = |app: &App, id| app.doc().shape_on_page(id).map(|s| s.bounds());
+        let before = on_page(&app, art).expect("art");
+        app.select(vec![clip]);
+        app.edit_clip_frame();
+        assert_eq!(app.clip_frame_edit.as_ref().map(|e| e.0), Some(clip));
+        assert_eq!(app.doc().top_level_of(art), Some(art), "out, on the layer");
+        assert_eq!(app.selection, vec![art]);
+        let out = on_page(&app, art).expect("art");
+        assert!((out.x0 - before.x0).abs() < 1e-9 && (out.y1 - before.y1).abs() < 1e-9);
+        assert_eq!(app.doc().top_level_of(clip), Some(group), "the frame stays");
+        app.nudge(Vec2::new(4.0, 0.0));
+        app.finish_clip_frame_edit();
+        assert!(app.clip_frame_edit.is_none());
+        assert_eq!(app.doc().top_level_of(art), Some(group), "back in the frame");
+        let back = on_page(&app, art).expect("art");
+        assert!((back.x0 - (before.x0 + 4.0)).abs() < 1e-9, "{back:?} {before:?}");
+        assert!((back.y0 - before.y0).abs() < 1e-9);
+        assert_eq!(app.doc().pages[0].layers[0].shapes.len(), 1, "only the group");
+        // Undo goes back into the edit, then takes the move back, then
+        // leaves the edit.
+        app.undo();
+        assert_eq!(app.clip_frame_edit.as_ref().map(|e| e.0), Some(clip));
+        app.undo();
+        app.undo();
+        assert!(app.clip_frame_edit.is_none());
+        assert_eq!(app.doc().top_level_of(art), Some(group));
     }
 
     /// Ungroup takes a clip frame whose frame is a group apart into clip
