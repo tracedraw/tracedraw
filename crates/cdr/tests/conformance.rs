@@ -51,7 +51,7 @@ fn keeps_graded_transparency(v: u16) -> bool {
 
 /// Rectangles keep their own record before 15; from 15 they are curves.
 fn keeps_native_rects(v: u16) -> bool {
-    v < 15
+    v < 15 || v >= 21
 }
 
 /// Hidden objects and the page background need version 21 arguments.
@@ -436,6 +436,8 @@ fn rectangles() {
                 let ShapeKind::Rect { radius, .. } = s.kind else {
                     panic!("version {}: {:?}", r.v, kind_name(&s.kind));
                 };
+                // From version 21 the corners are each their own (#1238).
+                let radius = s.page_corners().map_or(radius, |c| c.radii[0]);
                 let want_r = if i == 1 { 4.0 } else { 0.0 };
                 assert!(
                     near(radius, want_r, 0.01),

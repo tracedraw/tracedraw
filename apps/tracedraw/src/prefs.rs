@@ -82,6 +82,8 @@ pub struct PrintPrefs {
     /// The printer's colour profile file and the intent by name (#3374).
     pub output_profile: Option<String>,
     pub output_intent: String,
+    /// The Print dialog shows its preview beside the settings (#4837).
+    pub inline_preview: bool,
 }
 
 impl Default for PrintPrefs {
@@ -124,6 +126,7 @@ impl Default for PrintPrefs {
             keep_size: st.keep_size,
             output_profile: None,
             output_intent: st.output_intent.name().to_string(),
+            inline_preview: false,
         }
     }
 }

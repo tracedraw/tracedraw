@@ -1920,6 +1920,8 @@ pub struct App {
     pub preview_session: Option<crate::ui::preview::PreviewSession>,
     /// File > Print Preview, while it is open.
     pub print_preview: Option<crate::ui::print_preview::PrintPreview>,
+    /// The Print dialog's own preview, while it shows (#4837).
+    pub print_inline: Option<crate::ui::print_preview::InlinePreview>,
     /// The printer list being read off the interface's thread for the
     /// Print dialog, and the last list read (#614).
     pub printer_fetch: Option<std::sync::mpsc::Receiver<Vec<crate::printers::Printer>>>,
@@ -3901,6 +3903,7 @@ impl App {
             fullscreen_preview: false,
             preview_session: None,
             print_preview: None,
+            print_inline: None,
             printer_fetch: None,
             print_job: None,
             print_progress: Default::default(),

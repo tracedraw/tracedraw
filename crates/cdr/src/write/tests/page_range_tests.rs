@@ -157,7 +157,7 @@ fn range_layers_keep_their_pages_and_stacking_in_every_cdr_version() {
                 .filter_map(|s| match &s.kind {
                     ShapeKind::Rect { .. } | ShapeKind::Path { closed: true, .. } => {
                         assert!(
-                            if version < 15 {
+                            if version < 15 || version >= 21 {
                                 matches!(s.kind, ShapeKind::Rect { .. })
                             } else {
                                 matches!(s.kind, ShapeKind::Path { closed: true, .. })

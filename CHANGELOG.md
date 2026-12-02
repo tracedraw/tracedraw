@@ -7,6 +7,8 @@ full, row-by-row status.
 ## Unreleased
 
 - Options > Global > Printing: "Current page only" makes the Print dialog start on Current page instead of all pages (#4957).
+- Print: the Preview pane button of the Print dialog shows the sheet as it will print beside the settings, updated as they change, with < and > to page through the sheets (#4837).
+- .cdr: rectangles saved as version 21 or later keep their corners, round, scalloped or chamfered and each its own size, instead of becoming curves, so they open as rectangles again with their corners still editable (#1238).
 - Break Apart: the pieces of a contour group stay where the group was in the stacking order, below the objects that were above it, instead of moving to the front (#4948).
 - Grid: on a page with a background colour the grid is drawn over the page, so it no longer disappears inside the page (#4914).
 - Options > Pick Tool: a "Pick text only on its letters" box; when it is on, a click in the hole of a letter or between letters picks the object below the text (#4956).

@@ -639,7 +639,7 @@ fn exact(key: &str) -> Option<Src> {
         "pages.master_apply_current" => Src::B(B::Page),
         "pages.master_apply" => Src::B(B::Check),
         "menu.layout.delete_page" => Src::Glyph(Glyph::PageDelete),
-        "menu.file.print_preview" => Src::Glyph(Glyph::PrintPreview),
+        "menu.file.print_preview" | "print.inline_preview" => Src::Glyph(Glyph::PrintPreview),
         _ => return Option::None,
     })
 }

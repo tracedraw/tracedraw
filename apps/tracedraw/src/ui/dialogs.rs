@@ -7811,23 +7811,33 @@ fn print_dialog(app: &mut App, ctx: &Context, st: &mut PrintState, close: &mut b
             }
         });
         ui.separator();
-        egui::Frame::new().show(ui, |ui| {
-            ui.set_min_size(egui::vec2(560.0, 380.0));
-            ui.set_max_width(560.0);
-            match st.tab {
-                1 => print_tab_color(ui, st),
-                2 => print_tab_composite(ui, st),
-                3 => print_tab_layout(app, ui, st),
-                4 => print_tab_prepress(app, ui, st),
-                5 => print_tab_postscript(app, ui, st),
-                6 => print_tab_issues(app, ui, &issues, close),
-                _ => {
-                    if let Some(p) = print_tab_general(app, ui, st) {
-                        if let Err(e) = crate::printers::open_properties(&p) {
-                            app.status = e;
+        ui.horizontal_top(|ui| {
+            egui::Frame::new().show(ui, |ui| {
+                ui.set_min_size(egui::vec2(560.0, 380.0));
+                ui.set_max_width(560.0);
+                // Top down, as before the pane stood beside it.
+                ui.with_layout(egui::Layout::top_down(egui::Align::Min), |ui| match st.tab {
+                    1 => print_tab_color(ui, st),
+                    2 => print_tab_composite(ui, st),
+                    3 => print_tab_layout(app, ui, st),
+                    4 => print_tab_prepress(app, ui, st),
+                    5 => print_tab_postscript(app, ui, st),
+                    6 => print_tab_issues(app, ui, &issues, close),
+                    _ => {
+                        if let Some(p) = print_tab_general(app, ui, st) {
+                            if let Err(e) = crate::printers::open_properties(&p) {
+                                app.status = e;
+                            }
                         }
                     }
-                }
+                });
+            });
+            // The sheets as they print, beside the settings (#4837).
+            if app.settings.printing.inline_preview {
+                // Space, not a separator: one stands as tall as the
+                // room the dialog may grow to.
+                ui.add_space(12.0);
+                crate::ui::print_preview::inline_preview(app, ui, st);
             }
         });
         ui.separator();
@@ -7845,6 +7855,18 @@ fn print_dialog(app: &mut App, ctx: &Context, st: &mut PrintState, close: &mut b
                     pv.back_to_print = true;
                 }
                 *close = true;
+            }
+            // The preview beside the settings, on or off, kept for the
+            // next Print dialog (#4837).
+            if ui
+                .itoggle(&mut app.settings.printing.inline_preview, "print.inline_preview")
+                .rich_tip(crate::ui::tips::pair(
+                    "print.inline_preview",
+                    "print.inline_preview_desc",
+                ))
+                .changed()
+            {
+                app.settings.save();
             }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if ui
@@ -7901,6 +7923,9 @@ fn print_dialog(app: &mut App, ctx: &Context, st: &mut PrintState, close: &mut b
             });
         });
     });
+    if *close || !app.settings.printing.inline_preview {
+        app.print_inline = None;
+    }
 }
 
 /// The prompt between the two sides of a manual two-sided print: turn
@@ -10490,6 +10515,97 @@ fn selected_name_field(ui: &mut egui::Ui, name: &mut String) -> egui::Response {
 
 #[cfg(test)]
 pub(crate) mod tests {
+
+    /// #4837: the Print dialog's Preview pane button shows the sheets as
+    /// they print beside the settings, a sheet at a time, built again
+    /// when the drawing changes; turned off, the pane and its sheets go.
+    #[test]
+    fn the_print_dialog_shows_the_sheets_beside_its_settings() {
+        fn texts(shapes: &[egui::epaint::ClippedShape]) -> Vec<(String, egui::Rect)> {
+            fn walk(s: &egui::Shape, out: &mut Vec<(String, egui::Rect)>) {
+                match s {
+                    egui::Shape::Text(t) => {
+                        out.push((t.galley.text().to_string(), t.visual_bounding_rect()))
+                    }
+                    egui::Shape::Vec(v) => v.iter().for_each(|s| walk(s, out)),
+                    _ => {}
+                }
+            }
+            let mut out = Vec::new();
+            for c in shapes {
+                walk(&c.shape, &mut out);
+            }
+            out
+        }
+        let ctx = crate::theme::ui_context();
+        let mut app = App::headless();
+        app.add_page();
+        app.add_page();
+        app.dialog = Dialog::Print(PrintState::default());
+        let run = |app: &mut App, events: Vec<egui::Event>| {
+            let input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(1600.0, 1000.0),
+                )),
+                events,
+                ..Default::default()
+            };
+            let mut out = ctx.run_ui(input, |ui| crate::ui::root(app, ui));
+            out.textures_delta.clear();
+            out.shapes
+        };
+        let click = |app: &mut App, text: &str| {
+            let mut at = None;
+            for _ in 0..4 {
+                let shapes = run(app, Vec::new());
+                at = texts(&shapes).into_iter().find(|(t, _)| t == text);
+                if at.is_some() {
+                    break;
+                }
+            }
+            let at = at.unwrap_or_else(|| panic!("{text:?} is drawn")).1.center();
+            let button = |pressed| egui::Event::PointerButton {
+                pos: at,
+                button: egui::PointerButton::Primary,
+                pressed,
+                modifiers: egui::Modifiers::NONE,
+            };
+            run(app, vec![egui::Event::PointerMoved(at)]);
+            run(app, vec![button(true)]);
+            run(app, vec![button(false)]);
+        };
+        let sheet = |n: usize| {
+            crate::i18n::trf(
+                "print.sheet_of",
+                &[("n", &n.to_string()), ("total", "3")],
+            )
+        };
+        assert!(!app.settings.printing.inline_preview);
+        run(&mut app, Vec::new());
+        assert!(app.print_inline.is_none(), "off: no pane");
+        click(&mut app, &tr("print.inline_preview"));
+        assert!(app.settings.printing.inline_preview, "the button turns it on");
+        let shapes = run(&mut app, Vec::new());
+        assert!(
+            texts(&shapes).iter().any(|(t, _)| *t == sheet(1)),
+            "a sheet per page, the first shown"
+        );
+        assert!(matches!(app.dialog, Dialog::Print(_)), "the dialog stays");
+        click(&mut app, ">");
+        assert_eq!(app.print_inline.as_ref().map(|p| p.sheet), Some(1));
+        let shapes = run(&mut app, Vec::new());
+        assert!(texts(&shapes).iter().any(|(t, _)| *t == sheet(2)));
+        // A page more: the sheets are built again.
+        app.add_page();
+        let shapes = run(&mut app, Vec::new());
+        let four = crate::i18n::trf("print.sheet_of", &[("n", "2"), ("total", "4")]);
+        assert!(texts(&shapes).iter().any(|(t, _)| *t == four), "rebuilt");
+        click(&mut app, &tr("print.inline_preview"));
+        assert!(!app.settings.printing.inline_preview);
+        run(&mut app, Vec::new());
+        assert!(app.print_inline.is_none(), "off again: the sheets go");
+    }
 
     /// #3183: the Data Merge dialog's button that opens the docker reads
     /// Continue, as the merge is still to be made there.
