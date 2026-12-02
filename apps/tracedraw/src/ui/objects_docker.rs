@@ -1133,7 +1133,10 @@ fn node_row(
 
 /// `s` is selected, or holds a selected object: one of a group's or a
 /// clip frame's own (#4135).
-fn holds_selection(selection: &[ShapeId], s: &Shape) -> bool {
+fn holds_selection(selection: &std::collections::HashSet<ShapeId>, s: &Shape) -> bool {
+    if selection.is_empty() {
+        return false;
+    }
     if selection.contains(&s.id) {
         return true;
     }
@@ -1166,7 +1169,11 @@ fn layer_rows(
     });
     // A collapsed layer shows that it holds the selection: a mark at the
     // end of its row, as its hidden rows would be highlighted (#4135).
-    let holds = !open && layer.shapes.iter().any(|s| holds_selection(&app.selection, s));
+    // Nothing selected: nothing to look for (#4521). Otherwise the
+    // selection's set, not a walk of the list for each object.
+    let holds = !open
+        && !act.selected.is_empty()
+        && layer.shapes.iter().any(|s| holds_selection(&act.selected, s));
     let resp = resp.rich_tip_with(|| {
         let range = layer
             .page_range
@@ -1682,12 +1689,36 @@ fn layer_rows(
                 object_rows(app, ui, s, LAYER_OBJECT_DEPTH, act);
             }
         }
+        // A long flat layer: the rows well out of sight above and below
+        // the list's window take their place together, one space for a
+        // run of them, instead of one each (#4521). Their order (for
+        // Shift+click) and the ids of the rows after them stay as they
+        // were. Not while a search, a drag, a reveal or a PowerClip edit
+        // needs each row.
+        #[cfg(test)]
+        let skips_on = !NO_SKIP.with(|n| n.get());
+        #[cfg(not(test))]
+        let skips_on = true;
+        let mut skip = (skips_on
+            && layer.shapes.len() >= SKIP_RUNS_FROM
+            && act.object_filter.is_empty()
+            && frame.is_none()
+            && act.scroll_to.is_none()
+            && ui.ctx().dragged_id().is_none())
+        .then(|| RowSkip::new(ui, act.thumb_size));
         for s in layer.shapes.iter().rev() {
             if contents.contains(&s.id) || away.contains(&s.id) {
                 continue;
             }
             if !act.object_filter.is_empty() && !shape_hit(s, &act.object_filter) {
                 continue;
+            }
+            if let Some(k) = skip.as_mut() {
+                if k.skips(ui, app, s) {
+                    act.row_order.push(s.id);
+                    continue;
+                }
+                k.flush(ui);
             }
             object_rows(app, ui, s, LAYER_OBJECT_DEPTH, act);
             if Some(s.id) == frame {
@@ -1701,7 +1732,78 @@ fn layer_rows(
                 }
             }
         }
+        if let Some(k) = skip.as_mut() {
+            k.flush(ui);
+        }
         act.object_filter.clear();
+    }
+}
+
+/// Layers with at least this many objects lay out runs of rows out of
+/// sight together (#4521).
+const SKIP_RUNS_FROM: usize = 200;
+
+#[cfg(test)]
+thread_local! {
+    // The object rows laid out in sight this frame, with their place and
+    // id; and whether runs out of sight are laid out row by row, for the
+    // tests.
+    static SHOWN_ROWS: std::cell::RefCell<Vec<(ShapeId, Rect, egui::Id)>> =
+        const { std::cell::RefCell::new(Vec::new()) };
+    static NO_SKIP: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// A run of object rows out of sight, laid out together when a row in
+/// sight (or the layer's end) comes (#4521).
+struct RowSkip {
+    /// A row's height and the space from one row's top to the next.
+    height: f32,
+    step: f32,
+    /// The rows waiting to take their place.
+    pending: usize,
+    /// Where a row may show: the list's window, a row more each way.
+    shown: (f32, f32),
+}
+
+impl RowSkip {
+    fn new(ui: &Ui, thumb_size: f32) -> Self {
+        let height = (thumb_size + 6.0).max(ROW_H);
+        let step = height + ui.spacing().item_spacing.y;
+        let clip = ui.clip_rect();
+        Self {
+            height,
+            step,
+            pending: 0,
+            shown: (clip.top() - step, clip.bottom() + step),
+        }
+    }
+
+    /// Whether the row of `s` lies out of sight and opens nothing, so it
+    /// waits with the run instead of being laid out on its own.
+    fn skips(&mut self, ui: &Ui, app: &App, s: &Shape) -> bool {
+        let top = ui.cursor().top() + self.pending as f32 * self.step;
+        let out = top + self.height < self.shown.0 || top > self.shown.1;
+        let opens = matches!(s.kind, ShapeKind::Group { .. } | ShapeKind::ClipFrame { .. })
+            && app.objects_open_groups.contains(&s.id);
+        if out && !opens {
+            self.pending += 1;
+            true
+        } else {
+            false
+        }
+    }
+
+    /// The waiting rows take their place: one space as tall as they are
+    /// together, and the ids they would have used passed over.
+    fn flush(&mut self, ui: &mut Ui) {
+        if self.pending == 0 {
+            return;
+        }
+        let n = self.pending;
+        self.pending = 0;
+        let h = n as f32 * self.step - ui.spacing().item_spacing.y;
+        ui.allocate_space(Vec2::new(ui.available_width(), h));
+        ui.skip_ahead_auto_ids(n - 1);
     }
 }
 
@@ -2520,6 +2622,10 @@ fn object_rows(app: &App, ui: &mut Ui, s: &Shape, depth: usize, act: &mut Action
         ui.scroll_to_rect(rect, None);
     }
     let visible = ui.is_rect_visible(rect);
+    #[cfg(test)]
+    if visible {
+        SHOWN_ROWS.with(|r| r.borrow_mut().push((s.id, rect, id)));
+    }
     let resp = (visible || ui.ctx().is_being_dragged(id))
         .then(|| ui.interact(rect, id, Sense::click_and_drag()));
     let children: Option<&Vec<Shape>> = match &s.kind {
@@ -6445,6 +6551,51 @@ pub(crate) mod tests {
         assert!(app.objects_open_groups.is_empty());
     }
 
+    /// A long flat layer lays out the rows out of sight in runs (#4521):
+    /// at every scroll offset the rows in sight have the same places and
+    /// ids as when each row is laid out, and the list is as tall.
+    #[test]
+    fn long_layers_lay_out_rows_out_of_sight_in_runs() {
+        let mut app = App::headless();
+        let layer = app.doc().pages[0].layers[0].id;
+        let shapes: Vec<Shape> = (0..3500)
+            .map(|i| {
+                let mut s = Shape::new(ShapeId(10_000 + i), rect_kind());
+                s.transform = tracedraw_core::geometry::Affine::translate((i as f64 % 50.0, 0.0));
+                s
+            })
+            .collect();
+        let mut doc = app.doc().clone();
+        doc.layer_mut(layer).expect("layer").shapes = shapes;
+        app.engine.replace(doc);
+        let frame = |app: &mut App, offset: f32, skip: bool| {
+            NO_SKIP.with(|n| n.set(!skip));
+            SHOWN_ROWS.with(|r| r.borrow_mut().clear());
+            let mut height = 0.0;
+            with_ui(|ui| {
+                let out = egui::ScrollArea::vertical()
+                    .id_salt("runs_test")
+                    .max_height(500.0)
+                    .auto_shrink([false, false])
+                    .vertical_scroll_offset(offset)
+                    .show(ui, |ui| {
+                        ui.set_width(ui.available_width());
+                        objects(app, ui);
+                    });
+                height = out.content_size.y;
+            });
+            NO_SKIP.with(|n| n.set(false));
+            (SHOWN_ROWS.with(|r| r.borrow().clone()), height)
+        };
+        for offset in [0.0, 1234.5, 40_000.0, 75_000.0] {
+            let (each, h_each) = frame(&mut app, offset, false);
+            let (runs, h_runs) = frame(&mut app, offset, true);
+            assert!(!each.is_empty(), "rows in sight at {offset}");
+            assert_eq!(each, runs, "the same rows, places and ids at {offset}");
+            assert_eq!(h_each, h_runs, "the list as tall at {offset}");
+        }
+    }
+
     /// A collapsed layer marks that it holds the selection, a group
     /// selected in it or an object inside one of its groups (#4135).
     #[test]
@@ -6457,7 +6608,10 @@ pub(crate) mod tests {
         let g = app.selection[0];
         let layer = app.doc().pages[0].layers[0].id;
         let shapes = app.doc().pages[0].layers[0].shapes.clone();
-        let holds = |sel: &[ShapeId]| shapes.iter().any(|s| holds_selection(sel, s));
+        let holds = |sel: &[ShapeId]| {
+            let sel: std::collections::HashSet<ShapeId> = sel.iter().copied().collect();
+            shapes.iter().any(|s| holds_selection(&sel, s))
+        };
         assert!(holds(&[g]));
         assert!(holds(&[b]), "an object inside a group");
         assert!(!holds(&[]));

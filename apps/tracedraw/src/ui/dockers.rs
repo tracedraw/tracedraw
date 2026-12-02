@@ -1862,8 +1862,10 @@ fn mesh_node_transparency_row(app: &mut App, ui: &mut Ui) {
 /// fills nonzero); a selection that differs shows the box mixed.
 fn fill_winding_row(app: &mut App, ui: &mut Ui) {
     use tracedraw_core::shaping::FillRule;
+    // The shared selection (no copy of the selected objects each frame,
+    // #4521).
     let ids: Vec<(tracedraw_core::ShapeId, FillRule)> = app
-        .selected_shapes()
+        .selected_rc()
         .iter()
         // Curves and polygons: the outlines whose contours can overlap.
         .filter(|s| matches!(s.kind, ShapeKind::Path { .. } | ShapeKind::Polygon { .. }))
@@ -2701,20 +2703,24 @@ pub struct SummaryInfo {
 /// The Summary section's figures for the selection; `None` with nothing
 /// selected.
 pub fn summary_info(app: &App) -> Option<SummaryInfo> {
-    let shapes = app.selected_shapes();
+    let shapes = app.selected_rc();
     if shapes.is_empty() {
         return None;
     }
     let b = app.selection_bounds()?;
     let doc = app.doc();
+    // Each layer walked once against the selected ids: asking every
+    // layer for every selected object walked a layer of thousands once
+    // for each of thousands selected, each frame (#4521).
+    let ids: std::collections::HashSet<tracedraw_core::ShapeId> = shapes.iter().map(|s| s.id).collect();
     let mut layers = Vec::new();
     for layer in doc.all_layers() {
-        if shapes.iter().any(|s| layer_holds(layer, s.id)) && !layers.contains(&layer.name) {
+        if layer_holds_any(layer, &ids) && !layers.contains(&layer.name) {
             layers.push(layer.name.clone());
         }
     }
     let mut kinds: Vec<String> = Vec::new();
-    for s in &shapes {
+    for s in shapes.iter() {
         let k = kind_name(&s.kind);
         if !kinds.contains(&k) {
             kinds.push(k);
@@ -2748,21 +2754,25 @@ pub fn summary_info(app: &App) -> Option<SummaryInfo> {
     })
 }
 
-/// Whether `layer` holds the shape `id`, inside groups and clip frames too.
-fn layer_holds(layer: &tracedraw_core::document::Layer, id: tracedraw_core::ShapeId) -> bool {
-    fn walk(s: &tracedraw_core::Shape, id: tracedraw_core::ShapeId) -> bool {
-        if s.id == id {
+/// Whether `layer` holds one of the shapes `ids`, inside groups and clip
+/// frames too.
+fn layer_holds_any(
+    layer: &tracedraw_core::document::Layer,
+    ids: &std::collections::HashSet<tracedraw_core::ShapeId>,
+) -> bool {
+    fn walk(s: &tracedraw_core::Shape, ids: &std::collections::HashSet<tracedraw_core::ShapeId>) -> bool {
+        if ids.contains(&s.id) {
             return true;
         }
         match &s.kind {
-            ShapeKind::Group { children } => children.iter().any(|c| walk(c, id)),
+            ShapeKind::Group { children } => children.iter().any(|c| walk(c, ids)),
             ShapeKind::ClipFrame { frame, contents } => {
-                walk(frame, id) || contents.iter().any(|c| walk(c, id))
+                walk(frame, ids) || contents.iter().any(|c| walk(c, ids))
             }
             _ => false,
         }
     }
-    layer.shapes.iter().any(|s| walk(s, id))
+    !ids.is_empty() && layer.shapes.iter().any(|s| walk(s, ids))
 }
 
 /// The Summary section: the selection in figures (count, layer, kind,

@@ -51,6 +51,12 @@ pub const ZOOM_SETTLE_PACE: f64 = 1.5;
 /// enough for the notches of one turn of the wheel to make one render.
 pub const LIGHT_SETTLE_SECONDS: f64 = 0.3;
 
+/// How long the view rests, seconds, on a quick picture of a page with
+/// large procedural fills before it is drawn once more at full quality
+/// (#4902).
+#[cfg(not(target_arch = "wasm32"))]
+const FINE_REST: f64 = 0.25;
+
 /// In tests, a render that took longer than this, seconds, makes the
 /// next ones run on a thread of their own; the program draws every
 /// picture after the first on its thread (#3440).
@@ -148,6 +154,9 @@ struct Job {
     /// How the picture is laid on screen: document pixels (the Pixels
     /// view) as blocks.
     filter: TextureOptions,
+    /// Drawn at full quality, every fill worked out pixel by pixel
+    /// (#4902), not the quick picture shown at first.
+    fine: bool,
 }
 
 /// Turns to render on a thread: one page job runs at a time in the whole
@@ -369,6 +378,15 @@ pub struct Raster {
     progressive_page: Option<std::sync::Arc<tracedraw_render::ProgressivePage>>,
     #[cfg(not(target_arch = "wasm32"))]
     requested_picture: Option<Key>,
+    /// The picture shown is drawn at full quality (#4902): large
+    /// procedural fills (meshes, conical, square and point gradients,
+    /// textures) worked out pixel by pixel, not on the coarser grid the
+    /// pictures drawn while the view moves or the drawing changes use.
+    shown_fine: bool,
+    /// Whether the page, at the revision, has such a fill, so a quick
+    /// picture of it is followed by a full-quality one once the view
+    /// rests (#4902).
+    draft_fills: Option<(u64, PageId, bool)>,
     /// What the page's objects cover (page mm), with the revision it was
     /// measured at: a page beside the current one shows its objects off
     /// the page too, and measuring them every frame would cost time
@@ -683,6 +701,7 @@ impl Raster {
         let texture = self.texture.as_mut()?;
         texture.set_partial([x0 as usize, y0 as usize], image, TextureOptions::LINEAR);
         self.key = Some(key.clone());
+        self.shown_fine = false;
         self.settle = None;
         Some((texture.id(), screen))
     }
@@ -924,6 +943,12 @@ impl Raster {
         // last picture shows, moved into place.
         #[cfg(not(target_arch = "wasm32"))]
         if self.poll_job(ctx) {
+            // A full-quality picture of a view or drawing left behind:
+            // nobody waits for it, and the quick one of the new state
+            // comes next (#4902).
+            if let Some(job) = self.job.as_ref().filter(|j| j.fine && j.key != key) {
+                job.cancel.store(true, std::sync::atomic::Ordering::Relaxed);
+            }
             let now = ctx.input(|i| i.time);
             // The view keeps zooming, a step every few frames: the running
             // render keeps its turn and is not given up, or every render
@@ -1012,7 +1037,37 @@ impl Raster {
                 job.cancel.store(true, std::sync::atomic::Ordering::Relaxed);
             }
         }
-        if self.key.as_ref() == Some(&key) {
+        // The picture asked for is shown, drawn quickly (large procedural
+        // fills on a coarser grid): once the view has rested a moment it
+        // is drawn once more at full quality, on a thread, the quick one
+        // showing until then (#4902). Pictures of a moving view, of a
+        // drag and of the pages beside the current one stay quick.
+        #[cfg(not(target_arch = "wasm32"))]
+        let mut fine_pass = false;
+        #[cfg(not(target_arch = "wasm32"))]
+        if self.key.as_ref() == Some(&key)
+            && self.texture.is_some()
+            && !self.shown_fine
+            && self.job.is_none()
+            && window.is_none()
+            && !self.follows_zoom
+            && !self.defer
+            && key.preview.is_none()
+            && key.focus.is_none()
+            && zoom_target.is_none()
+            && self.page_has_draft_fills(doc, page, revision)
+        {
+            let now = ctx.input(|i| i.time);
+            let since = rested.unwrap_or(now);
+            if now - since >= FINE_REST {
+                fine_pass = true;
+            } else {
+                ctx.request_repaint_after(std::time::Duration::from_secs_f64(FINE_REST - (now - since)));
+            }
+        }
+        #[cfg(target_arch = "wasm32")]
+        let fine_pass = false;
+        if self.key.as_ref() == Some(&key) && !fine_pass {
             if let Some(t) = &self.texture {
                 self.settle = None;
                 self.zoom_step = None;
@@ -1047,7 +1102,7 @@ impl Raster {
         // has left, is asked to give up (above), the settled zoom going
         // next.
         let mut zoom_now = false;
-        if window.is_none() {
+        if window.is_none() && !fine_pass {
             if let (Some(old), Some(t), Some(page_rect)) =
                 (self.key.as_ref(), self.texture.as_ref(), self.page_rect)
             {
@@ -1100,7 +1155,7 @@ impl Raster {
             simulate_overprints,
             complex_effects,
             anti_alias: true,
-            draft: true,
+            draft: !fine_pass,
             focus,
             paper: true,
         };
@@ -1176,7 +1231,8 @@ impl Raster {
                 .key
                 .as_ref()
                 .is_some_and(|old| old.same_but_view(&key, true));
-            let (bands_tx, bands) = if self.follows_zoom || !same_drawing {
+            // The full-quality picture of what is shown comes whole.
+            let (bands_tx, bands) = if self.follows_zoom || !same_drawing || fine_pass {
                 (None, None)
             } else {
                 let (t, r) = std::sync::mpsc::channel();
@@ -1237,6 +1293,7 @@ impl Raster {
                 arrived: Vec::new(),
                 size: (w, h),
                 filter,
+                fine: fine_pass,
             });
             return self.shown_meanwhile(view, screen);
         }
@@ -1246,6 +1303,7 @@ impl Raster {
         let image = to_image(&pixmap, lut.as_deref());
         self.last_seconds = t.elapsed().as_secs_f64();
         self.take_picture(ctx, image, filter, key, page_rect);
+        self.shown_fine = fine_pass;
         self.texture.as_ref().map(|t| (t.id(), screen))
     }
 
@@ -1568,6 +1626,7 @@ impl Raster {
         key: Key,
         page_rect: Option<tracedraw_core::geometry::Rect>,
     ) {
+        self.shown_fine = false;
         let keep = cfg!(not(target_arch = "wasm32"))
             && !self.follows_zoom
             && page_rect.is_some()
@@ -1654,7 +1713,22 @@ impl Raster {
         self.texture = Some(level.texture);
         self.page_rect = Some(level.page_rect);
         self.key = Some(key.clone());
+        self.shown_fine = false;
         true
+    }
+
+    /// Whether `page` at `revision` has a fill a quick picture works out
+    /// on a coarser grid (#4902), looked at once for each revision.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn page_has_draft_fills(&mut self, doc: &Document, page: PageId, revision: u64) -> bool {
+        match self.draft_fills {
+            Some((r, p, has)) if r == revision && p == page => has,
+            _ => {
+                let has = tracedraw_render::page_has_draft_fills(doc, page);
+                self.draft_fills = Some((revision, page, has));
+                has
+            }
+        }
     }
 
     /// A render on its thread: its picture taken when ready (`true` when
@@ -1678,6 +1752,7 @@ impl Raster {
                 if let (Some((image, seconds)), false) = (result, given_up) {
                     self.last_seconds = seconds;
                     self.take_picture(ctx, image, job.filter, job.key.clone(), job.page_rect);
+                    self.shown_fine = job.fine;
                 }
                 false
             }
@@ -1881,6 +1956,80 @@ mod tests {
                 egui::pos2(210.0, 250.0)
             )]
         );
+    }
+
+    /// A page with a large conical gradient: the quick picture shows at
+    /// once, and once the view has rested a moment it is drawn once more
+    /// at full quality, on its thread; nothing more after that. A page
+    /// of plain fills is drawn once (#4902).
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn a_rested_view_gets_a_full_quality_picture_of_procedural_fills() {
+        static TURNS: Turns = Turns::new();
+        let ctx = Context::default();
+        let rect = Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(900.0, 700.0));
+        let view = View::default();
+        for conical in [true, false] {
+            let mut doc = Document::new("t", Size::new(300.0, 250.0));
+            let page = doc.pages[0].id;
+            let layer = doc.pages[0].layers[0].id;
+            let mut s = tracedraw_core::Shape::new(
+                ShapeId(1),
+                tracedraw_core::document::ShapeKind::Rect {
+                    rect: tracedraw_core::geometry::Rect::new(0.0, 0.0, 300.0, 250.0),
+                    radius: 0.0,
+                    corners: None,
+                },
+            );
+            s.fill = if conical {
+                let mut f = tracedraw_core::Fountain::default();
+                f.kind = tracedraw_core::FountainKind::Conical;
+                tracedraw_core::Fill::Fountain(f)
+            } else {
+                tracedraw_core::Fill::Solid(tracedraw_core::Color::rgb8(20, 90, 200))
+            };
+            doc.layer_mut(layer).expect("layer").shapes.push(s);
+            let mut r = Raster {
+                turns: Some(&TURNS),
+                ..Default::default()
+            };
+            let mut draw = |r: &mut Raster, time: f64| {
+                let input = egui::RawInput {
+                    time: Some(time),
+                    ..Default::default()
+                };
+                let mut full = ctx.run_ui(input, |ui| {
+                    r.texture(
+                        ui.ctx(), &doc, page, &view, rect, None, 1, false, false, false, false, None, None,
+                    );
+                });
+                full.textures_delta.clear();
+            };
+            draw(&mut r, 0.0);
+            assert_eq!(r.renders, 1);
+            assert!(!r.shown_fine, "the first picture is the quick one");
+            draw(&mut r, 0.1);
+            draw(&mut r, 0.2);
+            assert_eq!(r.renders, 1, "no second picture before the view rests");
+            let mut time = 0.6;
+            for _ in 0..2000 {
+                draw(&mut r, time);
+                if r.job.is_none() && (r.shown_fine || !conical) && time > 1.0 {
+                    break;
+                }
+                time += 0.01;
+                std::thread::sleep(std::time::Duration::from_millis(2));
+            }
+            if conical {
+                assert!(r.shown_fine, "the full-quality picture came");
+                assert_eq!(r.renders, 2);
+            } else {
+                assert!(!r.shown_fine);
+                assert_eq!(r.renders, 1, "plain fills are drawn once");
+            }
+            draw(&mut r, time + 2.0);
+            assert_eq!(r.renders, if conical { 2 } else { 1 }, "nothing more once it came");
+        }
     }
 
     /// One page job at a time, and the current page first: another page
@@ -3705,6 +3854,7 @@ mod tests {
             arrived: Vec::new(),
             size: (4, 4),
             filter: TextureOptions::LINEAR,
+            fine: false,
         });
         raster.threaded = true;
         frame(&mut raster, 3);

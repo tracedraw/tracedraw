@@ -165,13 +165,53 @@ impl Reach {
 /// group's reach, the union of its objects' (#4157).
 #[cfg(all(test, not(target_arch = "wasm32")))]
 fn page_bounds_cache(doc: &Document, page: PageId) -> PageBounds {
-    page_bounds_in(&doc.layers_drawn_for_page(page).unwrap_or_default())
+    page_bounds_in(&doc.layers_drawn_for_page(page).unwrap_or_default(), &doc.symbols)
 }
 
-/// [`page_bounds_cache`] of layers already resolved for painting.
+/// Where an instance of a plain symbol can paint, page mm (#4557): the
+/// box of its definition placed by the instance, grown a little. Only
+/// for a definition that is one filled rectangle, ellipse or curve with
+/// no outline, effect, shadow, picture or stretch zones, and an instance
+/// with none of its own; `None` for anything else, which is then always
+/// drawn as before. A page of 1,200 such instances off the view put
+/// every one of them in every band's list of objects to draw.
+fn flat_symbol_reach(
+    s: &Shape,
+    parent: Affine,
+    symbols: &[tracedraw_core::Symbol],
+) -> Option<Rect> {
+    let ShapeKind::SymbolInstance { index } = s.kind else {
+        return None;
+    };
+    if !s.effects.is_empty() || s.shadow.is_some() || s.raster_fx.is_some() || s.scale_grid.is_some() {
+        return None;
+    }
+    let d = &symbols.get(index)?.shape;
+    let plain = matches!(
+        d.kind,
+        ShapeKind::Rect { .. } | ShapeKind::Ellipse { .. } | ShapeKind::Path { .. }
+    ) && d.stroke.is_none()
+        && d.extra_strokes.is_empty()
+        && d.effects.is_empty()
+        && d.shadow.is_none()
+        && d.raster_fx.is_none()
+        && d.scale_grid.is_none()
+        && d.opacity_mask.is_none();
+    if !plain {
+        return None;
+    }
+    let b = (parent * s.transform).transform_rect_bbox(d.bounds());
+    [b.x0, b.y0, b.x1, b.y1]
+        .iter()
+        .all(|v| v.is_finite())
+        .then(|| b.inflate(1.0, 1.0))
+}
+
+/// [`page_bounds_cache`] of layers already resolved for painting, with
+/// the drawing's symbols (an instance of a plain one has a box, #4557).
 #[cfg(not(target_arch = "wasm32"))]
-fn page_bounds_in(layers: &[PaintLayer<'_>]) -> PageBounds {
-    fn walk(s: &Shape, parent: Affine, map: &mut PageBounds) -> Reach {
+fn page_bounds_in(layers: &[PaintLayer<'_>], symbols: &[tracedraw_core::Symbol]) -> PageBounds {
+    fn walk(s: &Shape, parent: Affine, map: &mut PageBounds, symbols: &[tracedraw_core::Symbol]) -> Reach {
         // An object drawn as the picture its bitmap effects make: the
         // picture's box, which the effects grow past the object (a blur
         // spreads). The object's own box cut the picture there, a hard
@@ -191,15 +231,15 @@ fn page_bounds_in(layers: &[PaintLayer<'_>]) -> PageBounds {
             ShapeKind::Group { children } => {
                 let mut r = Reach::Nothing;
                 for c in children {
-                    r = r.union(walk(c, t, map));
+                    r = r.union(walk(c, t, map, symbols));
                 }
                 Some(r)
             }
             ShapeKind::ClipFrame { frame, contents } => {
                 // Nothing shows past the frame.
-                let r = walk(frame, t, map);
+                let r = walk(frame, t, map, symbols);
                 for c in contents {
-                    walk(c, t, map);
+                    walk(c, t, map, symbols);
                 }
                 Some(r)
             }
@@ -208,6 +248,8 @@ fn page_bounds_in(layers: &[PaintLayer<'_>]) -> PageBounds {
         // The same objects [`Renderer::out_of_sight_in`] always draws.
         let reach = if !s.visible {
             Reach::Nothing
+        } else if let Some(r) = flat_symbol_reach(s, parent, symbols) {
+            Reach::Inside(r)
         } else if !s.effects.is_empty()
             || s.shadow.is_some()
             || s.raster_fx.is_some()
@@ -233,7 +275,7 @@ fn page_bounds_in(layers: &[PaintLayer<'_>]) -> PageBounds {
     for layer in layers {
         let mut top = Vec::with_capacity(layer.shapes.len());
         for s in &layer.shapes {
-            top.push(match walk(s, Affine::IDENTITY, &mut map) {
+            top.push(match walk(s, Affine::IDENTITY, &mut map, symbols) {
                 Reach::Inside(r) => Some(r),
                 // Hidden: [`Renderer::out_of_sight`] says so at once.
                 Reach::Nothing | Reach::Anywhere => None,
@@ -491,6 +533,46 @@ pub fn render_page_progressive(
     render_page_progressive_prepared(doc, page, opts, cancel, first, band, None)
 }
 
+/// Whether something on `page` has a fill that a picture drawn with
+/// [`RenderOptions::draft`] may work out on a coarser grid: a mesh, a
+/// conical, square or point gradient, a texture. The canvas draws such a
+/// page once more without `draft` when the view rests, so the picture
+/// left on screen is as sharp as an export (#4902).
+pub fn page_has_draft_fills(doc: &Document, page: PageId) -> bool {
+    fn coarse(f: &Fill) -> bool {
+        match f {
+            Fill::Mesh(_) | Fill::Texture(_) => true,
+            Fill::Fountain(g) => matches!(
+                g.kind,
+                tracedraw_core::FountainKind::Conical
+                    | tracedraw_core::FountainKind::Square
+                    | tracedraw_core::FountainKind::Points
+            ),
+            _ => false,
+        }
+    }
+    fn walk(s: &Shape, symbols: &[tracedraw_core::Symbol], depth: u32) -> bool {
+        if coarse(&s.fill) || s.extra_fills.iter().any(coarse) {
+            return true;
+        }
+        match &s.kind {
+            ShapeKind::Group { children } => children.iter().any(|c| walk(c, symbols, depth)),
+            ShapeKind::ClipFrame { frame, contents } => {
+                walk(frame, symbols, depth) || contents.iter().any(|c| walk(c, symbols, depth))
+            }
+            ShapeKind::SymbolInstance { index } if depth < 8 => symbols
+                .get(*index)
+                .is_some_and(|d| walk(&d.shape, symbols, depth + 1)),
+            _ => false,
+        }
+    }
+    doc.layers_drawn_for_page(page).is_ok_and(|layers| {
+        layers
+            .iter()
+            .any(|l| l.shapes.iter().any(|s| walk(s, &doc.symbols, 0)))
+    })
+}
+
 /// Geometry shared by successive views of one immutable document page.
 #[cfg(not(target_arch = "wasm32"))]
 pub struct ProgressivePage {
@@ -588,9 +670,9 @@ pub fn render_page_progressive_prepared(
     // once here instead of once per band (#3559).
     let local;
     let boxes = if let Some(prepared) = prepared {
-        prepared.bounds.get_or_init(|| page_bounds_in(&layers))
+        prepared.bounds.get_or_init(|| page_bounds_in(&layers, &doc.symbols))
     } else {
-        local = page_bounds_in(&layers);
+        local = page_bounds_in(&layers, &doc.symbols);
         &local
     };
     let next = AtomicUsize::new(0);
@@ -1188,7 +1270,7 @@ fn render_page_in_bands(
         .filter(|_| opts.focus.is_none())
         .map(|scene| {
             drag_dest::prepared(doc, page, scene, || {
-                (page_reach_in(doc, &layers), page_bounds_in(&layers))
+                (page_reach_in(doc, &layers), page_bounds_in(&layers, &doc.symbols))
             })
         });
     let (lens, blur_mm) = match &shared {
@@ -1205,7 +1287,7 @@ fn render_page_in_bands(
     let boxes = match &shared {
         Some(p) => &p.1,
         None => {
-            own = page_bounds_in(&layers);
+            own = page_bounds_in(&layers, &doc.symbols);
             &own
         }
     };
@@ -1697,10 +1779,16 @@ impl Renderer<'_> {
         if !shape.effects.is_empty()
             || shape.shadow.is_some()
             || shape.raster_fx.is_some()
-            || matches!(shape.kind, ShapeKind::SymbolInstance { .. })
             || self.preview.is_some_and(|p| p.shapes.contains(&shape.id))
         {
             return false;
+        }
+        if matches!(shape.kind, ShapeKind::SymbolInstance { .. }) {
+            // An instance of a plain symbol: off the band when its
+            // definition's box is (#4557); any other is always drawn.
+            return flat_symbol_reach(shape, parent, self.symbols).is_some_and(|b| {
+                b.x1 < visible.x0 || b.x0 > visible.x1 || b.y1 < visible.y0 || b.y0 > visible.y1
+            });
         }
         // A group or a clip frame: its own outline reaches nowhere, its
         // objects' outlines do. Out of sight when every object is (a clip
@@ -14287,6 +14375,93 @@ mod band_tests {
         assert_eq!(band.data(), whole.data(), "the same picture as without the list");
     }
 
+    /// Instances of a plain symbol off the band are skipped from the list
+    /// as plain objects are (#4557); the ones in it, and an instance with
+    /// a shadow just off it, draw as before.
+    #[test]
+    fn bands_skip_plain_symbol_instances_out_of_reach() {
+        let mut doc = Document::new("t", tracedraw_core::geometry::Size::new(200.0, 200.0));
+        let page = doc.pages[0].id;
+        let mut def = Shape::new(
+            tracedraw_core::ShapeId(1),
+            ShapeKind::Rect {
+                rect: Rect::new(0.0, 0.0, 2.0, 1.0),
+                radius: 0.0,
+                corners: None,
+            },
+        );
+        def.fill = tracedraw_core::Fill::Solid(tracedraw_core::Color::rgb8(10, 120, 30));
+        def.stroke = None;
+        doc.symbols.push(tracedraw_core::Symbol {
+            name: "flat".into(),
+            shape: def,
+        });
+        let instance = |id: u64, x: f64, y: f64| {
+            let mut i = Shape::new(
+                tracedraw_core::ShapeId(id),
+                ShapeKind::SymbolInstance { index: 0 },
+            );
+            i.transform = Affine::translate((x, y));
+            i
+        };
+        // 1,200 instances below the band (the band shows page y 180 to
+        // 200), a few in it, and one with a shadow just below it.
+        let mut shapes: Vec<Shape> = (0..1200)
+            .map(|i| instance(100 + i, (i % 60) as f64 * 3.0, 100.0 + (i / 60) as f64 * 4.0))
+            .collect();
+        shapes.extend((0..5).map(|i| instance(2000 + i, 10.0 + i as f64 * 10.0, 190.0)));
+        let mut shadowed = instance(3000, 50.0, 177.5);
+        shadowed.shadow = Some(tracedraw_core::Shadow {
+            offset: tracedraw_core::geometry::Vec2::new(0.0, 3.0),
+            blur: 2.0,
+            color: tracedraw_core::Color::BLACK,
+            opacity: 0.8,
+            ..Default::default()
+        });
+        shapes.push(shadowed);
+        doc.pages[0].layers[0].shapes = shapes;
+        let boxes = page_bounds_cache(&doc, page);
+        let opts = RenderOptions {
+            width: 200,
+            height: 20,
+            view: ViewTransform {
+                zoom: 1.0,
+                origin_x: 0.0,
+                origin_y: 200.0,
+                stretch_y: 1.0,
+            },
+            ..RenderOptions::default()
+        };
+        SIGHT_TESTS.with(|n| n.set(0));
+        let band = render_page_whole_in(&doc, page, &opts, None, Some(&boxes)).expect("drawn");
+        let asked = SIGHT_TESTS.with(|n| n.get());
+        assert!(asked < 50, "{asked} of 1,206 instances asked about");
+        let whole = render_page_whole_in(&doc, page, &opts, None, None).expect("drawn");
+        assert_eq!(band.data(), whole.data(), "the same picture as without the list");
+        // Without the list each instance off the band is still left out.
+        SIGHT_TESTS.with(|n| n.set(0));
+        let mut drawn = 0;
+        let mut pixmap = Pixmap::new(opts.width, opts.height).expect("pixmap");
+        let r = Renderer {
+            pixmap: &mut pixmap,
+            screen: opts.view.affine(),
+            zoom: opts.view.zoom,
+            flags: Flags::from_options(&opts),
+            symbols: &doc.symbols,
+            preview: None,
+            bounds: None,
+            origin: (0, 0),
+            cancel: None,
+        };
+        let v = r.sight().expect("sight");
+        for s in &doc.pages[0].layers[0].shapes {
+            if !r.out_of_sight_in(s, Affine::IDENTITY, &v) {
+                drawn += 1;
+            }
+        }
+        assert_eq!(drawn, 6, "the five in the band and the shadowed one");
+    }
+
     /// The same inside a group, nested twice, and an ordinary 16 mm
     /// outline inside a group: the strips no longer cut the band flat at
     /// the group's bounds, which count no outline (#626).
@@ -14554,7 +14729,7 @@ mod band_tests {
             ..RenderOptions::default()
         };
         let layers = doc.layers_drawn_for_page(page).expect("layers");
-        let boxes = page_bounds_in(&layers);
+        let boxes = page_bounds_in(&layers, &doc.symbols);
         PAINT_RESOLVES.with(|n| n.set(0));
         let shared = render_page_whole_layers(&doc, page, &opts, None, Some(&boxes), Some(&layers))
             .expect("drawn");

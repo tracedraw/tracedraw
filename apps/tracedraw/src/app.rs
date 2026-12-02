@@ -1760,6 +1760,9 @@ pub struct App {
     /// The other objects' boxes for alignment guides, kept while the
     /// drawing, the page, the view and the objects left out stay the same.
     pub align_cache: std::cell::RefCell<Option<crate::snap::AlignCache>>,
+    /// The snapping geometry of the page's objects in pieces with their
+    /// boxes, kept for the drawing's revision (#4905).
+    pub snap_pieces: std::cell::RefCell<crate::snap::SnapPieces>,
     pub dialog: crate::ui::dialogs::Dialog,
     /// The Help page of the dialog being drawn, for its "?" button
     /// (`help.rs`).
@@ -3805,6 +3808,7 @@ impl App {
             live_guides: Default::default(),
             guide_anchors: Default::default(),
             align_cache: Default::default(),
+            snap_pieces: Default::default(),
             corners: Default::default(),
             corner_bar_op: Default::default(),
             join_settings: Default::default(),

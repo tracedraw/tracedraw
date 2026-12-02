@@ -6,6 +6,10 @@ full, row-by-row status.
 
 ## Unreleased
 
+- Objects panel: in a long layer the rows out of sight are laid out together, a collapsed layer no longer walks its objects with nothing selected, and the Properties fill winding and Summary no longer copy or rescan the selection every frame (#4521).
+- Drawing: an instance of a plain symbol off the view is left out of the bands' lists like any plain object, instead of being queued in every band (#4557).
+- Canvas: once the view rests, a page with large meshes, conical, square or point gradients or textures is drawn once more at full quality, so the picture left on screen is as sharp as an export (#4902).
+- Snapping: a long curve under the pointer gives only its pieces near the pointer, kept for the drawing's revision, instead of all its segments at every move (#4905).
 - Property bar and toolbox: a bar longer than the window shows its first item whole again; since 0.57.0 its start was cut by the width of the hidden back button (#4885).
 
 ## 0.57.0 (2026-12-02)

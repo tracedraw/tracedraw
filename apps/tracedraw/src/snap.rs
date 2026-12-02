@@ -191,6 +191,10 @@ impl StillGeometry {
             let mut count = 0;
             let mut first = Point::ZERO;
             let mut last = Point::ZERO;
+            // Segments since the subpath's start: a subpath of a lone
+            // node keeps that node as a point to snap to (#4905).
+            let mut in_sub = 0usize;
+            let mut started = false;
             let mut flush = |piece: &mut BezPath, count: &mut usize, at: Point| {
                 if *count > 0 {
                     let done = std::mem::take(piece);
@@ -199,9 +203,15 @@ impl StillGeometry {
                 *count = 0;
                 piece.move_to(at);
             };
+            let mut lone = Vec::new();
             for el in path.elements() {
                 let el = match *el {
                     PathEl::MoveTo(p) => {
+                        if started && in_sub == 0 && points {
+                            lone.push(first);
+                        }
+                        started = true;
+                        in_sub = 0;
                         flush(&mut piece, &mut count, p);
                         first = p;
                         last = p;
@@ -216,14 +226,59 @@ impl StillGeometry {
                 }
                 piece.push(el);
                 count += 1;
+                in_sub += 1;
                 if let Some(p) = el.end_point() {
                     last = p;
                 }
             }
+            if started && in_sub == 0 && points {
+                lone.push(first);
+            }
             flush(&mut piece, &mut count, last);
+            for p in lone {
+                out.push((Rect::from_points(p, p), Geo::Nodes(vec![p])));
+            }
         }
         StillGeometry(out)
     }
+}
+
+/// The snapping geometry of the page's objects, each in pieces of at most
+/// [`STILL_PIECE`] segments with their boxes, kept for one revision of
+/// one drawing (#4905). Each pointer move looks only at the pieces near
+/// it: an object whose box admits the pointer gave all its geometry, so
+/// a hundred long curves under the pointer rebuilt and scanned every
+/// one of their segments at every move.
+#[derive(Default)]
+pub struct SnapPieces {
+    key: Option<(u64, u64)>,
+    map: std::collections::HashMap<ShapeId, std::rc::Rc<StillGeometry>>,
+}
+
+/// An object with at least this many outline segments snaps from its
+/// pieces; a smaller one gives all its geometry as before (#4905).
+const PIECES_FROM: usize = 4 * STILL_PIECE;
+
+/// Whether `s` is worth splitting into pieces: a curve (or a group of
+/// them) with many segments.
+fn long_outline(s: &Shape) -> bool {
+    fn count(s: &Shape, n: &mut usize) {
+        match &s.kind {
+            ShapeKind::Path { path, .. } => *n += path.elements().len(),
+            ShapeKind::Group { children } => {
+                for c in children {
+                    count(c, n);
+                    if *n >= PIECES_FROM {
+                        return;
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    let mut n = 0;
+    count(s, &mut n);
+    n >= PIECES_FROM
 }
 
 /// The alignment targets of the last frame and what they were built from.
@@ -602,10 +657,41 @@ impl App {
                 if !self.snap_bounds(sh).inflate(tol, tol).contains(p) {
                     continue;
                 }
+                // A long curve: only its pieces near the pointer (#4905).
+                if long_outline(sh) {
+                    let pieces = self.snap_pieces_of(sh);
+                    g.extend(
+                        pieces
+                            .0
+                            .iter()
+                            .filter(|(b, _)| b.inflate(tol, tol).contains(p))
+                            .map(|(_, geo)| geo.clone()),
+                    );
+                    continue;
+                }
                 snap_points::object_geometry(&self.snap_shape(sh), &text_baselines, &mut g);
             }
         }
         g
+    }
+
+    /// The snapping geometry of the page object `sh` in pieces, made once
+    /// for the drawing's revision (#4905).
+    fn snap_pieces_of(&self, sh: &Shape) -> std::rc::Rc<StillGeometry> {
+        let key = (self.engine.instance(), self.engine.revision());
+        let mut cache = self.snap_pieces.borrow_mut();
+        if cache.key != Some(key) {
+            cache.key = Some(key);
+            cache.map.clear();
+        }
+        cache
+            .map
+            .entry(sh.id)
+            .or_insert_with(|| {
+                let shape = self.snap_shape(sh);
+                std::rc::Rc::new(StillGeometry::of_shapes(std::slice::from_ref(&*shape)))
+            })
+            .clone()
     }
 
     /// The object or page point nearest `p` within the snapping radius:
@@ -1992,6 +2078,91 @@ mod tests {
             ..SnapSettings::default()
         };
         app
+    }
+
+    /// #4905: a long curve under the pointer gives the same targets from
+    /// its pieces near the pointer as from all its geometry: nodes,
+    /// midpoints, edges, tangents and perpendiculars from a start point,
+    /// intersections, lone nodes and closing sides, at piece boundaries
+    /// too. And the page's long curves snap from their pieces.
+    #[test]
+    fn long_curves_snap_from_their_pieces_as_from_all_their_geometry() {
+        use tracedraw_core::geometry::BezPath;
+        let mut path = BezPath::new();
+        // A lone node, then a zigzag of curves and lines, closed.
+        path.move_to((5.0, 5.0));
+        path.move_to((0.0, 0.0));
+        for i in 1..400 {
+            let x = i as f64 * 0.5;
+            if i % 3 == 0 {
+                path.curve_to((x - 0.4, 3.0), (x - 0.1, -3.0), (x, (i % 2) as f64));
+            } else {
+                path.line_to((x, (i % 2) as f64 * 2.0));
+            }
+        }
+        path.line_to((0.0, 10.0));
+        path.close_path();
+        let mut curve = Shape::new(ShapeId(77), ShapeKind::Path { path, closed: true });
+        curve.transform = Affine::rotate(0.3).then_translate((20.0, 30.0).into());
+        assert!(long_outline(&curve));
+        let mut all = Vec::new();
+        snap_points::object_geometry(&curve, &text_baselines, &mut all);
+        let pieces = StillGeometry::of_shapes(std::slice::from_ref(&curve));
+        assert!(pieces.0.len() > 20, "in pieces");
+        let modes = snap_points::SnapModes::default();
+        let key = |t: &(Target, f64)| {
+            (
+                (t.0.point.x * 1e6).round() as i64,
+                (t.0.point.y * 1e6).round() as i64,
+                format!("{:?}", t.0.mode),
+            )
+        };
+        let set = |v: Vec<(Target, f64)>| {
+            let mut k: Vec<_> = v.iter().map(key).collect();
+            k.sort();
+            k.dedup();
+            k
+        };
+        let tol = 1.5;
+        let mut checked = 0;
+        for i in 0..240 {
+            // Points along the curve, on piece boundaries and between.
+            let local = Point::new(i as f64 * 0.8333, (i % 4) as f64 * 0.7);
+            let p = curve.transform * local;
+            let from = Some(curve.transform * Point::new(local.x + 3.0, -6.0));
+            let lone = curve.transform * Point::new(5.0, 5.2);
+            for (p, from) in [(p, None), (p, from), (lone, None)] {
+                let near: Vec<Geo> = pieces
+                    .0
+                    .iter()
+                    .filter(|(b, _)| b.inflate(tol, tol).contains(p))
+                    .map(|(_, g)| g.clone())
+                    .collect();
+                let a = set(snap_points::targets(&all, p, tol, from, &modes));
+                let b = set(snap_points::targets(&near, p, tol, from, &modes));
+                assert_eq!(a, b, "targets at {p:?} from {from:?}");
+                checked += usize::from(!a.is_empty());
+            }
+        }
+        assert!(checked > 100, "{checked} points found targets");
+        // On the page: the app snaps from the pieces, made once.
+        let mut app = app();
+        let layer = app.doc().pages[0].layers[0].id;
+        let mut doc = app.doc().clone();
+        doc.layer_mut(layer).expect("layer").shapes.push(curve.clone());
+        app.engine.replace(doc);
+        let p = curve.transform * Point::new(100.0, 1.0);
+        let g = app.snap_geometry(p, tol, &[]);
+        assert!(g.len() < 10, "{} pieces of geometry near the pointer", g.len());
+        assert_eq!(app.snap_pieces.borrow().map.len(), 1);
+        let b = set(snap_points::targets(&g, p, tol, None, &modes));
+        let page = set(snap_points::targets(&{
+            let mut v = Vec::new();
+            snap_points::page_geometry(app.page_rect(), &mut v);
+            v.extend(all.iter().cloned());
+            v
+        }, p, tol, None, &modes));
+        assert_eq!(b, page);
     }
 
     /// #4234: an angled guideline crossing a vertical one gives a point
