@@ -558,14 +558,18 @@ impl<N: Numeric> NumField<'_, N> {
             // rounded back to the value held, so the arrows of Cut into
             // Grid's rows and columns (step 0.1) did nothing and a drag
             // on them jumped (#4043, #4044).
-            let base = if N::INTEGRAL {
+            // A field shown with no decimals is a whole number too: the
+            // Columns box of Import as Contact Sheet (step 0.1, 0
+            // decimals) stepped 4 to 4.1, read back as 4 (#5063).
+            let whole = N::INTEGRAL || self.max_decimals == Some(0);
+            let base = if whole {
                 self.step.max(1.0)
             } else {
                 self.step
             };
             let fine = self.fine_step.unwrap_or(self.step / 10.0);
             let span = self.range.map(|(lo, hi)| (hi - lo).abs());
-            let step = if by_wheel && !N::INTEGRAL {
+            let step = if by_wheel && !whole {
                 wheel_step(self.step, fine, span, mods)
             } else if mods.command {
                 fine
@@ -578,7 +582,7 @@ impl<N: Numeric> NumField<'_, N> {
             if let Some((lo, hi)) = self.range {
                 v = v.clamp(lo.min(hi), hi.max(lo));
             }
-            if N::INTEGRAL {
+            if whole {
                 v = v.round();
             }
             // A value typed and not applied yet goes; the step counts
@@ -1695,6 +1699,70 @@ mod tests {
         assert_eq!(n, 2);
         wheel(&mut v, &mut n, b.center(), true, egui::Modifiers::NONE);
         assert_eq!(n, 3);
+    }
+
+    /// A decimal field shown with no decimals steps whole units with its
+    /// arrows, whatever step it was given: the Columns box of Import as
+    /// Contact Sheet (step 0.1) stepped 4 to 4.1, shown and read back as
+    /// 4, so its arrows did nothing (#5063).
+    #[test]
+    fn the_arrows_of_a_field_with_no_decimals_step_whole_units() {
+        let ctx = crate::theme::ui_context();
+        let mut v = 4.0f64;
+        let origin = egui::pos2(100.0, 100.0);
+        let run = |v: &mut f64, events: Vec<egui::Event>| -> egui::Rect {
+            let mut rect = egui::Rect::NOTHING;
+            let mut out = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(600.0, 400.0),
+                    )),
+                    events,
+                    ..Default::default()
+                },
+                |ui| {
+                    egui::Area::new(egui::Id::new("columns_field"))
+                        .fixed_pos(origin)
+                        .show(ui.ctx(), |ui| {
+                            rect = ui
+                                .add(
+                                    NumField::new(v)
+                                        .range(1.0..=50.0)
+                                        .speed(0.1)
+                                        .max_decimals(0),
+                                )
+                                .rect;
+                        });
+                },
+            );
+            out.textures_delta.clear();
+            rect
+        };
+        run(&mut v, Vec::new());
+        let b = run(&mut v, Vec::new());
+        let spin_x = b.right() + SPIN_W / 2.0;
+        let click = |v: &mut f64, at: egui::Pos2| {
+            run(v, vec![egui::Event::PointerMoved(at)]);
+            for pressed in [true, false] {
+                run(
+                    v,
+                    vec![egui::Event::PointerButton {
+                        pos: at,
+                        button: egui::PointerButton::Primary,
+                        pressed,
+                        modifiers: egui::Modifiers::NONE,
+                    }],
+                );
+            }
+            run(v, Vec::new());
+        };
+        click(&mut v, egui::pos2(spin_x, b.top() + b.height() * 0.25));
+        assert_eq!(v, 5.0);
+        click(&mut v, egui::pos2(spin_x, b.top() + b.height() * 0.25));
+        assert_eq!(v, 6.0);
+        click(&mut v, egui::pos2(spin_x, b.top() + b.height() * 0.75));
+        assert_eq!(v, 5.0);
     }
 
     /// The plain wheel steps the whole units of a decimal field over a

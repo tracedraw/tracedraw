@@ -51,8 +51,8 @@ impl Layout {
 pub const MAX_GRID: u32 = 32;
 
 /// The pages-per-sheet counts the Print dialog offers at once (#4735):
-/// 2 up to 108 up.
-pub const UP_PRESETS: [u32; 7] = [2, 4, 8, 16, 32, 64, 108];
+/// 2 up to 128 up, each twice the one before (#5048: the last was 108).
+pub const UP_PRESETS: [u32; 7] = [2, 4, 8, 16, 32, 64, 128];
 
 /// The grid of `n` cells (columns, rows) that holds pages of `page` size
 /// largest on a sheet of `sheet` (a fitted sheet: the squarest whole),
@@ -3326,6 +3326,8 @@ mod tests {
         let a0 = Size::new(841.0, 1189.0);
         let a7 = Size::new(74.0, 105.0);
         assert_eq!(grid_for_count(108, a7, Some(a0), 0.0), (12, 9));
+        // The presets double up to 128 (#5048).
+        assert_eq!(UP_PRESETS, [2, 4, 8, 16, 32, 64, 128]);
         for n in UP_PRESETS {
             let (c, r) = grid_for_count(n, a7, Some(a0), 0.0);
             assert_eq!(c * r, n, "{n}");

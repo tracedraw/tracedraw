@@ -122,6 +122,9 @@ full, row-by-row status.
 - AI pictures: OpenRouter can make and edit pictures (image models such as Gemini 2.5 Flash Image and GPT-5 Image), using the same OpenRouter key as the chat (#4296).
 - Edit Bitmap on macOS: when no picture editor is set in Options, TraceDraw asks which app to use (starting in Applications) instead of doing nothing (#4169, #4273).
 - Options > Print: "Current page only" makes Print and Print Preview start with the current page instead of the whole drawing (#4957).
+- Dialog boxes: once open, a dialog keeps its top and left edges where they are and does not get narrower again while open, so an option that changes its contents widens it once at most instead of making it shift left and right at every click (Bitmap Resample and the others, #4997, #4999).
+- Number boxes shown without decimals step by whole units with their arrows: the Columns box of Import as Contact Sheet stepped by a tenth that was rounded away, so its arrows did nothing (#5063).
+- Print, Imposition, Multiple Pages per Sheet: the last preset is 128 pages a sheet, twice 64, instead of 108 (#5048).
 
 ## 0.57.1 (2026-12-02)
 

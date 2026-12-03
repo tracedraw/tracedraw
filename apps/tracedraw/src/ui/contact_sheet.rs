@@ -185,7 +185,7 @@ pub fn dialog(app: &mut App, ctx: &Context, st: &mut ContactSheet, close: &mut b
                 .add(
                     NumField::new(&mut n)
                         .range(1.0..=f64::from(MAX_COLUMNS))
-                        .speed(0.1)
+                        .speed(1.0)
                         .max_decimals(0),
                 )
                 .rich_tip(crate::ui::tips::keyed("contact_sheet.columns"))

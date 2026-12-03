@@ -169,16 +169,18 @@ pub fn drag_reach(screen: Rect, size: Vec2) -> Rect {
 /// main window, or, with Center dialog boxes off, where it was left;
 /// while open it stays where the user put it.
 fn placed<'a>(window: egui::Window<'a>, ctx: &Context, id: egui::Id) -> egui::Window<'a> {
-    placed_with(window, ctx, id, false)
+    placed_with(window, ctx, id, false, true)
 }
 
 /// [`placed`]; with `keep_top`, the window's top stays put once it is
-/// open (auto-sized dialogs, #4879).
+/// open (auto-sized dialogs, #4879), and with `keep_left` its left edge
+/// too (else it stays centred across).
 fn placed_with<'a>(
     window: egui::Window<'a>,
     ctx: &Context,
     id: egui::Id,
     keep_top: bool,
+    keep_left: bool,
 ) -> egui::Window<'a> {
     let frame = ctx.cumulative_frame_nr();
     let key = id.with("chrome_last_frame");
@@ -192,9 +194,10 @@ fn placed_with<'a>(
         _ => screen,
     };
     // Opened about its middle; once its real size is known (two frames
-    // on) its top stays where it is, so a dialog that grows or shrinks
-    // as its options change (Export) keeps its title bar in place and
-    // changes at the bottom only, instead of jumping (#4879).
+    // on) its top left corner stays where it is, so a dialog that grows
+    // or shrinks as its options change (Export) keeps its title bar in
+    // place and changes at the bottom and right only, instead of
+    // jumping (#4879).
     let opened_at_key = id.with("chrome_opened_at");
     if opened {
         ctx.data_mut(|d| d.insert_temp(opened_at_key, frame));
@@ -207,13 +210,22 @@ fn placed_with<'a>(
         .movable(true)
         .default_pos(screen.center())
         .constrain_to(reach);
+    // Pinned by its top left corner: a dialog that gets wider or narrower
+    // as its options change keeps its left edge too, instead of moving
+    // left and right about its middle (#4997, #4999).
+    let pin = if keep_left {
+        Align2::LEFT_TOP
+    } else {
+        Align2::CENTER_TOP
+    };
     if pinned {
-        return window.pivot(Align2::CENTER_TOP);
+        return window.pivot(pin);
     }
     if keep_top && !opened && frame >= opened_at + 2 {
         if let Some(r) = ctx.memory(|m| m.area_rect(id)).filter(|r| r.is_finite()) {
             ctx.data_mut(|d| d.insert_temp(top_key, true));
-            return window.pivot(Align2::CENTER_TOP).current_pos(r.center_top());
+            let at = if keep_left { r.left_top() } else { r.center_top() };
+            return window.pivot(pin).current_pos(at);
         }
     }
     let was_pinned =
@@ -255,6 +267,10 @@ pub struct Window {
     resize: Option<(Vec2, Vec2)>,
     /// Opens at the right of the main window instead of its centre.
     beside: bool,
+    /// Keeps its left edge and its widest width while open (dialogs);
+    /// off, it fits each content anew, centred across (message boxes,
+    /// which show one message after another in one window).
+    steady: bool,
 }
 
 /// The chrome window for a dialog titled `title`.
@@ -266,6 +282,7 @@ pub fn window(title: impl Into<String>) -> Window {
         id,
         resize: None,
         beside: false,
+        steady: true,
     }
 }
 
@@ -407,6 +424,13 @@ impl Window {
         self
     }
 
+    /// Fit each content anew, centred across, instead of keeping the
+    /// left edge and the widest width (message boxes).
+    pub fn fits_each_content(mut self) -> Self {
+        self.steady = false;
+        self
+    }
+
     /// Draw the window with `add` as its body. Returns what `add` returned.
     pub fn show<R>(self, ctx: &Context, add: impl FnOnce(&mut Ui) -> R) -> Option<R> {
         if self.resize.is_some() {
@@ -427,7 +451,7 @@ impl Window {
             && ctx
                 .data(|d| d.get_temp::<u64>(self.id.with("chrome_last_frame")))
                 .is_none_or(|l| l + 1 < ctx.cumulative_frame_nr());
-        let mut window = placed_with(window, ctx, self.id, true);
+        let mut window = placed_with(window, ctx, self.id, true, self.steady);
         if opening {
             let screen = ctx.content_rect();
             window = window.current_pos(beside_pos(screen));
@@ -441,10 +465,22 @@ impl Window {
             .memory(|m| m.area_rect(self.id))
             .filter(|r| r.is_finite())
             .map(|r| r.size());
+        // The widest the dialog has been since it opened: it never gets
+        // narrower again while open, so an option that changes the width
+        // of a line (a number, a list's text) widens it once at most
+        // instead of making it shrink and grow at every click (#4997,
+        // #4999).
+        let frame_nr = ctx.cumulative_frame_nr();
+        let widest_key = self.id.with("chrome_widest");
+        let widest = ctx
+            .data(|d| d.get_temp::<(u64, f32)>(widest_key))
+            .filter(|(f, w)| self.steady && f + 1 >= frame_nr && w.is_finite())
+            .map_or(0.0, |(_, w)| w);
+        let mut width_now = 0.0;
         window.show(ctx, |ui| {
             ui.spacing_mut().item_spacing.y = 6.0;
             let min_w = title_width(ui, &self.title).max(280.0);
-            ui.set_min_width(min_w);
+            ui.set_min_width(min_w.max(widest));
             let top = ui.cursor().min;
             ui.add_space(TITLE_BAR);
             let inner = Frame::new()
@@ -463,6 +499,10 @@ impl Window {
                 })
                 .show(ui, |ui| {
                     form_style(ui);
+                    // The panel keeps the widest width it had (outside
+                    // the scrolled body, whose scroll bar would add its
+                    // width again at every frame).
+                    ui.set_min_width((widest - 28.0 - 2.0 * EDGE).max(0.0));
                     // A dialog taller than the window scrolls.
                     let max_h = (ui.ctx().content_rect().height() - TITLE_BAR - 60.0).max(150.0);
                     // The body fills the window's width, so a short dialog's
@@ -483,11 +523,13 @@ impl Window {
                 });
             out = Some(inner.inner);
             let width = ui.min_rect().width().max(min_w);
+            width_now = width;
             let bar = Rect::from_min_size(top, Vec2::new(width, TITLE_BAR));
             if title_bar(ui, bar, &self.title, &format!("{:?}", self.id)) {
                 closed = true;
             }
         });
+        ctx.data_mut(|d| d.insert_temp(widest_key, (frame_nr, width_now)));
         let size_after = ctx.memory(|m| m.area_rect(self.id)).map(|r| r.size());
         if let (Some(a), Some(b)) = (size_before, size_after) {
             if (a - b).abs().max_elem() > 0.5 {
@@ -954,7 +996,7 @@ fn message_box_with(
 ) -> Option<usize> {
     let mut picked = None;
     let before = take_close_request(ctx);
-    window("TraceDraw").show(ctx, |ui| {
+    window("TraceDraw").fits_each_content().show(ctx, |ui| {
         ui.set_min_width(360.0);
         ui.horizontal(|ui| {
             ui.add_space(4.0);
@@ -1541,6 +1583,63 @@ mod tests {
             (again.center() - screen.center()).length() < 2.0,
             "{again:?}"
         );
+    }
+
+    /// A dialog whose lines get wider or narrower as its options change
+    /// keeps its title bar where it is: its top and left edges stay put,
+    /// and once widened it does not get narrower again while open, so it
+    /// does not shift left and right at every click (#4997, #4999).
+    #[test]
+    fn a_dialog_keeps_its_place_when_its_options_change_its_width() {
+        let ctx = crate::theme::ui_context();
+        let screen = Rect::from_min_size(Pos2::ZERO, Vec2::new(1200.0, 800.0));
+        let id = egui::Id::new(("chrome_dialog", "Steady".to_string()));
+        let run = |wide: f32, tall: f32| -> Rect {
+            let input = egui::RawInput {
+                screen_rect: Some(screen),
+                ..Default::default()
+            };
+            let mut out = ctx.run_ui(input, |ui| {
+                window("Steady")
+                    .show(ui.ctx(), |ui| {
+                        ui.label("body");
+                        ui.allocate_space(Vec2::new(wide, tall));
+                    })
+                    .map(|_| ());
+            });
+            out.textures_delta.clear();
+            ctx.memory(|m| m.area_rect(id)).expect("shown")
+        };
+        for _ in 0..4 {
+            run(300.0, 40.0);
+        }
+        let first = run(300.0, 40.0);
+        // Kept as it is, it stays the same size (the width it keeps is
+        // not added to again at every frame).
+        for _ in 0..6 {
+            let r = run(300.0, 40.0);
+            assert!((r.width() - first.width()).abs() < 0.5, "{first:?} -> {r:?}");
+        }
+        let mut widest = first.width();
+        for (frame, (w, h)) in [
+            (500.0, 40.0),
+            (300.0, 120.0),
+            (420.0, 20.0),
+            (300.0, 40.0),
+            (500.0, 200.0),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            for _ in 0..3 {
+                let r = run(w, h);
+                assert!((r.left() - first.left()).abs() < 1.0, "{frame}: {first:?} -> {r:?}");
+                assert!((r.top() - first.top()).abs() < 1.0, "{frame}: {first:?} -> {r:?}");
+                assert!(r.width() >= widest - 0.5, "{frame}: narrower {r:?}");
+                widest = widest.max(r.width());
+            }
+        }
+        assert!(widest > first.width() + 150.0, "widened {widest}");
     }
 
     /// A resizable dialog keeps its size from frame to frame (its body

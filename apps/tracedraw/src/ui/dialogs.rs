@@ -7305,7 +7305,7 @@ fn tile_rows(app: &App, ui: &mut Ui, st: &mut PrintState) {
     ui.end_row();
 }
 
-/// The Pages per sheet menu beside the grid (#4735): 2 up to 108 up,
+/// The Pages per sheet menu beside the grid (#4735): 2 up to 128 up,
 /// each laid out as the grid that prints the pages largest on the sheet,
 /// and Most that fit, the grid that holds the most pages at their own
 /// size (the pages then keep their size).
