@@ -541,6 +541,53 @@ Corners are found on the polygon of each lightly smoothed border
   does not bend on, whatever the other does (the corner where the stem
   of a B meets its top).
 
+## Even curves
+
+A picture traced as it is (not enlarged first, Geometric shapes off)
+has its borders drawn by `trace_smooth`, so a clean drawing comes out
+with about as many nodes as it was drawn with, whatever its size in
+pixels (#5087).
+
+- **Edges placed by the picture.** A border walked along the pixels is
+  a staircase. Each of its points is moved across the border to where
+  the picture is half way between what it shows on the one side and on
+  the other, looked at point by point two pixels either way (colour and
+  opacity together, so the edge of a shape on nothing counts). An
+  anti-aliased edge is placed to a few hundredths of a pixel this way. A
+  point that shows no plain step moves as its neighbours do; a border
+  the picture places at fewer than half its points stays; the two ends
+  of an open border stay, since other borders end there.
+- **Hard edges.** A picture drawn without anti-aliasing is traced on
+  its own pixel grid, and its stair steps are taken out by their shape:
+  a slanted line is a row of treads of nearly one length with risers a
+  pixel high, and it runs through the middle of each, so every such run
+  gives its middle; a long run beside short steps gives its two ends;
+  the corner between two runs of two pixels or more is a corner of the
+  drawing and stays.
+- **Sharp corners.** Besides the corners found for small soft pictures
+  (Corners, above), a point is a corner when the border turns there by
+  the corner angle or more than its two sides, each nearly straight over
+  four pixels, would turn by themselves: an arc, however tight, is none.
+  The corner is put where its two sides meet.
+- **Fewest pieces.** Each stretch between two corners is drawn with the
+  cheapest chain of straight lines and curves that stays within the
+  tolerance, chosen for the whole stretch at once. Every curve leaves
+  and arrives along the border's own direction there (the slope of the
+  points five pixels either side), so pieces meet smoothly. A straight
+  line costs less than a curve, two lines in a row more: a straight
+  side stays a line and an arc is never drawn in short lines. One curve
+  turns a little over a quarter turn at most, so circles stay round.
+- **Specks along edges.** A patch of a few pixels between two regions
+  whose colour is a shade of one of them (the rings a compressed
+  picture shows beside a strong edge) joins that region. A patch with
+  one colour all round it, or with a colour of its own, stays.
+
+Centreline traces use the same pieces: the skeleton's stair corners
+are thinned away, lines are walked both ways from where they start and
+carried on to the line they run into (branches meet, loops close),
+spurs shorter than the stroke is wide are dropped, and each line is
+smoothed by a share of the stroke width between its sharp corners.
+
 ## Enlarged pictures
 
 `Settings::pixel_scale` says how many pixels of the picture make one

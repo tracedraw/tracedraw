@@ -359,6 +359,7 @@ mod trace_job;
 mod trace_preview;
 mod trace_progress;
 mod trace_shapes;
+mod trace_smooth;
 mod trace_strokes;
 mod trace_text;
 mod curves_to_text;

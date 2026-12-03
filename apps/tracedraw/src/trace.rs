@@ -1052,6 +1052,13 @@ fn outline(img: &RgbaImage, s: &Settings, cancel: Option<&Cancel>) -> Option<Vec
             cancel,
         )?;
     }
+    // The specks a compressed picture leaves along its edges (the
+    // rings of lighter and darker pixels beside a strong edge) go to
+    // the colour beside them they are a shade of (#5087).
+    if speck_area(s.detail) > 1 && !black_white {
+        let most = area((3 * speck_area(s.detail)).max(EDGE_SPECK_AREA));
+        join_edge_specks(&mut labels, w, h, &palette, most);
+    }
     // The one-pixel bumps and notches left along the edges go, so the
     // curves fitted to them are smooth (#1250).
     if speck_area(s.detail) > 1 {
@@ -1141,6 +1148,7 @@ fn outline(img: &RgbaImage, s: &Settings, cancel: Option<&Cancel>) -> Option<Vec
     if let (Remove::Background, Some(bg)) = (s.remove, background) {
         spread_background(&mut labels, w, h, bg, &palette, &raw_colors, &edges);
     }
+    let seen = crate::trace_smooth::Seen::of(img);
     // The curves of a labelling: made once, and again for each round of
     // the check below.
     let build = |labels: &[usize], mut background: Option<usize>| -> Option<Vec<Traced>> {
@@ -1148,7 +1156,8 @@ fn outline(img: &RgbaImage, s: &Settings, cancel: Option<&Cancel>) -> Option<Vec
         // insides of letters, an O's counter), when it was found along the
         // edge: a hole it fills goes with the background (#4328).
         let mut paper = background.filter(|_| s.remove == Remove::Background);
-        let hard = crate::trace_fine::hard_edges(labels, &edges, w, h);
+        let hard_share = crate::trace_fine::hard_share(labels, &edges, w, h);
+        let hard = hard_share >= crate::trace_fine::HARD_SHARE;
         // The labels on a finer grid, where the edges run inside the pixels
         // blending two colours (`trace_fine`); everything from here on is in
         // that grid, and the curves are brought back to the picture's at the
@@ -1156,8 +1165,19 @@ fn outline(img: &RgbaImage, s: &Settings, cancel: Option<&Cancel>) -> Option<Vec
         // An enlarged picture has sharp edges already: twice as fine places
         // them within its pixels, and no finer grid is worth its time.
         let fine = crate::trace_fine::scale_for(w, h);
+        // A picture traced as it is: its borders are placed by the
+        // picture and drawn with even curves (`trace_smooth`).
+        let even = enlarged <= 1.0 && !s.geometric;
+        // Stair steps all over say where the edges run by themselves
+        // (`trace_smooth::unstepped`): a finer grid would only round
+        // their corners. A picture with some soft edges among the hard
+        // ones (thin grey strokes beside flat shapes) keeps the finer
+        // grid, which is what keeps its thin strokes whole.
+        let stepped = even && hard_share >= STEPPED_SHARE;
         let fine = if enlarged > 1.0 {
             fine.min(ENLARGED_FINE)
+        } else if stepped {
+            1
         } else {
             fine
         };
@@ -1319,6 +1339,8 @@ fn outline(img: &RgbaImage, s: &Settings, cancel: Option<&Cancel>) -> Option<Vec
             fit.reach *= ENLARGED_REACH;
             fit.cap_near = ENLARGED_CAP_NEAR;
         }
+        fit.even = even;
+        fit.stepped = stepped;
         let fit = fit;
         let mut rank = vec![0usize; palette.len()];
         for (k, ci) in order.iter().enumerate() {
@@ -1367,7 +1389,16 @@ fn outline(img: &RgbaImage, s: &Settings, cancel: Option<&Cancel>) -> Option<Vec
         });
         report(cancel, Step::Curves, 0.0);
         let geometric = s.geometric.then_some(fine as f64 * enlarged);
-        let shared = SharedBorders::new(&regions, w, h, &fit, source.as_ref(), geometric, cancel)?;
+        let shared = SharedBorders::new(
+            &regions,
+            w,
+            h,
+            &fit,
+            source.as_ref(),
+            geometric,
+            fit.even.then_some(&seen),
+            cancel,
+        )?;
         report(cancel, Step::Curves, 0.5);
         // A hole that the background colour fills (more than a few specks
         // of it, and most of the hole) is a counter, the inside of an O:
@@ -1536,6 +1567,93 @@ fn outline(img: &RgbaImage, s: &Settings, cancel: Option<&Cancel>) -> Option<Vec
         }
     }
     Some(out)
+}
+
+/// The share of a picture's borders drawn hard
+/// ([`crate::trace_fine::hard_share`]) for the whole picture to be
+/// taken as stair steps.
+const STEPPED_SHARE: f64 = 0.97;
+
+/// The largest patch (pixels) along an edge that is taken for a speck
+/// of the picture's compression at least, and how many times nearer the
+/// colour beside it a speck is than the two colours of the edge are to
+/// each other.
+const EDGE_SPECK_AREA: usize = 12;
+const EDGE_SPECK_NEAR: f64 = 0.35;
+
+/// The specks along the edges of `labels` (`w` x `h`) joined to the
+/// region beside them: a patch of at most `most` pixels that lies
+/// between two regions of other colours and whose own colour is a
+/// shade of the one's (much nearer it than the two are to each other)
+/// is the ringing a compressed picture shows beside a strong edge, not
+/// a part of the drawing. A patch with one colour all round it (the
+/// glint in an eye) stays, and so does one whose colour is its own (a
+/// red dot between yellow and black).
+fn join_edge_specks(labels: &mut [usize], w: usize, h: usize, palette: &[[u8; 3]], most: usize) {
+    if labels.len() != w * h || most == 0 {
+        return;
+    }
+    let mut seen = vec![false; w * h];
+    let mut patch: Vec<usize> = Vec::new();
+    let mut beside: Vec<(usize, usize)> = Vec::new();
+    for start in 0..w * h {
+        let own = labels[start];
+        if seen[start] || own == usize::MAX || own >= palette.len() {
+            continue;
+        }
+        patch.clear();
+        beside.clear();
+        patch.push(start);
+        seen[start] = true;
+        let mut k = 0;
+        let mut small = true;
+        while k < patch.len() {
+            let i = patch[k];
+            k += 1;
+            let (x, y) = (i % w, i / w);
+            for j in [
+                (x > 0).then(|| i - 1),
+                (x + 1 < w).then(|| i + 1),
+                (y > 0).then(|| i - w),
+                (y + 1 < h).then(|| i + w),
+            ]
+            .into_iter()
+            .flatten()
+            {
+                let l = labels[j];
+                if l == own {
+                    if !seen[j] {
+                        seen[j] = true;
+                        patch.push(j);
+                    }
+                } else if small && l != usize::MAX && l < palette.len() {
+                    match beside.iter_mut().find(|(b, _)| *b == l) {
+                        Some((_, n)) => *n += 1,
+                        None => beside.push((l, 1)),
+                    }
+                }
+            }
+            // A large region is walked to its end (so it is not begun
+            // again) without counting what lies beside it.
+            if patch.len() > most {
+                small = false;
+            }
+        }
+        if !small || beside.len() < 2 {
+            continue;
+        }
+        beside.sort_by(|a, b| b.1.cmp(&a.1));
+        let (a, b) = (beside[0].0, beside[1].0);
+        let c = palette[own];
+        let (da, db) = (distance2(c, palette[a]) as f64, distance2(c, palette[b]) as f64);
+        let (near, d) = if da <= db { (a, da) } else { (b, db) };
+        let apart = distance2(palette[a], palette[b]) as f64;
+        if d.sqrt() < EDGE_SPECK_NEAR * apart.sqrt() {
+            for &i in &patch {
+                labels[i] = near;
+            }
+        }
+    }
 }
 
 /// How many times more of one colour must lie in the other's holes than
@@ -1967,6 +2085,7 @@ fn rings_path(
         &crate::trace_fine::Fit::of(s, 1.0, true, 0.0),
         None,
         None,
+        None,
         cancel,
     )?;
     let path = fitted.rings(mask, (0, 0), w, h, cancel)?;
@@ -2167,6 +2286,7 @@ impl SharedBorders {
         fit: &crate::trace_fine::Fit,
         faithful: Option<&FaithfulSource>,
         geometric: Option<f64>,
+        seen: Option<&crate::trace_smooth::Seen>,
         cancel: Option<&Cancel>,
     ) -> Option<SharedBorders> {
         let borders = borders(labels, w, h, cancel)?;
@@ -2175,7 +2295,7 @@ impl SharedBorders {
             if k % 256 == 0 && cancelled(cancel) {
                 return None;
             }
-            curves.push(fit_border(b, fit, faithful, geometric, labels));
+            curves.push(fit_border(b, fit, faithful, geometric, seen, labels));
         }
         let tiles_across = w / BORDER_TILE as usize + 1;
         let mut tiles = vec![Vec::new(); tiles_across * (h / BORDER_TILE as usize + 1)];
@@ -2378,6 +2498,7 @@ fn fit_border(
     fit: &crate::trace_fine::Fit,
     faithful: Option<&FaithfulSource>,
     geometric: Option<f64>,
+    seen: Option<&crate::trace_smooth::Seen>,
     labels: &[usize],
 ) -> BezPath {
     let mut pts = b.corners();
@@ -2389,11 +2510,11 @@ fn fit_border(
     // rounded rectangle where it draws one. `geometric` is the border's
     // points per pixel of the art.
     let Some(unit) = geometric.filter(|_| b.closed) else {
-        return fit_border_points(b, &pts, fit, faithful, labels);
+        return fit_border_points(b, &pts, fit, faithful, seen, labels);
     };
     let curve = match crate::trace_shapes::mirrored(&pts, unit) {
-        Some(even) => fit_border_points(b, &even, fit, faithful, labels),
-        None => fit_border_points(b, &pts, fit, faithful, labels),
+        Some(even) => fit_border_points(b, &even, fit, faithful, seen, labels),
+        None => fit_border_points(b, &pts, fit, faithful, seen, labels),
     };
     crate::trace_shapes::snapped(&pts, &curve, unit).unwrap_or(curve)
 }
@@ -2405,6 +2526,7 @@ fn fit_border_points(
     pts: &[Point],
     fit: &crate::trace_fine::Fit,
     faithful: Option<&FaithfulSource>,
+    seen: Option<&crate::trace_smooth::Seen>,
     labels: &[usize],
 ) -> BezPath {
     if let Some(f) = faithful {
@@ -2443,7 +2565,7 @@ fn fit_border_points(
         let picture = (!drawn).then_some(&picture);
         return crate::trace_fit::fit(pts, b.closed, f.fit, picture).path;
     }
-    crate::trace_fine::fit(pts, b.closed, fit)
+    crate::trace_fine::fit_seen(pts, b.closed, fit, seen)
 }
 
 /// Call `f` with the pixels of each hole of `mask` (`w` x `h`): each
@@ -4584,7 +4706,41 @@ fn centerline(img: &RgbaImage, s: &Settings, cancel: Option<&Cancel>) -> Option<
         }
         v
     };
+    // Zhang-Suen leaves the steps of a slanted stroke two pixels thick:
+    // the pixel in the corner of each step goes (its two neighbours
+    // touch by their corners), so every pixel of a line has two
+    // neighbours and a walk along it leaves none behind.
+    for y in 0..h as i64 {
+        for x in 0..w as i64 {
+            if !mask[idx(x as usize, y as usize)] {
+                continue;
+            }
+            let on = |dx: i64, dy: i64, mask: &[bool]| {
+                let (nx, ny) = (x + dx, y + dy);
+                nx >= 0
+                    && ny >= 0
+                    && (nx as usize) < w
+                    && (ny as usize) < h
+                    && mask[ny as usize * w + nx as usize]
+            };
+            // The four ways a step's corner lies: two neighbours at
+            // right angles, nothing on the three pixels across.
+            for (ax, ay, bx, by) in [(0, -1, 1, 0), (1, 0, 0, 1), (0, 1, -1, 0), (-1, 0, 0, -1)] {
+                if on(ax, ay, &mask)
+                    && on(bx, by, &mask)
+                    && !on(-ax, -ay, &mask)
+                    && !on(-bx, -by, &mask)
+                    && !on(-ax - bx, -ay - by, &mask)
+                {
+                    mask[idx(x as usize, y as usize)] = false;
+                    break;
+                }
+            }
+        }
+    }
+    // A line, and whether its start and its end lie against another.
     let mut lines: Vec<Vec<Point>> = Vec::new();
+    let mut joined: Vec<(bool, bool)> = Vec::new();
     // Start from endpoints first (one neighbour), then anything left.
     let mut starts: Vec<(usize, usize)> = Vec::new();
     for y in 0..h {
@@ -4601,43 +4757,107 @@ fn centerline(img: &RgbaImage, s: &Settings, cancel: Option<&Cancel>) -> Option<
             }
         }
     }
+    let middle = |x: usize, y: usize| Point::new(x as f64 + 0.5, y as f64 + 0.5);
     for (sx, sy) in starts {
         if visited[idx(sx, sy)] {
             continue;
         }
-        let mut line = vec![Point::new(sx as f64 + 0.5, sy as f64 + 0.5)];
+        let mut line = vec![middle(sx, sy)];
         visited[idx(sx, sy)] = true;
-        let (mut x, mut y) = (sx, sy);
-        loop {
-            let next = neighbours(x, y, &mask)
-                .into_iter()
-                .find(|(nx, ny)| !visited[idx(*nx, *ny)]);
-            let Some((nx, ny)) = next else { break };
-            visited[idx(nx, ny)] = true;
-            line.push(Point::new(nx as f64 + 0.5, ny as f64 + 0.5));
-            x = nx;
-            y = ny;
+        // Walked one way to its end, then the other way from the start
+        // (a line begun in its middle), each end carried on to the
+        // pixel of the line it runs into, so lines meet where they
+        // branch and a loop closes.
+        let mut ends = [false, false];
+        for way in 0..2 {
+            let p = line[line.len() - 1];
+            let (mut x, mut y) = (p.x as usize, p.y as usize);
+            loop {
+                let next = neighbours(x, y, &mask)
+                    .into_iter()
+                    .find(|(nx, ny)| !visited[idx(*nx, *ny)]);
+                let Some((nx, ny)) = next else { break };
+                visited[idx(nx, ny)] = true;
+                line.push(middle(nx, ny));
+                x = nx;
+                y = ny;
+            }
+            // A pixel walked before that is none of this line's last
+            // few: another line, or this one's far end.
+            let n = line.len();
+            let meets = neighbours(x, y, &mask).into_iter().find(|(nx, ny)| {
+                let q = middle(*nx, *ny);
+                line[n.saturating_sub(4)..].iter().all(|r| *r != q)
+            });
+            if let Some((nx, ny)) = meets {
+                line.push(middle(nx, ny));
+                ends[way] = true;
+            }
+            if way == 0 {
+                line.reverse();
+            }
         }
         if line.len() >= 2 {
             lines.push(line);
+            joined.push((ends[1], ends[0]));
         }
     }
     if cancelled(cancel) {
         return None;
     }
-    let tolerance = 0.5 + (100.0 - s.detail) / 100.0 * 2.0;
+    // A spur: a line shorter than the stroke is wide that hangs from
+    // another by one end, which thinning grows at the bumps of a
+    // stroke's edge.
+    {
+        let least = width.max(4.0) as usize;
+        let mut k = 0;
+        lines.retain(|l| {
+            let (a, b) = joined[k];
+            k += 1;
+            l.len() >= least || a == b
+        });
+    }
+    // Each line of the skeleton is a staircase of pixel middles that
+    // sways a little inside its stroke: its sharp corners are found
+    // first, then each stretch between two of them is smoothed by a
+    // share of the stroke's width and drawn with the fewest lines and
+    // curves that fit (`trace_smooth`).
+    let tolerance = 0.5 + (100.0 - s.detail.clamp(0.0, 100.0)) / 100.0 * 1.5;
+    let sigma = (width / 4.0).clamp(1.0, 6.0) * (0.5 + s.smoothing.clamp(0.0, 100.0) / 50.0);
+    let passes = (2.0 * sigma * sigma).round().max(1.0) as usize;
     let mut out = Vec::new();
     let c = s.shown_color([0, 0, 0]);
-    for l in lines {
-        let simplified = tracedraw_core::geometry::simplify(&l, tolerance);
-        if simplified.len() < 2 {
-            continue;
+    for mut l in lines {
+        if cancelled(cancel) {
+            return None;
         }
-        let path = if s.smoothing > 0.0 && simplified.len() > 2 {
-            tracedraw_core::geometry::smooth_path(&simplified, false)
-        } else {
-            tracedraw_core::geometry::polyline_path(&simplified, false)
-        };
+        // A line that ends beside its start is a loop.
+        let n = l.len();
+        let looped = n > 8 && (l[0] - l[n - 1]).hypot() < 1.5;
+        if looped && l[0] != l[n - 1] {
+            l.push(l[0]);
+        }
+        let light = crate::trace_smooth::eased(&l, CENTER_LIGHT, false);
+        let corners = crate::trace_smooth::sharp_corners(&light, false, 1.0, CENTER_CORNER);
+        let mut path = BezPath::new();
+        path.move_to(l[0]);
+        let mut from = (0usize, l[0], 0usize);
+        let last = l.len() - 1;
+        let stops = corners
+            .into_iter()
+            .chain(std::iter::once((last, l[last], 0)));
+        for (at, point, leave) in stops {
+            let (a, pa, left) = from;
+            let mut piece = vec![pa];
+            if at > a + left + leave {
+                piece.extend_from_slice(&light[a + left + 1..at - leave]);
+            }
+            piece.push(point);
+            let soft = crate::trace_smooth::eased(&piece, passes, false);
+            let ring = looped && a == 0 && at == last;
+            crate::trace_smooth::stretch(&soft, tolerance, 1.0, ring, &mut path);
+            from = (at, point, leave);
+        }
         out.push(Traced {
             path,
             color: Color::rgb8(c[0], c[1], c[2]),
@@ -4650,6 +4870,11 @@ fn centerline(img: &RgbaImage, s: &Settings, cancel: Option<&Cancel>) -> Option<
     STROKE_WIDTH.with(|c| c.set(width));
     Some(out)
 }
+
+/// How many rounds a centreline is smoothed before its corners are
+/// looked for, and the least turn (radians) of one.
+const CENTER_LIGHT: usize = 3;
+const CENTER_CORNER: f64 = 0.7;
 
 thread_local! {
     static STROKE_WIDTH: std::cell::Cell<f64> = const { std::cell::Cell::new(1.0) };
@@ -5139,6 +5364,156 @@ mod tests {
             "area {area} vs {expect}"
         );
         assert_eq!(t[0].color.to_rgb8(), [0, 0, 0]);
+    }
+
+    /// Even curves (#5087): a large round shape is a handful of nodes
+    /// lying on it, as many at twice the size, and its node count does
+    /// not grow with the picture.
+    #[test]
+    fn a_large_shape_takes_few_nodes_at_any_size() {
+        let mut counts = Vec::new();
+        for n in [240u32, 480] {
+            let m = n as f64;
+            let (c, r) = (Point::new(0.5 * m + 0.3, 0.5 * m - 0.4), 0.36 * m);
+            let img = antialiased(n, |x, y| {
+                if (Point::new(x, y) - c).hypot() <= r {
+                    [200, 30, 30]
+                } else {
+                    WHITE
+                }
+            });
+            for preset in [Preset::Logo, Preset::Clipart, Preset::HighQualityImage] {
+                let t = trace(&img, &preset.settings());
+                let disc = t
+                    .iter()
+                    .find(|t| t.color.to_rgb8()[0] > 150 && t.color.to_rgb8()[1] < 100)
+                    .unwrap_or_else(|| panic!("{preset:?} at {n}: the disc is gone"));
+                let nodes = tracedraw_core::nodes::nodes(&disc.path).len();
+                assert!(nodes <= 8, "{preset:?} at {n}: {nodes} nodes");
+                tracedraw_core::geometry::flatten(&disc.path, 0.05, &mut |e| {
+                    if let tracedraw_core::geometry::PathEl::LineTo(p) = e {
+                        let off = ((p - c).hypot() - r).abs();
+                        assert!(off < 0.6, "{preset:?} at {n}: {off} px off the circle");
+                    }
+                });
+                counts.push(nodes);
+            }
+        }
+        let (small, large) = counts.split_at(3);
+        for (a, b) in small.iter().zip(large) {
+            assert!(b.abs_diff(*a) <= 3, "{counts:?}");
+        }
+    }
+
+    /// A picture drawn without anti-aliasing (#5087): the stair steps
+    /// of a slanted side and of a circle are gone, the slanted side is
+    /// one straight line and the circle a few curves on the circle.
+    #[test]
+    fn a_picture_of_stair_steps_is_traced_without_them() {
+        use tracedraw_core::geometry::PathEl;
+        let c = Point::new(150.3, 150.6);
+        let disc: RgbaImage = ImageBuffer::from_fn(300, 300, |x, y| {
+            if (Point::new(x as f64 + 0.5, y as f64 + 0.5) - c).hypot() <= 100.0 {
+                Rgba([0, 0, 0, 255])
+            } else {
+                Rgba([255, 255, 255, 255])
+            }
+        });
+        let t = trace(&disc, &Preset::Logo.settings());
+        let shape = t
+            .iter()
+            .find(|t| t.color.to_rgb8() == [0, 0, 0])
+            .expect("the disc");
+        let nodes = tracedraw_core::nodes::nodes(&shape.path).len();
+        assert!(nodes <= 10, "{nodes} nodes");
+        tracedraw_core::geometry::flatten(&shape.path, 0.05, &mut |e| {
+            if let PathEl::LineTo(p) = e {
+                let off = ((p - c).hypot() - 100.0).abs();
+                assert!(off < 0.8, "{off} px off the circle");
+            }
+        });
+        // A triangle with one side slanted two across for each one up.
+        let triangle: RgbaImage = ImageBuffer::from_fn(300, 200, |x, y| {
+            let (x, y) = (x as f64 + 0.5, y as f64 + 0.5);
+            if (40.0..240.0).contains(&x) && y < 150.0 && y > 150.0 - (x - 40.0) / 2.0 {
+                Rgba([0, 0, 0, 255])
+            } else {
+                Rgba([255, 255, 255, 255])
+            }
+        });
+        let t = trace(&triangle, &Preset::Logo.settings());
+        let shape = t
+            .iter()
+            .find(|t| t.color.to_rgb8() == [0, 0, 0])
+            .expect("the triangle");
+        let nodes = tracedraw_core::nodes::nodes(&shape.path).len();
+        assert!(nodes <= 4, "{nodes} nodes: {:?}", shape.path.elements());
+    }
+
+    /// The centre line of a ring (#5087): one closed curve of a few
+    /// nodes through the middle of its stroke.
+    #[test]
+    fn centerline_of_a_ring_is_one_closed_curve() {
+        use tracedraw_core::geometry::PathEl;
+        let c = Point::new(100.2, 99.7);
+        let img = antialiased(200, |x, y| {
+            let r = (Point::new(x, y) - c).hypot();
+            if (57.0..63.0).contains(&r) {
+                BLACK
+            } else {
+                WHITE
+            }
+        });
+        for preset in [Preset::Technical, Preset::LineDrawing] {
+            let t = trace(&img, &preset.settings());
+            assert_eq!(t.len(), 1, "{preset:?}");
+            // The line ends where it begins.
+            let els = t[0].path.elements();
+            let ends = match (els.first(), els.last()) {
+                (Some(PathEl::MoveTo(a)), Some(PathEl::CurveTo(_, _, b) | PathEl::LineTo(b))) => {
+                    Some((*a, *b))
+                }
+                _ => None,
+            };
+            assert!(
+                ends.is_some_and(|(a, b)| (a - b).hypot() < 1e-6),
+                "{preset:?}: the loop is closed: {els:?}"
+            );
+            let nodes = tracedraw_core::nodes::nodes(&t[0].path).len();
+            assert!(nodes <= 8, "{preset:?}: {nodes} nodes");
+            tracedraw_core::geometry::flatten(&t[0].path, 0.05, &mut |e| {
+                if let PathEl::LineTo(p) = e {
+                    let off = ((p - c).hypot() - 60.0).abs();
+                    // Within a quarter of the stroke's six pixels.
+                    assert!(off < 1.5, "{preset:?}: {off} px off the middle");
+                }
+            });
+        }
+    }
+
+    /// The specks a compressed picture leaves along an edge (#5087): a
+    /// small patch between two colours, of a colour near one of them,
+    /// joins that one; a patch of a colour of its own stays.
+    #[test]
+    fn specks_along_an_edge_join_the_side_they_are_near() {
+        let (w, h) = (20usize, 10usize);
+        let palette = [[250, 250, 250], [20, 20, 20], [40, 40, 40], [220, 30, 30]];
+        let mut labels: Vec<usize> = (0..w * h).map(|i| (i % w >= 10) as usize).collect();
+        // A dark grey speck and a red one, each on the edge.
+        for (x, y, l) in [(9, 2, 2), (9, 3, 2), (9, 6, 3), (9, 7, 3)] {
+            labels[y * w + x] = l;
+        }
+        join_edge_specks(&mut labels, w, h, &palette, 12);
+        assert_eq!(labels[2 * w + 9], 1);
+        assert_eq!(labels[3 * w + 9], 1);
+        assert_eq!(labels[6 * w + 9], 3);
+        assert_eq!(labels[7 * w + 9], 3);
+        // A region too large to be a speck is left alone.
+        let mut wide: Vec<usize> = (0..w * h).map(|i| if i % w >= 10 { 1 } else { 2 }).collect();
+        wide[0] = 0;
+        let before = wide.clone();
+        join_edge_specks(&mut wide, w, h, &palette, 12);
+        assert_eq!(wide, before);
     }
 
     #[test]

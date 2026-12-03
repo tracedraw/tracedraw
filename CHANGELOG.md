@@ -136,6 +136,7 @@ full, row-by-row status.
 - Extrude: where two sides of the body cover the same place, the nearer one is drawn over the other; at a sharp point, such as a star's tip, the sides could overlap the wrong way round (#4993).
 - Variable outline: corners take the outline's corner setting, so a mitred outline keeps sharp corners instead of rounded ones, and between width nodes on the corners of a straight side the edges run straight instead of bowing (#5065).
 - Page border: the left side of the border shows again; the white paper drawn under the objects could reach a pixel past the page's edge and cover it (#5061).
+- Trace Bitmap: far fewer nodes and smooth curves. Every preset now places each edge where it runs inside the pixels and draws it with the fewest lines and curves that fit, joined smoothly, with sharp corners kept sharp and straight sides straight; a clean 1355 x 2029 drawing that gave 2,200 nodes with Logo gives about 320, and about the same at any size. Pictures without anti-aliasing lose their stair steps, the specks a compressed picture leaves along edges are gone, and Technical Drawing and Sketch give clean lines that meet at branches and close their loops (#5087).
 
 ## 0.57.1 (2026-12-02)
 
