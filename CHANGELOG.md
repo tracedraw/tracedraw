@@ -134,6 +134,7 @@ full, row-by-row status.
 - With Snap to Guidelines on, a guideline being dragged snaps to the other guidelines, and the ruler origin snaps to where two guidelines cross (#5051).
 - Extrude: where two sides of the body cover the same place, the nearer one is drawn over the other; at a sharp point, such as a star's tip, the sides could overlap the wrong way round (#4993).
 - Variable outline: corners take the outline's corner setting, so a mitred outline keeps sharp corners instead of rounded ones, and between width nodes on the corners of a straight side the edges run straight instead of bowing (#5065).
+- Page border: the left side of the border shows again; the white paper drawn under the objects could reach a pixel past the page's edge and cover it (#5061).
 
 ## 0.57.1 (2026-12-02)
 

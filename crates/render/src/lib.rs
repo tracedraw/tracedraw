@@ -345,6 +345,23 @@ pub struct RenderOptions {
     pub paper: bool,
 }
 
+/// The whole pixels of the white paper for a page at `at` (pixels): a
+/// pixel inside each edge, so the paper never covers what the window
+/// draws just outside the page (its border, #5061).
+fn paper_pixels(at: Rect) -> Rect {
+    let r = Rect::new(
+        at.x0.min(at.x1).ceil() + 1.0,
+        at.y0.min(at.y1).ceil() + 1.0,
+        at.x0.max(at.x1).floor() - 1.0,
+        at.y0.max(at.y1).floor() - 1.0,
+    );
+    if r.x1 > r.x0 && r.y1 > r.y0 {
+        r
+    } else {
+        Rect::ZERO
+    }
+}
+
 impl Default for RenderOptions {
     fn default() -> Self {
         RenderOptions {
@@ -1572,8 +1589,11 @@ fn render_page_whole_layers(
         }
     };
     // White paper under the objects, for merge modes to mix with (#4787).
+    // It stays a pixel inside the page's edge: the window draws its own
+    // paper and the page border just outside it, and paper that reached
+    // a pixel past the edge covered the border's left side (#5061).
     if opts.paper && !rest_hidden {
-        let at = screen.transform_rect_bbox(page.rect());
+        let at = paper_pixels(screen.transform_rect_bbox(page.rect()));
         if let Some(rect) = tiny_skia::Rect::from_ltrb(at.x0 as f32, at.y0 as f32, at.x1 as f32, at.y1 as f32) {
             let mut paint = tiny_skia::Paint::default();
             paint.set_color(SkColor::WHITE);
@@ -8404,6 +8424,44 @@ mod tests {
         assert_eq!(px(&img, 25.0, 20.0), [255, 0, 0], "red over the black");
         let paper = px(&img, 50.0, 20.0);
         assert!(paper.iter().all(|c| *c > 245), "white over the paper: {paper:?}");
+    }
+
+    /// The white paper under the objects stays a pixel inside the page's
+    /// edges, wherever the edges fall between pixels: the window draws
+    /// the page border just outside the page, and paper a pixel past
+    /// the edge covered the border's left side (#5061).
+    #[test]
+    fn the_white_paper_stays_inside_the_page_edges() {
+        let (doc, page) = doc_with(Vec::new());
+        for (ox, oy) in [(20.0, 230.0), (20.4, 230.6), (20.6, 229.4), (19.5, 230.5)] {
+            let opts = RenderOptions {
+                width: 300,
+                height: 300,
+                view: ViewTransform {
+                    zoom: 2.0,
+                    origin_x: ox,
+                    origin_y: oy,
+                    stretch_y: 1.0,
+                },
+                paper: true,
+                ..RenderOptions::default()
+            };
+            let img = render_page(&doc, page, &opts).expect("render");
+            let alpha = |x: u32, y: u32| img.pixel(x, y).expect("pixel").alpha();
+            // The page: x from ox to ox + 200, y from oy - 200 to oy.
+            let (l, r) = (ox.floor() as u32, (ox + 200.0).ceil() as u32 - 1);
+            let (t, b) = ((oy - 200.0).floor() as u32, oy.ceil() as u32 - 1);
+            let my = ((t + b) / 2) as u32;
+            let mx = ((l + r) / 2) as u32;
+            for x in [l.saturating_sub(1), l, r, r + 1] {
+                assert_eq!(alpha(x, my), 0, "({ox}, {oy}) column {x}");
+            }
+            for y in [t.saturating_sub(1), t, b, b + 1] {
+                assert_eq!(alpha(mx, y), 0, "({ox}, {oy}) row {y}");
+            }
+            assert_eq!(alpha(l + 2, my), 255, "({ox}, {oy}) paper");
+            assert_eq!(alpha(mx, t + 2), 255, "({ox}, {oy}) paper");
+        }
     }
 
     /// An object with a fountain transparency casts the whole shadow
