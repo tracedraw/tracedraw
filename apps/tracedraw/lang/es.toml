@@ -13453,3 +13453,5 @@ edit_fill.folder_names = "Mostrar nombres de archivo" # mt
 edit_fill.folder_none = "Elija una carpeta de imágenes para verlas aquí; un clic en una la convierte en el mosaico." # mt
 docker.props_layer_effects = "Efectos apilables también aquí" # mt
 docker.props_layer_effects_desc = "Muestra los efectos apilables del panel Efectos (bisel, sombras, resplandores, desenfoque y más) con sus ajustes en esta sección, para añadirlos sin abrir el panel Efectos." # mt
+menu.bitmaps.quick_trace_desc = "Calca al instante con los ajustes elegidos para la imagen: arte lineal, colores planos o foto." # mt
+menu.bitmaps.quick_silhouette_trace_desc = "Una forma negra de todo lo que muestra una imagen con fondo transparente, lista para un contorno de corte." # mt

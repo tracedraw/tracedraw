@@ -21,6 +21,15 @@ fn ci(ui: &mut Ui, close: &mut bool, key: &str, shortcut: &str, enabled: bool) -
     r
 }
 
+/// [`ci`] with the item's description in a hover tip.
+fn ci_described(ui: &mut Ui, close: &mut bool, key: &str, enabled: bool) -> bool {
+    let r = crate::ui::menus::item_described(ui, key, "", enabled);
+    if r {
+        *close = true;
+    }
+    r
+}
+
 /// [`ci`] with a hover tip for the greyed row.
 fn ci_tip(ui: &mut Ui, close: &mut bool, key: &str, enabled: bool, tip: Option<&str>) -> bool {
     let r = crate::ui::menus::item_tip(ui, key, "", enabled, tip);
@@ -728,7 +737,7 @@ fn object_menu_for(app: &mut App, ui: &mut Ui, close: &mut bool, source: Option<
                     let last = app.last_trace.is_some();
                     crate::ui::context_menu_filter::ordered_menu! { ui;
                         "menu.bitmaps.quick_trace" => {
-                            if ci(ui, close, "menu.bitmaps.quick_trace", "", true) {
+                            if ci_described(ui, close, "menu.bitmaps.quick_trace", true) {
                                 app.quick_trace();
                             }
                         }
@@ -757,7 +766,7 @@ fn object_menu_for(app: &mut App, ui: &mut Ui, close: &mut bool, source: Option<
                                         continue;
                                     };
                                     let preset = *preset;
-                                    if ci(ui, close, key, "", true) {
+                                    if ci_described(ui, close, key, true) {
                                         app.open_trace(preset);
                                     }
                                 }
@@ -777,7 +786,7 @@ fn object_menu_for(app: &mut App, ui: &mut Ui, close: &mut bool, source: Option<
                                         continue;
                                     };
                                     let preset = *preset;
-                                    if ci(ui, close, key, "", true) {
+                                    if ci_described(ui, close, key, true) {
                                         app.open_trace(preset);
                                     }
                                 }

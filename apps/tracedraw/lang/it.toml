@@ -13453,3 +13453,5 @@ edit_fill.folder_names = "Mostra i nomi dei file" # mt
 edit_fill.folder_none = "Scegli una cartella di immagini per vederle qui; un clic su una la rende la piastrella." # mt
 docker.props_layer_effects = "Effetti impilabili anche qui" # mt
 docker.props_layer_effects_desc = "Mostra gli effetti impilabili del pannello Effetti (smusso, ombre, bagliori, sfocatura e altri) con le loro impostazioni in questa sezione, per aggiungerli senza aprire il pannello Effetti." # mt
+menu.bitmaps.quick_trace_desc = "Vettorizza subito con le impostazioni scelte per l'immagine: disegno al tratto, colori piatti o foto." # mt
+menu.bitmaps.quick_silhouette_trace_desc = "Una forma nera di tutto ciò che mostra un'immagine con sfondo trasparente, pronta per un contorno di taglio." # mt

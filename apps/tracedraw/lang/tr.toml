@@ -13453,3 +13453,5 @@ edit_fill.folder_names = "Dosya adlarını göster" # mt
 edit_fill.folder_none = "Resimlerin burada görünmesi için bir resim klasörü seçin; birine tıklamak onu döşeme yapar." # mt
 docker.props_layer_effects = "Üst üste eklenen efektler burada da" # mt
 docker.props_layer_effects_desc = "Efektler panelindeki üst üste eklenebilen efektleri (eğim, gölgeler, parıltılar, bulanıklık ve diğerleri) ayarlarıyla bu bölümde gösterir; Efektler panelini açmadan eklenebilirler." # mt
+menu.bitmaps.quick_trace_desc = "Resme göre seçilen ayarlarla hemen izler: çizgi çizim, düz renkler veya fotoğraf." # mt
+menu.bitmaps.quick_silhouette_trace_desc = "Saydam arka planlı bir resmin gösterdiği her şeyin tek siyah şekli, kesim konturu için hazır." # mt

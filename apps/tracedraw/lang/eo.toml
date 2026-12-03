@@ -13446,3 +13446,5 @@ edit_fill.folder_names = "Montri dosiernomojn" # mt
 edit_fill.folder_none = "Elektu dosierujon de bildoj por vidi ilin ĉi tie; klako sur unu faras ĝin la kahelo." # mt
 docker.props_layer_effects = "Stakeblaj efikoj ankaŭ ĉi tie" # mt
 docker.props_layer_effects_desc = "Montras la stakeblajn efikojn de la panelo Efikoj (bevelo, ombroj, brilo, malklarigo kaj pli) kun iliaj agordoj en ĉi tiu sekcio, por aldoni ilin sen malfermi la panelon Efikoj." # mt
+menu.bitmaps.quick_trace_desc = "Vektorigas tuj per la agordoj elektitaj por la bildo: linia desegno, plataj koloroj aŭ foto." # mt
+menu.bitmaps.quick_silhouette_trace_desc = "Unu nigra formo de ĉio, kion montras bildo kun travidebla fono, preta por tranĉa konturo." # mt

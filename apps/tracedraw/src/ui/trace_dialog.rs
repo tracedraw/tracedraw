@@ -299,6 +299,41 @@ fn combo<T: PartialEq + Copy>(
     changed
 }
 
+/// The image types of one trace type: each row with its picture and a
+/// tip saying what it is for (#5085).
+fn preset_combo(ui: &mut Ui, width: f32, value: &mut Preset, all: &[Preset]) -> bool {
+    use crate::ui::tips::RichTip;
+    let id = "image_type";
+    let mut changed = false;
+    let resp = crate::ui::keynav::ComboBox::from_id_salt(id)
+        .selected_text(preset_name(*value))
+        .width(width)
+        .show_ui(ui, |ui| {
+            for v in all {
+                let row = ui
+                    .add(
+                        crate::ui::btn_icons::Ib::selectable_text(
+                            *value == *v,
+                            v.key(),
+                            preset_name(*v),
+                        ),
+                    )
+                    .rich_tip(format!(
+                        "{}\n{}",
+                        preset_name(*v),
+                        tr(&format!("{}_desc", v.key()))
+                    ));
+                if row.clicked() && *value != *v {
+                    *value = *v;
+                    changed = true;
+                }
+            }
+        })
+        .response;
+    mark(ui, id, resp.rect);
+    changed
+}
+
 /// The Trace Bitmap dialog.
 pub fn trace_dialog(app: &mut App, ctx: &Context, st: &mut TraceState, close: &mut bool) {
     let before = st.settings.clone();
@@ -720,14 +755,8 @@ fn settings_tab(app: &mut App, ui: &mut Ui, st: &mut TraceState) {
                 ui,
                 crate::ui::tips::keyed("dialog.trace_image_type"),
                 |ui| {
-                    if combo(
-                        ui,
-                        "image_type",
-                        w,
-                        &mut preset,
-                        Preset::of_type(st.settings.centerline),
-                        preset_name,
-                    ) && preset != st.preset
+                    if preset_combo(ui, w, &mut preset, Preset::of_type(st.settings.centerline))
+                        && preset != st.preset
                     {
                         st.choose_preset(preset, &prefs);
                     }

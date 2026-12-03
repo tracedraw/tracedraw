@@ -13453,3 +13453,5 @@ edit_fill.folder_names = "ファイル名を表示" # mt
 edit_fill.folder_none = "画像のフォルダーを選ぶとここに表示されます。クリックした画像がタイルになります。" # mt
 docker.props_layer_effects = "重ねられる効果もここに表示" # mt
 docker.props_layer_effects_desc = "効果パネルの重ねられる効果（ベベル、影、光彩、ぼかしなど）を設定とともにこのセクションに表示し、効果パネルを開かずに追加できるようにします。" # mt
+menu.bitmaps.quick_trace_desc = "画像に合わせて選んだ設定ですぐにトレースします: 線画、ベタ塗り、写真。" # mt
+menu.bitmaps.quick_silhouette_trace_desc = "背景が透明な画像に表示されているものすべてを 1 つの黒い形にします。カット用の輪郭にすぐ使えます。" # mt

@@ -37,6 +37,20 @@ with the last trace's settings, no dialog), Open Last Trace Settings
 presets; a bitmap's right-click menu has the same (#452, `ops2::tests::the_last_trace_can_be_repeated_and_reopened`).
 The last trace is kept for the session.
 
+The menus list one preset for each kind of picture, and the dialog each
+opens lists them all in its Image type list (#5085): Outline has Line
+Art, Logo and Photo (High Detail); Centerline has Technical Drawing and
+Sketch. Automatic (Quick Trace) needs no choice:
+it takes the settings from the picture (see Photos below). The Trace
+button of a bitmap's property bar lists the same in groups: Quick Trace
+and Quick Silhouette Trace, then Outline and Centerline under their
+names. Each entry has a picture of the kind of result it gives (a black
+shape, a ring in black and white, two flat colours, a framed landscape,
+hairlines over a square and circle, drawn wavy lines) and a tip saying
+what it is for, in the property bar's list, Image > Trace, the
+right-click menu and the dialog's Image type list
+(`ui::menus::tests::every_trace_entry_has_its_own_picture_and_a_description`).
+
 ### Progress window
 
 Automatic, Repeat Last Trace and the dialog's OK (when its preview has
@@ -875,6 +889,48 @@ on the Colors tab makes its region flat.
 Logo: detail 75, smoothing 20, 16 colours (50, 25, 8 before: letters
 melted and slogans were lost). Detailed logo: detail 90, smoothing 15,
 32 colours (75, 20, 24 before).
+
+## Photos
+
+A picture counts as a photo (`trace::is_photo`) when its eight commonest
+colours (of 4096, sixteen steps a channel) hold less than half of its
+opaque pixels and at least a quarter of them differ a little (4 to 39
+in a channel) from the pixel beside them: many colours and grain. A
+drawing of flat colours fails the first, a smooth gradient the second.
+At most about 160,000 pixels are looked at, evenly spread.
+
+- The Optimized preset, which Quick Trace uses, traces a photo with the
+  colours and smoothing of Photo (High Detail) (96 colours, smoothing
+  15), unless its colours or colour mode were changed
+  (`trace::photo_tests::the_automatic_preset_takes_photo_colours_for_a_photo`).
+- Before the colours are chosen the grain is evened out, at a detail
+  under the one that keeps noise and when the picture is not enlarged:
+  twice, each pixel becomes the mean of the pixels within two of it
+  that are within 24 of it in every channel, so a surface becomes one
+  colour and the edge between two surfaces stays as sharp as it was
+  (`evening_removes_grain_and_keeps_edges`). Drawings are left as they
+  are: evening them moved their edges.
+- Remove > Background colour, found automatically, removes nothing from
+  a photo: its pale backdrop is part of the picture and removing it
+  left holes all over (`a_photo_keeps_its_backdrop`). A background
+  colour specified in the dialog is still removed.
+
+## Compressed drawings
+
+A picture that is no photo yet has at least 7% of grainy pixels is a
+drawing saved with lossy compression (`trace::is_compressed`). Beside
+its strong edges it carries ripples that become specks of their own
+colour. When it is not enlarged, a patch small enough to be a speck
+with one colour all round it joins that colour when another colour
+lies within 6 pixels of its box, the patch is no more unlike its
+surround than 0.8 times what that colour is, and it differs from its
+surround along the line to that colour (at most half of the difference
+off it; a difference under 24 has no direction and counts as a shade).
+The glint in an eye, brighter than anything near it, a dot of a hue of
+its own and a speck far from every edge stay
+(`ripples_beside_an_edge_join_what_surrounds_them`). A drawing saved at
+quality 40 traced with Logo went from 2440 nodes to about 2100, with
+Clipart from 1792 to about 1530.
 
 ## Best settings (Optimized, Best optimization)
 

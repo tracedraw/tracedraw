@@ -13448,3 +13448,5 @@ edit_fill.folder_names = "Hiện tên tệp" # mt
 edit_fill.folder_none = "Chọn một thư mục ảnh để xem chúng ở đây; nhấp vào một ảnh sẽ biến nó thành ô mẫu." # mt
 docker.props_layer_effects = "Hiệu ứng xếp chồng cũng ở đây" # mt
 docker.props_layer_effects_desc = "Hiện các hiệu ứng xếp chồng của bảng Hiệu ứng (vát cạnh, đổ bóng, phát sáng, làm mờ và khác) cùng thiết lập trong mục này, để thêm mà không cần mở bảng Hiệu ứng." # mt
+menu.bitmaps.quick_trace_desc = "Dò nét ngay với các cài đặt được chọn cho ảnh: nét vẽ, màu phẳng hoặc ảnh chụp." # mt
+menu.bitmaps.quick_silhouette_trace_desc = "Một hình màu đen của mọi thứ mà ảnh có nền trong suốt hiển thị, sẵn sàng cho đường viền cắt." # mt

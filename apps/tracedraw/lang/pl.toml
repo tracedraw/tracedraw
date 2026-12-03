@@ -13453,3 +13453,5 @@ edit_fill.folder_names = "Pokaż nazwy plików" # mt
 edit_fill.folder_none = "Wybierz folder z obrazami, aby zobaczyć je tutaj; kliknięcie jednego czyni go kafelkiem." # mt
 docker.props_layer_effects = "Efekty warstwowe także tutaj" # mt
 docker.props_layer_effects_desc = "Pokazuje efekty warstwowe z panelu Efekty (fazowanie, cienie, poświaty, rozmycie i inne) z ich ustawieniami w tej sekcji, aby można je było dodać bez otwierania panelu Efekty." # mt
+menu.bitmaps.quick_trace_desc = "Obrysowuje od razu z ustawieniami dobranymi do obrazu: rysunek kreskowy, płaskie kolory lub zdjęcie." # mt
+menu.bitmaps.quick_silhouette_trace_desc = "Jeden czarny kształt wszystkiego, co pokazuje obraz z przezroczystym tłem, gotowy pod kontur cięcia." # mt

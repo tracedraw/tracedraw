@@ -424,6 +424,79 @@ const SAMPLES: usize = 4;
 /// node for each pixel of the samples' sides.
 const NODE_COST: f64 = 0.3;
 
+/// The most pixels [`is_photo`] looks at: every nth of a larger picture.
+const PHOTO_LOOK: usize = 160_000;
+/// A picture is a photo when its eight commonest colours (sixteen
+/// levels a channel) hold less than this share of it, and at least
+/// [`PHOTO_GRAIN`] of its pixels differ a little from the one beside
+/// them: a drawing is mostly a few flat colours, and the steps of a
+/// drawn gradient are smaller than a photo's grain.
+const PHOTO_TOP: f64 = 0.5;
+const PHOTO_GRAIN: f64 = 0.25;
+/// The grain: a difference of at least this much and less than
+/// [`PHOTO_EDGE`] in a channel.
+const PHOTO_GRAIN_LEAST: i32 = 4;
+const PHOTO_EDGE: i32 = 40;
+
+/// Whether `img` is a photo (or painted like one) and no drawing of
+/// flat colours: what the Optimized preset and Quick Trace choose the
+/// colours by.
+pub fn is_photo(img: &RgbaImage) -> bool {
+    spread_and_grain(img).is_some_and(|(top, grain)| top < PHOTO_TOP && grain >= PHOTO_GRAIN)
+}
+
+/// The share of grainy pixels ([`PHOTO_GRAIN_LEAST`]) from which a
+/// picture that is no photo counts as compressed: the ripples a lossy
+/// format leaves beside every edge.
+const COMPRESSED_GRAIN: f64 = 0.07;
+
+/// Whether `img` is a drawing saved with lossy compression: no photo,
+/// yet grainy.
+fn is_compressed(img: &RgbaImage) -> bool {
+    spread_and_grain(img)
+        .is_some_and(|(top, grain)| grain >= COMPRESSED_GRAIN && !(top < PHOTO_TOP && grain >= PHOTO_GRAIN))
+}
+
+/// The share of `img`'s opaque pixels its eight commonest colours hold
+/// and the share that differ a little from the pixel beside them; none
+/// for a picture too small to tell.
+fn spread_and_grain(img: &RgbaImage) -> Option<(f64, f64)> {
+    let (w, h) = (img.width() as usize, img.height() as usize);
+    if w < 2 || h < 2 {
+        return None;
+    }
+    let step = ((w * h) as f64 / PHOTO_LOOK as f64).sqrt().ceil().max(1.0) as usize;
+    let mut bins = vec![0u32; 4096];
+    let (mut seen, mut grain) = (0u32, 0u32);
+    for y in (0..h).step_by(step) {
+        for x in (0..w - 1).step_by(step) {
+            let p = img.get_pixel(x as u32, y as u32);
+            if p[3] < 128 {
+                continue;
+            }
+            seen += 1;
+            let bin = ((p[0] as usize >> 4) << 8) | ((p[1] as usize >> 4) << 4) | (p[2] as usize >> 4);
+            if let Some(b) = bins.get_mut(bin) {
+                *b += 1;
+            }
+            let q = img.get_pixel(x as u32 + 1, y as u32);
+            let d = (0..3)
+                .map(|k| (p[k] as i32 - q[k] as i32).abs())
+                .max()
+                .unwrap_or(0);
+            if q[3] >= 128 && (PHOTO_GRAIN_LEAST..PHOTO_EDGE).contains(&d) {
+                grain += 1;
+            }
+        }
+    }
+    if seen < 400 {
+        return None;
+    }
+    bins.sort_unstable_by(|a, b| b.cmp(a));
+    let top: u32 = bins.iter().take(8).sum();
+    Some((top as f64 / seen as f64, grain as f64 / seen as f64))
+}
+
 /// The settings `s` with the detail that draws `img` best: each
 /// detail of [`OPTIMIZE_DETAILS`] traces samples of the picture at its
 /// own size (the [`SAMPLES`] squares of its art with the most edges, or
@@ -438,6 +511,15 @@ pub fn optimize(img: &RgbaImage, s: &Settings, cancel: Option<&Cancel>) -> Optio
     base.optimize = false;
     if s.centerline {
         return Some(base);
+    }
+    // A photo traced with the preset as it comes takes the photo
+    // preset's colours and smoothing: thirty-two colours draw a drawing,
+    // not a face. A colour count the user set stays.
+    let own = Preset::Optimized.settings();
+    if s.mode == own.mode && s.colors == own.colors && is_photo(img) {
+        let photo = Preset::HighQualityImage.settings();
+        base.colors = photo.colors;
+        base.smoothing = photo.smoothing;
     }
     let samples = samples_of(img);
     if samples.is_empty() {
@@ -800,6 +882,16 @@ fn outline(img: &RgbaImage, s: &Settings, cancel: Option<&Cancel>) -> Option<Vec
     for _ in 0..denoise_passes(s.detail) {
         quiet = denoise(&quiet, cancel)?;
     }
+    // A photo's grain makes the line between two shades of a soft
+    // surface ragged and speckled: it is evened out inside each
+    // surface, across no edge, so skin and sky come out as calm
+    // shapes while eyes and lettering keep their place.
+    let photo = s.mode != ColorMode::BlackWhite && enlarged <= 1.0 && is_photo(img);
+    if photo && s.detail < NOISE_STAYS {
+        for _ in 0..PHOTO_EVEN_PASSES {
+            quiet = evened(&quiet, cancel)?;
+        }
+    }
     let mut src = if s.detail < 50.0 {
         image::imageops::blur(&quiet, (50.0 - s.detail as f32) / 25.0)
     } else {
@@ -1057,7 +1149,8 @@ fn outline(img: &RgbaImage, s: &Settings, cancel: Option<&Cancel>) -> Option<Vec
     // the colour beside them they are a shade of (#5087).
     if speck_area(s.detail) > 1 && !black_white {
         let most = area((3 * speck_area(s.detail)).max(EDGE_SPECK_AREA));
-        join_edge_specks(&mut labels, w, h, &palette, most);
+        let ringing = enlarged <= 1.0 && is_compressed(img);
+        join_edge_specks(&mut labels, w, h, &palette, most, ringing);
     }
     // The one-pixel bumps and notches left along the edges go, so the
     // curves fitted to them are smooth (#1250).
@@ -1127,6 +1220,9 @@ fn outline(img: &RgbaImage, s: &Settings, cancel: Option<&Cancel>) -> Option<Vec
             // And only paper: a dark or strongly coloured surround is part
             // of the design (the dark square behind a gold emblem), kept
             // unless its colour is specified (#2928).
+            // A photo has no paper: the pale wall or sky along its edge
+            // is part of it, and stays unless its colour is specified.
+            None if photo => None,
             None => border_counts
                 .iter()
                 .enumerate()
@@ -1580,6 +1676,32 @@ const STEPPED_SHARE: f64 = 0.97;
 /// each other.
 const EDGE_SPECK_AREA: usize = 12;
 const EDGE_SPECK_NEAR: f64 = 0.35;
+/// How far (pixels) from a patch with one colour round it an edge is
+/// looked for in a compressed picture, and how unlike that colour the
+/// patch may be, as a share of how unlike it the colour across the edge
+/// is, to be a ripple of the edge.
+const RING_REACH: usize = 6;
+const RING_NEAR: f64 = 0.8;
+
+/// Whether `own` differs from `round` along the way from `round` to
+/// `across` (lighter or darker on that line, as a ripple of the edge
+/// between the two is) and not by a hue of its own: at most
+/// [`RING_ASIDE`] of the difference lies off the line. A difference
+/// too small to have a direction ([`RING_FAINT`]) counts as a shade.
+fn is_shade_towards(own: [u8; 3], round: [u8; 3], across: [u8; 3]) -> bool {
+    let v: [f64; 3] = std::array::from_fn(|k| own[k] as f64 - round[k] as f64);
+    let u: [f64; 3] = std::array::from_fn(|k| across[k] as f64 - round[k] as f64);
+    let vv: f64 = v.iter().map(|a| a * a).sum();
+    let uu: f64 = u.iter().map(|a| a * a).sum();
+    if vv <= RING_FAINT * RING_FAINT || uu <= 0.0 {
+        return true;
+    }
+    let along: f64 = v.iter().zip(&u).map(|(a, b)| a * b).sum();
+    let aside = (vv - along * along / uu).max(0.0);
+    aside <= RING_ASIDE * RING_ASIDE * vv
+}
+const RING_ASIDE: f64 = 0.5;
+const RING_FAINT: f64 = 24.0;
 
 /// The specks along the edges of `labels` (`w` x `h`) joined to the
 /// region beside them: a patch of at most `most` pixels that lies
@@ -1589,7 +1711,14 @@ const EDGE_SPECK_NEAR: f64 = 0.35;
 /// a part of the drawing. A patch with one colour all round it (the
 /// glint in an eye) stays, and so does one whose colour is its own (a
 /// red dot between yellow and black).
-fn join_edge_specks(labels: &mut [usize], w: usize, h: usize, palette: &[[u8; 3]], most: usize) {
+fn join_edge_specks(
+    labels: &mut [usize],
+    w: usize,
+    h: usize,
+    palette: &[[u8; 3]],
+    most: usize,
+    ringing: bool,
+) {
     if labels.len() != w * h || most == 0 {
         return;
     }
@@ -1639,7 +1768,47 @@ fn join_edge_specks(labels: &mut [usize], w: usize, h: usize, palette: &[[u8; 3]
                 small = false;
             }
         }
-        if !small || beside.len() < 2 {
+        if !small || beside.is_empty() {
+            continue;
+        }
+        if beside.len() == 1 {
+            // One colour all round it. In a compressed picture a patch
+            // within a few pixels of an edge, no more unlike the colour
+            // round it than the colour across that edge is, is a ripple
+            // of the edge; the glint in an eye, brighter than anything
+            // near it, stays.
+            if !ringing {
+                continue;
+            }
+            let round = beside[0].0;
+            let (mut x0, mut y0, mut x1, mut y1) = (w, h, 0usize, 0usize);
+            for &i in &patch {
+                let (x, y) = (i % w, i / w);
+                (x0, y0, x1, y1) = (x0.min(x), y0.min(y), x1.max(x), y1.max(y));
+            }
+            let (x0, y0) = (x0.saturating_sub(RING_REACH), y0.saturating_sub(RING_REACH));
+            let (x1, y1) = ((x1 + RING_REACH).min(w - 1), (y1 + RING_REACH).min(h - 1));
+            let d = distance2(palette[own], palette[round]) as f64;
+            let mut ripple = false;
+            'near: for y in y0..=y1 {
+                for x in x0..=x1 {
+                    let l = labels[y * w + x];
+                    if l != own && l != round && l < palette.len() {
+                        let across = distance2(palette[l], palette[round]) as f64;
+                        if d.sqrt() <= RING_NEAR * across.sqrt()
+                            && is_shade_towards(palette[own], palette[round], palette[l])
+                        {
+                            ripple = true;
+                            break 'near;
+                        }
+                    }
+                }
+            }
+            if ripple {
+                for &i in &patch {
+                    labels[i] = round;
+                }
+            }
             continue;
         }
         beside.sort_by(|a, b| b.1.cmp(&a.1));
@@ -3843,6 +4012,69 @@ fn nearer_first(c: [u8; 3], a: [u8; 3], b: [u8; 3]) -> bool {
     2 * dot < len2
 }
 
+/// How far (pixels) either side [`evened`] looks, how near (the
+/// largest difference in a channel) a pixel must be to the one in the
+/// middle to count as the same surface, and how many times a photo
+/// goes through it.
+const PHOTO_EVEN_REACH: i64 = 2;
+const PHOTO_EVEN_NEAR: i32 = 24;
+const PHOTO_EVEN_PASSES: usize = 2;
+
+/// `img` with each pixel the mean of those around it that are nearly
+/// its colour: grain goes from inside a surface, and an edge, across
+/// which the colours differ by more, stays as sharp as it was. Alpha
+/// is left as it is, and transparent pixels take no part. `None` once
+/// `cancel` is set.
+fn evened(img: &RgbaImage, cancel: Option<&Cancel>) -> Option<RgbaImage> {
+    let (w, h) = (img.width() as usize, img.height() as usize);
+    let mut out = img.clone();
+    if w < 3 || h < 3 {
+        return Some(out);
+    }
+    let px: &[u8] = img.as_raw();
+    let rows: &mut [u8] = &mut out;
+    par_chunks(rows, w * 4 * 16, |start, part| {
+        if cancelled(cancel) {
+            return;
+        }
+        for (k, o) in part.chunks_exact_mut(4).enumerate() {
+            let i = start / 4 + k;
+            let (x, y) = ((i % w) as i64, (i / w) as i64);
+            let own = &px[i * 4..i * 4 + 4];
+            if own[3] < 128 {
+                continue;
+            }
+            let (mut sum, mut n) = ([0u32; 3], 0u32);
+            for dy in -PHOTO_EVEN_REACH..=PHOTO_EVEN_REACH {
+                for dx in -PHOTO_EVEN_REACH..=PHOTO_EVEN_REACH {
+                    let (nx, ny) = (x + dx, y + dy);
+                    if nx < 0 || ny < 0 || nx >= w as i64 || ny >= h as i64 {
+                        continue;
+                    }
+                    let j = (ny as usize * w + nx as usize) * 4;
+                    let q = &px[j..j + 4];
+                    if q[3] < 128 || (0..3).any(|c| (q[c] as i32 - own[c] as i32).abs() > PHOTO_EVEN_NEAR) {
+                        continue;
+                    }
+                    for c in 0..3 {
+                        sum[c] += q[c] as u32;
+                    }
+                    n += 1;
+                }
+            }
+            if n > 0 {
+                for c in 0..3 {
+                    o[c] = ((sum[c] + n / 2) / n) as u8;
+                }
+            }
+        }
+    });
+    if cancelled(cancel) {
+        return None;
+    }
+    Some(out)
+}
+
 /// `img` with the noise of photos and compressed images taken out (#611):
 /// each colour channel of each pixel becomes the middle value of the
 /// pixel and its four edge neighbours (a median over a plus-shaped
@@ -5503,7 +5735,7 @@ mod tests {
         for (x, y, l) in [(9, 2, 2), (9, 3, 2), (9, 6, 3), (9, 7, 3)] {
             labels[y * w + x] = l;
         }
-        join_edge_specks(&mut labels, w, h, &palette, 12);
+        join_edge_specks(&mut labels, w, h, &palette, 12, false);
         assert_eq!(labels[2 * w + 9], 1);
         assert_eq!(labels[3 * w + 9], 1);
         assert_eq!(labels[6 * w + 9], 3);
@@ -5512,7 +5744,7 @@ mod tests {
         let mut wide: Vec<usize> = (0..w * h).map(|i| if i % w >= 10 { 1 } else { 2 }).collect();
         wide[0] = 0;
         let before = wide.clone();
-        join_edge_specks(&mut wide, w, h, &palette, 12);
+        join_edge_specks(&mut wide, w, h, &palette, 12, false);
         assert_eq!(wide, before);
     }
 
@@ -8317,5 +8549,161 @@ mod color_tolerance_tests {
         assert_eq!(tolerance_reach(0.0), 0.0);
         assert!((tolerance_reach(10.0) - 44.17).abs() < 0.01);
         assert_eq!(tolerance_reach(f64::NAN), 0.0);
+    }
+
+}
+
+#[cfg(test)]
+mod photo_tests {
+    use super::*;
+    use image::{ImageBuffer, Rgba};
+    use tracedraw_core::geometry::Shape as _;
+
+    /// A drawing of three flat colours.
+    fn logo_image() -> RgbaImage {
+        ImageBuffer::from_fn(200, 200, |x, y| {
+            let d = (x as f64 - 100.0).hypot(y as f64 - 100.0);
+            if d < 40.0 {
+                Rgba([220, 30, 30, 255])
+            } else if d < 70.0 {
+                Rgba([20, 60, 160, 255])
+            } else {
+                Rgba([255, 255, 255, 255])
+            }
+        })
+    }
+
+    /// A picture like a photo: colours that change everywhere, grain on
+    /// top, and a pale grainy backdrop round the border.
+    fn photo_like(n: u32) -> RgbaImage {
+        let grain = |x: u32, y: u32, k: u32| -> i32 {
+            let h = (x.wrapping_mul(73_856_093) ^ y.wrapping_mul(19_349_663) ^ k.wrapping_mul(83_492_791))
+                .wrapping_mul(2_654_435_761);
+            ((h >> 24) % 17) as i32 - 8
+        };
+        ImageBuffer::from_fn(n, n, |x, y| {
+            let edge = n / 10;
+            let inside = x >= edge && y >= edge && x < n - edge && y < n - edge;
+            let base = if inside {
+                [
+                    30 + (x * 160 / n) as i32,
+                    50 + (y * 150 / n) as i32,
+                    200 - ((x + y) * 70 / n) as i32,
+                ]
+            } else {
+                [236, 234, 230]
+            };
+            let c = |k: usize| (base[k] + grain(x, y, k as u32)).clamp(0, 255) as u8;
+            Rgba([c(0), c(1), c(2), 255])
+        })
+    }
+
+    /// A photo is told from a drawing by its many colours and its grain
+    /// (#5085): flat art is no photo, and saved with lossy compression
+    /// it counts as compressed, not as a photo.
+    #[test]
+    fn a_photo_is_told_from_a_drawing() {
+        assert!(is_photo(&photo_like(256)));
+        assert!(!is_compressed(&photo_like(256)));
+        assert!(!is_photo(&logo_image()));
+        assert!(!is_compressed(&logo_image()));
+        // Too small to tell: no photo.
+        assert!(!is_photo(&photo_like(8)));
+        // A flat drawing with ripples beside its edge.
+        let rippled: RgbaImage = ImageBuffer::from_fn(200, 200, |x, y| {
+            let v = if x < 100 { 250 } else { 20 };
+            let near = (x as i32 - 100).abs() < 12;
+            let ripple = if near && (x + y) % 2 == 0 { 9 } else { 0 };
+            let v = if x < 100 { v - ripple } else { v + ripple };
+            Rgba([v as u8, v as u8, v as u8, 255])
+        });
+        assert!(!is_photo(&rippled));
+        assert!(is_compressed(&rippled));
+    }
+
+    /// The preset that chooses by itself takes a photo's colours for a
+    /// photo, and keeps its own for a drawing (#5085).
+    #[test]
+    fn the_automatic_preset_takes_photo_colours_for_a_photo() {
+        let own = Preset::Optimized.settings();
+        let photo = Preset::HighQualityImage.settings();
+        let s = optimize(&photo_like(256), &own, None).expect("not cancelled");
+        assert_eq!(s.colors, photo.colors);
+        assert_eq!(s.smoothing, photo.smoothing);
+        let s = optimize(&logo_image(), &own, None).expect("not cancelled");
+        assert_eq!(s.colors, own.colors);
+        // Colours the user set are kept.
+        let mut set = own.clone();
+        set.colors = 12;
+        let s = optimize(&photo_like(256), &set, None).expect("not cancelled");
+        assert_eq!(s.colors, 12);
+    }
+
+    /// A photo's pale backdrop is part of the picture: it is traced,
+    /// not removed as a background (#5085).
+    #[test]
+    fn a_photo_keeps_its_backdrop() {
+        let img = photo_like(256);
+        let t = trace(&img, &Preset::HighQualityImage.settings());
+        let corner = tracedraw_core::geometry::Point::new(4.5, 4.5);
+        assert!(
+            t.iter().any(|s| s.path.contains(corner)),
+            "nothing drawn over the backdrop"
+        );
+    }
+
+    /// The grain inside a surface is evened out and the edge between
+    /// two surfaces stays as sharp as it was.
+    #[test]
+    fn evening_removes_grain_and_keeps_edges() {
+        let img: RgbaImage = ImageBuffer::from_fn(40, 20, |x, y| {
+            let base: i32 = if x < 20 { 60 } else { 190 };
+            let g = ((x * 7 + y * 13) % 11) as i32 - 5;
+            let v = (base + g) as u8;
+            Rgba([v, v, v, 255])
+        });
+        let out = evened(&img, None).expect("not cancelled");
+        let spread = |im: &RgbaImage, x0: u32, x1: u32| {
+            let vals: Vec<i32> = (x0..x1)
+                .flat_map(|x| (3..17).map(move |y| (x, y)))
+                .map(|(x, y)| im.get_pixel(x, y)[0] as i32)
+                .collect();
+            vals.iter().max().copied().unwrap_or(0) - vals.iter().min().copied().unwrap_or(0)
+        };
+        assert!(spread(&out, 3, 17) < spread(&img, 3, 17) / 2);
+        assert!(spread(&out, 23, 37) < spread(&img, 23, 37) / 2);
+        // The step from one side to the other is as high as before.
+        let step = out.get_pixel(20, 10)[0] as i32 - out.get_pixel(19, 10)[0] as i32;
+        assert!(step > 115, "the edge was blurred: {step}");
+        assert_eq!(out.get_pixel(5, 5)[3], 255);
+    }
+
+    /// In a compressed picture a small patch inside one colour, within
+    /// a few pixels of an edge and no more unlike its surround than the
+    /// colour across the edge, is a ripple and joins the surround; far
+    /// from every edge, or brighter than anything near (a glint), it
+    /// stays, and so do all in a picture that is not compressed.
+    #[test]
+    fn ripples_beside_an_edge_join_what_surrounds_them() {
+        let (w, h) = (40usize, 12usize);
+        let palette = [[250, 250, 250], [20, 20, 20], [200, 200, 200], [255, 40, 40]];
+        let base: Vec<usize> = (0..w * h).map(|i| (i % w >= 30) as usize).collect();
+        let mut labels = base.clone();
+        // A grey ripple 3 px from the edge, the same grey far from it,
+        // and a patch inside the dark side more unlike it than the white
+        // across the edge is.
+        labels[3 * w + 26] = 2;
+        labels[4 * w + 26] = 2;
+        labels[8 * w + 5] = 2;
+        labels[6 * w + 34] = 3;
+        let marked = labels.clone();
+        join_edge_specks(&mut labels, w, h, &palette, 12, true);
+        assert_eq!(labels[3 * w + 26], 0);
+        assert_eq!(labels[4 * w + 26], 0);
+        assert_eq!(labels[8 * w + 5], 2, "far from every edge");
+        assert_eq!(labels[6 * w + 34], 3, "a colour of its own");
+        let mut plain = marked.clone();
+        join_edge_specks(&mut plain, w, h, &palette, 12, false);
+        assert_eq!(plain, marked);
     }
 }

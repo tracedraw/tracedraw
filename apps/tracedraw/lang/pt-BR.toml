@@ -13453,3 +13453,5 @@ edit_fill.folder_names = "Mostrar nomes dos arquivos" # mt
 edit_fill.folder_none = "Escolha uma pasta de imagens para vê-las aqui; um clique em uma a torna o ladrilho." # mt
 docker.props_layer_effects = "Efeitos empilháveis aqui também" # mt
 docker.props_layer_effects_desc = "Mostra os efeitos empilháveis do painel Efeitos (chanfro, sombras, brilhos, desfoque e outros) com suas configurações nesta seção, para adicioná-los sem abrir o painel Efeitos." # mt
+menu.bitmaps.quick_trace_desc = "Vetoriza na hora com as configurações escolhidas para a imagem: arte de linha, cores chapadas ou foto." # mt
+menu.bitmaps.quick_silhouette_trace_desc = "Uma forma preta de tudo o que uma imagem com fundo transparente mostra, pronta para um contorno de corte." # mt

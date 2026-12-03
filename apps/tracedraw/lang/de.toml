@@ -13453,3 +13453,5 @@ edit_fill.folder_names = "Dateinamen anzeigen" # mt
 edit_fill.folder_none = "Wählen Sie einen Bilderordner, um die Bilder hier zu sehen; ein Klick auf eines macht es zur Kachel." # mt
 docker.props_layer_effects = "Stapelbare Effekte auch hier" # mt
 docker.props_layer_effects_desc = "Zeigt die stapelbaren Effekte des Effekte-Bedienfelds (Abschrägung, Schatten, Leuchten, Weichzeichnen und mehr) mit ihren Einstellungen in diesem Abschnitt, damit sie ohne das Effekte-Bedienfeld hinzugefügt werden können." # mt
+menu.bitmaps.quick_trace_desc = "Zeichnet sofort nach, mit den für das Bild gewählten Einstellungen: Strichzeichnung, Farbflächen oder Foto." # mt
+menu.bitmaps.quick_silhouette_trace_desc = "Eine schwarze Form von allem, was ein Bild mit transparentem Hintergrund zeigt, bereit für eine Schnittkontur." # mt

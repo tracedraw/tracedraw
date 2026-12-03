@@ -13453,3 +13453,5 @@ edit_fill.folder_names = "顯示檔案名稱" # mt
 edit_fill.folder_none = "選擇一個圖片資料夾即可在此看到圖片；按一下其中一張即可將其作為圖塊。" # mt
 docker.props_layer_effects = "此處也顯示可疊加效果" # mt
 docker.props_layer_effects_desc = "在此區段列出效果面板中的可疊加效果（斜角、陰影、光暈、模糊等）及其設定，無需開啟效果面板即可新增。" # mt
+menu.bitmaps.quick_trace_desc = "立即描圖，並依圖片自動選擇設定：線稿、平塗色塊或相片。" # mt
+menu.bitmaps.quick_silhouette_trace_desc = "將透明背景圖片中顯示的全部內容產生一個黑色形狀，可直接用於切割輪廓。" # mt

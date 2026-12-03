@@ -13453,3 +13453,5 @@ edit_fill.folder_names = "Afficher les noms de fichier" # mt
 edit_fill.folder_none = "Choisissez un dossier d'images pour les voir ici ; un clic sur l'une en fait le motif." # mt
 docker.props_layer_effects = "Effets empilables ici aussi" # mt
 docker.props_layer_effects_desc = "Affiche les effets empilables du panneau Effets (biseau, ombres, lueurs, flou, etc.) avec leurs réglages dans cette section, pour les ajouter sans ouvrir le panneau Effets." # mt
+menu.bitmaps.quick_trace_desc = "Vectorise tout de suite avec les réglages choisis pour l'image : dessin au trait, aplats de couleur ou photo." # mt
+menu.bitmaps.quick_silhouette_trace_desc = "Une forme noire de tout ce que montre une image à fond transparent, prête pour un contour de découpe." # mt

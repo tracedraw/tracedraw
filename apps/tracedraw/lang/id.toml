@@ -13453,3 +13453,5 @@ edit_fill.folder_names = "Tampilkan nama berkas" # mt
 edit_fill.folder_none = "Pilih folder gambar untuk melihatnya di sini; klik salah satu menjadikannya ubin." # mt
 docker.props_layer_effects = "Efek bertumpuk juga di sini" # mt
 docker.props_layer_effects_desc = "Menampilkan efek bertumpuk dari panel Efek (bevel, bayangan, pendar, blur, dan lainnya) beserta pengaturannya di bagian ini, agar bisa ditambahkan tanpa membuka panel Efek." # mt
+menu.bitmaps.quick_trace_desc = "Lacak langsung dengan pengaturan yang dipilih untuk gambar: gambar garis, warna datar, atau foto." # mt
+menu.bitmaps.quick_silhouette_trace_desc = "Satu bentuk hitam dari semua yang ditampilkan gambar berlatar transparan, siap untuk kontur potong." # mt

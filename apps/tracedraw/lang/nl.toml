@@ -13453,3 +13453,5 @@ edit_fill.folder_names = "Bestandsnamen tonen" # mt
 edit_fill.folder_none = "Kies een map met afbeeldingen om ze hier te zien; een klik op een afbeelding maakt die de tegel." # mt
 docker.props_layer_effects = "Stapelbare effecten ook hier" # mt
 docker.props_layer_effects_desc = "Toont de stapelbare effecten van het paneel Effecten (afschuining, schaduwen, gloed, vervaging en meer) met hun instellingen in deze sectie, zodat ze zonder het paneel Effecten kunnen worden toegevoegd." # mt
+menu.bitmaps.quick_trace_desc = "Trekt meteen over met de instellingen die bij de afbeelding passen: lijntekening, egale kleuren of foto." # mt
+menu.bitmaps.quick_silhouette_trace_desc = "Eén zwarte vorm van alles wat een afbeelding met transparante achtergrond toont, klaar voor een snijcontour." # mt

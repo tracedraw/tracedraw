@@ -824,6 +824,14 @@ impl Ib {
         b
     }
 
+    /// [`Ib::selectable`] named `text` (a name without its dots).
+    pub fn selectable_text(on: bool, key: &str, text: impl Into<egui::WidgetText>) -> Self {
+        let mut b = Self::with_text(key, text);
+        b.selectable = true;
+        b.selected = on;
+        b
+    }
+
     pub fn selected(mut self, on: bool) -> Self {
         self.selected = on;
         self

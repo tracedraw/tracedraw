@@ -13453,3 +13453,5 @@ edit_fill.folder_names = "显示文件名" # mt
 edit_fill.folder_none = "选择一个图片文件夹即可在此看到图片；单击其中一张即可将其作为图块。" # mt
 docker.props_layer_effects = "此处也显示可叠加效果" # mt
 docker.props_layer_effects_desc = "在此部分列出效果面板中的可叠加效果（斜角、阴影、发光、模糊等）及其设置，无需打开效果面板即可添加。" # mt
+menu.bitmaps.quick_trace_desc = "立即描摹，并按图片自动选择设置：线稿、平涂色块或照片。" # mt
+menu.bitmaps.quick_silhouette_trace_desc = "将透明背景图片中显示的全部内容生成一个黑色形状，可直接用于切割轮廓。" # mt

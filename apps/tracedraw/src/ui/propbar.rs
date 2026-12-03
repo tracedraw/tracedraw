@@ -170,6 +170,12 @@ pub enum Pic {
     BreakLink,
     UpdateLink,
     QuickTrace,
+    TraceSilhouette,
+    TraceLineArt,
+    TraceLogo,
+    TracePhoto,
+    TraceTechnical,
+    TraceSketch,
     NewWindow,
     RefreshWindow,
     CloseWindow,
@@ -264,6 +270,12 @@ pub fn draw_pic(painter: &Painter, r: Rect, pic: Pic, color: Color32) {
         | Pic::BreakLink
         | Pic::UpdateLink
         | Pic::QuickTrace
+        | Pic::TraceSilhouette
+        | Pic::TraceLineArt
+        | Pic::TraceLogo
+        | Pic::TracePhoto
+        | Pic::TraceTechnical
+        | Pic::TraceSketch
         | Pic::NewWindow
         | Pic::RefreshWindow
         | Pic::CloseWindow

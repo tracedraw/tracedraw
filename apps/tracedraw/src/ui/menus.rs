@@ -337,6 +337,13 @@ pub(crate) fn item_tip(
     item_text_tip(ui, &tr(key), shortcut, enabled, menu_icon(key), key, tip)
 }
 
+/// A menu item that says what it is for in a hover tip, greyed or not:
+/// the description kept under `key_desc`.
+pub(crate) fn item_described(ui: &mut Ui, key: &str, shortcut: &str, enabled: bool) -> bool {
+    let tip = tr(&format!("{key}_desc"));
+    item_row(ui, &tr(key), shortcut, enabled, menu_icon(key), key, Some(&tip), true)
+}
+
 /// A menu item with a ready label (a style name, a file).
 pub(crate) fn item_label(ui: &mut Ui, label: &str, shortcut: &str, enabled: bool) -> bool {
     item_text(ui, label, shortcut, enabled, None, label)
@@ -536,26 +543,15 @@ pub const CENTERLINE_TRACES: [(&str, crate::trace::Preset); 2] = [
     ),
 ];
 
-/// The Outline presets.
-pub const OUTLINE_TRACES: [(&str, crate::trace::Preset); 7] = [
+/// The Outline presets the menus list: one for each kind of picture
+/// (black and white, flat colours, a photo). The Trace Bitmap dialog
+/// lists the others too, and Quick Trace picks by itself.
+pub const OUTLINE_TRACES: [(&str, crate::trace::Preset); 3] = [
     ("menu.bitmaps.trace_line_art", crate::trace::Preset::LineArt),
     ("menu.bitmaps.trace_logo", crate::trace::Preset::Logo),
     (
-        "menu.bitmaps.trace_detailed_logo",
-        crate::trace::Preset::DetailedLogo,
-    ),
-    ("menu.bitmaps.trace_clipart", crate::trace::Preset::Clipart),
-    (
-        "menu.bitmaps.trace_low_quality",
-        crate::trace::Preset::LowQualityImage,
-    ),
-    (
         "menu.bitmaps.trace_high_quality",
         crate::trace::Preset::HighQualityImage,
-    ),
-    (
-        "menu.bitmaps.trace_optimized",
-        crate::trace::Preset::Optimized,
     ),
 ];
 
@@ -724,6 +720,21 @@ fn item_text_tip(
     id: &str,
     tip: Option<&str>,
 ) -> bool {
+    item_row(ui, label, shortcut, enabled, icon, id, tip, false)
+}
+
+/// A menu row; its `tip` shows while it is greyed, or `always`.
+#[allow(clippy::too_many_arguments)]
+fn item_row(
+    ui: &mut Ui,
+    label: &str,
+    shortcut: &str,
+    enabled: bool,
+    icon: Option<crate::ui::icons::Action>,
+    id: &str,
+    tip: Option<&str>,
+    always: bool,
+) -> bool {
     if invoke::active() {
         return invoke::hit(id, shortcut, enabled);
     }
@@ -734,6 +745,7 @@ fn item_text_tip(
     let (r, _) = menu_row(ui, label, &shortcut, enabled, Mark::None);
     row_properties(ui, &r, id, enabled);
     let r = match tip {
+        Some(t) if always => r.rich_tip_always(t),
         Some(t) if !enabled => r.rich_tip(t),
         _ => r,
     };
@@ -1045,7 +1057,16 @@ fn menu_pic(key: &str) -> Option<crate::ui::propbar::Pic> {
         "menu.bitmaps.resample" => Pic::Resample,
         "menu.bitmaps.break_link" => Pic::BreakLink,
         "menu.bitmaps.update_from_link" => Pic::UpdateLink,
-        "menu.bitmaps.quick_trace" | "menu.bitmaps.quick_silhouette_trace" => Pic::QuickTrace,
+        // Each trace shows the kind of result it gives (#5085).
+        "menu.bitmaps.quick_trace" | "menu.bitmaps.trace_optimized" => Pic::QuickTrace,
+        "menu.bitmaps.quick_silhouette_trace" => Pic::TraceSilhouette,
+        "menu.bitmaps.trace_line_art" => Pic::TraceLineArt,
+        "menu.bitmaps.trace_logo"
+        | "menu.bitmaps.trace_detailed_logo"
+        | "menu.bitmaps.trace_clipart" => Pic::TraceLogo,
+        "menu.bitmaps.trace_low_quality" | "menu.bitmaps.trace_high_quality" => Pic::TracePhoto,
+        "menu.bitmaps.trace_technical" => Pic::TraceTechnical,
+        "menu.bitmaps.trace_line_drawing" => Pic::TraceSketch,
         "menu.window.new_window" => Pic::NewWindow,
         "menu.window.refresh_window" => Pic::RefreshWindow,
         "menu.window.close_window" => Pic::CloseWindow,
@@ -1973,6 +1994,41 @@ mod tests {
     }
 
     use super::*;
+
+    /// Every trace entry of the menus and of the dialog's list has a
+    /// description for its tip, and the entries of the menus each have a
+    /// picture of their own (#5085).
+    #[test]
+    fn every_trace_entry_has_its_own_picture_and_a_description() {
+        let mut keys = vec![
+            "menu.bitmaps.quick_trace",
+            "menu.bitmaps.quick_silhouette_trace",
+        ];
+        keys.extend(OUTLINE_TRACES.iter().map(|(k, _)| *k));
+        keys.extend(CENTERLINE_TRACES.iter().map(|(k, _)| *k));
+        let mut seen = Vec::new();
+        for key in &keys {
+            let pic = menu_pic(key).unwrap_or_else(|| panic!("{key} has no picture"));
+            assert!(!seen.contains(&pic), "{key} shares its picture");
+            seen.push(pic);
+        }
+        for preset in crate::trace::Preset::ALL {
+            keys.push(preset.key());
+        }
+        for key in keys {
+            assert!(menu_pic(key).is_some(), "{key} has no picture");
+            let desc = format!("{key}_desc");
+            assert_ne!(tr(&desc), desc, "{key} has no description");
+        }
+        // One preset for each kind of picture; the dialog lists the rest.
+        assert_eq!(OUTLINE_TRACES.len() + CENTERLINE_TRACES.len(), 5);
+        for (_, preset) in OUTLINE_TRACES {
+            assert!(!preset.settings().centerline);
+        }
+        for (_, preset) in CENTERLINE_TRACES {
+            assert!(preset.settings().centerline);
+        }
+    }
 
     /// Text > Convert says what the selected text turns into (#4570), in
     /// every language, and the two names differ.
@@ -5664,12 +5720,12 @@ fn bitmaps_menu(app: &mut App, ui: &mut Ui) {
     // Image > Trace: the automatic trace, the last trace again or its
     // settings, and the Centerline and Outline presets.
     sub_if(ui, "menu.bitmaps.trace", has_bitmap, |ui| {
-        if item(ui, "menu.bitmaps.quick_trace", "", has_bitmap) {
+        if item_described(ui, "menu.bitmaps.quick_trace", "", has_bitmap) {
             app.quick_trace();
         }
         // The black shape of what a picture with transparency shows
         // (#4720).
-        if item(ui, "menu.bitmaps.quick_silhouette_trace", "", has_bitmap) {
+        if item_described(ui, "menu.bitmaps.quick_silhouette_trace", "", has_bitmap) {
             app.quick_silhouette_trace();
         }
         let last = app.last_trace.is_some();
@@ -5687,14 +5743,14 @@ fn bitmaps_menu(app: &mut App, ui: &mut Ui) {
         sep(ui);
         sub_if(ui, "menu.bitmaps.centerline_trace", has_bitmap, |ui| {
             for (key, preset) in CENTERLINE_TRACES {
-                if item(ui, key, "", has_bitmap) {
+                if item_described(ui, key, "", has_bitmap) {
                     app.open_trace(preset);
                 }
             }
         });
         sub_if(ui, "menu.bitmaps.outline_trace", has_bitmap, |ui| {
             for (key, preset) in OUTLINE_TRACES {
-                if item(ui, key, "", has_bitmap) {
+                if item_described(ui, key, "", has_bitmap) {
                     app.open_trace(preset);
                 }
             }

@@ -2497,44 +2497,42 @@ fn bitmap_properties(app: &mut App, ui: &mut Ui) {
     {
         app.set_tool(Tool::Crop);
     }
+    // The traces in groups, each with its picture and a tip saying
+    // what it is for (#5085): the two that trace at once, then one
+    // Outline preset for each kind of picture and the Centerline ones.
+    // The dialog each opens lists every preset.
     ui.imenu_button("toolbar.trace_bitmap", |ui| {
-        if ui.ibutton("menu.bitmaps.quick_trace").clicked() {
+        if ui
+            .ibutton("menu.bitmaps.quick_trace")
+            .rich_tip(crate::ui::tips::keyed("menu.bitmaps.quick_trace"))
+            .clicked()
+        {
             app.quick_trace();
             ui.close();
         }
-        ui.separator();
-        for (key, preset) in [
+        if ui
+            .ibutton("menu.bitmaps.quick_silhouette_trace")
+            .rich_tip(crate::ui::tips::keyed("menu.bitmaps.quick_silhouette_trace"))
+            .clicked()
+        {
+            app.quick_silhouette_trace();
+            ui.close();
+        }
+        let groups: [(&str, &[(&str, crate::trace::Preset)]); 2] = [
+            ("menu.bitmaps.outline_trace", &crate::ui::menus::OUTLINE_TRACES),
             (
-                "menu.bitmaps.trace_technical",
-                crate::trace::Preset::Technical,
+                "menu.bitmaps.centerline_trace",
+                &crate::ui::menus::CENTERLINE_TRACES,
             ),
-            (
-                "menu.bitmaps.trace_line_drawing",
-                crate::trace::Preset::LineDrawing,
-            ),
-            ("menu.bitmaps.trace_line_art", crate::trace::Preset::LineArt),
-            ("menu.bitmaps.trace_logo", crate::trace::Preset::Logo),
-            (
-                "menu.bitmaps.trace_detailed_logo",
-                crate::trace::Preset::DetailedLogo,
-            ),
-            ("menu.bitmaps.trace_clipart", crate::trace::Preset::Clipart),
-            (
-                "menu.bitmaps.trace_low_quality",
-                crate::trace::Preset::LowQualityImage,
-            ),
-            (
-                "menu.bitmaps.trace_high_quality",
-                crate::trace::Preset::HighQualityImage,
-            ),
-            (
-                "menu.bitmaps.trace_optimized",
-                crate::trace::Preset::Optimized,
-            ),
-        ] {
-            if ui.ibutton(key).clicked() {
-                app.dialog = Dialog::Trace(TraceState::new(preset, &app.settings.tracing));
-                ui.close();
+        ];
+        for (title, presets) in groups {
+            ui.separator();
+            ui.weak(tr(title));
+            for (key, preset) in presets {
+                if ui.ibutton(key).rich_tip(crate::ui::tips::keyed(key)).clicked() {
+                    app.dialog = Dialog::Trace(TraceState::new(*preset, &app.settings.tracing));
+                    ui.close();
+                }
             }
         }
     })

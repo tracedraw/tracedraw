@@ -13453,3 +13453,5 @@ edit_fill.folder_names = "Zobrazit názvy souborů" # mt
 edit_fill.folder_none = "Vyberte složku obrázků, aby se zobrazily zde; klepnutím na obrázek se z něj stane dlaždice." # mt
 docker.props_layer_effects = "Skládané efekty i zde" # mt
 docker.props_layer_effects_desc = "Zobrazí skládané efekty z panelu Efekty (zkosení, stíny, záře, rozostření a další) s jejich nastavením v této části, aby šly přidat bez otevření panelu Efekty." # mt
+menu.bitmaps.quick_trace_desc = "Obkreslí ihned s nastavením zvoleným podle obrázku: perokresba, ploché barvy nebo fotografie." # mt
+menu.bitmaps.quick_silhouette_trace_desc = "Jeden černý tvar všeho, co ukazuje obrázek s průhledným pozadím, připravený pro ořezový obrys." # mt
