@@ -2976,10 +2976,7 @@ pub fn outline_part(app: &mut App, ui: &mut Ui) {
                 .chain(custom.iter().map(|d| d.as_slice()))
                 .collect();
             for d in all {
-                if ui
-                    .selectable_label(dash_shown && dash.as_slice() == d, dash_label(d))
-                    .clicked()
-                {
+                if dash_item(ui, dash_shown && dash.as_slice() == d, d) {
                     if defaults {
                         let mut st = stroke.clone().unwrap_or_default();
                         st.set_dash(d);
@@ -3104,7 +3101,28 @@ pub(crate) const DASHES: &[&[f64]] = &[
     &[6.0, 2.0, 1.0, 2.0, 1.0, 2.0],
     // Round dots (#3404): dashes of no length with round caps.
     &tracedraw_core::Stroke::ROUND_DOTS,
+    // The fuller set (#3881): dotted, dashed, long dash, dash dot, dash
+    // dot dot and dash triple dot in fine to coarse steps.
+    &[1.0, 1.0],
+    &[1.0, 4.0],
+    &[2.0, 2.0],
+    &[3.0, 3.0],
+    &[6.0, 3.0],
+    &[12.0, 4.0],
+    &[16.0, 4.0, 4.0, 4.0],
+    &[10.0, 3.0, 1.0, 3.0],
+    &[12.0, 3.0, 1.0, 3.0, 1.0, 3.0],
+    &[12.0, 3.0, 1.0, 2.0, 1.0, 2.0, 1.0, 3.0],
+    &[8.0, 2.0, 2.0, 2.0, 2.0, 2.0],
 ];
+
+/// A list item showing the dash pattern `d` drawn (#3881: the characters
+/// could not tell fine dots from coarse ones); true when clicked.
+pub(crate) fn dash_item(ui: &mut Ui, selected: bool, d: &[f64]) -> bool {
+    let r = ui.add_sized([84.0, 16.0], egui::Button::selectable(selected, ""));
+    crate::ui::line_style::paint_dash(ui.painter(), r.rect.shrink2(egui::vec2(6.0, 0.0)), d);
+    r.clicked()
+}
 
 pub(crate) fn dash_label(d: &[f64]) -> String {
     if d.is_empty() {

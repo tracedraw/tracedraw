@@ -774,22 +774,22 @@ pub fn parse_images(provider: ImageProvider, r: &HttpResponse) -> Result<Vec<Vec
                 .into_iter()
                 .flatten()
             {
-                if let Some(s) = d.get("b64_json").and_then(|s| s.as_str()) {
+                // Services that copy this API send an empty `b64_json`
+                // beside a link (#4973): read as no picture, not as one
+                // that cannot be read.
+                if let Some(s) = d
+                    .get("b64_json")
+                    .and_then(|s| s.as_str())
+                    .filter(|s| !s.trim().is_empty())
+                {
                     encoded.push(s);
-                } else if d.get("url").is_some() {
+                } else if d.get("url").and_then(|u| u.as_str()).is_some_and(|u| !u.is_empty()) {
                     return Err(tr("aiimg.url_reply"));
                 }
             }
         }
     }
-    let images: Vec<Vec<u8>> = encoded
-        .into_iter()
-        .filter_map(|s| {
-            base64::engine::general_purpose::STANDARD
-                .decode(s.trim())
-                .ok()
-        })
-        .collect();
+    let images: Vec<Vec<u8>> = encoded.into_iter().filter_map(decode_picture).collect();
     if images.is_empty() {
         let said = said.trim();
         return Err(if said.is_empty() {
@@ -802,6 +802,46 @@ pub fn parse_images(provider: ImageProvider, r: &HttpResponse) -> Result<Vec<Vec
         });
     }
     Ok(images)
+}
+
+/// The bytes of a picture sent as text: plain base64, or the way other
+/// services send it (#4973): as a `data:` address, with line breaks, in
+/// the URL alphabet or without the closing `=`.
+fn decode_picture(s: &str) -> Option<Vec<u8>> {
+    use base64::engine::general_purpose::{STANDARD, STANDARD_NO_PAD, URL_SAFE, URL_SAFE_NO_PAD};
+    let s = s.trim();
+    let s = match s.strip_prefix("data:") {
+        Some(rest) => rest.split_once(',').map_or(rest, |(_, data)| data),
+        None => s,
+    };
+    let s: String = s.chars().filter(|c| !c.is_whitespace()).collect();
+    if s.is_empty() {
+        return None;
+    }
+    [STANDARD, STANDARD_NO_PAD, URL_SAFE, URL_SAFE_NO_PAD]
+        .iter()
+        .find_map(|e| e.decode(&s).ok())
+        .filter(|b| !b.is_empty())
+}
+
+/// Why the picture file `bytes` cannot be read, naming its kind when it
+/// is one TraceDraw does not read (#4973).
+pub fn unreadable_picture(bytes: &[u8]) -> String {
+    let kind = if bytes.len() > 12 && &bytes[4..8] == b"ftyp" {
+        match &bytes[8..12] {
+            b"avif" | b"avis" => Some("AVIF"),
+            b"heic" | b"heix" | b"mif1" | b"msf1" => Some("HEIC"),
+            _ => None,
+        }
+    } else if bytes.starts_with(&[0xFF, 0x0A]) || bytes.starts_with(b"\0\0\0\x0CJXL ") {
+        Some("JPEG XL")
+    } else {
+        None
+    };
+    match kind {
+        Some(k) => trf("aiimg.unreadable_kind", &[("kind", k)]),
+        None => tr("aiimg.unreadable_image"),
+    }
 }
 
 /// A picture file (PNG, JPEG or WebP) as PNG with its size.
@@ -1493,7 +1533,9 @@ impl App {
                     .map(|(png, width, height)| GenImage { png, width, height })
                     .collect();
                 if pngs.is_empty() {
-                    Err(tr("aiimg.unreadable_image"))
+                    Err(files
+                        .first()
+                        .map_or_else(|| tr("aiimg.unreadable_image"), |f| unreadable_picture(f)))
                 } else {
                     Ok(pngs)
                 }
@@ -1999,6 +2041,37 @@ mod tests {
             body: json!({"data": [{"url": "https://x"}]}).to_string(),
         };
         assert!(parse_images(ImageProvider::OpenAi, &url).is_err());
+        // #4973: pictures as other services send them are read.
+        let one = png(3, 2, |_, _| [9, 9, 9, 255]);
+        let plain = b64(&one);
+        let url_safe = base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(&one);
+        for sent in [
+            format!("data:image/png;base64,{plain}"),
+            format!("{}\n{}", &plain[..10], &plain[10..]),
+            url_safe,
+        ] {
+            let r = HttpResponse {
+                retry_after: None,
+                status: 200,
+                body: json!({"data": [{"b64_json": sent}]}).to_string(),
+            };
+            assert_eq!(parse_images(ImageProvider::OpenAi, &r).expect("read"), vec![one.clone()]);
+        }
+        // An empty picture beside a link is the link, not a broken file.
+        let empty = HttpResponse {
+            retry_after: None,
+            status: 200,
+            body: json!({"data": [{"b64_json": "", "url": "https://x"}]}).to_string(),
+        };
+        assert_eq!(
+            parse_images(ImageProvider::OpenAi, &empty).unwrap_err(),
+            tr("aiimg.url_reply")
+        );
+        // A kind TraceDraw does not read is named.
+        let avif = b"\0\0\0\x1cftypavif\0\0\0\0avifmif1";
+        assert!(to_png(avif).is_none());
+        assert!(unreadable_picture(avif).contains("AVIF"));
+        assert_eq!(unreadable_picture(b"junk"), tr("aiimg.unreadable_image"));
         let junk = HttpResponse {
             retry_after: None,
             status: 200,

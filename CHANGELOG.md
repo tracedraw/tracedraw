@@ -111,6 +111,13 @@ full, row-by-row status.
 - Font Manager on Linux: in the Flatpak, Install for Me puts the fonts in the user's own font folder, where every program finds them, not in the app's folder under ~/.var/app (#4937).
 - Quick Silhouette Trace: the silhouette is traced as Line Art traces, smooth curves with few nodes, not the stepped outline of the pixels (#4911).
 - Palettes panel: in a narrow panel the rows of the selected bar go on a line of their own instead of over the swatch size's name (#4936).
+- AI pictures: a picture the service sends with a `data:` prefix, line breaks or URL-safe base64 is read, an empty picture field with a link takes the link, and a picture in a format TraceDraw cannot read (AVIF, HEIC, JPEG XL) is named in the message (#4973).
+- Printing on Linux: Properties opens the printer's own setup tool when one is installed (TurboPrint, the desktop's printer settings), else the printer's page in the browser (#4969).
+- Options > Customization > Shortcuts: keys already used by another command are not taken silently; the panel names that command and asks before giving them to this one (Assign Anyway) (#4974).
+- Contour panel: each control is on a line of its own, so the panel no longer breaks rows anywhere when narrow (#4489).
+- Line styles: eleven more dotted, dashed and dash-dot patterns, drawn as they look in the property bar's list and in a new More list of the Properties panel (#3881).
+- Paste: cells copied from a spreadsheet paste as a table on every system, not as a picture of the cells (#4633).
+- Font Manager: File > Import Collections reads a font collection file (.xml), each group becoming a collection; Export Collections saves them in the same layout (#4959).
 
 ## 0.57.1 (2026-12-02)
 

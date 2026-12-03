@@ -5410,6 +5410,41 @@ fn outline_editor_mixed(
                 }
             }
         });
+        // The fuller set of line styles, drawn (#3881), on a line of its
+        // own under the five.
+        ui.horizontal(|ui| {
+            prop_label(ui, "docker.more_dashes");
+            let mixed = mix.has(StrokeField::Dash);
+            let more = &crate::ui::propbar::DASHES[7..];
+            let current = (!mixed && more.contains(&s.dash.as_slice())).then(|| s.dash.clone());
+            let r = crate::ui::keynav::ComboBox::from_id_salt("docker_more_dashes")
+                .selected_text(String::new())
+                .width(84.0)
+                .show_ui(ui, |ui| {
+                    let mut picked = None;
+                    for d in more {
+                        if crate::ui::propbar::dash_item(ui, current.as_deref() == Some(*d), d) {
+                            picked = Some(d.to_vec());
+                        }
+                    }
+                    picked
+                });
+            if let Some(d) = &current {
+                crate::ui::line_style::paint_dash(
+                    ui.painter(),
+                    r.response.rect.shrink2(egui::vec2(6.0, 0.0)).with_max_x(r.response.rect.right() - 18.0),
+                    d,
+                );
+            }
+            r.response.rich_tip(tr("docker.more_dashes_tip"));
+            if let Some(d) = r.inner.flatten() {
+                if s.set_dash(&d) {
+                    touched.push(StrokeField::Cap);
+                }
+                touched.push(StrokeField::Dash);
+                changed = true;
+            }
+        });
         if !lib.dashes.is_empty() {
             // Custom dash patterns from Edit Line Style.
             ui.horizontal_wrapped(|ui| {

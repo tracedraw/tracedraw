@@ -151,8 +151,11 @@ fn prepare_paste_content(
             }
         }
     }
+    // The picture of the cells is not read either: it was placed in
+    // their stead before the table was ever looked at (#4633: on macOS,
+    // where no metafile comes, the cells still pasted as a picture).
     let image_read = (|| {
-        if content.files.is_empty() && !content.is_svg() {
+        if content.files.is_empty() && !content.is_svg() && !cells {
             content.image = read_image()?;
         }
         Ok::<(), String>(())
@@ -3270,18 +3273,24 @@ mod tests {
     #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
     fn spreadsheet_cells_with_their_metafile_paste_as_a_table_on_the_desktop() {
         let svg = br#"<svg xmlns="http://www.w3.org/2000/svg" width="100" height="100"><rect x="10" y="10" width="30" height="20"/></svg>"#;
-        for text in ["Name\tQty\r\nPen\t3\r\n", "Pen\r\nInk\r\nPaper\r\n"] {
+        // The last: cells with a picture of them and no metafile, as a
+        // spreadsheet copies them on macOS.
+        for (text, vector) in [
+            ("Name\tQty\r\nPen\t3\r\n", true),
+            ("Pen\r\nInk\r\nPaper\r\n", true),
+            ("Name\tQty\nPen\t3\n", false),
+        ] {
             let mut app = App::headless();
             let send = pending_paste(&mut app, None);
             let prepared = prepare_paste_content(
                 ClipboardContent {
                     text: Some(text.into()),
-                    vector: Some(svg.to_vec()),
+                    vector: vector.then(|| svg.to_vec()),
                     ..Default::default()
                 },
                 None,
                 None,
-                || Ok(None),
+                || Ok(picture().image),
             );
             assert!(matches!(prepared, Ok(PreparedPaste::External { .. })), "{text:?}");
             send.send(prepared).unwrap_or_else(|_| panic!("receiver"));

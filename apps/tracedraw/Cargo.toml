@@ -22,6 +22,8 @@ doctest = false
 winresource = "0.1"
 
 [dependencies]
+# Font collection files the Font Manager imports (#4959).
+roxmltree = "0.21"
 tracedraw-core.workspace = true
 tracedraw-cdr.workspace = true
 tracedraw-io.workspace = true

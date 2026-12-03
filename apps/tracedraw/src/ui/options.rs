@@ -3929,6 +3929,10 @@ pub struct ShortcutEditor {
     /// The list scrolls to the command picked once, next frame (a bar's
     /// button clicked while the Customization pages are open, #3890).
     pub scroll_to_selected: bool,
+    /// Keys pressed for a command that another command already has: the
+    /// command, the keys and the names of the commands that have them,
+    /// waiting for Assign Anyway or Cancel (#4974).
+    pub pending: Option<(String, String, String)>,
 }
 
 /// A click on a bar's button (a tool of the toolbox, a toolbar's button)
@@ -3970,6 +3974,36 @@ fn user_shortcut(app: &App, id: &str) -> Option<String> {
         .iter()
         .find(|(k, _)| k == id)
         .map(|(_, v)| v.clone())
+}
+
+/// The names of the commands other than `id` that `text` runs now: the
+/// ones [`set_menu_shortcut`] would take it from (#4974).
+fn shortcut_holders(app: &App, id: &str, text: &str) -> Vec<String> {
+    use crate::shortcuts::same;
+    let mut others: Vec<String> = app
+        .settings
+        .shortcuts
+        .iter()
+        .filter(|(k, v)| k != id && same(v, text))
+        .map(|(k, _)| menu_or_tool_name(app, k))
+        .collect();
+    if !app.shortcut_editor.node_table {
+        for e in &app.shortcut_editor.entries {
+            if e.key != id && same(&e.shortcut, text) && user_shortcut(app, &e.key).is_none() {
+                others.push(command_label(e));
+            }
+        }
+        for t in crate::tools::Tool::ALL {
+            if t.id() != id
+                && user_shortcut(app, t.id()).is_none()
+                && t.shortcut().is_some_and(|s| same(s, text))
+            {
+                others.push(t.name());
+            }
+        }
+    }
+    others.dedup();
+    others
 }
 
 /// Give the command `id` (a menu command's key or a tool's id) the
@@ -4694,6 +4728,7 @@ fn command_keys(app: &mut App, ui: &mut Ui, c: &CommandItem) {
     if button.clicked() {
         app.shortcut_editor.capture = (!capturing).then(|| c.id.clone());
         app.shortcut_editor.note = None;
+        app.shortcut_editor.pending = None;
         // The keys pressed next are the shortcut, not typing or a press
         // of this button.
         ui.ctx().memory_mut(|m| m.stop_text_input());
@@ -4786,6 +4821,33 @@ fn command_keys(app: &mut App, ui: &mut Ui, c: &CommandItem) {
                 .clicked()
             {
                 app.shortcut_editor.confirm_reset_all = false;
+            }
+        });
+    }
+    // Keys another command has wait for an answer (#4974).
+    if let Some((id, keys, others)) = app.shortcut_editor.pending.clone() {
+        ui.label(
+            egui::RichText::new(trf(
+                "options.shortcut_in_use",
+                &[("keys", &keys), ("others", &others)],
+            ))
+            .color(Tokens::ACCENT),
+        );
+        ui.horizontal(|ui| {
+            if ui
+                .ibutton("options.assign_anyway")
+                .rich_tip(tr("options.assign_anyway_tip"))
+                .clicked()
+            {
+                app.shortcut_editor.pending = None;
+                set_menu_shortcut(app, &id, &keys);
+            }
+            if ui
+                .button(tr("dialog.cancel"))
+                .rich_tip(crate::ui::tips::keyed("dialog.cancel"))
+                .clicked()
+            {
+                app.shortcut_editor.pending = None;
             }
         });
     }
@@ -4892,7 +4954,15 @@ fn capture_keys(app: &mut App, ui: &mut Ui) {
     }
     if crate::shortcuts::allowed(mods, key) {
         let text = crate::shortcuts::format(mods, key);
-        set_menu_shortcut(app, &target, &text);
+        // Keys another command has: which one is said, and they are
+        // given only on Assign Anyway (#4974).
+        let holders = shortcut_holders(app, &target, &text);
+        if holders.is_empty() {
+            set_menu_shortcut(app, &target, &text);
+        } else {
+            app.shortcut_editor.note = None;
+            app.shortcut_editor.pending = Some((target, text, holders.join(", ")));
+        }
         app.shortcut_editor.capture = None;
     }
 }
@@ -8311,13 +8381,21 @@ mod tests {
         );
         assert!(app.shortcut_editor.capture.is_some(), "Ctrl alone waits");
         frame(&ctx, &mut app, vec![key(Key::D, Modifiers::COMMAND)]);
-        // The new key joins the built-in one: a command may have several
-        // (#822).
         let export_keys = |app: &App| {
             crate::shortcuts::keys_for(&app.settings.shortcuts, "menu.file.export", None)
         };
-        assert_eq!(export_keys(&app), ["Ctrl+E", "Ctrl+D"]);
+        // Duplicate has the keys: it is named, and nothing changes until
+        // Assign Anyway (#4974).
+        assert!(user_shortcut(&app, "menu.file.export").is_none());
         assert!(app.shortcut_editor.capture.is_none());
+        let (id, keys, others) = app.shortcut_editor.pending.clone().expect("asked");
+        assert_eq!((id.as_str(), keys.as_str()), ("menu.file.export", "Ctrl+D"));
+        assert!(others.contains(&tr("menu.edit.duplicate")), "{others}");
+        app.shortcut_editor.pending = None;
+        set_menu_shortcut(&mut app, &id, &keys);
+        // The new key joins the built-in one: a command may have several
+        // (#822).
+        assert_eq!(export_keys(&app), ["Ctrl+E", "Ctrl+D"]);
         let note = app.shortcut_editor.note.clone().unwrap_or_default();
         assert!(note.contains(&tr("menu.edit.duplicate")), "{note}");
         // Keys that edit text or close dialogs are not shortcuts alone.
@@ -8376,9 +8454,12 @@ mod tests {
             let export_keys =
                 crate::shortcuts::keys_for(&app.settings.shortcuts, "menu.file.export", None);
             let wanted = format!("Ctrl+{}", crate::shortcuts::key_name(letter));
+            // Copy, Cut and Paste have them: they wait for Assign Anyway
+            // (#4974), with Ctrl kept.
+            let asked = app.shortcut_editor.pending.as_ref().map(|p| p.1.clone());
             assert!(
-                export_keys.contains(&wanted),
-                "{letter:?}: {export_keys:?}"
+                export_keys.contains(&wanted) || asked.as_ref() == Some(&wanted),
+                "{letter:?}: {export_keys:?} {asked:?}"
             );
         }
     }
@@ -8409,9 +8490,11 @@ mod tests {
         frame(&ctx, &mut app, vec![Event::ModifiersChanged(mods), v_up]);
         let export_keys =
             crate::shortcuts::keys_for(&app.settings.shortcuts, "menu.file.export", None);
+        let asked = app.shortcut_editor.pending.as_ref().map(|p| p.1.clone());
         assert!(
-            export_keys.contains(&"Ctrl+Shift+V".to_string()),
-            "{export_keys:?}"
+            export_keys.contains(&"Ctrl+Shift+V".to_string())
+                || asked.as_deref() == Some("Ctrl+Shift+V"),
+            "{export_keys:?} {asked:?}"
         );
     }
 

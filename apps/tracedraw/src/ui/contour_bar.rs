@@ -89,6 +89,12 @@ pub fn contour_controls_in(app: &mut App, ui: &mut Ui, wrap: bool) {
                     .changed();
             });
         });
+        // In the panel each control goes on a line of its own: wrapped
+        // side by side they broke anywhere in a narrow panel and left the
+        // height of a wide one unused (#4489).
+        if wrap {
+            ui.end_row();
+        }
         let mut o = app.units.world_from_mm(s.offset);
         if crate::ui::toolbar::dim_labelled_as(ui, "docker.offset", "contour.offset_desc", |ui| {
             ui.add(
@@ -104,6 +110,9 @@ pub fn contour_controls_in(app: &mut App, ui: &mut Ui, wrap: bool) {
         {
             s.offset = app.units.world_to_mm(o);
             changed = true;
+        }
+        if wrap {
+            ui.end_row();
         }
         crate::ui::keynav::ComboBox::from_id_salt("contour_corners")
             .selected_text(tr(join_key(s.corners)))
@@ -141,6 +150,9 @@ pub fn contour_controls_in(app: &mut App, ui: &mut Ui, wrap: bool) {
             })
             .response
             .rich_tip(tr("docker.color_blend"));
+        if wrap {
+            ui.end_row();
+        }
         changed |= color_pick(
             ui,
             &palette,
@@ -174,6 +186,9 @@ pub fn contour_controls_in(app: &mut App, ui: &mut Ui, wrap: bool) {
     });
     group_row(ui, wrap, |ui| {
         changed |= accel(ui, "docker.object_acceleration", &mut s.accel_objects);
+        if wrap {
+            ui.end_row();
+        }
         changed |= accel(ui, "docker.color_acceleration", &mut s.accel_colors);
     });
     if changed {

@@ -1744,6 +1744,10 @@ mod glyph_tests {
             // cube root), read by the Math Shapes parser, never shown.
             ("math_expr.rs", '\u{22C5}'),
             ("math_expr.rs", '\u{221B}'),
+            // The marks around names in font collection files (#4959),
+            // written to and read from the file, never shown.
+            ("ui/font_manager.rs", '\u{2402}'),
+            ("ui/font_manager.rs", '\u{2403}'),
         ];
         // Each family's faces, read from their character maps (egui's own
         // `has_glyph` calls every character of the face holding its
