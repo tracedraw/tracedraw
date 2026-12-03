@@ -1974,6 +1974,13 @@ impl App {
         let Some(id) = self.selected_bitmap() else {
             return;
         };
+        // On macOS the system's program for pictures is a viewer, where
+        // the picture cannot be edited (#4169): with no editor chosen yet,
+        // the editor is picked first (Edit Bitmap With), and kept.
+        if cfg!(target_os = "macos") && self.settings.bitmap_editor.trim().is_empty() {
+            self.edit_bitmap_with();
+            return;
+        }
         let Some(s) = self.doc().find_shape(id).cloned() else {
             return;
         };
@@ -2024,9 +2031,12 @@ impl App {
         if crate::files::WEB || cfg!(target_os = "android") || self.selected_bitmap().is_none() {
             return;
         }
-        crate::files::Dialog::new()
-            .set_title(tr("menu.bitmaps.edit_bitmap_with"))
-            .pick_file(self, |app, path| app.edit_bitmap_in(&path));
+        let mut dialog = crate::files::Dialog::new().set_title(tr("menu.bitmaps.edit_bitmap_with"));
+        // The programs, as Finder lists them (an app is picked as a file).
+        if cfg!(target_os = "macos") {
+            dialog = dialog.set_directory("/Applications");
+        }
+        dialog.pick_file(self, |app, path| app.edit_bitmap_in(&path));
     }
 
     /// Keep `program` as the image editor and open the selected picture

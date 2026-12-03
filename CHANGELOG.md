@@ -118,6 +118,9 @@ full, row-by-row status.
 - Line styles: eleven more dotted, dashed and dash-dot patterns, drawn as they look in the property bar's list and in a new More list of the Properties panel (#3881).
 - Paste: cells copied from a spreadsheet paste as a table on every system, not as a picture of the cells (#4633).
 - Font Manager: File > Import Collections reads a font collection file (.xml), each group becoming a collection; Export Collections saves them in the same layout (#4959).
+- AI pictures: OpenRouter can make and edit pictures (image models such as Gemini 2.5 Flash Image and GPT-5 Image), using the same OpenRouter key as the chat (#4296).
+- Edit Bitmap on macOS: when no picture editor is set in Options, TraceDraw asks which app to use (starting in Applications) instead of doing nothing (#4169, #4273).
+- Options > Print: "Current page only" makes Print and Print Preview start with the current page instead of the whole drawing (#4957).
 
 ## 0.57.1 (2026-12-02)
 

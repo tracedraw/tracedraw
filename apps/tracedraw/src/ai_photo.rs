@@ -474,7 +474,7 @@ impl App {
                     let mask_png = crate::bitmap_fx::encode(&openai_mask(m)).unwrap_or_default();
                     build_masked_edit(&prefs, &self.ai.key, &prompt, &png, &mask_png)
                 }
-                ImageProvider::Gemini => {
+                ImageProvider::Gemini | ImageProvider::OpenRouter => {
                     let marked = crate::bitmap_fx::encode(&mark_red(&img, m)).unwrap_or(png);
                     build_edit(&prefs, &self.ai.key, &prompt, &marked, false)
                 }
@@ -544,7 +544,7 @@ impl App {
                 };
                 build_masked_edit(&prefs, &self.ai.key, &edit_area_prompt(words, false), &png, &mask_png)
             }
-            ImageProvider::Gemini => {
+            ImageProvider::Gemini | ImageProvider::OpenRouter => {
                 let Some(png) = crate::bitmap_fx::encode(&mark_red(&part, &part_mask)) else {
                     return;
                 };

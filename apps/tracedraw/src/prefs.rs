@@ -30,6 +30,9 @@ pub struct PrintPrefs {
     pub color_bars: bool,
     pub densitometer: bool,
     pub page_info: bool,
+    /// The Print dialog and Print Preview start with Current page as the
+    /// pages to print, not the whole drawing (#4957).
+    pub current_page: bool,
     /// An index into the Print dialog's sheets (0 fits the sheet to the
     /// pages).
     pub sheet: usize,
@@ -96,6 +99,7 @@ impl Default for PrintPrefs {
             registration_marks: st.registration_marks,
             color_bars: st.color_bars,
             densitometer: st.densitometer,
+            current_page: false,
             page_info: st.page_info,
             sheet: st.sheet,
             landscape: st.landscape,
@@ -140,6 +144,8 @@ impl PrintPrefs {
             color_bars: self.color_bars,
             densitometer: self.densitometer,
             page_info: self.page_info,
+            range: if self.current_page { 1 } else { 0 },
+            all_pages: !self.current_page,
             sheet: if self.sheet <= crate::ui::dialogs::CUSTOM_SHEET {
                 self.sheet
             } else {
@@ -1581,6 +1587,26 @@ mod tests {
         // Preferences from before have none.
         let old: FormatPrefs = serde_json::from_str("{}").expect("old");
         assert!(old.export_presets.is_empty());
+    }
+
+    /// #4957: with Current page only on, Print starts on the current page.
+    #[test]
+    fn print_can_start_with_the_current_page_only() {
+        let st = PrintPrefs::default().state();
+        assert_eq!((st.range, st.all_pages), (0, true));
+        let p = PrintPrefs {
+            current_page: true,
+            ..PrintPrefs::default()
+        };
+        let st = p.state();
+        assert_eq!((st.range, st.all_pages), (1, false));
+        let mut app = crate::app::App::headless();
+        app.settings.printing.current_page = true;
+        app.print();
+        let crate::ui::dialogs::Dialog::Print(st) = &app.dialog else {
+            panic!("no Print dialog");
+        };
+        assert_eq!(st.range, 1);
     }
 
     #[test]

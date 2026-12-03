@@ -30,6 +30,9 @@ pub enum ImageProvider {
     Gemini,
     /// The OpenAI Images API (also offered by other services).
     OpenAi,
+    /// OpenRouter: pictures come from its chat address, asked for with
+    /// the image output (#4296), from the image models of many makers.
+    OpenRouter,
 }
 
 impl ImageProvider {
@@ -37,6 +40,7 @@ impl ImageProvider {
         match self {
             ImageProvider::Gemini => "aiimg.provider_gemini",
             ImageProvider::OpenAi => "aiimg.provider_openai",
+            ImageProvider::OpenRouter => "aiimg.provider_openrouter",
         }
     }
 
@@ -45,6 +49,7 @@ impl ImageProvider {
         match self {
             ImageProvider::Gemini => "https://generativelanguage.googleapis.com/v1beta",
             ImageProvider::OpenAi => "https://api.openai.com/v1",
+            ImageProvider::OpenRouter => OPENROUTER_BASE,
         }
     }
 
@@ -52,6 +57,7 @@ impl ImageProvider {
         match self {
             ImageProvider::Gemini => "gemini-2.5-flash-image",
             ImageProvider::OpenAi => "gpt-image-1",
+            ImageProvider::OpenRouter => "google/gemini-2.5-flash-image",
         }
     }
 
@@ -60,9 +66,17 @@ impl ImageProvider {
         match self {
             ImageProvider::Gemini => &["gemini-2.5-flash-image", "gemini-3-pro-image-preview"],
             ImageProvider::OpenAi => &["gpt-image-1", "gpt-image-1-mini", "dall-e-3"],
+            ImageProvider::OpenRouter => &[
+                "google/gemini-2.5-flash-image",
+                "openai/gpt-5-image",
+                "openai/gpt-5-image-mini",
+            ],
         }
     }
 }
+
+/// OpenRouter's API base (#4296).
+pub const OPENROUTER_BASE: &str = "https://openrouter.ai/api/v1";
 
 /// An image service: derived from the one AI service
 /// (`AiPrefs::image_prefs`, with no key: the service's key goes with each
@@ -419,7 +433,9 @@ fn headers(prefs: &ImagePrefs, key: &str, json: bool) -> Vec<(String, String)> {
     if !key.is_empty() {
         match prefs.provider {
             ImageProvider::Gemini => h.push(("x-goog-api-key".to_string(), key.to_string())),
-            ImageProvider::OpenAi => h.push(("authorization".to_string(), format!("Bearer {key}"))),
+            ImageProvider::OpenAi | ImageProvider::OpenRouter => {
+                h.push(("authorization".to_string(), format!("Bearer {key}")))
+            }
         }
     }
     h
@@ -440,6 +456,7 @@ pub fn build_generate(
 ) -> HttpRequest {
     match prefs.provider {
         ImageProvider::Gemini => gemini_request(prefs, key, prompt, None, Some(aspect)),
+        ImageProvider::OpenRouter => openrouter_request(prefs, key, prompt, None, Some(aspect)),
         ImageProvider::OpenAi => {
             let model = prefs.model();
             let mut body = json!({
@@ -473,6 +490,7 @@ pub fn build_edit(
 ) -> HttpRequest {
     match prefs.provider {
         ImageProvider::Gemini => gemini_request(prefs, key, prompt, Some(png), None),
+        ImageProvider::OpenRouter => openrouter_request(prefs, key, prompt, Some(png), None),
         ImageProvider::OpenAi => {
             let boundary = "tracedraw-ai-image-boundary-7f3a9c";
             let mut fields = vec![
@@ -514,6 +532,39 @@ pub fn build_edit(
                 bytes: body,
             }
         }
+    }
+}
+
+/// A picture asked of OpenRouter's chat address (#4296): the prompt, with
+/// `png` to change or follow, and the image output asked for.
+fn openrouter_request(
+    prefs: &ImagePrefs,
+    key: &str,
+    prompt: &str,
+    png: Option<&[u8]>,
+    aspect: Option<Aspect>,
+) -> HttpRequest {
+    let mut content = vec![json!({"type": "text", "text": prompt})];
+    if let Some(png) = png {
+        content.push(json!({
+            "type": "image_url",
+            "image_url": {"url": format!("data:image/png;base64,{}", b64(png))},
+        }));
+    }
+    let mut body = json!({
+        "model": prefs.model(),
+        "messages": [{"role": "user", "content": content}],
+        "modalities": ["image", "text"],
+    });
+    if let Some(a) = aspect {
+        body["image_config"] = json!({"aspect_ratio": a.ratio()});
+    }
+    HttpRequest {
+        method: "POST",
+        url: format!("{}/chat/completions", prefs.endpoint()),
+        headers: headers(prefs, key, true),
+        body: body.to_string(),
+        bytes: Vec::new(),
     }
 }
 
@@ -561,6 +612,7 @@ pub fn build_reference(
 ) -> HttpRequest {
     match prefs.provider {
         ImageProvider::Gemini => gemini_request(prefs, key, prompt, Some(png), Some(aspect)),
+        ImageProvider::OpenRouter => openrouter_request(prefs, key, prompt, Some(png), Some(aspect)),
         ImageProvider::OpenAi => build_edit(prefs, key, prompt, png, false),
     }
 }
@@ -580,7 +632,7 @@ pub fn build_models(prefs: &ImagePrefs, key: &str) -> HttpRequest {
     // image models past the first page never showed.
     let url = match prefs.provider {
         ImageProvider::Gemini => format!("{}/models?pageSize=1000", prefs.endpoint()),
-        ImageProvider::OpenAi => format!("{}/models", prefs.endpoint()),
+        ImageProvider::OpenAi | ImageProvider::OpenRouter => format!("{}/models", prefs.endpoint()),
     };
     HttpRequest {
         method: "GET",
@@ -690,6 +742,22 @@ pub fn parse_models(provider: ImageProvider, r: &HttpResponse) -> Result<Vec<Str
                     .collect()
             })
             .unwrap_or_default(),
+        // OpenRouter says which models give pictures (#4296).
+        ImageProvider::OpenRouter => v
+            .get("data")
+            .and_then(|d| d.as_array())
+            .map(|l| {
+                l.iter()
+                    .filter(|m| {
+                        m.pointer("/architecture/output_modalities")
+                            .and_then(|o| o.as_array())
+                            .is_some_and(|o| o.iter().any(|x| x.as_str() == Some("image")))
+                    })
+                    .filter_map(|m| m.get("id").and_then(|i| i.as_str()))
+                    .map(str::to_string)
+                    .collect()
+            })
+            .unwrap_or_default(),
     };
     // The image models among them, told by their names; a service whose
     // image models have other names (a server of the user's) offers them
@@ -785,6 +853,30 @@ pub fn parse_images(provider: ImageProvider, r: &HttpResponse) -> Result<Vec<Vec
                     encoded.push(s);
                 } else if d.get("url").and_then(|u| u.as_str()).is_some_and(|u| !u.is_empty()) {
                     return Err(tr("aiimg.url_reply"));
+                }
+            }
+        }
+        // The pictures of the chat reply, as `data:` addresses (#4296).
+        ImageProvider::OpenRouter => {
+            for c in v
+                .get("choices")
+                .and_then(|c| c.as_array())
+                .into_iter()
+                .flatten()
+            {
+                let Some(m) = c.get("message") else {
+                    continue;
+                };
+                for i in m.get("images").and_then(|i| i.as_array()).into_iter().flatten() {
+                    if let Some(u) = i.pointer("/image_url/url").and_then(|u| u.as_str()) {
+                        if u.starts_with("http") {
+                            return Err(tr("aiimg.url_reply"));
+                        }
+                        encoded.push(u);
+                    }
+                }
+                if let Some(t) = m.get("content").and_then(|t| t.as_str()) {
+                    said.push_str(t);
                 }
             }
         }
@@ -1284,9 +1376,10 @@ impl App {
         let key = self.ai.key.clone();
         let aspect = self.ai_aspect();
         let reference = self.ai_image.source.as_ref().map(|s| s.png.clone());
-        // Gemini answers one picture a request, and so do edits.
+        // Gemini and OpenRouter answer one picture a request, and so do
+        // edits.
         let requests = match (prefs.provider, &reference) {
-            (ImageProvider::Gemini, _) | (_, Some(_)) => count as usize,
+            (ImageProvider::Gemini | ImageProvider::OpenRouter, _) | (_, Some(_)) => count as usize,
             (ImageProvider::OpenAi, None) => 1,
         };
         self.ai_image_begin(requests);
@@ -1834,6 +1927,7 @@ mod tests {
         let preset = match provider {
             ImageProvider::Gemini => "aipreset.gemini",
             ImageProvider::OpenAi => "aipreset.openai",
+            ImageProvider::OpenRouter => "aipreset.openrouter",
         };
         let (_, kind, endpoint) = crate::ai::PRESETS
             .iter()

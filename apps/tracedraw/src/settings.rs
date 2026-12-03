@@ -3628,6 +3628,10 @@ pub fn migrate_ai(
             out.endpoint = preset_address("aipreset.gemini");
             out.image_model = image.model.trim().to_string();
         }
+        ImageProvider::OpenRouter => {
+            out.endpoint = preset_address("aipreset.openrouter");
+            out.image_model = image.model.trim().to_string();
+        }
         ImageProvider::OpenAi => {
             let base = crate::ai::api_base(&image.endpoint());
             if base == crate::ai::OPENAI_API_BASE {
