@@ -510,8 +510,8 @@ impl App {
         best.map(|b| b.0)
     }
 
-    /// Snap an x value (a vertical guideline being dragged) to everything
-    /// but guidelines.
+    /// Snap an x value (a vertical guideline being dragged): the objects,
+    /// page, grid and the other guidelines, not the moved ones.
     pub fn snap_x_without_guides(&self, x: f64) -> f64 {
         self.snap_guide_axis(x, true, None)
     }
@@ -524,8 +524,8 @@ impl App {
         self.snap_guide_axis(v, x_axis, Some(pointer))
     }
 
-    /// Snap a y value (a horizontal guideline being dragged) to everything
-    /// but guidelines.
+    /// Snap a y value (a horizontal guideline being dragged): as
+    /// [`App::snap_x_without_guides`].
     pub fn snap_y_without_guides(&self, y: f64) -> f64 {
         self.snap_guide_axis(y, false, None)
     }
@@ -543,8 +543,41 @@ impl App {
             return c;
         }
         let (xs, ys) = self.snap_candidates(&[], false, true);
-        let c = if x_axis { &xs } else { &ys };
-        self.snap_axis(v, c, x_axis).unwrap_or(v)
+        let mut c = if x_axis { xs } else { ys };
+        c.extend(self.other_guide_stops(x_axis));
+        self.snap_axis(v, &c, x_axis).unwrap_or(v)
+    }
+
+    /// With Snap to Guidelines on, the guidelines a dragged guideline or
+    /// the ruler origin lands on (#5051): the upright ones' x values
+    /// (`x_axis`) or the level ones' y values, leaving out the guidelines
+    /// being moved, which would hold themselves in place.
+    fn other_guide_stops(&self, x_axis: bool) -> Vec<f64> {
+        if !self.snap.guides || self.symbol_edit_index().is_some() {
+            return Vec::new();
+        }
+        let moving: Vec<GuideLine> = match &self.drag {
+            crate::app::Drag::MoveGuide { index, .. } => {
+                let own = self.page_guides();
+                std::iter::once(*index)
+                    .chain(self.selected_guides.iter().copied())
+                    .filter_map(|i| own.get(i).map(|g| g.line))
+                    .collect()
+            }
+            _ => Vec::new(),
+        };
+        let Ok(guides) = self.doc().guides_on_page(self.page) else {
+            return Vec::new();
+        };
+        guides
+            .iter()
+            .filter(|g| !moving.contains(&g.line))
+            .filter_map(|g| match g.line {
+                GuideLine::Vertical { x } if x_axis => Some(x),
+                GuideLine::Horizontal { y } if !x_axis => Some(y),
+                _ => None,
+            })
+            .collect()
     }
 
     /// The objects' stop nearest `v` along one axis within the snapping
@@ -719,7 +752,9 @@ impl App {
         })
     }
 
-    /// Snap a point to everything but guidelines.
+    /// Snap a point (the ruler origin, a slanted guideline's point) as
+    /// [`App::snap_x_without_guides`] does: other guidelines count, so the
+    /// origin lands where two guidelines cross (#5051).
     pub fn snap_point_without_guides(&self, p: Point) -> Point {
         Point::new(
             self.snap_x_without_guides(p.x),
@@ -2309,6 +2344,44 @@ mod tests {
             v
         }, p, tol, None, &modes));
         assert_eq!(b, page);
+    }
+
+    /// #5051: with Snap to Guidelines on, a dragged guideline lands on
+    /// another one, not on itself, and the ruler origin on the crossing
+    /// of two.
+    #[test]
+    fn a_dragged_guideline_and_the_ruler_origin_snap_to_guidelines() {
+        let mut app = app();
+        app.snap.guides = true;
+        // The page's own guidelines, which the moved one is counted in.
+        app.edit_master_guides = false;
+        let page = app.page;
+        for line in [
+            GuideLine::Vertical { x: 50.0 },
+            GuideLine::Horizontal { y: 120.0 },
+            GuideLine::Vertical { x: 90.0 },
+        ] {
+            app.run(Command::AddGuide { page, guide: line.into() });
+        }
+        assert!((app.snap_x_without_guides(51.5) - 50.0).abs() < 1e-9);
+        assert!((app.snap_y_without_guides(118.8) - 120.0).abs() < 1e-9);
+        let p = app.snap_point_without_guides(Point::new(51.2, 121.4));
+        assert!((p - Point::new(50.0, 120.0)).hypot() < 1e-9, "{p:?}");
+        // The guideline at 90 being moved does not hold itself there.
+        let g = app.page_guides()[2].clone();
+        app.drag = crate::app::Drag::MoveGuide {
+            index: 2,
+            press: Point::new(90.0, 60.0),
+            start: g.clone(),
+            guide: g,
+            delta: kurbo::Vec2::ZERO,
+        };
+        assert!((app.snap_x_without_guides(91.5) - 91.5).abs() < 1e-9);
+        assert!((app.snap_x_without_guides(51.5) - 50.0).abs() < 1e-9);
+        // Snap to Guidelines off: nothing.
+        app.drag = crate::app::Drag::None;
+        app.snap.guides = false;
+        assert!((app.snap_x_without_guides(51.5) - 51.5).abs() < 1e-9);
     }
 
     /// #4234: an angled guideline crossing a vertical one gives a point

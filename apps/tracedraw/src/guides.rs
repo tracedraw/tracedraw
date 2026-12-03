@@ -1919,6 +1919,9 @@ mod tests {
     #[test]
     fn space_during_a_guide_drag_leaves_copies() {
         let mut app = app();
+        // Not drawn to the copies it leaves (#5051): steps of 10 mm are
+        // within the snapping radius at this zoom.
+        app.snap.guides = false;
         app.add_guide(Guide::horizontal(50.0));
         assert!(app.press_guide(Point::new(5.0, 50.0), false));
         app.drag_guide_to(Point::new(5.0, 60.0));

@@ -125,6 +125,12 @@ full, row-by-row status.
 - Dialog boxes: once open, a dialog keeps its top and left edges where they are and does not get narrower again while open, so an option that changes its contents widens it once at most instead of making it shift left and right at every click (Bitmap Resample and the others, #4997, #4999).
 - Number boxes shown without decimals step by whole units with their arrows: the Columns box of Import as Contact Sheet stepped by a tenth that was rounded away, so its arrows did nothing (#5063).
 - Print, Imposition, Multiple Pages per Sheet: the last preset is 128 pages a sheet, twice 64, instead of 108 (#5048).
+- Edit > Paste Above Selection with an object inside a group selected puts the copy in that group, just in front of the object; it went over the whole group (#5058).
+- Pasting while a clip frame's contents are edited follows Options > Clip Frames > Auto-center: with Never the copy stays where it was copied, with Always it is centred on the frame (#5058).
+- Effects > Invert Colors on a vector object inverts its colours and keeps it a sharp vector; it was drawn as a picture at the document resolution, with jagged edges (#5041).
+- With Snap to Guidelines on, a guideline being dragged snaps to the other guidelines, and the ruler origin snaps to where two guidelines cross (#5051).
+- Extrude: where two sides of the body cover the same place, the nearer one is drawn over the other; at a sharp point, such as a star's tip, the sides could overlap the wrong way round (#4993).
+- Variable outline: corners take the outline's corner setting, so a mitred outline keeps sharp corners instead of rounded ones, and between width nodes on the corners of a straight side the edges run straight instead of bowing (#5065).
 
 ## 0.57.1 (2026-12-02)
 

@@ -558,19 +558,69 @@ impl crate::app::App {
     }
 
     /// Add an effect to every selected bitmap, in one undo step.
+    /// Invert Colors on a vector object inverts its colours and keeps it
+    /// a vector (#5041): as an effect on its picture it came out at the
+    /// document's resolution, with jagged edges.
     pub fn add_bitmap_effect(&mut self, e: BitmapEffect) {
         let label = "Add Effect";
         let ids: Vec<_> = self.selection.clone();
-        let cmds: Vec<_> = ids
-            .into_iter()
-            .filter_map(|id| self.bitmap_fx_command(id, |list| list.push(e.clone())))
-            .collect();
+        let mut cmds = Vec::new();
+        let mut inverted = Vec::new();
+        for id in ids {
+            if e.id == "invert_colors" {
+                if let Some(s) = self.colors_inverted(id) {
+                    inverted.push((id, s));
+                    continue;
+                }
+            }
+            if let Some(c) = self.bitmap_fx_command(id, |list| list.push(e.clone())) {
+                cmds.push(c);
+            }
+        }
+        if !inverted.is_empty() {
+            cmds.push(tracedraw_core::Command::ReplaceShapes {
+                replacements: inverted,
+            });
+        }
         if cmds.is_empty() {
             return;
         }
         if let Err(err) = self.engine.run_batch(label, &cmds) {
             self.status = err.to_string();
         }
+    }
+
+    /// The vector object `id` with its colours inverted, when it holds no
+    /// picture, has no bitmap effects (those stay effects, in order) and
+    /// starts no blend.
+    fn colors_inverted(&self, id: tracedraw_core::ShapeId) -> Option<tracedraw_core::Shape> {
+        use tracedraw_core::document::ShapeKind;
+        fn plain(s: &tracedraw_core::Shape) -> bool {
+            s.raster_fx.is_none()
+                && match &s.kind {
+                    ShapeKind::Bitmap { .. } => false,
+                    ShapeKind::Group { children } => children.iter().all(plain),
+                    ShapeKind::ClipFrame { frame, contents } => {
+                        plain(frame) && contents.iter().all(plain)
+                    }
+                    _ => true,
+                }
+        }
+        let s = self.doc().find_shape(id)?;
+        // The start of a blend keeps its end's colours: an effect on it.
+        let blend = s
+            .effects
+            .iter()
+            .any(|e| matches!(e, tracedraw_core::live::Effect::Blend { .. }));
+        if blend || !plain(s) {
+            return None;
+        }
+        let mut s = s.clone();
+        crate::export::map_colors(&mut s, &|c: tracedraw_core::Color| {
+            let [r, g, b] = c.to_rgb8();
+            tracedraw_core::Color::rgb8(255 - r, 255 - g, 255 - b)
+        });
+        Some(s)
     }
 
     /// A picture (bitmap object) is selected.
@@ -1501,7 +1551,8 @@ mod tests {
     fn bitmap_effects_on_a_vector_object_draw_its_picture() {
         let (mut app, id) = red_rect_app();
         assert_eq!(pixel_at(&app, 40.0, 30.0)[..3], [220, 20, 20]);
-        app.add_bitmap_effect(new_effect("invert_colors"));
+        // Put on as an effect (Invert Colors itself recolours a vector).
+        app.edit_bitmap_effects(id, "Add Effect", |l| l.push(new_effect("invert_colors")));
         let s = app.doc().find_shape(id).expect("shape").clone();
         // Still a rectangle, drawn as its inverted picture.
         assert!(matches!(
@@ -1530,11 +1581,33 @@ mod tests {
         assert_eq!(pixel_at(&app, 40.0, 30.0)[..3], [220, 20, 20]);
     }
 
+    /// Invert Colors on a vector object inverts its colours and keeps it
+    /// sharp, in one step; on a picture it stays an effect (#5041).
+    #[test]
+    fn invert_colors_keeps_a_vector_object_vector() {
+        use tracedraw_core::{Color, Fill};
+        let (mut app, id) = red_rect_app();
+        let steps = app.engine.history_labels().0.len();
+        app.add_bitmap_effect(new_effect("invert_colors"));
+        assert_eq!(app.engine.history_labels().0.len(), steps + 1);
+        let s = app.doc().find_shape(id).expect("shape").clone();
+        assert!(s.raster_fx.is_none(), "no picture of it");
+        assert!(matches!(
+            s.kind,
+            tracedraw_core::document::ShapeKind::Rect { .. }
+        ));
+        assert_eq!(s.fill, Fill::Solid(Color::rgb8(35, 235, 235)));
+        assert_eq!(pixel_at(&app, 40.0, 30.0)[..3], [35, 235, 235]);
+        app.undo();
+        assert_eq!(pixel_at(&app, 40.0, 30.0)[..3], [220, 20, 20]);
+    }
+
     #[test]
     fn the_picture_follows_the_object_and_flattens_to_a_bitmap() {
         use tracedraw_core::{geometry::Affine, Color, Command, Fill};
         let (mut app, id) = red_rect_app();
-        app.add_bitmap_effect(new_effect("invert_colors"));
+        // Put on as an effect (Invert Colors itself recolours a vector).
+        app.edit_bitmap_effects(id, "Add Effect", |l| l.push(new_effect("invert_colors")));
         let made = app.doc().find_shape(id).unwrap().raster_fx.clone().unwrap();
         // A move keeps the picture (it lives in the object's own space).
         app.run(Command::TransformShapes {

@@ -8777,9 +8777,16 @@ impl App {
 
     /// How far objects of box `all` move to land in the clip frame whose
     /// contents are edited (see [`App::bring_into_edited_frame`]): `None`
-    /// when no frame is edited or they reach into it already.
+    /// when no frame is edited or they reach into it already. Options >
+    /// Clip Frames > Auto-center has the say: with Never they stay where
+    /// they were copied, with Always they are centred (#5058).
     fn edited_frame_shift(&self, all: Rect) -> Option<kurbo::Vec2> {
+        use crate::settings::AutoCenter;
         if !self.editing_clip_contents() {
+            return None;
+        }
+        let auto = self.settings.clip_frame.auto_center;
+        if auto == AutoCenter::Never {
             return None;
         }
         let frame = self
@@ -8788,7 +8795,10 @@ impl App {
             .and_then(|(frame, _)| self.doc().find_shape(*frame))
             .map(|f| f.bounds())?;
         let finite = |r: Rect| [r.x0, r.y0, r.x1, r.y1].iter().all(|v| v.is_finite());
-        if !finite(frame) || !finite(all) || all.intersect(frame).area() > 0.0 {
+        if !finite(frame) || !finite(all) {
+            return None;
+        }
+        if auto == AutoCenter::WhenOutside && all.intersect(frame).area() > 0.0 {
             return None;
         }
         Some(frame.center() - all.center())

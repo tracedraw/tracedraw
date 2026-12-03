@@ -1335,18 +1335,39 @@ impl App {
     }
 
     /// The selected object drawn on top of the others: on the highest
-    /// layer, then the latest in it.
+    /// layer, then the latest in it; an object inside a group or clip
+    /// frame counts where it is drawn in it. Only objects lying on a
+    /// layer were found, so with one inside a group selected the paste
+    /// went over the whole group (#5058).
     fn topmost_selected(&self) -> Option<ShapeId> {
+        /// Where `id` is drawn within `s` (0 for `s` itself), depth first.
+        fn order_in(s: &tracedraw_core::Shape, id: ShapeId, n: &mut usize) -> Option<usize> {
+            let at = *n;
+            *n += 1;
+            if s.id == id {
+                return Some(at);
+            }
+            let inner: Vec<&tracedraw_core::Shape> = match &s.kind {
+                ShapeKind::Group { children } => children.iter().collect(),
+                ShapeKind::ClipFrame { frame, contents } => {
+                    std::iter::once(frame.as_ref()).chain(contents).collect()
+                }
+                _ => Vec::new(),
+            };
+            inner.into_iter().find_map(|c| order_in(c, id, n))
+        }
         let doc = self.doc();
         let layers: Vec<_> = doc.all_layers().map(|l| l.id).collect();
         self.selection
             .iter()
             .filter_map(|&id| {
-                let (layer, i) = doc.locate(id).ok()?;
-                Some((layers.iter().position(|l| *l == layer)?, i, id))
+                let top = doc.top_level_of(id)?;
+                let (layer, i) = doc.locate(top).ok()?;
+                let deep = order_in(doc.find_shape(top)?, id, &mut 0)?;
+                Some((layers.iter().position(|l| *l == layer)?, i, deep, id))
             })
-            .max_by_key(|&(l, i, _)| (l, i))
-            .map(|(_, _, id)| id)
+            .max_by_key(|&(l, i, d, _)| (l, i, d))
+            .map(|(_, _, _, id)| id)
     }
 
     /// Centre what a paste selected on `at`, when given and the paste
@@ -2833,6 +2854,43 @@ mod tests {
             .flat_map(|l| l.shapes.iter().map(|s| s.id))
             .collect();
         assert_eq!(order.last(), Some(&top));
+    }
+
+    /// Paste Above Selection with an object inside a group selected puts
+    /// the copy in that group, just in front of the object, not over the
+    /// whole group (#5058).
+    #[test]
+    fn paste_above_selection_inside_a_group_lands_beside_the_object() {
+        let mut app = App::headless();
+        let rect = |app: &mut App, x: f64| {
+            app.new_shape(ShapeKind::Rect {
+                rect: tracedraw_core::geometry::Rect::new(x, 10.0, x + 20.0, 30.0),
+                radius: 0.0,
+                corners: None,
+            })
+            .expect("rect")
+        };
+        let (a, b, c) = (
+            rect(&mut app, 0.0),
+            rect(&mut app, 30.0),
+            rect(&mut app, 60.0),
+        );
+        app.run(Command::Group {
+            shapes: vec![a, b, c],
+        });
+        let group = app.doc().top_level_of(a).expect("grouped");
+        app.select(vec![c]);
+        app.copy();
+        app.select(vec![a]);
+        app.paste_above_selection();
+        app.complete_internal_paste_for_test();
+        let pasted = app.selection.clone();
+        assert_eq!(pasted.len(), 1);
+        let children: Vec<ShapeId> = match &app.doc().find_shape(group).expect("group").kind {
+            ShapeKind::Group { children } => children.iter().map(|s| s.id).collect(),
+            other => panic!("not a group: {other:?}"),
+        };
+        assert_eq!(children, vec![a, pasted[0], b, c], "just in front of A");
     }
 
     fn png_file(name: &str) -> PastedFile {

@@ -10849,6 +10849,23 @@ fn a_paste_while_editing_a_clip_frame_lands_inside_the_frame() {
         }
         other => panic!("not a clip frame: {other:?}"),
     }
+    // Options > Clip Frames > Auto-center Never: a paste while editing
+    // stays where it was copied (#5058).
+    app.settings.clip_frame.auto_center = crate::settings::AutoCenter::Never;
+    app.select(vec![far]);
+    app.copy();
+    app.select(vec![frame_id]);
+    app.edit_clip_frame();
+    for _ in 0..2 {
+        frame(&ctx, &mut app, Vec::new(), Modifiers::NONE);
+    }
+    app.paste();
+    let kept = app.selection[0];
+    assert!(
+        close(bounds(&app, kept).x0, 100.0) && close(bounds(&app, kept).y0, 100.0),
+        "where it was copied: {:?}",
+        bounds(&app, kept)
+    );
 }
 
 /// Finish on the symmetry bar ends the editing: the bar and the mirror

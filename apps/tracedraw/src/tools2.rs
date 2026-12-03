@@ -2344,8 +2344,14 @@ fn outline_band_path(s: &Shape, st: &Stroke) -> Option<BezPath> {
     let band = if st.widths.is_empty() {
         tracedraw_core::shaping::outline_band(&pp, st, 1.0)
     } else {
-        Some(tracedraw_core::shaping::variable_band_within(
-            &pp, st.width, &st.widths, 0.005, st.cap,
+        Some(tracedraw_core::shaping::variable_band_joined(
+            &pp,
+            st.width,
+            &st.widths,
+            0.005,
+            st.cap,
+            st.join,
+            st.miter_ratio(),
         ))
     };
     if let Some(band) = band {

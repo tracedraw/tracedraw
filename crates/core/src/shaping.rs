@@ -2267,6 +2267,80 @@ pub fn is_single_loop(path: &BezPath) -> bool {
     moves == 1 && matches!(els.last(), Some(PathEl::ClosePath))
 }
 
+/// The stretches of the flattened path `lines` (`total` long), from one
+/// width node to the next, that run along a straight side from a corner
+/// to a corner (or an end of an open subpath): no bend between them but
+/// within a hair of the nodes. As lengths along the whole path.
+fn straight_spans(
+    lines: &[(Vec<Point>, bool)],
+    nodes: &[crate::style::WidthNode],
+    total: f64,
+) -> Vec<(f64, f64)> {
+    // A turn past this (radians) is a corner, as for the joins.
+    const CORNER: f64 = 0.5;
+    if nodes.len() < 2 || total <= 1e-12 {
+        return Vec::new();
+    }
+    let near = (total * 0.002).max(0.05);
+    // Every bend of the polyline, and whether it is a corner (the ends of
+    // an open subpath and the breaks between subpaths count as corners).
+    let mut bends: Vec<(f64, bool)> = Vec::new();
+    let mut run = 0.0;
+    for (line, closed) in lines {
+        let pts: Vec<Point> = line
+            .iter()
+            .copied()
+            .fold(Vec::new(), |mut v: Vec<Point>, p| {
+                if v.last().is_none_or(|q| (p - *q).hypot() > 1e-12) {
+                    v.push(p);
+                }
+                v
+            });
+        let lens: Vec<f64> = pts.windows(2).map(|w| (w[1] - w[0]).hypot()).collect();
+        let len: f64 = lens.iter().sum();
+        let turn = |a: Point, b: Point, c: Point| {
+            let (u, v) = (b - a, c - b);
+            u.cross(v).atan2(u.dot(v)).abs()
+        };
+        if *closed && pts.len() >= 3 {
+            let n = pts.len();
+            let (first, last) = (pts[0], pts[n - 1]);
+            // The seam: the last point may repeat the first.
+            let before = if (last - first).hypot() <= 1e-9 { pts[n - 2] } else { last };
+            let t = turn(before, first, pts[1]);
+            bends.push((run, t >= CORNER));
+            bends.push((run + len, t >= CORNER));
+        } else {
+            bends.push((run, true));
+            bends.push((run + len, true));
+        }
+        let mut s = run;
+        for k in 1..pts.len().saturating_sub(1) {
+            s += lens[k - 1];
+            let t = turn(pts[k - 1], pts[k], pts[k + 1]);
+            if t > 1e-6 {
+                bends.push((s, t >= CORNER));
+            }
+        }
+        run += len;
+    }
+    let mut at: Vec<f64> = nodes.iter().map(|n| n.at.clamp(0.0, 1.0) * total).collect();
+    at.sort_by(|a, b| a.total_cmp(b));
+    let on_corner = |s: f64| bends.iter().any(|(b, c)| *c && (b - s).abs() <= near);
+    at.windows(2)
+        .filter(|w| {
+            let (a, b) = (w[0], w[1]);
+            b - a > 2.0 * near
+                && on_corner(a)
+                && on_corner(b)
+                && bends
+                    .iter()
+                    .all(|(x, _)| *x <= a + near || *x >= b - near)
+        })
+        .map(|w| (w[0], w[1]))
+        .collect()
+}
+
 /// The area of a variable-width outline: every segment of the flattened
 /// path widened by the reach `width_at` gives at its ends (left and right
 /// separately), joined with wedges at the corners; butt ends.
@@ -2287,6 +2361,31 @@ pub fn variable_band_within(
     tol: f64,
     cap: crate::style::LineCap,
 ) -> BezPath {
+    variable_band_joined(
+        path,
+        base,
+        nodes,
+        tol,
+        cap,
+        crate::style::LineJoin::Round,
+        f64::INFINITY,
+    )
+}
+
+/// [`variable_band_within`] with the outline's corners joined as `join`
+/// says: a mitre comes to a sharp point (bevelled where it would reach
+/// past `miter_ratio` times the reach), a bevel cuts the corner off, a
+/// round join rounds it. Every corner was rounded before, so a variable
+/// outline on a sharp corner lost its point (#5065).
+pub fn variable_band_joined(
+    path: &BezPath,
+    base: f64,
+    nodes: &[crate::style::WidthNode],
+    tol: f64,
+    cap: crate::style::LineCap,
+    join: crate::style::LineJoin,
+    miter_ratio: f64,
+) -> BezPath {
     let lines = polylines(path, tol.max(1e-4));
     let total: f64 = lines
         .iter()
@@ -2298,7 +2397,22 @@ pub fn variable_band_within(
     // One closed loop has no ends: the reach runs on across its seam
     // (#1322).
     let closed = is_single_loop(path);
-    let reach = |s: f64| crate::style::width_around(base, nodes, s / total, closed);
+    let eased = |s: f64| crate::style::width_around(base, nodes, s / total, closed);
+    let straight = straight_spans(&lines, nodes, total);
+    // Between two width nodes standing on corners of the path, along a
+    // straight side, the reach changes evenly, so the band's edges run
+    // straight from corner to corner; eased there they bowed in and out
+    // (#5065). Elsewhere it eases in and out (#492).
+    let reach = |s: f64| {
+        match straight.iter().find(|(a, b)| s >= *a && s <= *b) {
+            Some(&(a, b)) if b - a > 1e-9 => {
+                let ((la, ra), (lb, rb)) = (eased(a), eased(b));
+                let u = (s - a) / (b - a);
+                (la + (lb - la) * u, ra + (rb - ra) * u)
+            }
+            _ => eased(s),
+        }
+    };
     // Short pieces so the width can change along long straight segments,
     // split at the nodes so their reach is met exactly.
     let step = (total / 256.0).max(0.05);
@@ -2574,6 +2688,31 @@ pub fn variable_band_within(
             let (sign, len) = if turn > 0.0 { (-1.0, r) } else { (1.0, l) };
             if len <= 0.0 {
                 continue;
+            }
+            let from = [c.x + sign * a[0] * len, c.y + sign * a[1] * len];
+            let to = [c.x + sign * b[0] * len, c.y + sign * b[1] * len];
+            // A mitre's point lies along the halfway normal, 1 / cos of
+            // half the turn times the reach away.
+            let half = (turn.abs() / 2.0).cos();
+            let mid = [a[0] + b[0], a[1] + b[1]];
+            let ml = mid[0].hypot(mid[1]);
+            match join {
+                crate::style::LineJoin::Miter if half > 1e-9 && ml > 1e-12 => {
+                    let ratio = 1.0 / half;
+                    if ratio <= miter_ratio {
+                        let k = sign * len * ratio / ml;
+                        let tip = [c.x + mid[0] * k, c.y + mid[1] * k];
+                        polys.push(vec![[c.x, c.y], from, tip, to]);
+                    } else {
+                        polys.push(vec![[c.x, c.y], from, to]);
+                    }
+                    continue;
+                }
+                crate::style::LineJoin::Miter | crate::style::LineJoin::Bevel => {
+                    polys.push(vec![[c.x, c.y], from, to]);
+                    continue;
+                }
+                crate::style::LineJoin::Round => {}
             }
             let per = per_turn(len);
             let steps = ((turn.abs() / per.max(1e-3)).ceil() as usize).clamp(1, 256);
@@ -2892,12 +3031,14 @@ fn outline_band_uncached(
                 right: n.right * scale,
             })
             .collect();
-        return Some(variable_band_within(
+        return Some(variable_band_joined(
             path,
             stroke.width * scale,
             &nodes,
             0.05,
             stroke.cap,
+            stroke.join,
+            stroke.miter_ratio(),
         ));
     }
     let hair = stroke.width <= Stroke::HAIRLINE + 1e-9;
@@ -4528,6 +4669,56 @@ mod tests {
             .abs()
     }
 
+    /// #5065: a variable outline keeps the outline's join at a corner: a
+    /// mitre comes to a point, a bevel cuts it off, a round join rounds it.
+    #[test]
+    fn a_variable_outline_corner_takes_the_join() {
+        use crate::style::{LineCap, LineJoin, WidthNode};
+        let mut l = BezPath::new();
+        l.move_to((0.0, 0.0));
+        l.line_to((20.0, 0.0));
+        l.line_to((20.0, 20.0));
+        // No width nodes: a reach of 1 all along.
+        let nodes: [WidthNode; 0] = [];
+        let band = |join| variable_band_joined(&l, 2.0, &nodes, 0.05, LineCap::Butt, join, 2.6);
+        // The outer corner (a left turn: on the right) is at (21, -1).
+        let tip = Point::new(20.9, -0.9);
+        let miter = band(LineJoin::Miter);
+        assert!(miter.contains(tip), "a mitre reaches the corner");
+        let b = miter.bounding_box();
+        assert!((b.x1 - 21.0).abs() < 1e-3 && (b.y0 + 1.0).abs() < 1e-3, "{b:?}");
+        assert!(!band(LineJoin::Round).contains(tip), "a round join");
+        assert!(!band(LineJoin::Bevel).contains(tip), "a bevel");
+        // Past the mitre limit the corner is bevelled.
+        let tight = variable_band_joined(&l, 2.0, &nodes, 0.05, LineCap::Butt, LineJoin::Miter, 1.2);
+        assert!(!tight.contains(tip));
+    }
+
+    /// #5065: between width nodes on the corners of a rectangle the reach
+    /// changes evenly along each side, so the band's edges are straight.
+    #[test]
+    fn a_variable_band_runs_straight_between_corner_nodes() {
+        use crate::style::WidthNode;
+        let mut r = BezPath::new();
+        r.move_to((0.0, 0.0));
+        r.line_to((40.0, 0.0));
+        r.line_to((40.0, 20.0));
+        r.line_to((0.0, 20.0));
+        r.close_path();
+        let nodes = [
+            WidthNode::symmetric(0.0, 2.0),
+            WidthNode::symmetric(40.0 / 120.0, 10.0),
+            WidthNode::symmetric(0.5, 10.0),
+            WidthNode::symmetric(100.0 / 120.0, 2.0),
+        ];
+        let band = variable_band(&r, 2.0, &nodes);
+        // A quarter along the bottom: a reach of 2, half way from 1 to 5.
+        assert!(band.contains(Point::new(10.0, -1.95)));
+        assert!(!band.contains(Point::new(10.0, -2.05)));
+        assert!(band.contains(Point::new(30.0, -3.95)));
+        assert!(!band.contains(Point::new(30.0, -4.05)));
+    }
+
     #[test]
     fn a_variable_band_along_a_curve_has_no_cracks() {
         use super::variable_band;
@@ -4853,10 +5044,11 @@ mod tests {
             WidthNode::symmetric(1.0, 0.2),
         ];
         let band = variable_band(&path, 0.2, &nodes);
-        // 20 mm down the left side the reach has fallen to about 51.6 mm
-        // inside; the old bulge reached 55.5 mm there.
-        assert!(band.contains(Point::new(49.0, 71.0)));
-        assert!(!band.contains(Point::new(53.5, 71.0)), "a bulge inside");
+        // 20 mm down the left side the reach has fallen to about 45.9 mm
+        // inside, evenly from the corner to the bottom along the straight
+        // side (#5065); the old bulge reached 55.5 mm there.
+        assert!(band.contains(Point::new(44.5, 71.0)));
+        assert!(!band.contains(Point::new(47.5, 71.0)), "a bulge inside");
         // Outside, round about the corner with the corner's reach.
         let r = 59.0 - 0.01;
         for deg in [100.0f64, 135.0, 170.0] {
