@@ -1154,6 +1154,10 @@ fn rect_shape(r: Rect, color: Color) -> Shape {
     )
 }
 
+/// The shortest crop mark drawn in a gap between pages, mm: a narrower
+/// gap keeps the marks outside the pages alone.
+const MIN_BETWEEN_MARK: f64 = 1.0;
+
 /// Crop marks: at every cut line, short lines in the margin outside the
 /// pages (so they never fall on a neighbouring page).
 pub fn crop_marks(cells: &[Cell], bleed: f64) -> BezPath {
@@ -1162,7 +1166,8 @@ pub fn crop_marks(cells: &[Cell], bleed: f64) -> BezPath {
 
 /// Crop marks drawn as `style` says: outside the pages, and with
 /// `between` also at each page's corners in the gaps between the pages,
-/// wherever a mark stays clear of every other page and its bleed.
+/// wherever a mark stays clear of every other page and its bleed (cut
+/// short where the gap is narrower than the mark).
 pub fn crop_marks_styled(cells: &[Cell], bleed: f64, style: CropStyle) -> BezPath {
     let style = style.clamped();
     let mut p = BezPath::new();
@@ -1210,10 +1215,31 @@ pub fn crop_marks_styled(cells: &[Cell], bleed: f64, style: CropStyle) -> BezPat
                     || q.y < all.y0 - 1e-6
                     || q.y > all.y1 + 1e-6
             };
-            if !outside(a) && !outside(b) && clear(a, b, own) {
-                p.move_to(a);
-                p.line_to(b);
+            if outside(a) || outside(b) || !clear(a, a, own) {
+                return;
             }
+            // A gap narrower than the whole mark takes a shorter one, as
+            // long as there is room left before the next page's bleed:
+            // pages repeated a few mm apart showed no marks between them
+            // (#5082).
+            let mut end = b;
+            if !clear(a, b, own) {
+                let (mut lo, mut hi) = (0.0, 1.0);
+                for _ in 0..30 {
+                    let mid = (lo + hi) / 2.0;
+                    if clear(a, a.lerp(b, mid), own) {
+                        lo = mid;
+                    } else {
+                        hi = mid;
+                    }
+                }
+                end = a.lerp(b, lo);
+                if (end - a).hypot() < MIN_BETWEEN_MARK - 1e-9 {
+                    return;
+                }
+            }
+            p.move_to(a);
+            p.line_to(end);
         };
         for (i, r) in trims.iter().enumerate() {
             for (x, sx) in [(r.x0, -1.0), (r.x1, 1.0)] {
@@ -2683,6 +2709,27 @@ mod tests {
         // A gap too narrow for them keeps the outer marks alone.
         let narrow = plan(&[card], &o(2.0));
         assert_eq!(seg(&crop_marks_styled(&narrow[0].cells, 0.0, style)), 20);
+        // #5082: a gap with room for part of a mark takes it cut short,
+        // clear of the next page: 5 mm less the 3 mm offset leaves 2 mm.
+        let close = plan(&[card], &o(5.0));
+        let marks = crop_marks_styled(&close[0].cells, 0.0, style);
+        assert_eq!(seg(&marks), 20 + 28);
+        let els = marks.elements();
+        let mut short = 0;
+        for pair in els.chunks(2) {
+            if let [
+                tracedraw_core::geometry::PathEl::MoveTo(a),
+                tracedraw_core::geometry::PathEl::LineTo(b),
+            ] = pair
+            {
+                let l = (*b - *a).hypot();
+                if l < 8.0 - 1e-6 {
+                    assert!((l - 2.0).abs() < 1e-3, "{l}");
+                    short += 1;
+                }
+            }
+        }
+        assert_eq!(short, 28);
         // The sheet's marks take the width; a style out of range is
         // brought back where the marks fit.
         let opts = Options {

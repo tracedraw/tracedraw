@@ -60,6 +60,7 @@ pub mod text_flow;
 pub mod text_path;
 pub mod tiles;
 pub mod toc;
+pub mod workers;
 
 pub use bytes::SharedBytes;
 pub use color::Color;

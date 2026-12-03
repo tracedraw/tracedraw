@@ -4139,6 +4139,16 @@ fn node_keys_in_the_shape_tool() {
         Modifiers::COMMAND,
     );
     assert_eq!(app.tool, Tool::Pick);
+    // Again on the Pick tool: back to the tool before it (D#5059).
+    let before = app.previous_tool;
+    assert_ne!(before, Tool::Pick);
+    frame(
+        &ctx,
+        &mut app,
+        vec![key(egui::Key::Space, Modifiers::COMMAND)],
+        Modifiers::COMMAND,
+    );
+    assert_eq!(app.tool, before);
 }
 
 #[test]

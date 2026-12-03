@@ -6,6 +6,10 @@ full, row-by-row status.
 
 ## Unreleased
 
+- Windows 32-bit: when the system cannot start another helper thread (a large drawing using up the address space), drawing and reading go on with fewer threads instead of the program stopping with "failed to spawn thread", as it did while typing text (#5081).
+- Print: "Crop marks between pages" also draws marks in gaps narrower than a whole mark, cut short before the next page, so pages repeated a few millimetres apart get their marks (#5082).
+- Linux: `.tdraw` files show as TraceDraw drawings in file managers that look at a file's first bytes, rather than as gzip archives (#5043).
+- Ctrl+Space on the Pick tool goes back to the tool used before it, as Space does (#5059).
 - PDF import: colours given in a Lab space (spot inks whose process stand-in is a Lab colour among them) read as Lab, not as RGB: a dark red and a cream ink came out white, and a whole label's artwork vanished into the white page (#5095).
 - `.cdr` import (versions 15 and later): a rectangle's rounded corners are measured against its shorter side as drawn, after the scale its record holds; a stretched rectangle with round ends opened with small corners (#5101).
 - Shape tool: the nodes of a curve inside a group (the lines of a live Area Fill among them) keep the type chosen for them: Smooth and Symmetrical nodes were moved as cusps, and choosing a type for one node dropped the others' (#5086).

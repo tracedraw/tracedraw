@@ -6201,9 +6201,15 @@ impl App {
         if pressed(Key::D, cmd) && !(segments && self.duplicate_segments()) {
             self.duplicate();
         }
-        // Ctrl+Space: the Pick tool, whatever tool is active.
-        if pressed(Key::Space, cmd) && self.tool != Tool::Pick {
-            self.set_tool(Tool::Pick);
+        // Ctrl+Space: the Pick tool, whatever tool is active; on the
+        // Pick tool, back to the tool used before it, as Space does
+        // (D#5059).
+        if pressed(Key::Space, cmd) {
+            if self.tool != Tool::Pick {
+                self.set_tool(Tool::Pick);
+            } else if self.previous_tool != Tool::Pick {
+                self.choose_tool(self.previous_tool);
+            }
         }
         // Order: Ctrl+Home/End to the front/back of the page, Shift+PgUp/PgDn
         // within the layer, Ctrl+PgUp/PgDn one step.

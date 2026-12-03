@@ -837,7 +837,7 @@ pub fn render_page_progressive_prepared(
     let done = AtomicUsize::new(0);
     std::thread::scope(|sc| {
         for _ in 0..cores.min(bands.len() as u32) {
-            sc.spawn(|| loop {
+            tracedraw_core::workers::spawn_scoped(sc, || loop {
                 let i = next.fetch_add(1, Ordering::Relaxed);
                 let Some(&(y0, y1, ry0, ry1)) = bands.get(i) else {
                     return;
@@ -1453,7 +1453,9 @@ fn render_page_in_bands(
                 o.height = ry1 - ry0;
                 o.view.origin_y = opts.view.origin_y - ry0 as f64;
                 let layers = &layers[..];
-                sc.spawn(move || render_page_whole_layers(doc, page, &o, cancel, Some(boxes), Some(layers)))
+                tracedraw_core::workers::spawn_scoped(sc, move || {
+                    render_page_whole_layers(doc, page, &o, cancel, Some(boxes), Some(layers))
+                })
             })
             .collect();
         handles
@@ -6670,7 +6672,7 @@ fn for_rows(
             let per = rows.div_ceil(threads);
             std::thread::scope(|scope| {
                 for (k, chunk) in px.chunks_mut(per * w).enumerate() {
-                    scope.spawn(move || {
+                    tracedraw_core::workers::spawn_scoped(scope, move || {
                         for (i, line) in chunk.chunks_mut(w).enumerate() {
                             row((k * per + i) as u32, line);
                         }
@@ -6970,7 +6972,7 @@ fn raster_triangles(buf: &mut [[u8; 4]], w: usize, tris: &[[MeshVertex; 3]]) {
             let per = rows.div_ceil(threads);
             std::thread::scope(|scope| {
                 for (k, band) in buf.chunks_mut(per * w).enumerate() {
-                    scope.spawn(move || paint_band(band, k * per));
+                    tracedraw_core::workers::spawn_scoped(scope, move || paint_band(band, k * per));
                 }
             });
             return;

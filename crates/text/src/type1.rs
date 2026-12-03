@@ -1728,7 +1728,7 @@ pub fn fonts_under(roots: &[std::path::PathBuf]) -> Vec<Vec<u8>> {
     let mut found: Vec<(usize, Vec<u8>)> = std::thread::scope(|scope| {
         let workers: Vec<_> = (0..threads)
             .map(|_| {
-                scope.spawn(|| {
+                tracedraw_core::workers::spawn_scoped(scope, || {
                     let mut out = Vec::new();
                     loop {
                         let i = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
