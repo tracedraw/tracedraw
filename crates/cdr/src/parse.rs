@@ -6703,11 +6703,18 @@ impl<'a> Ctx<'a> {
                     // of the number tells which it is.
                     let w = r.f64_coord()?;
                     let h = r.f64_coord()?;
-                    let _sx = r.f64();
-                    let _sy = r.f64();
+                    let sx = r.f64().filter(|x| x.is_finite() && x.abs() > 1e-9).map_or(1.0, f64::abs);
+                    let sy = r.f64().filter(|x| x.is_finite() && x.abs() > 1e-9).map_or(1.0, f64::abs);
                     let _scale_with = r.u8();
                     r.skip(7);
-                    let half = w.abs().min(h.abs()) / 2.0;
+                    // The share is of half the shorter side as drawn,
+                    // after the scale: a rectangle stretched 6.6 times
+                    // along its width (and turned) holds 0.976 for a
+                    // capsule's round ends, which half its own shorter
+                    // side made into small corners (#5101). The radius
+                    // is kept in the rectangle's units, which the
+                    // transform scales by the smaller of the two.
+                    let half = (w.abs() * sx).min(h.abs() * sy) / 2.0 / sx.min(sy);
                     // Each radius is followed by 16 bytes of corner data
                     // except the last (which has its first 4 at least):
                     // the corner's kind as a 32-bit number, then fields
@@ -11294,6 +11301,34 @@ pub(crate) mod tests {
         // 20000 units are 2 mm, not 20000 times half the side (a capsule).
         assert!((read(15, 20000.0) - 2.0).abs() < 1e-9);
         assert!((read(22, 20000.0) - 2.0).abs() < 1e-9);
+    }
+
+    /// #5101: the share is of half the shorter side as drawn, after the
+    /// record's scale. 0.5 x 1 inch stretched four times along its width
+    /// is drawn 2 x 1 inch: a corner of 0.4 is 0.4 of half an inch
+    /// (5.08 mm), not of a quarter (a capsule opened with small corners).
+    #[test]
+    fn rectangle_radius_share_follows_the_records_scale() {
+        let mut c = f64s(&[127000.0, 254000.0]);
+        c.extend_from_slice(&f64s(&[4.0, 1.0]));
+        c.push(0);
+        c.extend_from_slice(&[0; 7]);
+        for gap in [16usize, 16, 16, 0] {
+            c.extend_from_slice(&f64s(&[0.4]));
+            c.extend_from_slice(&vec![0u8; gap]);
+        }
+        let obj = list(b"obj ", &chunk(b"loda", &loda(OBJ_RECT, &[(ARG_COORDS, c)])));
+        let body = [
+            chunk(b"mcfg", &mcfg(26, 2_540_000, 2_540_000)),
+            list(b"page", &list(b"layr", &obj)),
+        ]
+        .concat();
+        let (doc, rep) = parse(&riff(b"CDRQ", &body), 26);
+        assert_eq!(rep.shapes, 1, "{:?}", rep.warnings);
+        match &first_shape(&doc).kind {
+            ShapeKind::Rect { radius, .. } => assert!((radius - 5.08).abs() < 1e-9, "{radius}"),
+            other => panic!("{other:?}"),
+        }
     }
 
     /// #4752: the number after each corner's radius is its kind, 0 round,

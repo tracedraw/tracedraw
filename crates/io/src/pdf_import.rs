@@ -771,6 +771,66 @@ enum ColorSpace {
     DeviceN(std::rc::Rc<[Colorant]>),
     /// An Indexed space: one index into a table of base colours.
     Indexed(std::rc::Rc<IndexedSpace>),
+    /// A CIE L*a*b* space: L* from 0 to 100, a* and b* within `range`
+    /// (amin, amax, bmin, bmax). Colours are read relative to the space's
+    /// white point, so it needs no keeping.
+    Lab(LabSpace),
+}
+
+/// The a*, b* range of a Lab colour space.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct LabSpace {
+    range: [f64; 4],
+}
+
+impl LabSpace {
+    /// The space with the default range.
+    const DEFAULT: LabSpace = LabSpace {
+        range: [-100.0, 100.0, -100.0, 100.0],
+    };
+
+    /// L*, a*, b* from samples of 0 to 1, as the default Decode array of
+    /// a picture or the bytes of an Indexed table read them.
+    fn decode_unit(&self, u: [f64; 3]) -> [f64; 3] {
+        let [amin, amax, bmin, bmax] = self.range;
+        [u[0] * 100.0, amin + u[1] * (amax - amin), bmin + u[2] * (bmax - bmin)]
+    }
+
+    /// The sRGB colour of L*, a*, b* (CIE 1976 to XYZ, relative to the
+    /// white point, then the D50-adapted sRGB primaries).
+    fn rgb(&self, lab: [f64; 3]) -> Color {
+        let [amin, amax, bmin, bmax] = self.range;
+        let l = lab[0].clamp(0.0, 100.0);
+        let a = lab[1].clamp(amin.min(amax), amin.max(amax));
+        let b = lab[2].clamp(bmin.min(bmax), bmin.max(bmax));
+        let fy = (l + 16.0) / 116.0;
+        let fx = fy + a / 500.0;
+        let fz = fy - b / 200.0;
+        let g = |t: f64| {
+            if t > 6.0 / 29.0 {
+                t * t * t
+            } else {
+                3.0 * (6.0f64 / 29.0).powi(2) * (t - 4.0 / 29.0)
+            }
+        };
+        // Relative to the white point, then placed on D50.
+        let (x, y, z) = (g(fx) * 0.9642, g(fy), g(fz) * 0.8249);
+        let lin = [
+            3.1338561 * x - 1.6168667 * y - 0.4906146 * z,
+            -0.9787684 * x + 1.9161415 * y + 0.0334540 * z,
+            0.0719453 * x - 0.2289914 * y + 1.4052427 * z,
+        ];
+        let [r, g, b] = lin.map(|c| {
+            let c = c.clamp(0.0, 1.0);
+            let v = if c <= 0.0031308 {
+                12.92 * c
+            } else {
+                1.055 * c.powf(1.0 / 2.4) - 0.055
+            };
+            v as f32
+        });
+        Color::Rgb { r, g, b }
+    }
 }
 
 /// The table of an Indexed colour space.
@@ -842,7 +902,7 @@ impl ColorSpace {
     fn components(&self) -> usize {
         match self {
             ColorSpace::Gray | ColorSpace::Separation(_) | ColorSpace::Indexed(_) => 1,
-            ColorSpace::Rgb => 3,
+            ColorSpace::Rgb | ColorSpace::Lab(_) => 3,
             ColorSpace::Cmyk => 4,
             ColorSpace::DeviceN(c) => c.len(),
             ColorSpace::Pattern => 0,
@@ -2369,7 +2429,8 @@ impl<'a> Importer<'a> {
         match self.deref(o) {
             Object::Name(n) => match n.as_slice() {
                 b"DeviceGray" | b"G" | b"CalGray" => ColorSpace::Gray,
-                b"DeviceRGB" | b"RGB" | b"CalRGB" | b"Lab" => ColorSpace::Rgb,
+                b"DeviceRGB" | b"RGB" | b"CalRGB" => ColorSpace::Rgb,
+                b"Lab" => ColorSpace::Lab(LabSpace::DEFAULT),
                 b"DeviceCMYK" | b"CMYK" => ColorSpace::Cmyk,
                 b"Pattern" => ColorSpace::Pattern,
                 _ => ColorSpace::Gray,
@@ -2393,7 +2454,28 @@ impl<'a> Importer<'a> {
                             _ => ColorSpace::Rgb,
                         }
                     }
-                    b"CalRGB" | b"Lab" => ColorSpace::Rgb,
+                    b"CalRGB" => ColorSpace::Rgb,
+                    b"Lab" => {
+                        // [/Lab << /WhitePoint [X 1 Z] /Range [...] >>]:
+                        // the colours read relative to the white point.
+                        let d = a.get(1).and_then(|d| self.dict_of(d)).cloned();
+                        let nums = |key: &[u8], n: usize| -> Option<Vec<f64>> {
+                            let v: Vec<f64> = d
+                                .as_ref()
+                                .and_then(|d| self.get(d, key))
+                                .and_then(|o| self.deref(o).as_array().ok())?
+                                .iter()
+                                .filter_map(|x| Self::num(self.deref(x)))
+                                .filter(|x| x.is_finite())
+                                .collect();
+                            (v.len() == n).then_some(v)
+                        };
+                        let mut lab = LabSpace::DEFAULT;
+                        if let Some(r) = nums(b"Range", 4) {
+                            lab.range = [r[0], r[1], r[2], r[3]];
+                        }
+                        ColorSpace::Lab(lab)
+                    }
                     b"CalGray" => ColorSpace::Gray,
                     b"Indexed" | b"I" => {
                         // [/Indexed base hival lookup]
@@ -3306,6 +3388,12 @@ impl<'a> Importer<'a> {
                                     };
                                     let [r, g, b] =
                                         cmyk_screen.rgb([to8(c), to8(m), to8(yy), to8(k)]);
+                                    (r, g, b)
+                                }
+                                ColorSpace::Lab(lab) => {
+                                    let u = comps.map(|v| if inverted { 1.0 - v } else { v } as f64);
+                                    let [r, g, b] =
+                                        lab.rgb(lab.decode_unit([u[0], u[1], u[2]])).to_rgb8();
                                     (r, g, b)
                                 }
                                 ColorSpace::DeviceN(_) => {
@@ -5151,6 +5239,11 @@ fn color_from_components(v: &[f64], cs: &ColorSpace) -> Option<Color> {
             g: c(1),
             b: c(2),
         }),
+        // L*, a*, b* as they are, not 0 to 1 (#5095).
+        (ColorSpace::Lab(lab), 3) => {
+            let raw = |i: usize| v.get(i).copied().filter(|x| x.is_finite()).unwrap_or(0.0);
+            Some(lab.rgb([raw(0), raw(1), raw(2)]))
+        }
         (ColorSpace::Cmyk, 4) => Some(Color::Cmyk {
             c: c(0),
             m: c(1),
@@ -5179,6 +5272,9 @@ fn color_from_components(v: &[f64], cs: &ColorSpace) -> Option<Color> {
             let n = table.base.components();
             let entry = table.lookup.get(index * n..(index + 1) * n)?;
             let comps: Vec<f64> = entry.iter().map(|b| *b as f64 / 255.0).collect();
+            if let (ColorSpace::Lab(lab), [l, a, b]) = (&table.base, comps.as_slice()) {
+                return Some(lab.rgb(lab.decode_unit([*l, *a, *b])));
+            }
             color_from_components(&comps, &table.base)
         }
         // A function giving another number of components than its
@@ -7613,6 +7709,36 @@ mod tests {
         let doc = to_document(imp, "spots");
         assert_eq!(doc.inks.len(), 1);
         assert_eq!(doc.inks[0].name, "Warm Red");
+    }
+
+    /// A spot ink whose stand-in is given in a Lab space reads L* from 0
+    /// to 100 and a*, b* as they are, not as RGB: a dark red and a cream
+    /// came out white, and the artwork vanished on a white page (#5095).
+    #[test]
+    fn spot_ink_with_a_lab_stand_in() {
+        let content = "/CS0 cs 1 scn 0 0 10 10 re f /CS1 cs 1 scn 20 0 10 10 re f /CS2 cs 50 0 0 sc 40 0 10 10 re f";
+        let resources = "<< /ColorSpace << \
+             /CS0 [/Separation /PANTONE#201815#20C [/Lab << /WhitePoint [0.9642 1 0.8249] /Range [-128 127 -128 127] >>] << /FunctionType 2 /Domain [0 1] /C0 [100 0 0] /C1 [29.8 38 20] /N 1 >>] \
+             /CS1 [/Separation /Cream [/Lab << /WhitePoint [0.9642 1 0.8249] >>] << /FunctionType 2 /Domain [0 1] /C0 [100 0 0] /C1 [92.5 2 7] /N 1 >>] \
+             /CS2 [/Lab << /WhitePoint [0.9642 1 0.8249] >>] \
+             >> >>";
+        let bytes = one_page(content, resources, &[]);
+        let mut ids = IdSource::default();
+        let imp = parse(&bytes, &mut ids).expect("parse");
+        assert_eq!(imp.inks.len(), 2, "{:?}", imp.warnings);
+        let rgb = |cmyk: [f32; 4]| {
+            Color::Cmyk { c: cmyk[0], m: cmyk[1], y: cmyk[2], k: cmyk[3] }.to_rgb8()
+        };
+        let [r, g, b] = rgb(imp.inks[0].cmyk);
+        assert!(r > 80 && r < 180 && g < 70 && b < 80, "dark red: {r} {g} {b}");
+        let [r, g, b] = rgb(imp.inks[1].cmyk);
+        assert!(r > 200 && g > 200 && b > 180 && b < r, "cream: {r} {g} {b}");
+        // A plain Lab colour: L* 50 is a middle grey.
+        let Fill::Solid(c) = imp.pages[0].shapes[2].fill else {
+            panic!("solid fill");
+        };
+        let [r, g, b] = c.to_rgb8();
+        assert!((110..=125).contains(&r) && r == g && g.abs_diff(b) <= 2, "grey: {r} {g} {b}");
     }
 
     /// A one-bit picture in a Separation space: 0 is no ink (white), 1
