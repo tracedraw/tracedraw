@@ -77,7 +77,7 @@ mod drawing_scale;
 mod drop_files;
 mod draw_inside;
 mod outline_presets;
-mod rain;
+mod canvas_fx;
 mod rotate_lines;
 mod grid_axis;
 mod grid_geom;

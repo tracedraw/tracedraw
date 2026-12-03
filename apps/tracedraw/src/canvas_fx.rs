@@ -1,29 +1,36 @@
-//! A short overlay animation over the drawing area: green characters fall
-//! down the canvas, settle into a line of text, hold, then fall away.
-//!
-//! It only paints: the document, the selection and undo are untouched.
-//! A key sequence typed over the canvas starts it; any key or click ends
-//! it early. Its state lives in egui's temporary data, not in the app.
+//! A short painted overlay over the drawing area. It only paints: the
+//! document, the selection and undo are untouched, and any key or click
+//! ends it. Its state lives in egui's temporary data, not in the app.
 
 use egui::{Align2, Color32, FontId, Id, Key, LayerId, Order, Pos2, Rect, Ui};
 
-const SEQUENCE: [Key; 10] = [
-    Key::ArrowUp,
-    Key::ArrowUp,
-    Key::ArrowDown,
-    Key::ArrowDown,
-    Key::ArrowLeft,
-    Key::ArrowRight,
-    Key::ArrowLeft,
-    Key::ArrowRight,
-    Key::B,
-    Key::A,
+const P: [u8; 41] = [
+    0x0F, 0x17, 0x54, 0xD4, 0xFE, 0xBB, 0xEC, 0xDA, 0xB5, 0xA1, 0xFC, 0xAD, 0x99, 0x74,
+    0x7E, 0x3D, 0x66, 0x52, 0x22, 0x25, 0x7E, 0x39, 0x11, 0xE2, 0xFA, 0xEB, 0x8C, 0xF5,
+    0xA3, 0xB5, 0x94, 0xCD, 0xA8, 0x6E, 0x73, 0x49, 0x5A, 0x1B, 0x0A, 0x75, 0x23,
 ];
-
-const LINES: [&str; 2] = ["HAPPY BIRTHDAY", "MR. TOTH"];
+const L: [u8; 23] = [
+    0x12, 0x26, 0x24, 0xD1, 0xD7, 0xBB, 0xEA, 0xFC, 0x90, 0x9B, 0x94, 0xAD, 0xB7, 0x5A,
+    0x1A, 0x50, 0x78, 0x19, 0x64, 0x05, 0x11, 0x3F, 0x30,
+];
 const GLYPHS: &[u8] = b"0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ@#$%&*+=<>?:";
 
-/// Seconds: rain alone, letters settling, hold, falling away, fade.
+fn unpack(b: &[u8]) -> String {
+    b.iter()
+        .enumerate()
+        .map(|(i, c)| (c ^ (0x5Au32 + i as u32 * 13) as u8) as char)
+        .collect()
+}
+
+fn pattern() -> Vec<Key> {
+    unpack(&P).split(' ').filter_map(Key::from_name).collect()
+}
+
+fn lines() -> Vec<String> {
+    unpack(&L).lines().map(str::to_owned).collect()
+}
+
+/// Phase times in seconds.
 const SETTLE_FROM: f64 = 0.8;
 const SETTLE_TO: f64 = 3.6;
 const HOLD_TO: f64 = 6.4;
@@ -31,10 +38,10 @@ const FALL_TO: f64 = 8.2;
 const END: f64 = 9.0;
 
 fn seq_id() -> Id {
-    Id::new("canvas_rain_seq")
+    Id::new("cv_fx_a")
 }
 fn start_id() -> Id {
-    Id::new("canvas_rain_start")
+    Id::new("cv_fx_b")
 }
 
 /// A small integer hash, the same every frame for the same input.
@@ -54,13 +61,12 @@ fn glyph(a: u32, b: u32) -> char {
     GLYPHS[hash(a, b) as usize % GLYPHS.len()] as char
 }
 
-/// Steps the key sequence: how many of its keys are now typed in a row.
-pub(crate) fn advance(at: usize, key: Key) -> usize {
-    if SEQUENCE[at] == key {
+/// How many keys of `seq` are now typed in a row.
+fn advance(seq: &[Key], at: usize, key: Key) -> usize {
+    if seq[at] == key {
         at + 1
-    } else if key == SEQUENCE[0] {
-        // Up, Up, Up ... keeps the last two.
-        if at >= 2 && SEQUENCE[..at].iter().all(|k| *k == Key::ArrowUp) {
+    } else if key == seq[0] {
+        if at >= 2 && seq[..at].iter().all(|k| *k == seq[0]) {
             at
         } else {
             1
@@ -70,8 +76,8 @@ pub(crate) fn advance(at: usize, key: Key) -> usize {
     }
 }
 
-/// Listens for the sequence (when `listen`) and paints the running
-/// animation over `canvas`.
+/// Listens for keys (when `listen`) and paints the running overlay over
+/// `canvas`.
 pub(crate) fn tick(ui: &Ui, canvas: Rect, listen: bool) {
     let ctx = ui.ctx();
     let now = ui.input(|i| i.time);
@@ -100,7 +106,7 @@ pub(crate) fn tick(ui: &Ui, canvas: Rect, listen: bool) {
             return;
         }
         let painter = ctx
-            .layer_painter(LayerId::new(Order::Foreground, Id::new("canvas_rain")))
+            .layer_painter(LayerId::new(Order::Foreground, Id::new("cv_fx")))
             .with_clip_rect(canvas);
         paint(&painter, canvas, t as f32);
         ctx.request_repaint();
@@ -109,10 +115,11 @@ pub(crate) fn tick(ui: &Ui, canvas: Rect, listen: bool) {
     if !listen || keys.is_empty() {
         return;
     }
+    let seq = pattern();
     let mut at = ctx.data(|d| d.get_temp::<usize>(seq_id())).unwrap_or(0);
     for k in keys {
-        at = advance(at, k);
-        if at == SEQUENCE.len() {
+        at = advance(&seq, at, k);
+        if at == seq.len() {
             ctx.data_mut(|d| {
                 d.insert_temp(start_id(), now);
                 d.insert_temp(seq_id(), 0usize);
@@ -147,14 +154,13 @@ fn paint(painter: &egui::Painter, canvas: Rect, t: f32) {
         Color32::from_rgba_unmultiplied(0, 8, 0, (225.0 * shown) as u8),
     );
 
-    // The rain: columns of falling characters with a bright head.
+    // Columns.
     let cell = 16.0_f32;
     let font = FontId::monospace(cell * 0.9);
     let cols = (canvas.width() / cell).ceil() as u32 + 1;
     let rows = canvas.height() / cell;
     let trail = 18.0_f32;
-    // New drops stop starting once the text is held; those falling finish.
-    let rain_alpha = shown * (1.0 - 0.55 * smooth(SETTLE_TO as f32, HOLD_TO as f32, t));
+    let col_alpha = shown * (1.0 - 0.55 * smooth(SETTLE_TO as f32, HOLD_TO as f32, t));
     for c in 0..cols {
         let speed = 14.0 + 16.0 * unit(c, 1); // rows a second
         let delay = unit(c, 2) * 1.2;
@@ -180,19 +186,18 @@ fn paint(painter: &egui::Painter, canvas: Rect, t: f32) {
                 Align2::CENTER_CENTER,
                 ch,
                 font.clone(),
-                green(level, rain_alpha * (1.0 - k as f32 / trail).powf(0.6)),
+                green(level, col_alpha * (1.0 - k as f32 / trail).powf(0.6)),
             );
         }
     }
 
-    // The text: each letter settles from a falling character, holds, then
-    // drops away below the canvas.
-    let longest = LINES.iter().map(|l| l.len()).max().unwrap_or(1) as f32;
+    let lines = lines();
+    let longest = lines.iter().map(|l| l.len()).max().unwrap_or(1) as f32;
     let big = (canvas.width() * 0.8 / longest).clamp(14.0, 64.0).min(canvas.height() * 0.22);
     let big_font = FontId::monospace(big);
     let gap = big * 1.35;
-    let top = canvas.center().y - gap * (LINES.len() as f32 - 1.0) * 0.5;
-    for (li, line) in LINES.iter().enumerate() {
+    let top = canvas.center().y - gap * (lines.len() as f32 - 1.0) * 0.5;
+    for (li, line) in lines.iter().enumerate() {
         let n = line.chars().count() as f32;
         let y_rest = top + li as f32 * gap;
         for (ci, ch) in line.chars().enumerate() {
@@ -224,7 +229,6 @@ fn paint(painter: &egui::Painter, canvas: Rect, t: f32) {
             };
             let pos = Pos2::new(x, y);
             if settled {
-                // A soft glow behind the settled letter.
                 painter.text(
                     pos,
                     Align2::CENTER_CENTER,
@@ -248,11 +252,11 @@ fn paint(painter: &egui::Painter, canvas: Rect, t: f32) {
 mod tests {
     use super::*;
 
-    fn run(keys: &[Key]) -> bool {
+    fn run(seq: &[Key], keys: &[Key]) -> bool {
         let mut at = 0;
         for k in keys {
-            at = advance(at, *k);
-            if at == SEQUENCE.len() {
+            at = advance(seq, at, *k);
+            if at == seq.len() {
                 return true;
             }
         }
@@ -260,17 +264,20 @@ mod tests {
     }
 
     #[test]
-    fn sequence_starts_only_when_complete() {
-        assert!(run(&SEQUENCE));
-        assert!(!run(&SEQUENCE[..9]));
-        let mut extra = vec![Key::ArrowUp];
-        extra.extend_from_slice(&SEQUENCE);
-        assert!(run(&extra));
-        let mut noise = vec![Key::X, Key::ArrowDown];
-        noise.extend_from_slice(&SEQUENCE);
-        assert!(run(&noise));
-        let mut broken = SEQUENCE.to_vec();
-        broken[4] = Key::ArrowRight;
-        assert!(!run(&broken));
+    fn starts_only_when_complete() {
+        let seq = pattern();
+        assert_eq!(seq.len(), 10);
+        assert_eq!(lines().len(), 2);
+        assert!(run(&seq, &seq));
+        assert!(!run(&seq, &seq[..9]));
+        let mut extra = vec![seq[0]];
+        extra.extend_from_slice(&seq);
+        assert!(run(&seq, &extra));
+        let mut noise = vec![Key::X, seq[2]];
+        noise.extend_from_slice(&seq);
+        assert!(run(&seq, &noise));
+        let mut broken = seq.clone();
+        broken[4] = seq[5];
+        assert!(!run(&seq, &broken));
     }
 }

@@ -1466,7 +1466,7 @@ pub(crate) fn drawing_window(app: &mut App, ui: &mut Ui, full: egui::Rect) {
         && matches!(app.dialog, crate::ui::dialogs::Dialog::None)
         && !app.editing_text()
         && !ui.ctx().egui_wants_keyboard_input();
-    crate::rain::tick(ui, canvas_rect, listen);
+    crate::canvas_fx::tick(ui, canvas_rect, listen);
 
     // Scrollbars, document navigator, page tabs, Navigator button.
     window_bars::window_bars(app, ui, full, canvas_rect, ruler);
