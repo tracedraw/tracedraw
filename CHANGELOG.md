@@ -6,6 +6,7 @@ full, row-by-row status.
 
 ## Unreleased
 
+- Shape tool: the nodes of a curve inside a group (the lines of a live Area Fill among them) keep the type chosen for them: Smooth and Symmetrical nodes were moved as cusps, and choosing a type for one node dropped the others' (#5086).
 - Area Fill with Live on: a click on a live fill with the Pick tool chooses that fill, as Ctrl+click did, so its colour can be changed (#5064); with "Up to outline edges" on, a wide line beside the area is no longer left out of the live group, so the next fill stays live and stops at the line's edge (#5067); Fill All Areas makes live fills too (#5068); lines on another layer than the active one take a live fill, which stays with them (#5070).
 - `.cdr` save: a filled path whose last line comes back to its start without closing (as PDFs have them) is saved closed; left open, the saved file showed it without its fill in other programs, so parts of a drawing opened from a PDF went missing (#5076).
 - `.cdr` version 20 books on facing pages open as their pages side by side: the first page alone on the right, then each spread's two pages, as the file's page previews show them; they opened as one page per spread with its objects half a page across (#5057).
