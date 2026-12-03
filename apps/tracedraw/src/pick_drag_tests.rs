@@ -31369,6 +31369,69 @@ fn pen_pressure_reaches_painterly_sketch_brushes_and_eraser() {
     assert!(light > 0.0 && light < even * 0.6, "{light} vs {even}");
 }
 
+/// #5084: a press on the handle of the node beside the chosen one
+/// chooses that node: after dragging the handle, the arrow keys move
+/// that node, not the one chosen before; a click on it chooses the node
+/// with the handle.
+#[test]
+fn a_neighbours_handle_chooses_its_node() {
+    use tracedraw_core::geometry::BezPath;
+    let (ctx, mut app, _) = setup();
+    let mut p = BezPath::new();
+    p.move_to((20.0, 20.0));
+    p.curve_to((30.0, 40.0), (50.0, 40.0), (60.0, 20.0));
+    p.curve_to((70.0, 0.0), (90.0, 0.0), (100.0, 20.0));
+    let curve = app
+        .new_shape(ShapeKind::Path {
+            path: p,
+            closed: false,
+        })
+        .expect("curve");
+    app.select(vec![curve]);
+    app.set_tool(Tool::Shape);
+    for _ in 0..3 {
+        frame(&ctx, &mut app, Vec::new(), Modifiers::NONE);
+    }
+    let node1 = |app: &App| match &app.doc().find_shape(curve).expect("curve").kind {
+        ShapeKind::Path { path, .. } => match path.elements()[1] {
+            tracedraw_core::geometry::PathEl::CurveTo(_, _, q) => q,
+            e => panic!("{e:?}"),
+        },
+        k => panic!("{k:?}"),
+    };
+    let first = app.view.to_screen(Point::new(20.0, 20.0));
+    click_at(&ctx, &mut app, first, Modifiers::NONE);
+    assert_eq!(app.node_selection, vec![(curve, 0)]);
+    frame(&ctx, &mut app, Vec::new(), Modifiers::NONE);
+    // The incoming handle of the middle node, at (50, 40).
+    let from = app.view.to_screen(Point::new(50.0, 40.0));
+    assert_eq!(app.ctrl_handle_at(Point::new(50.0, 40.0)).map(|k| k.1), Some(1));
+    drag(
+        &ctx,
+        &mut app,
+        from,
+        from + egui::vec2(0.0, 30.0),
+        Modifiers::NONE,
+        Vec::new(),
+    );
+    assert_eq!(app.node_selection, vec![(curve, 1)], "the handle's node is chosen");
+    let before = node1(&app);
+    frame(&ctx, &mut app, vec![key(egui::Key::ArrowRight, Modifiers::NONE)], Modifiers::NONE);
+    frame(&ctx, &mut app, vec![key_up(egui::Key::ArrowRight, Modifiers::NONE)], Modifiers::NONE);
+    assert!(
+        (node1(&app).x - (before.x + app.nudge_mm)).abs() < 1e-6,
+        "the middle node moved: {:?}",
+        node1(&app)
+    );
+    // A click on the first node's handle, seen beside the middle node:
+    // the first node is chosen with it.
+    frame(&ctx, &mut app, Vec::new(), Modifiers::NONE);
+    let h = app.view.to_screen(Point::new(30.0, 40.0));
+    click_at(&ctx, &mut app, h, Modifiers::NONE);
+    assert_eq!(app.node_selection, vec![(curve, 0)]);
+    assert!(app.chosen_handle().is_some());
+}
+
 /// #2819: a click on a node's control handle with the Shape tool
 /// chooses the handle, and the arrow keys then move that handle, not
 /// the node (each press one undo step). A click elsewhere lets go of it

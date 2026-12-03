@@ -8,6 +8,10 @@ full, row-by-row status.
 
 - PDF import: colours given in a Lab space (spot inks whose process stand-in is a Lab colour among them) read as Lab, not as RGB: a dark red and a cream ink came out white, and a whole label's artwork vanished into the white page (#5095).
 - `.cdr` import (versions 15 and later): a rectangle's rounded corners are measured against its shorter side as drawn, after the scale its record holds; a stretched rectangle with round ends opened with small corners (#5101).
+- Arrowheads: a head on a curve lies along the line's direction at its end, the way the end node's control handle points, so it turns with the handle as that is dragged; with the handle drawn into its node it still lies along the curve (#5094).
+- Shape tool: a press on the control handle of a node not chosen chooses that node, so the node type buttons and the arrow keys then work on it, not on the node chosen before (#5084).
+- Edit menu: Alt+E, N runs Clone again; the N had gone to Delete Unselected, which deleted every other object (#5090).
+- Contour bar and panel: Apply is offered for selected pictures too, giving them a contour round their opaque pixels as a drag with the tool does (#5098).
 - Shape tool: the nodes of a curve inside a group (the lines of a live Area Fill among them) keep the type chosen for them: Smooth and Symmetrical nodes were moved as cusps, and choosing a type for one node dropped the others' (#5086).
 - Area Fill with Live on: a click on a live fill with the Pick tool chooses that fill, as Ctrl+click did, so its colour can be changed (#5064); with "Up to outline edges" on, a wide line beside the area is no longer left out of the live group, so the next fill stays live and stops at the line's edge (#5067); Fill All Areas makes live fills too (#5068); lines on another layer than the active one take a live fill, which stays with them (#5070).
 - `.cdr` save: a filled path whose last line comes back to its start without closing (as PDFs have them) is saved closed; left open, the saved file showed it without its fill in other programs, so parts of a drawing opened from a PDF went missing (#5076).

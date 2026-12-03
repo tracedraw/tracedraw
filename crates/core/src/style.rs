@@ -4682,6 +4682,27 @@ fn point_back(sub: &crate::geometry::BezPath, len: f64, from_end: bool) -> Optio
     })
 }
 
+/// The outward direction of `sub` at its end (or its start), as its last
+/// (first) segment leaves it: the direction of the end node's control
+/// handle, or of a straight segment. `None` when the segment gives none
+/// there (a handle drawn into its node).
+fn end_direction(sub: &crate::geometry::BezPath, from_end: bool) -> Option<Vec2> {
+    use kurbo::{ParamCurve, ParamCurveDeriv, PathSeg};
+    let segs: Vec<PathSeg> = sub.segments().collect();
+    let seg = if from_end { *segs.last()? } else { *segs.first()? };
+    let len = (seg.end() - seg.start()).hypot().max(1e-9);
+    let d = match seg {
+        PathSeg::Line(l) => l.p1 - l.p0,
+        PathSeg::Quad(q) => q.deriv().eval(if from_end { 1.0 } else { 0.0 }).to_vec2(),
+        PathSeg::Cubic(c) => c.deriv().eval(if from_end { 1.0 } else { 0.0 }).to_vec2(),
+    };
+    if d.hypot() <= len * 1e-6 {
+        return None;
+    }
+    let d = d.normalize();
+    Some(if from_end { d } else { -d })
+}
+
 /// Arrowhead outlines (page space) for an open path's ends, sized by the
 /// outline width (hairlines use 0.25 mm) and each end's placement (size,
 /// offset, mirror, rotation; the end takes the start's head and
@@ -4723,11 +4744,18 @@ pub fn arrowhead_paths(
      -> Option<BezPath> {
         let outline = head_outline(kind, size, w)?;
         let reach = (-outline.bounding_box().x0).max(0.0) * at.scale();
+        // Along the line's direction at its very end: the way the end
+        // node's control handle points, so the head turns with the handle
+        // as it is dragged (#5094). A handle drawn into its node gives no
+        // direction there: then from the point the head's length reaches
+        // back to on the line (#2981).
+        let along = sub.and_then(|s| end_direction(s, from_end));
         let back = sub
-            .filter(|_| reach > 1e-6 && !at.mirror_h)
+            .filter(|_| along.is_none() && reach > 1e-6 && !at.mirror_h)
             .and_then(|s| point_back(s, reach, from_end));
-        let dir = match back {
-            Some(b) if (tip - b).hypot() > 1e-9 => (tip - b).normalize(),
+        let dir = match (along, back) {
+            (Some(d), _) => d,
+            (None, Some(b)) if (tip - b).hypot() > 1e-9 => (tip - b).normalize(),
             _ => last.normalize(),
         };
         if !dir.x.is_finite() {
@@ -4960,54 +4988,49 @@ mod arrowhead_tests {
         assert!(arrowhead_stroke_path(&triangle(), &stroke).is_none());
     }
 
-    /// #2981: on a curve a head points from where its length reaches back
-    /// to on the curve, so its back sits on the line; along the tangent
-    /// at the very end it stood off a tight curve.
+    /// #5094: a head on a curve lies along the line's direction at its
+    /// end, the way the end node's control handle points, so it turns
+    /// with the handle as that is dragged; with the handle drawn into its
+    /// node it points from where its length reaches back to on the curve
+    /// (#2981). The tip stays at the curve's end.
     #[test]
-    fn a_head_on_a_curve_sits_on_the_curve() {
-        use crate::geometry::{Circle, Shape as _};
-        // A quarter circle of radius 8 mm, ending going up.
-        let arc = Circle::new((0.0, 0.0), 8.0).to_path(1e-4);
-        let mut quarter = BezPath::new();
-        let mut started = false;
-        for seg in arc.segments() {
-            use kurbo::ParamCurve as _;
-            let (a, b) = (seg.start(), seg.end());
-            if a.y >= -1e-9 && b.y >= -1e-9 && a.x >= -1e-9 && b.x >= -1e-9 {
-                if !started {
-                    quarter.move_to(a);
-                    started = true;
-                }
-                quarter.push(seg.as_path_el());
-            }
-        }
+    fn a_head_on_a_curve_follows_the_end_handle() {
         let stroke = Stroke {
             end_arrow: Arrowhead::Arrow,
             ..Stroke::new(Color::BLACK, 1.0)
         };
-        let heads = arrowhead_paths(&quarter, &stroke);
-        assert_eq!(heads.len(), 1);
-        // The middle of the arrow's two back corners lies on the circle.
-        let pts: Vec<Point> = heads[0]
-            .elements()
-            .iter()
-            .filter_map(|e| match e {
-                crate::geometry::PathEl::MoveTo(p) | crate::geometry::PathEl::LineTo(p) => Some(*p),
-                _ => None,
-            })
-            .collect();
-        let back = pts[1].midpoint(pts[2]);
-        let r = back.to_vec2().hypot();
-        // (A chord as long as the head, not its arc: a hundredth of a
-        // millimetre out; along the tangent it was most of a millimetre.)
-        assert!((r - 8.0).abs() < 0.05, "{back:?} at {r}");
-        // The tip stays at the curve's end.
-        let end = quarter
-            .elements()
-            .last()
-            .and_then(|e| e.end_point())
-            .unwrap();
-        assert!((pts[0] - end).hypot() < 1e-6);
+        let axis = |curve: &BezPath| {
+            let heads = arrowhead_paths(curve, &stroke);
+            assert_eq!(heads.len(), 1);
+            let pts: Vec<Point> = heads[0]
+                .elements()
+                .iter()
+                .filter_map(|e| match e {
+                    crate::geometry::PathEl::MoveTo(p) | crate::geometry::PathEl::LineTo(p) => {
+                        Some(*p)
+                    }
+                    _ => None,
+                })
+                .collect();
+            (pts[0], (pts[0] - pts[1].midpoint(pts[2])).normalize())
+        };
+        let end = Point::new(40.0, 0.0);
+        for handle in [Point::new(40.0, 20.0), Point::new(20.0, -15.0), Point::new(55.0, 10.0)] {
+            let mut c = BezPath::new();
+            c.move_to((0.0, 0.0));
+            c.curve_to(Point::new(10.0, 20.0), handle, end);
+            let (tip, dir) = axis(&c);
+            assert!((tip - end).hypot() < 1e-6);
+            let want = (end - handle).normalize();
+            assert!((dir - want).hypot() < 1e-6, "{handle:?}: {dir:?} vs {want:?}");
+        }
+        // The handle drawn into the node: along the chord the head's
+        // length reaches back over, which turns towards the curve.
+        let mut c = BezPath::new();
+        c.move_to((0.0, 0.0));
+        c.curve_to(Point::new(10.0, 20.0), end, end);
+        let (_, dir) = axis(&c);
+        assert!(dir.x.is_finite() && dir.y < 0.0, "{dir:?}");
     }
 
     /// A triangle pointing right: tip at (30, 15), base from (10, 5) to (10, 25).

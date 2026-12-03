@@ -793,6 +793,7 @@ impl App {
                 // The page's picture is kept from the drag's first step
                 // (#1259); a handle drag has no `begun` of its own.
                 self.node_drag_shown = None;
+                self.take_handle_node((shape, index), mods);
                 self.choose_handle((shape, index, which));
                 self.drag = Drag::Handle {
                     shape,
@@ -1225,6 +1226,7 @@ impl App {
             // The handle is chosen: the arrow keys then move it, not its
             // node (#2819).
             if let Some(key) = self.ctrl_handle_at(p) {
+                self.take_handle_node((key.0, key.1), mods);
                 self.choose_handle(key);
                 return;
             }
@@ -1643,6 +1645,22 @@ impl App {
     }
 
     /// Choose control handle `key`, with the nodes chosen now (#2819).
+    /// A press on the control handle of a node not chosen (a neighbour's
+    /// handle shows beside a chosen node) chooses that node, with Shift
+    /// besides the others: the node type buttons and the arrow keys then
+    /// work on the node whose handle was used, not on the one chosen
+    /// before (#5084). Not while a segment is chosen: its handles belong
+    /// to it.
+    fn take_handle_node(&mut self, node: (ShapeId, usize), mods: Modifiers) {
+        if self.node_selection.contains(&node) || self.chosen_segment().is_some() {
+            return;
+        }
+        if !mods.shift {
+            self.node_selection.clear();
+        }
+        self.node_selection.push(node);
+    }
+
     fn choose_handle(&mut self, key: (ShapeId, usize, Which)) {
         self.chosen_handle = Some((key, self.node_selection.clone()));
     }

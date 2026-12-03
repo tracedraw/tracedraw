@@ -1383,12 +1383,44 @@ pub(crate) mod access {
         });
     }
 
+    thread_local! {
+        /// The letter the next row drawn takes, kept for it (#5090).
+        static NEXT: std::cell::Cell<Option<char>> = const { std::cell::Cell::new(None) };
+    }
+
+    /// The next row drawn takes `c` as its access key when its label has
+    /// that letter, a word's first letter before any other: the keys
+    /// people type from habit (Alt+E, N for Clone) stay where they were,
+    /// whatever rows are added above (#5090). Keep the letter from the
+    /// rows above with [`reserve`] first.
+    pub fn next_row_key(c: char) {
+        NEXT.with(|n| n.set(Some(c.to_ascii_lowercase())));
+    }
+
+    /// The char index of `c` in `label`: at a word's start if it is
+    /// there, else anywhere.
+    fn index_of(label: &str, c: char) -> Option<usize> {
+        let chars: Vec<char> = label.chars().collect();
+        let is = |i: usize| chars[i].to_lowercase().next() == Some(c);
+        let word_start = |i: usize| i == 0 || !chars[i - 1].is_alphanumeric();
+        (0..chars.len())
+            .find(|&i| word_start(i) && is(i))
+            .or_else(|| (0..chars.len()).find(|&i| is(i)))
+    }
+
     /// The access key of a row of the menu body being drawn (none outside
     /// a body).
     pub fn pick(label: &str) -> Option<(usize, char)> {
+        let wanted = NEXT.with(|n| n.take());
         TAKEN.with(|t| {
             let mut t = t.borrow_mut();
             let taken = t.last_mut()?;
+            if let Some(c) = wanted {
+                if let Some(i) = index_of(label, c) {
+                    taken.push(c);
+                    return Some((i, c));
+                }
+            }
             let picked = choose(label, taken)?;
             taken.push(picked.1);
             Some(picked)
@@ -3801,6 +3833,8 @@ fn file_menu(app: &mut App, ui: &mut Ui) {
 pub const CLIP_EDIT_KEY: &str = "Ctrl+Shift+F3";
 
 fn edit_menu(app: &mut App, ui: &mut Ui) {
+    // N stays Clone's key, as it always was (#5090): no row above takes it.
+    access::reserve(&['n']);
     let has = !app.selection.is_empty();
     // A selection command (#2002) or the drawing's last step.
     let undo_label = app.undo_label();
@@ -3928,6 +3962,7 @@ fn edit_menu(app: &mut App, ui: &mut Ui) {
     if item(ui, "menu.edit.duplicate", "Ctrl+D", has || guides_picked) {
         app.duplicate();
     }
+    access::next_row_key('n');
     if item(ui, "menu.edit.clone", "", app.can_clone()) {
         app.clone_selection();
     }

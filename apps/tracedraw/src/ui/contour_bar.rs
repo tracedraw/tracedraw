@@ -214,13 +214,14 @@ fn apply_on_enter(app: &mut App) {
 
 /// Selected objects that can take a contour and have none: a group too,
 /// drawn round its objects (#3245); Apply was not offered for one, so a
-/// selected group seemed unable to take a contour (#3667).
+/// selected group seemed unable to take a contour (#3667). A picture too,
+/// round its opaque pixels, as a drag with the tool gives it: Apply was
+/// left off the bar and the panel for pictures (#5098).
 fn has_bare(app: &App) -> bool {
     app.selected_shapes().iter().any(|s| {
         !s.effects
             .iter()
             .any(|e| matches!(e, tracedraw_core::live::Effect::Contour { .. }))
-            && !matches!(s.kind, tracedraw_core::ShapeKind::Bitmap { .. })
     })
 }
 
@@ -366,6 +367,37 @@ mod tests {
         });
         out.textures_delta.clear();
         assert_eq!(app.contour.steps, 4, "the bar reads the object's contour");
+    }
+
+    /// #5098: a selected picture is offered Apply, and Apply gives it
+    /// its contour.
+    #[test]
+    fn a_picture_is_offered_apply() {
+        let mut app = App::headless();
+        app.tool = crate::tools::Tool::Contour;
+        let img = image::RgbaImage::from_fn(20, 20, |_, _| image::Rgba([200, 40, 40, 255]));
+        let mut png = Vec::new();
+        image::DynamicImage::ImageRgba8(img)
+            .write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)
+            .expect("png");
+        let id = app
+            .new_shape(ShapeKind::Bitmap {
+                rect: Rect::new(0.0, 0.0, 20.0, 20.0),
+                width_px: 20,
+                height_px: 20,
+                png: png.into(),
+                fx: None,
+            })
+            .expect("picture");
+        app.select(vec![id]);
+        assert!(has_bare(&app), "Apply is offered for a picture");
+        apply_on_enter(&mut app);
+        let s = app.doc().find_shape(id).expect("picture");
+        assert!(s
+            .effects
+            .iter()
+            .any(|e| matches!(e, tracedraw_core::live::Effect::Contour { .. })));
+        assert!(!has_bare(&app));
     }
 
     /// A selected group is offered Apply, and Copy Contour From gives
