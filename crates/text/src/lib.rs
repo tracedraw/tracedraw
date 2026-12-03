@@ -6164,6 +6164,27 @@ impl FontSystem {
         // The kashida of each span's face (#3827), shaped when a line
         // first stretches a join in it; `None` when the face has none.
         let mut tatweels: HashMap<usize, Option<Glyph>> = HashMap::new();
+        // Artistic text has no frame: justified lines spread to its widest
+        // line, every line but the last of the text (all with forced
+        // justification). They were set flush left, as if not justified
+        // (#5062).
+        let artistic_width = if artistic {
+            lines
+                .iter()
+                .map(|l| {
+                    let (_, ps) = style_of(l.para);
+                    let kept = l
+                        .glyphs
+                        .iter()
+                        .rposition(|g| !matches!(g.ch, ' ' | '\u{3000}' | '\n' | '\r' | LINE_BREAK))
+                        .map_or(0, |i| i + 1);
+                    let trimmed = &l.glyphs[..kept];
+                    l.x0 + line_width(trimmed, ps, l.x0, tab_step) - trimmed.last().map_or(0.0, |g| g.spacing)
+                })
+                .fold(0.0, f64::max)
+        } else {
+            0.0
+        };
         for (li, line) in lines.iter().enumerate() {
             let m = line.metrics;
             let (align, ps) = style_of(line.para);
@@ -6306,8 +6327,15 @@ impl FontSystem {
                 TextAlign::Justify | TextAlign::ForceJustify => {
                     // Forced justification spreads the last line too.
                     // So is a line ended by a line break (Shift+Enter).
-                    let last = (line.last_in_para || glyphs.iter().any(|g| g.ch == LINE_BREAK))
-                        && align == TextAlign::Justify;
+                    // Artistic text: its lines are each a paragraph, and
+                    // only the text's last line is left as it is.
+                    let ends = if artistic {
+                        li + 1 == lines.len()
+                    } else {
+                        line.last_in_para || glyphs.iter().any(|g| g.ch == LINE_BREAK)
+                    };
+                    let last = ends && align == TextAlign::Justify;
+                    let avail = if artistic { artistic_width - x0 } else { avail };
                     // A paragraph running right to left (set so, or by
                     // its first strong letter) ends at the right: its
                     // last line is set from the right edge (#3216).
@@ -9939,6 +9967,43 @@ mod tests {
         for l in &mixed.lines[..mixed.lines.len() - 1] {
             assert!((right(l) - left(l) - width).abs() < 1e-6);
         }
+    }
+
+    /// #5062: justified artistic text (no frame) spreads its lines to the
+    /// widest one, all but the text's last line; forced justification
+    /// spreads that one too. They were set flush left.
+    #[test]
+    fn justified_artistic_text_spreads_to_its_widest_line() {
+        if !has_fonts() {
+            return;
+        }
+        let f = fonts();
+        let s = span("aa bb cc\naaaa bbbb cccc dddd\nee ff gg hh\nii jj");
+        let para = ParagraphStyle::default();
+        let lay = |align| {
+            f.layout(&TextRequest {
+                spans: std::slice::from_ref(&s),
+                frame: None,
+                align,
+                para: &para,
+                on_path: None,
+            })
+        };
+        let right = |l: &LineBox| l.edges.last().copied().unwrap_or(0.0);
+        let left = |l: &LineBox| l.edges.first().copied().unwrap_or(0.0);
+        let plain = lay(TextAlign::Left);
+        let widest = plain.lines.iter().map(|l| right(l) - left(l)).fold(0.0, f64::max);
+        let full = lay(TextAlign::Justify);
+        assert_eq!(full.lines.len(), 4);
+        for l in &full.lines[..3] {
+            assert!((left(l) - left(&plain.lines[0])).abs() < 1e-6);
+            assert!((right(l) - left(l) - widest).abs() < 0.05, "{} of {widest}", right(l) - left(l));
+        }
+        let last = &full.lines[3];
+        assert!(right(last) - left(last) < widest - 1.0);
+        let forced = lay(TextAlign::ForceJustify);
+        let last = &forced.lines[3];
+        assert!((right(last) - left(last) - widest).abs() < 0.05);
     }
 
     #[test]
