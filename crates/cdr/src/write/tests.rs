@@ -10830,3 +10830,40 @@ fn spot_and_registration_colours_open_again_as_saved() {
         );
     }
 }
+
+/// #5076: a PDF's filled path whose last line comes back to its start
+/// without a close (the fill closes it in a PDF) was written open, and
+/// the program that opened the saved file drew it without its fill (the
+/// quarters of a colour ring and a white panel were missing). Such a
+/// subpath closes on its last node; one left open elsewhere stays open.
+#[test]
+fn a_subpath_back_at_its_start_is_written_closed() {
+    let mut p = BezPath::new();
+    p.move_to((0.0, 0.0));
+    p.line_to((10.0, 0.0));
+    p.curve_to((12.0, 4.0), (12.0, 6.0), (10.0, 10.0));
+    p.line_to((0.0, 0.0));
+    p.move_to((20.0, 0.0));
+    p.line_to((30.0, 0.0));
+    p.line_to((30.0, 10.0));
+    let coords = curve_coords(&p).expect("coords");
+    let n = u32::from_le_bytes([coords[0], coords[1], coords[2], coords[3]]) as usize;
+    let types: Vec<u8> = coords[4 + 8 * n..].iter().map(|t| t & !0x30).collect();
+    assert_eq!(types, [0x00, 0x40, 0xc0, 0xc0, 0x80, 0x48, 0x00, 0x40, 0x40]);
+    let mut ids = Document::new("w", Size::new(200.0, 100.0)).ids().clone();
+    let mut s = Shape::new(
+        ids.shape(),
+        ShapeKind::Path {
+            path: p,
+            closed: false,
+        },
+    );
+    s.fill = Fill::Solid(Color::cmyk_pct(100.0, 0.0, 0.0, 0.0));
+    s.transform = Affine::translate((50.0, 50.0));
+    let doc = doc_with(vec![s]);
+    for v in [15u16, 20, 27] {
+        let bytes = document_to_cdr_version(&doc, v);
+        let findings = crate::check::check_bytes(&bytes).expect("checks");
+        assert!(findings.is_empty(), "{v}: {findings:?}");
+    }
+}

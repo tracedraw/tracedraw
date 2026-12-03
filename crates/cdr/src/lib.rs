@@ -190,6 +190,7 @@ pub fn open_bytes_keeping(
         cmyk_profile.as_ref().map(|p| p.data.as_slice()),
         (&kept, &kept_effects),
         &kept_data,
+        container::previews_show_spreads(bytes, &container),
     );
     doc_report.0.title = title.to_string();
     doc_report.0.palette = container::document_palette(bytes, &container)

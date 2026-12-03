@@ -907,7 +907,15 @@ pub(crate) fn parse_document_kept(
     kept: &[crate::kept_blends::KeptBlend],
     kept_effects: &[crate::kept_effects::KeptEffect],
 ) -> (Document, ParseReport) {
-    parse_document_kept_data(tree, main, version, cmyk_profile, (kept, kept_effects), &[])
+    parse_document_kept_data(
+        tree,
+        main,
+        version,
+        cmyk_profile,
+        (kept, kept_effects),
+        &[],
+        false,
+    )
 }
 
 /// [`parse_document_kept`] that also gives objects back the data
@@ -922,6 +930,7 @@ pub(crate) fn parse_document_kept_data(
         &[crate::kept_effects::KeptEffect],
     ),
     kept_data: &[crate::kept_data::KeptData],
+    spread_previews: bool,
 ) -> (Document, ParseReport) {
     let mut ctx = Ctx::new(main, tree, version.0);
     if !kept.is_empty() || !kept_effects.is_empty() || !kept_data.is_empty() {
@@ -1025,7 +1034,11 @@ pub(crate) fn parse_document_kept_data(
                 found_mcfg = true;
                 // Version 21: byte 26 is 1 for facing pages (multi-page
                 // files whose objects otherwise land half a page across).
-                ctx.facing_pages = ctx.v >= 21 && ctx.data(c).get(26) == Some(&1);
+                // Before 21 the flag is not known: a package whose second
+                // page is previewed as a spread is a book on facing pages
+                // too (version 20, #5057).
+                ctx.facing_pages = (ctx.v >= 21 && ctx.data(c).get(26) == Some(&1))
+                    || (ctx.v < 21 && spread_previews);
             }
         }
     });

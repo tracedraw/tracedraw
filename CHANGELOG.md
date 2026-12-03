@@ -7,6 +7,9 @@ full, row-by-row status.
 ## Unreleased
 
 - Area Fill with Live on: a click on a live fill with the Pick tool chooses that fill, as Ctrl+click did, so its colour can be changed (#5064); with "Up to outline edges" on, a wide line beside the area is no longer left out of the live group, so the next fill stays live and stops at the line's edge (#5067); Fill All Areas makes live fills too (#5068); lines on another layer than the active one take a live fill, which stays with them (#5070).
+- `.cdr` save: a filled path whose last line comes back to its start without closing (as PDFs have them) is saved closed; left open, the saved file showed it without its fill in other programs, so parts of a drawing opened from a PDF went missing (#5076).
+- `.cdr` version 20 books on facing pages open as their pages side by side: the first page alone on the right, then each spread's two pages, as the file's page previews show them; they opened as one page per spread with its objects half a page across (#5057).
+- Printing on Windows: only the part of the page inside the printer's printable area is sent; a page sent from the paper's corner was shrunk by some laser printers' drivers to fit that area, so a 100 mm square printed 96 mm (#4647).
 - Properties panel, Effects section: "Stackable effects here too", off by default, lists the stackable effects (bevel, shadows, glows, blur and more) with their settings there, so they can be added without the Effects panel (#4982).
 - Table property bar: with cells selected, Merge Cells, Unmerge Cells, Split into Rows and Split into Columns are on the bar as pictures, doing what the Table menu items do (#3393).
 - Edit Fill: vector and bitmap patterns have buttons of their own, as in the Properties panel, with the same pattern list; beside a bitmap pattern the pattern folder shows: Picture folder... chooses it, its pictures show as thumbnails, with or without their file names, and a click on one makes it the tile (#3323).

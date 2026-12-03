@@ -3462,10 +3462,25 @@ fn curve_coords_typed(
             types.pop();
         }
     };
+    // A subpath left open that ends back at its start (a PDF's filled
+    // path, which its fill closes) closes on its last node: left open,
+    // the program that opens the file drew it without its fill (#5076).
+    let close_back_at_start = |pts: &[(i32, i32)], types: &mut Vec<u8>, start: usize| {
+        if pts.len() > start + 2
+            && pts.last() == pts.get(start)
+            && types.get(start).is_some_and(|t| t & 0xc0 == 0)
+            && types.last().is_some_and(|t| t & 0xc0 != 0xc0 && t & 0x08 == 0)
+        {
+            if let Some(t) = types.last_mut() {
+                *t |= 0x08;
+            }
+        }
+    };
     for (i, el) in path.elements().iter().enumerate() {
         match el {
             PathEl::MoveTo(p) => {
                 drop_lone_move(&mut pts, &mut types, last_start);
+                close_back_at_start(&pts, &mut types, last_start);
                 pts.push((units(p.x), units(p.y)));
                 types.push(node_bits(i));
                 last_start = pts.len() - 1;
@@ -3535,6 +3550,7 @@ fn curve_coords_typed(
         }
     }
     drop_lone_move(&mut pts, &mut types, last_start);
+    close_back_at_start(&pts, &mut types, last_start);
     if pts.is_empty() {
         return None;
     }

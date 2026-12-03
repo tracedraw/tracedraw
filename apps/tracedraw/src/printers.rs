@@ -548,8 +548,31 @@ try {{ Add-Type -Namespace TraceDrawPrint -Name Dib -ReferencedAssemblies System
 [DllImport("gdi32.dll")] public static extern int SetStretchBltMode(IntPtr hdc, int mode);
 [DllImport("gdi32.dll")] public static extern bool SetBrushOrgEx(IntPtr hdc, int x, int y, IntPtr pt);
 [DllImport("gdi32.dll")] public static extern int StretchDIBits(IntPtr hdc, int xDest, int yDest, int wDest, int hDest, int xSrc, int ySrc, int wSrc, int hSrc, IntPtr bits, byte[] info, uint usage, uint rop);
-public static int Draw(IntPtr hdc, string path, int x, int y, int w, int h, bool smooth) {{
-    using (System.Drawing.Bitmap bmp = new System.Drawing.Bitmap(path)) {{
+public static int Draw(IntPtr hdc, string path, int x, int y, int w, int h, bool smooth, int cw, int ch) {{
+    using (System.Drawing.Bitmap whole = new System.Drawing.Bitmap(path)) {{
+        // Only the part inside the printable area (cw x ch from its
+        // corner, when the driver tells it) goes to the printer: a strip
+        // starting left of or above that corner was squeezed into it by
+        // some drivers, a 100 mm square printing 96 mm (#4647).
+        int x0 = x, y0 = y, x1 = x + w, y1 = y + h;
+        if (cw > 0 && ch > 0) {{
+            x0 = Math.Max(x0, 0); y0 = Math.Max(y0, 0);
+            x1 = Math.Min(x1, cw); y1 = Math.Min(y1, ch);
+        }}
+        if (x1 <= x0 || y1 <= y0 || w <= 0 || h <= 0) {{ return 1; }}
+        int sx0 = (int)Math.Floor((double)(x0 - x) * whole.Width / w);
+        int sy0 = (int)Math.Floor((double)(y0 - y) * whole.Height / h);
+        int sx1 = (int)Math.Ceiling((double)(x1 - x) * whole.Width / w);
+        int sy1 = (int)Math.Ceiling((double)(y1 - y) * whole.Height / h);
+        sx1 = Math.Min(Math.Max(sx1, sx0 + 1), whole.Width); sy1 = Math.Min(Math.Max(sy1, sy0 + 1), whole.Height);
+        System.Drawing.Rectangle part = new System.Drawing.Rectangle(sx0, sy0, sx1 - sx0, sy1 - sy0);
+        // The destination the source part covers, in printer pixels.
+        int dx = x + (int)Math.Round((double)sx0 * w / whole.Width);
+        int dy = y + (int)Math.Round((double)sy0 * h / whole.Height);
+        int dw = x + (int)Math.Round((double)sx1 * w / whole.Width) - dx;
+        int dh = y + (int)Math.Round((double)sy1 * h / whole.Height) - dy;
+        x = dx; y = dy; w = dw; h = dh;
+        using (System.Drawing.Bitmap bmp = whole.Clone(part, System.Drawing.Imaging.PixelFormat.Format24bppRgb)) {{
         System.Drawing.Rectangle r = new System.Drawing.Rectangle(0, 0, bmp.Width, bmp.Height);
         System.Drawing.Imaging.BitmapData d = bmp.LockBits(r, System.Drawing.Imaging.ImageLockMode.ReadOnly, System.Drawing.Imaging.PixelFormat.Format24bppRgb);
         try {{
@@ -563,6 +586,7 @@ public static int Draw(IntPtr hdc, string path, int x, int y, int w, int h, bool
             if (smooth) {{ SetBrushOrgEx(hdc, 0, 0, IntPtr.Zero); }}
             return StretchDIBits(hdc, x, y, w, h, 0, 0, bmp.Width, bmp.Height, d.Scan0, info, 0, 0x00CC0020);
         }} finally {{ bmp.UnlockBits(d); }}
+        }}
     }}
 }}' }} catch {{ }}
 $sheets = New-Object System.Collections.ArrayList
@@ -604,7 +628,7 @@ $doc.add_PrintPage({{
     # scaled back to the paper.
     $paper = $e.PageSettings.Bounds
     $lx = $g.DpiX; $ly = $g.DpiY
-    $pw = 0; $ph = 0
+    $pw = 0; $ph = 0; $cw = 0; $ch = 0
     $ox = $e.PageSettings.HardMarginX * $lx / 100.0; $oy = $e.PageSettings.HardMarginY * $ly / 100.0
     try {{
         $hdc = $g.GetHdc()
@@ -615,11 +639,14 @@ $doc.add_PrintPage({{
             $dy = [TraceDrawPrint.Gdi]::GetDeviceCaps($hdc, 90)
             $px = [TraceDrawPrint.Gdi]::GetDeviceCaps($hdc, 112)
             $py = [TraceDrawPrint.Gdi]::GetDeviceCaps($hdc, 113)
+            # HORZRES and VERTRES: the printable area, from its corner.
+            $cw = [TraceDrawPrint.Gdi]::GetDeviceCaps($hdc, 8)
+            $ch = [TraceDrawPrint.Gdi]::GetDeviceCaps($hdc, 10)
         }} finally {{ $g.ReleaseHdc($hdc) }}
         if ($dx -gt 0 -and $dy -gt 0) {{ $lx = $dx; $ly = $dy; $ox = $px; $oy = $py }}
     }} catch {{ }}
     $kx = $lx / 25.4; $ky = $ly / 25.4
-    [Console]::Out.WriteLine('page ' + $pw + ' x ' + $ph + ' px at ' + $lx + ' x ' + $ly + ' dpi (graphics ' + $g.DpiX + ' x ' + $g.DpiY + '), paper ' + $paper.Width + ' x ' + $paper.Height + ', offset ' + $ox + ' x ' + $oy)
+    [Console]::Out.WriteLine('page ' + $pw + ' x ' + $ph + ' px at ' + $lx + ' x ' + $ly + ' dpi (graphics ' + $g.DpiX + ' x ' + $g.DpiY + '), paper ' + $paper.Width + ' x ' + $paper.Height + ', offset ' + $ox + ' x ' + $oy + ', printable ' + $cw + ' x ' + $ch)
     if ($pw -gt 0 -and $paper.Width -gt 0) {{
         $fx = ($pw / $lx) / ($paper.Width / 100.0)
         if ([Math]::Abs($fx - 1) -ge 0.02) {{ $kx = $pw / ($paper.Width * 0.254) }}
@@ -646,7 +673,7 @@ $doc.add_PrintPage({{
         try {{
             $drawn = $true
             foreach ($p in $places) {{
-                if ([TraceDrawPrint.Dib]::Draw($hdc, $p[0], $p[1], $p[2], $p[3], $p[4], $smooth) -eq 0) {{ $drawn = $false; break }}
+                if ([TraceDrawPrint.Dib]::Draw($hdc, $p[0], $p[1], $p[2], $p[3], $p[4], $smooth, $cw, $ch) -eq 0) {{ $drawn = $false; break }}
             }}
         }} finally {{ $g.ReleaseHdc($hdc) }}
     }} catch {{ $drawn = $false }}
@@ -1597,6 +1624,40 @@ mod tests {
         let unit = s.find("GraphicsUnit]::Pixel\n").expect("unit");
         let draw = s.find("$g.DrawImage").expect("draw");
         assert!(unit < draw);
+    }
+
+    /// #4647: a strip starting in the unprintable margin (left of and
+    /// above the printable corner) was squeezed into the printable area by
+    /// a laser printer's driver: the page went out at its size (4961 x
+    /// 7016 px at 600 dpi, offset 100 px) and a 100 mm square printed
+    /// 96 mm, 4761 / 4961 of it. Only the part of a strip inside the
+    /// printable area (HORZRES x VERTRES) goes to the printer, at its
+    /// place.
+    #[test]
+    fn windows_strips_are_cut_to_the_printable_area() {
+        let sheets = [(210.0, 297.0, vec![tile("a.png", 0.0, 0.0, 210.0, 148.0)])];
+        let s = windows_print_script("P", &sheets, 600.0, 1, false, "");
+        for cap in [8, 10] {
+            assert!(
+                s.contains(&format!("[TraceDrawPrint.Gdi]::GetDeviceCaps($hdc, {cap})")),
+                "{cap}: {s}"
+            );
+        }
+        assert!(
+            s.contains("x0 = Math.Max(x0, 0); y0 = Math.Max(y0, 0);"),
+            "{s}"
+        );
+        assert!(s.contains("x1 = Math.Min(x1, cw); y1 = Math.Min(y1, ch);"), "{s}");
+        assert!(s.contains("whole.Clone(part,"), "{s}");
+        assert!(
+            s.contains("[TraceDrawPrint.Dib]::Draw($hdc, $p[0], $p[1], $p[2], $p[3], $p[4], $smooth, $cw, $ch)"),
+            "{s}"
+        );
+        // The C# source sits in a single-quoted PowerShell string.
+        let start = s.find("-MemberDefinition '\n[DllImport(\"gdi32.dll\")] public static extern int SetStretchBltMode").expect("dib");
+        let body = &s[start + 19..];
+        let end = body.find("' }").expect("end");
+        assert!(!body[..end].contains('\''), "{}", &body[..end]);
     }
 
     /// #4754: the strips go to the printer through GDI's StretchDIBits on
