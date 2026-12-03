@@ -172,6 +172,80 @@ pub fn fill_at(group: &Shape, fills: &[(f64, f64, Color)], p: Point, edges: bool
         .rposition(|&(x, y, _)| area_in(&parts, &bands, Point::new(x, y)).is_some_and(|a| a == area))
 }
 
+/// A point well inside `area`: of a grid over its bounds, the one
+/// inside it farthest from its edges.
+fn point_inside(area: &BezPath) -> Option<Point> {
+    use kurbo::{ParamCurveNearest, Shape as _};
+    let b = area.bounding_box();
+    if !(b.width() > 0.0 && b.height() > 0.0) {
+        return None;
+    }
+    const N: usize = 24;
+    let segs: Vec<_> = area.segments().collect();
+    let mut best: Option<(f64, Point)> = None;
+    for i in 0..N {
+        for j in 0..N {
+            let q = Point::new(
+                b.x0 + b.width() * (i as f64 + 0.5) / N as f64,
+                b.y0 + b.height() * (j as f64 + 0.5) / N as f64,
+            );
+            if area.winding(q) == 0 {
+                continue;
+            }
+            let d = segs
+                .iter()
+                .map(|s| s.nearest(q, 1e-6).distance_sq)
+                .fold(f64::INFINITY, f64::min);
+            if best.is_none_or(|(bd, _)| d > bd) {
+                best = Some((d, q));
+            }
+        }
+    }
+    best.filter(|(d, _)| *d > 1e-8).map(|(_, q)| q)
+}
+
+/// Fill All Areas with Live on (#5068): every area the lines of `group`
+/// close off gets a fill in `color` (an area filled already takes the
+/// colour), up to [`MAX_FILLS`]. The number of areas painted.
+pub fn paint_all(
+    group: &Shape,
+    fills: &mut Vec<(f64, f64, Color)>,
+    color: Color,
+    edges: bool,
+) -> usize {
+    let Some((parts, bands)) = walls_of(group, edges) else {
+        return 0;
+    };
+    let areas = crate::shaping::all_enclosed_visible_areas(&parts, MAX_FILLS);
+    let mut have: Vec<Option<BezPath>> = fills
+        .iter()
+        .map(|&(x, y, _)| area_in(&parts, &bands, Point::new(x, y)))
+        .collect();
+    let mut n = 0;
+    for a in &areas {
+        let Some(q) = point_inside(a) else { continue };
+        let Some(area) = area_in(&parts, &bands, q) else {
+            continue;
+        };
+        let mut i = 0;
+        while i < fills.len() {
+            if have[i].as_ref() == Some(&area) {
+                fills.remove(i);
+                have.remove(i);
+            } else {
+                i += 1;
+            }
+        }
+        if fills.len() >= MAX_FILLS {
+            break;
+        }
+        fills.push((q.x, q.y, color));
+        have.push(Some(area));
+        n += 1;
+    }
+    n
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -265,5 +339,28 @@ mod tests {
         assert_eq!(fill_at(&square(1.0), &fills, Point::new(40.0, 3.0), true), None);
         // A point the widened line now covers draws nothing.
         assert!(region_at_with(&square(4.0), Point::new(1.0, 15.0), true).is_none());
+    }
+
+    /// #5068: every closed cell of a grid is painted at once, and a
+    /// second run recolours them instead of adding fills.
+    #[test]
+    fn paint_all_fills_every_cell() {
+        let kids = vec![
+            line((0.0, 0.0), (30.0, 0.0)),
+            line((30.0, 0.0), (30.0, 30.0)),
+            line((30.0, 30.0), (0.0, 30.0)),
+            line((0.0, 30.0), (0.0, 0.0)),
+            line((10.0, -5.0), (10.0, 35.0)),
+            line((-5.0, 10.0), (35.0, 10.0)),
+        ];
+        let g = Shape::new(crate::ShapeId(9), ShapeKind::Group { children: kids });
+        let red = Color::rgb8(255, 0, 0);
+        let mut fills = Vec::new();
+        assert_eq!(paint_all(&g, &mut fills, red, false), 4);
+        assert_eq!(paint_shapes(&g, &fills).len(), 4);
+        let blue = Color::rgb8(0, 0, 255);
+        assert_eq!(paint_all(&g, &mut fills, blue, false), 4);
+        assert_eq!(fills.len(), 4);
+        assert!(fills.iter().all(|f| f.2 == blue));
     }
 }

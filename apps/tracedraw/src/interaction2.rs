@@ -10,7 +10,7 @@ use tracedraw_core::{
     document::{Shape, ShapeKind},
     geometry::{Affine, BezPath, Point, Rect, Vec2},
     live::Effect,
-    Command, Fill, ShapeId, Stroke,
+    Command, Fill, LayerId, ShapeId, Stroke,
 };
 
 impl App {
@@ -535,6 +535,13 @@ impl App {
     /// selected) close off becomes a filled object, on a new layer of
     /// their own over the others, in one undo step. The number made.
     pub fn area_fill_all(&mut self) -> usize {
+        // With Live on, the areas become live fills of the lines' group,
+        // as a click makes them (#5068).
+        if self.area_fill_live {
+            if let Some(n) = self.live_paint_all() {
+                return n;
+            }
+        }
         let shapes: Vec<Shape> = if self.selection.is_empty() {
             self.doc()
                 .layers_for_page(self.page)
@@ -726,20 +733,18 @@ impl App {
                 .cloned()
         });
         let (group, grouped) = match group {
-            Some(g) => (g, None),
+            // Lines beside the group that close the area with it join
+            // it, so the fill stops at them as without Live (#5067).
+            Some(g) => match self.live_group_widen(&g, p) {
+                Some((g, mark)) => (g, Some(mark)),
+                None => (g, None),
+            },
             None => match self.live_group_around(p) {
                 Some((g, mark)) => (g, Some(mark)),
                 None => return false,
             },
         };
-        let color = match self.area_fill_mode {
-            1 => Some(self.area_fill_color),
-            2 => None,
-            _ => match self.default_fill() {
-                Fill::Solid(c) => Some(c),
-                _ => Some(self.area_fill_color),
-            },
-        };
+        let color = self.live_fill_color();
         let mut effects = group.effects.clone();
         let mut fills = effects
             .iter()
@@ -789,28 +794,231 @@ impl App {
         true
     }
 
+    /// Live Area Fill in a group whose lines close the area at `p` only
+    /// with lines beside it on its layer (#5067: after the first fill,
+    /// the next area out was made as a plain object and lost the line
+    /// widths' edges): those lines are put in the group, in an undo step
+    /// `live_paint_at` ends. None when no line needs to join.
+    fn live_group_widen(&mut self, group: &Shape, p: Point) -> Option<(Shape, Option<u64>)> {
+        let layer = self
+            .doc()
+            .layers_for_page(self.page)
+            .unwrap_or_default()
+            .iter()
+            .find(|l| l.shapes.iter().any(|s| s.id == group.id))
+            .filter(|l| l.visible && !l.locked)
+            .map(|l| (*l).clone())?;
+        let loose: Vec<Shape> = layer
+            .shapes
+            .iter()
+            .filter(|s| {
+                s.visible
+                    && !s.locked
+                    && !matches!(s.kind, ShapeKind::Group { .. })
+                    && s.effects.is_empty()
+            })
+            .cloned()
+            .collect();
+        if loose.is_empty() {
+            return None;
+        }
+        let mut kids = vec![group.clone()];
+        kids.extend(loose.iter().cloned());
+        let all = Shape::new(ShapeId(u64::MAX), ShapeKind::Group { children: kids });
+        let edges = self.area_fill_outline_edges;
+        let area = tracedraw_core::live_paint::region_at_with(&all, p, edges)?;
+        let around = kurbo::Shape::bounding_box(&area).inflate(0.5, 0.5);
+        let mut walls = loose.clone();
+        walls.push(group.clone());
+        let around = around.inflate(half_widths(&walls, edges), half_widths(&walls, edges));
+        let touches = |b: Rect| b.x0 <= around.x1 && b.x1 >= around.x0 && b.y0 <= around.y1 && b.y1 >= around.y0;
+        if !touches(kurbo::Shape::bounding_box(&group.page_path())) {
+            return None;
+        }
+        let members: Vec<ShapeId> = loose
+            .iter()
+            .filter(|s| touches(kurbo::Shape::bounding_box(&s.page_path())))
+            .map(|s| s.id)
+            .collect();
+        if members.is_empty() {
+            return None;
+        }
+        let mark = self.engine.begin_group();
+        self.run(Command::PlaceInGroup {
+            shapes: members,
+            group: group.id,
+        });
+        match self.doc().find_shape(group.id).cloned() {
+            Some(g) => Some((g, mark)),
+            None => {
+                self.engine.end_group(mark, "Area Fill");
+                self.undo();
+                None
+            }
+        }
+    }
+
+    /// The colour a live fill takes from the Area Fill bar; none with
+    /// the fill set to none.
+    fn live_fill_color(&self) -> Option<tracedraw_core::Color> {
+        match self.area_fill_mode {
+            1 => Some(self.area_fill_color),
+            2 => None,
+            _ => match self.default_fill() {
+                Fill::Solid(c) => Some(c),
+                _ => Some(self.area_fill_color),
+            },
+        }
+    }
+
+    /// Fill All Areas with Live on (#5068): every area the lines close
+    /// off becomes a live fill of their group: the selected group, or the
+    /// selected objects grouped, or with nothing selected the objects of
+    /// the active layer (else of the topmost layer that has lines). One
+    /// undo step. None when there is nothing to fill live (the bar's
+    /// fill set to none, or no lines), for the areas to be made as
+    /// objects instead.
+    fn live_paint_all(&mut self) -> Option<usize> {
+        let color = self.live_fill_color()?;
+        let is_group = |s: &Shape| matches!(s.kind, ShapeKind::Group { .. });
+        let mark = self.engine.begin_group();
+        let mut grouped = false;
+        let group = (|| {
+            if let [id] = self.selection[..] {
+                return self.doc().find_shape(id).filter(|s| is_group(s)).cloned();
+            }
+            if self.selection.is_empty() {
+                let active = self.active_layer();
+                let mut layers: Vec<(LayerId, Vec<ShapeId>, Option<ShapeId>)> = self
+                    .doc()
+                    .layers_for_page(self.page)
+                    .unwrap_or_default()
+                    .iter()
+                    .rev()
+                    .filter(|l| l.visible && !l.locked)
+                    .map(|l| {
+                        let usable = |s: &&Shape| s.visible && !s.locked;
+                        let plain = l
+                            .shapes
+                            .iter()
+                            .filter(usable)
+                            .filter(|s| !is_group(s) && s.effects.is_empty())
+                            .map(|s| s.id)
+                            .collect();
+                        let top = l.shapes.iter().rev().filter(usable).find(|s| is_group(s)).map(|s| s.id);
+                        (l.id, plain, top)
+                    })
+                    .collect();
+                layers.sort_by_key(|(id, _, _)| Some(*id) != active);
+                let (_, plain, top) = layers
+                    .into_iter()
+                    .find(|(_, plain, top)| plain.len() >= 2 || top.is_some())?;
+                if plain.len() < 2 {
+                    return self.doc().find_shape(top?).cloned();
+                }
+                self.select(plain);
+            }
+            let before = self.selection.clone();
+            self.group_selection();
+            grouped = self.selection.len() == 1 && self.selection != before;
+            match self.selection[..] {
+                [id] => self.doc().find_shape(id).filter(|s| is_group(s)).cloned(),
+                _ => None,
+            }
+        })();
+        let Some(group) = group else {
+            self.engine.end_group(mark, "Fill All Areas");
+            if grouped {
+                self.undo();
+            }
+            return None;
+        };
+        let mut effects = group.effects.clone();
+        let mut fills = effects
+            .iter()
+            .find_map(|e| match e {
+                Effect::LivePaint { fills, .. } => Some(fills.clone()),
+                _ => None,
+            })
+            .unwrap_or_default();
+        let edges = self.area_fill_outline_edges;
+        let n = tracedraw_core::live_paint::paint_all(&group, &mut fills, color, edges);
+        if n > 0 {
+            let live = Effect::LivePaint {
+                fills,
+                outline: self.area_fill_outline(),
+                edges,
+            };
+            match effects
+                .iter_mut()
+                .find(|e| matches!(e, Effect::LivePaint { .. }))
+            {
+                Some(e) => *e = live,
+                None => effects.insert(0, live),
+            }
+            self.run(Command::SetEffects {
+                shape: group.id,
+                effects,
+            });
+        }
+        self.engine.end_group(mark, "Fill All Areas");
+        if n == 0 {
+            // Nothing closed off: the objects are not left grouped.
+            if grouped {
+                self.undo();
+            }
+            self.status = tr("status.area_fill_none");
+            return Some(0);
+        }
+        self.select(vec![group.id]);
+        Some(n)
+    }
+
     /// Live Area Fill on lines not grouped (#4199): the objects of the
     /// active layer whose lines close round `p` are grouped, so the live
     /// fill follows them as they are edited. One Undo takes back the
     /// grouping with the fill. None when no area closes round `p`.
     fn live_group_around(&mut self, p: Point) -> Option<(Shape, Option<u64>)> {
-        let layer = self.active_layer()?;
-        let shapes: Vec<Shape> = self
+        // The active layer first, then the others from the top: lines on
+        // another layer than the active one take the live fill too, and
+        // it stays with them (#5070).
+        let active = self.active_layer();
+        let mut layers: Vec<(LayerId, Vec<Shape>)> = self
             .doc()
             .layers_for_page(self.page)
             .unwrap_or_default()
             .iter()
-            .filter(|l| l.id == layer && l.visible && !l.locked)
-            .flat_map(|l| l.shapes.iter())
-            .filter(|s| !matches!(s.kind, ShapeKind::Group { .. }) && s.effects.is_empty())
-            .cloned()
+            .rev()
+            .filter(|l| l.visible && !l.locked)
+            .map(|l| {
+                let shapes = l
+                    .shapes
+                    .iter()
+                    .filter(|s| {
+                        s.visible
+                            && !s.locked
+                            && !matches!(s.kind, ShapeKind::Group { .. })
+                            && s.effects.is_empty()
+                    })
+                    .cloned()
+                    .collect();
+                (l.id, shapes)
+            })
             .collect();
-        if shapes.len() < 2 {
-            return None;
-        }
-        let all = Shape::new(ShapeId(u64::MAX), ShapeKind::Group { children: shapes.clone() });
-        let area = tracedraw_core::live_paint::region_at(&all, p)?;
+        layers.sort_by_key(|(id, _)| Some(*id) != active);
+        let edges = self.area_fill_outline_edges;
+        let (shapes, area) = layers.into_iter().find_map(|(_, shapes)| {
+            if shapes.len() < 2 {
+                return None;
+            }
+            let all = Shape::new(ShapeId(u64::MAX), ShapeKind::Group { children: shapes.clone() });
+            let area = tracedraw_core::live_paint::region_at_with(&all, p, edges)?;
+            Some((shapes, area))
+        })?;
         let around = kurbo::Shape::bounding_box(&area).inflate(0.5, 0.5);
+        // With the lines as wide as drawn, the area stops at their inner
+        // edges, half a width from their middles (#5067).
+        let around = around.inflate(half_widths(&shapes, edges), half_widths(&shapes, edges));
         let members: Vec<ShapeId> = shapes
             .iter()
             .filter(|s| {
@@ -1376,6 +1584,28 @@ fn move_effect_node(effects: &mut [Effect], fill: &mut Fill, index: usize, d: Ve
 }
 
 pub fn _unused(_: Rect) {}
+
+/// Half the widest outline among `shapes` (inside groups too) when the
+/// lines count as wide as drawn, else nothing.
+fn half_widths(shapes: &[Shape], edges: bool) -> f64 {
+    fn widest(shapes: &[Shape]) -> f64 {
+        shapes
+            .iter()
+            .map(|s| {
+                let own = s.stroke.as_ref().map_or(0.0, |st| st.width);
+                match &s.kind {
+                    ShapeKind::Group { children } => own.max(widest(children)),
+                    _ => own,
+                }
+            })
+            .fold(0.0, f64::max)
+    }
+    if edges {
+        widest(shapes) / 2.0
+    } else {
+        0.0
+    }
+}
 
 /// One drag step of the Free Transform tool: the affine that takes the
 /// selection from the pointer at `last` to the pointer at `p`, about the

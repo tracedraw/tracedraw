@@ -3157,6 +3157,20 @@ impl App {
             } else {
                 self.pick_at(p)
             };
+            // A plain click on a live fill, away from the group's lines,
+            // chooses that fill as an object of its own would be: its
+            // group selected, the fill marked, a colour going to it alone
+            // (#5064; before, only Ctrl+click did, #4300).
+            if !mods.shift
+                && !mods.ctrl
+                && hit.is_some_and(|id| self.has_live_paint(id))
+                && self.pick_live_fill(p)
+            {
+                if hit.is_some_and(|id| self.selection == [id]) {
+                    return;
+                }
+                self.live_fill_pick = None;
+            }
             match hit {
                 Some(id) if mods.shift => {
                     if let Some(i) = self.selection.iter().position(|s| *s == id) {

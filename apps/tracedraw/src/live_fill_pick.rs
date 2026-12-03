@@ -51,6 +51,14 @@ impl App {
         true
     }
 
+    /// Whether `id` is a group with live fills.
+    pub fn has_live_paint(&self, id: ShapeId) -> bool {
+        self.doc()
+            .find_shape(id)
+            .and_then(live_paint)
+            .is_some_and(|(fills, _)| !fills.is_empty())
+    }
+
     /// The live fill chosen, while its group is the selection.
     pub fn chosen_live_fill(&self) -> Option<(ShapeId, usize)> {
         let (group, index) = self.live_fill_pick?;

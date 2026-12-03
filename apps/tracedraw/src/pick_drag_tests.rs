@@ -23954,6 +23954,141 @@ fn live_area_fill_groups_loose_lines_round_the_click() {
     assert!(app.doc().find_shape(ids[0]).is_some_and(|s| s.effects.is_empty()));
 }
 
+/// Lines for the live Area Fill tests: a square of 30 with a line down
+/// its middle-left, at x = 110.
+fn live_square_lines(app: &mut App) -> Vec<ShapeId> {
+    let line = |a: (f64, f64), b: (f64, f64)| {
+        let mut p = tracedraw_core::BezPath::new();
+        p.move_to(a);
+        p.line_to(b);
+        ShapeKind::Path {
+            path: p,
+            closed: false,
+        }
+    };
+    let mut ids = Vec::new();
+    for (a, b) in [
+        ((100.0, 100.0), (130.0, 100.0)),
+        ((130.0, 100.0), (130.0, 130.0)),
+        ((130.0, 130.0), (100.0, 130.0)),
+        ((100.0, 130.0), (100.0, 100.0)),
+        ((110.0, 95.0), (110.0, 135.0)),
+    ] {
+        ids.push(app.new_shape(line(a, b)).expect("line"));
+    }
+    app.select(Vec::new());
+    ids
+}
+
+fn live_fills(app: &App, group: ShapeId) -> usize {
+    app.doc()
+        .find_shape(group)
+        .and_then(|s| {
+            s.effects.iter().find_map(|e| match e {
+                tracedraw_core::live::Effect::LivePaint { fills, .. } => Some(fills.len()),
+                _ => None,
+            })
+        })
+        .unwrap_or(0)
+}
+
+/// #5067: after the first live fill, a click in the next area out (the
+/// square's far side was left out of the group) is a live fill too: the
+/// line joins the group, and the line widths still bound the area.
+#[test]
+fn second_live_area_fill_takes_in_the_lines_beside_the_group() {
+    let (ctx, mut app, _) = setup();
+    let ids = live_square_lines(&mut app);
+    for id in &ids {
+        app.select(vec![*id]);
+        app.apply_outline_width(4.0);
+    }
+    app.select(Vec::new());
+    app.set_tool(Tool::AreaFill);
+    app.area_fill_live = true;
+    app.area_fill_outline_edges = true;
+    app.area_fill_mode = 1;
+    app.area_fill_color = tracedraw_core::Color::rgb8(255, 0, 0);
+    click_page(&ctx, &mut app, Point::new(105.0, 115.0));
+    let [group] = app.selection[..] else {
+        panic!("one group selected: {:?}", app.selection);
+    };
+    let count = shape_count(&app);
+    click_page(&ctx, &mut app, Point::new(120.0, 115.0));
+    assert_eq!(app.selection, vec![group]);
+    assert_eq!(shape_count(&app), count - 1, "the far side joined the group");
+    assert_eq!(live_fills(&app, group), 2);
+    let g = app.doc().find_shape(group).expect("group").clone();
+    let cells = tracedraw_core::live::evaluate(&g).below;
+    assert_eq!(cells.len(), 2);
+    let b = tracedraw_core::geometry::Shape::bounding_box(&cells[1].page_path());
+    // The 4-wide lines: the area stops 2 in from each middle line.
+    assert!((b.x1 - 128.0).abs() < 0.1 && (b.x0 - 112.0).abs() < 0.1, "{b:?}");
+    // One undo takes back the fill with the joining.
+    app.undo();
+    assert_eq!(shape_count(&app), count);
+    assert_eq!(live_fills(&app, group), 1);
+}
+
+/// #5070: with another layer active, a live fill on lines of the layer
+/// below is still live (it stays with its lines).
+#[test]
+fn live_area_fill_works_on_lines_of_another_layer() {
+    let (ctx, mut app, _) = setup();
+    let ids = live_square_lines(&mut app);
+    let page = app.page;
+    app.run(tracedraw_core::Command::AddLayer {
+        page,
+        name: "Fills".into(),
+    });
+    let top = app.page_layers().last().map(|l| l.id).expect("layer");
+    app.picked_layer = Some(top);
+    assert_eq!(app.active_layer(), Some(top));
+    app.set_tool(Tool::AreaFill);
+    app.area_fill_live = true;
+    app.area_fill_mode = 1;
+    click_page(&ctx, &mut app, Point::new(105.0, 115.0));
+    let [group] = app.selection[..] else {
+        panic!("one group selected: {:?}", app.selection);
+    };
+    assert_eq!(live_fills(&app, group), 1);
+    let g = app.doc().find_shape(group).expect("group");
+    let ShapeKind::Group { children } = &g.kind else {
+        panic!("not a group");
+    };
+    assert!(children.iter().any(|c| c.id == ids[0]));
+}
+
+/// #5068: Fill All Areas with Live on fills every area live, as fills
+/// of the lines' group, and a plain click with the Pick tool on one of
+/// them selects the group (#5064).
+#[test]
+fn fill_all_areas_live_and_a_click_picks_the_fill() {
+    let (ctx, mut app, _) = setup();
+    let ids = live_square_lines(&mut app);
+    app.select(ids);
+    let count = shape_count(&app);
+    app.set_tool(Tool::AreaFill);
+    app.area_fill_live = true;
+    app.area_fill_mode = 1;
+    assert_eq!(app.area_fill_all(), 2);
+    let [group] = app.selection[..] else {
+        panic!("one group selected: {:?}", app.selection);
+    };
+    assert_eq!(live_fills(&app, group), 2);
+    // No objects made: the five lines became one group.
+    assert_eq!(shape_count(&app), count - 4);
+    app.set_tool(Tool::Pick);
+    app.select(Vec::new());
+    frame(&ctx, &mut app, Vec::new(), Modifiers::NONE);
+    click_page(&ctx, &mut app, Point::new(120.0, 115.0));
+    assert_eq!(app.selection, vec![group]);
+    assert!(app.chosen_live_fill().is_some());
+    // Away from every fill and object: nothing.
+    click_page(&ctx, &mut app, Point::new(300.0, 300.0));
+    assert!(app.selection.is_empty());
+}
+
 /// The Shape tool reads Ctrl while a node is dragged, not only at the
 /// press, and on every kind of node: Ctrl held only after the press snaps
 /// an ellipse's arc to the constrain angle (#1340, #1325) and keeps a
