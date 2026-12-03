@@ -3693,15 +3693,10 @@ impl App {
                     let Some(img) = crate::bitmap_fx::decode(&png) else {
                         continue;
                     };
-                    if enlarge {
-                        // Enlarged first, as the Trace dialog asks (see
-                        // `upscale.rs`).
-                        crate::upscale::trace_unless(&img, settings, true, None)
-                            .unwrap_or((Vec::new(), 1.0))
-                    } else {
-                        let traced = crate::trace::trace(&img, settings);
-                        (traced, crate::trace::last_stroke_width_px())
-                    }
+                    // Traced as the dialog's preview traces it (enlarged
+                    // first when asked, see `upscale.rs`).
+                    crate::trace_preview::trace_placed(&img, settings, enlarge, None)
+                        .unwrap_or((Vec::new(), 1.0))
                 }
             };
             done.push(crate::trace_job::TracedBitmap {
@@ -7302,14 +7297,21 @@ pub(crate) fn traced_shapes(
         } else {
             s.fill = Fill::None;
             let mm = stroke_px * rect.width() / w.max(1) as f64;
-            s.stroke = Some(tracedraw_core::Stroke::new(t.color, mm.max(0.1)));
+            // Round ends and corners, as the preview draws the lines.
+            let mut line = tracedraw_core::Stroke::new(t.color, mm.max(0.1));
+            line.cap = tracedraw_core::style::LineCap::Round;
+            line.join = tracedraw_core::style::LineJoin::Round;
+            s.stroke = Some(line);
         }
         children.push(s);
     }
     // Group by color: the curves of each colour in a group of their
-    // own, in the order the colours stack. With Merge adjacent
-    // every colour is one curve already: the box is greyed in the
-    // dialog and no groups are made.
+    // own, in the order the colours stack. A colour whose curves lie
+    // between other colours' gets a group for each run of them, so
+    // nothing moves over or under another curve and the result looks
+    // as the preview showed it. With Merge adjacent every colour is one
+    // curve already: the box is greyed in the dialog and no groups are
+    // made.
     if settings.group_by_color && !settings.merge_adjacent {
         let mut by_color: Vec<(Color, Vec<Shape>)> = Vec::new();
         for s in children.drain(..) {
@@ -7318,7 +7320,7 @@ pub(crate) fn traced_shapes(
                 (_, Some(st)) => st.color,
                 _ => Color::BLACK,
             };
-            match by_color.iter_mut().find(|(k, _)| *k == c) {
+            match by_color.last_mut().filter(|(k, _)| *k == c) {
                 Some((_, v)) => v.push(s),
                 None => by_color.push((c, vec![s])),
             }
