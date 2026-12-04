@@ -23,6 +23,7 @@ full, row-by-row status.
 - .cdr: blends along a path in files of versions 13 to 15 and 16+ follow their path again instead of going straight between the two objects, and steps between two fountain fills keep the fountain (#5111).
 - .cdr: transparencies saved by TraceDraw (uniform, graded and the transparency of fountain colours) open with their transparency in other programs too; version 16+ files now also carry the transparency record such files hold (#5125).
 - .cdr: dashed outlines on text stay dashed when the file is opened and when it is saved (#5138).
+- Pictures: two pictures of the same size whose bytes differ only in places the picture cache did not sample (one edited in place, with data after the pixels) are no longer drawn as each other, at full size or zoomed out; the cache now also tells pictures apart by the checksums of their parts (#5004).
 - .cdr: texts fitted to one of several rings one inside the other sit on the right ring again (#4996).
 - Workflow window: it no longer blocks the main window; with it open, objects are selected on the page and the dockers work, and Preview or Run take the selection as it is when pressed (#5144).
 - Workflow window: the number fields and sliders of the step settings step with the mouse wheel like everywhere else, plain for whole units, Ctrl for finer steps and Shift for ten (#5145).

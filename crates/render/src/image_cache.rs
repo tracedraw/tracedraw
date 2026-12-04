@@ -348,7 +348,13 @@ fn cache() -> std::sync::MutexGuard<'static, Cache> {
 }
 
 /// A fingerprint of `png`: its length and bytes taken from its start, its
-/// end (the last chunks and their checksums) and evenly in between.
+/// end and evenly in between, and, for a PNG, the checksum of every one
+/// of its chunks. Two pictures whose bytes differ only between the
+/// samples (one edited in place, the same size, with chunks after the
+/// pixels) differ in the checksum of the chunks holding the pixels, so
+/// neither is drawn as the other (#5004). The checksums are read by
+/// stepping from chunk to chunk, a few hundred at most: no hashing of
+/// the whole picture on every frame.
 pub(crate) fn fingerprint(png: &[u8]) -> u64 {
     let mut h = std::collections::hash_map::DefaultHasher::new();
     let n = png.len();
@@ -361,6 +367,19 @@ pub(crate) fn fingerprint(png: &[u8]) -> u64 {
     take(n.saturating_sub(64), 64);
     for i in 1..32 {
         take(n / 32 * i, 32);
+    }
+    const SIGNATURE: [u8; 8] = [0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a];
+    if png.starts_with(&SIGNATURE) {
+        let mut at = SIGNATURE.len();
+        while let Some(len) = png.get(at..at + 4) {
+            let len = u32::from_be_bytes([len[0], len[1], len[2], len[3]]) as usize;
+            let crc = at.saturating_add(8).saturating_add(len);
+            match png.get(crc..crc.saturating_add(4)) {
+                Some(c) => c.hash(&mut h),
+                None => break,
+            }
+            at = crc + 4;
+        }
     }
     h.finish()
 }
@@ -685,6 +704,46 @@ mod tests {
         assert!(decode(b"not a png").is_none());
         assert_ne!(fingerprint(&a), fingerprint(&b));
         assert_ne!(fingerprint(&[]), fingerprint(&[0]));
+    }
+
+    /// Two PNGs of one length whose bytes differ only between the
+    /// sampled places (a pixel chunk edited in place, the chunks after
+    /// it unchanged) have different fingerprints, at every level, and
+    /// so are never drawn as each other (#5004).
+    #[test]
+    fn pngs_alike_where_sampled_have_different_keys() {
+        const SIGNATURE: [u8; 8] = [0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a];
+        let n = 32_000usize;
+        let chunk = |out: &mut Vec<u8>, kind: &[u8; 4], data: &[u8], crc: u32| {
+            out.extend_from_slice(&(data.len() as u32).to_be_bytes());
+            out.extend_from_slice(kind);
+            out.extend_from_slice(data);
+            out.extend_from_slice(&crc.to_be_bytes());
+        };
+        let make = |byte: u8, crc: u32| {
+            let mut png = SIGNATURE.to_vec();
+            let mut first = vec![7u8; 584];
+            first[484] = byte;
+            chunk(&mut png, b"IDAT", &first, crc);
+            let rest = vec![9u8; n - png.len() - 12];
+            chunk(&mut png, b"tEXt", &rest, 0x1234_5678);
+            assert_eq!(png.len(), n);
+            png
+        };
+        let (a, b) = (make(1, 0xaaaa_aaaa), make(2, 0xbbbb_bbbb));
+        assert_ne!(fingerprint(&a), fingerprint(&b));
+        let key = |png: &[u8], level: u32| {
+            let mut h = std::collections::hash_map::DefaultHasher::new();
+            (fingerprint(png), level).hash(&mut h);
+            h.finish()
+        };
+        for level in 1..=MAX_LEVEL {
+            assert_ne!(key(&a, level), key(&b, level));
+        }
+        // A broken chunk length ends the walk without reading past the end.
+        let mut cut = a.clone();
+        cut[8..12].copy_from_slice(&u32::MAX.to_be_bytes());
+        let _ = fingerprint(&cut);
     }
 
     /// Threads asking for one picture at once share a single decode.
