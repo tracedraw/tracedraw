@@ -934,3 +934,64 @@ fn other_member_names_are_known_by_hash_and_name_real_members() {
     assert_eq!(out[0], "2166136261 2646858022 4187151640");
     assert_eq!(out[1], "4 0 true");
 }
+
+#[test]
+fn break_apart_ex_breaks_a_contour_into_the_object_and_its_ring() {
+    // #5147: a macro breaks the contour apart and finds the ring among the
+    // selected pieces, then clips the object into it.
+    let mut app = App::headless();
+    let out = run(
+        &mut app,
+        "ActiveDocument.Unit = cdrMillimeter;
+         const r = ActiveLayer.CreateRectangle2(10, 10, 20, 10);
+         r.CreateContour(cdrContourOutside, 2, 1);
+         const id = r.StaticID;
+         const parts = ActiveShape.BreakApartEx();
+         const sr = ActiveSelectionRange;
+         let ring = null;
+         for (const s of sr.Shapes) if (s.StaticID !== id) ring = s;
+         print(parts.Count, sr.Count, ring !== null, ActiveLayer.Shapes.Count);
+         print(ring.SizeWidth > r.SizeWidth, r.Effects.Count);",
+    );
+    assert_eq!(out[0], "2 2 true 2");
+    assert_eq!(out[1], "true 0");
+}
+
+#[test]
+fn export_ex_writes_the_selection_to_ai_and_dxf() {
+    // #5134: a macro exports the selected objects to .ai and .dxf for a
+    // laser program; the filter's Version is set before Finish.
+    let dir = std::env::temp_dir().join(format!("tracedraw-vg-ai-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let ai = dir.join("cut.ai");
+    let ai8 = dir.join("cut8.ai");
+    let dxf = dir.join("cut.dxf");
+    let mut app = App::headless();
+    run(
+        &mut app,
+        &format!(
+            "ActiveDocument.Unit = cdrMillimeter;
+             ActiveLayer.CreateRectangle2(100, 100, 30, 30);
+             const r = ActiveLayer.CreateEllipse2(20, 20, 10);
+             r.CreateSelection();
+             const f = ActiveDocument.ExportEx({ai:?}, cdrAI, cdrSelection, CreateStructExportOptions());
+             f.Version = 9; f.Finish();
+             const g = ActiveDocument.ExportEx({ai8:?}, cdrAI, cdrSelection);
+             g.Version = 8; g.Finish();
+             ActiveDocument.Export({dxf:?}, cdrDXF, cdrSelection);",
+            ai = ai.to_string_lossy(),
+            ai8 = ai8.to_string_lossy(),
+            dxf = dxf.to_string_lossy()
+        ),
+    );
+    let ai = std::fs::read(&ai).expect("ai written");
+    assert!(ai.starts_with(b"%PDF"), "the newer AI file is PDF based");
+    let ai8 = std::fs::read_to_string(&ai8).expect("classic ai written");
+    assert!(ai8.starts_with("%!PS-Adobe"), "{}", &ai8[..40.min(ai8.len())]);
+    let dxf = std::fs::read_to_string(&dxf).expect("dxf written");
+    assert!(dxf.contains("ENTITIES"));
+    // Only the circle: the page is its size, so the rectangle far away is
+    // not in the file.
+    assert!(!dxf.contains("LWPOLYLINE") || dxf.matches("LWPOLYLINE").count() <= 1, "{dxf}");
+    let _ = std::fs::remove_dir_all(&dir);
+}

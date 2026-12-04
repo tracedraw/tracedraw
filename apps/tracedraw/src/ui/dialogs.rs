@@ -2374,6 +2374,8 @@ pub fn show(app: &mut App, ctx: &Context) {
     duplex_backs_prompt(app, ctx);
     // A large drawing being opened: how far it got, and Cancel (#2849).
     crate::opening::window(app, ctx);
+    // The pages of a PDF opened as pictures being made (#5126).
+    crate::ui::pdf_import_dialog::page_pictures_window(app, ctx);
     crate::saving::window(app, ctx);
     crate::exporting::window(app, ctx);
     crate::exporting::opening_notice(app, ctx);
@@ -5857,6 +5859,8 @@ pub fn export_chosen_file(
 /// says the last options were used and how to see them, and a click on it
 /// opens Options > Global > File Formats, where the setting is.
 pub fn write_export(app: &mut App, path: &std::path::Path, st: &ExportState, last_options: bool) {
+    // Script > Record keeps the export (#5134).
+    app.note_recorded_line(&crate::scripting::export_script_line(path, st.selection_only));
     let work = crate::export::prepare_export(app, path, st);
     write_prepared_export(app, work, last_options);
 }

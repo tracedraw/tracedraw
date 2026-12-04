@@ -57,6 +57,11 @@ pub const LIGHT_SETTLE_SECONDS: f64 = 0.3;
 #[cfg(not(target_arch = "wasm32"))]
 const FINE_REST: f64 = 0.25;
 
+/// A page turned to is drawn at once when the last picture took no
+/// longer than this, seconds; else on its thread (#5113).
+#[cfg(not(target_arch = "wasm32"))]
+const PAGE_TURN_AT_ONCE: f64 = 0.05;
+
 /// In tests, a render that took longer than this, seconds, makes the
 /// next ones run on a thread of their own; the program draws every
 /// picture after the first on its thread (#3440).
@@ -1035,9 +1040,17 @@ impl Raster {
         // Leave only the canvas paper until the new page is ready.
         if self.picture_page != Some(page) {
             if self.picture_page.is_some() {
+                // A page that drew quickly is drawn at once, in this
+                // frame, so PgUp/PgDn between quick pages shows no frame
+                // of bare paper either (#5113); a slow one is drawn on its
+                // thread, the window answering meanwhile.
                 #[cfg(not(target_arch = "wasm32"))]
                 {
-                    self.awaiting_page = true;
+                    #[cfg(test)]
+                    let slow = self.always_slow || self.last_seconds > PAGE_TURN_AT_ONCE;
+                    #[cfg(not(test))]
+                    let slow = self.last_seconds > PAGE_TURN_AT_ONCE;
+                    self.awaiting_page = slow;
                 }
                 self.invalidate();
                 self.texture = None;
@@ -2883,6 +2896,56 @@ mod tests {
         assert_eq!(screen, rect);
     }
 
+    /// PgUp/PgDn between quick pages of different sizes: the new page's
+    /// picture comes in the same frame, with no frame of the last page
+    /// moved into place nor of bare paper (#5113).
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn a_quick_page_turned_to_is_drawn_in_the_same_frame() {
+        let ctx = Context::default();
+        let mut app = crate::app::App::headless();
+        app.add_page();
+        app.settings.page_size_all = false;
+        let size = app.page_size();
+        crate::ui::propbar::turn_pages(&mut app, size);
+        app.canvas_rect = Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(320.0, 200.0));
+        static TURNS: Turns = Turns::new();
+        let mut raster = Raster {
+            turns: Some(&TURNS),
+            ..Default::default()
+        };
+        let draw = |app: &crate::app::App, raster: &mut Raster| {
+            let mut picture = None;
+            let mut full = ctx.run_ui(egui::RawInput::default(), |ui| {
+                picture = raster.texture(
+                    ui.ctx(),
+                    app.doc(),
+                    app.page,
+                    &app.view,
+                    app.canvas_rect,
+                    None,
+                    app.engine.revision(),
+                    false,
+                    false,
+                    false,
+                    false,
+                    None,
+                    None,
+                );
+            });
+            full.textures_delta.clear();
+            picture.map(|(texture, _)| texture)
+        };
+        app.goto_page(0);
+        assert!(draw(&app, &mut raster).is_some());
+        for page_index in [1, 0, 1] {
+            raster.last_seconds = 0.0;
+            app.goto_page(page_index);
+            assert!(draw(&app, &mut raster).is_some(), "page {page_index} at once");
+            assert_eq!(raster.key.as_ref().map(|key| key.page), Some(app.page));
+        }
+    }
+
     #[cfg(not(target_arch = "wasm32"))]
     #[test]
     fn the_page_switch_leaves_the_canvas_free_while_the_new_page_renders() {
@@ -2898,6 +2961,7 @@ mod tests {
         static TURNS: Turns = Turns::new();
         let mut raster = Raster {
             turns: Some(&TURNS),
+            always_slow: true,
             ..Default::default()
         };
         let draw = |app: &crate::app::App, raster: &mut Raster| {

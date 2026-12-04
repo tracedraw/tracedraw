@@ -835,6 +835,7 @@ impl App {
         cdr_version: Option<u16>,
         tdraw_version: u32,
     ) {
+        self.note_recorded_line(&crate::scripting::save_script_line(&path, true));
         let doc = selection_save_document(self.engine.document(), &self.selection);
         let result = match cdr_version {
             Some(version) => {

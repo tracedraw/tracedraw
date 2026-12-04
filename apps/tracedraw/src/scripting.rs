@@ -443,7 +443,11 @@ class Document {
   CreateArtisticText(x, y, t, f, s) { return this.ActiveLayer.CreateArtisticText(x, y, t, f, s); }
   CreatePath(d) { return this.ActiveLayer.CreatePath(d); }
   get Symbols() { return __call('symbols', {}).symbols.map(e => ({Index:e.index, Name:e.name})); }
-  Export(path, format) { __call('export', {path:path, format:format||''}); }
+  // selectionOnly: the selected objects alone, on a page their size.
+  Export(path, format, selectionOnly) { __call('export', {path:path, format:format||'', selection:!!selectionOnly}); }
+  // Save As: the drawing (or the selected objects) written to the file,
+  // in the format its name gives (.tdraw, .cdr).
+  SaveAs(path, selectionOnly) { this.Export(path, '', selectionOnly); }
   BeginCommandGroup(name) { }
   EndCommandGroup() { }
 }
@@ -2764,6 +2768,23 @@ impl HostInner {
                 );
                 self.add(layer, s)?
             }
+            "export" if a.get("selection").and_then(|v| v.as_bool()) == Some(true)
+                || !matches!(
+                    std::path::Path::new(a.get("path").and_then(|p| p.as_str()).unwrap_or(""))
+                        .extension()
+                        .and_then(|e| e.to_str())
+                        .map(|e| e.to_ascii_lowercase())
+                        .as_deref(),
+                    Some("svg" | "pdf" | "tdraw" | "png")
+                ) =>
+            {
+                // The other formats, and the selection alone, as macros
+                // export them (#5134).
+                match self.vg_call("vg_export", a)? {
+                    Some(v) => v,
+                    None => return Err("export failed".into()),
+                }
+            }
             "export" => {
                 let path = a
                     .get("path")
@@ -2857,6 +2878,28 @@ fn text_style_script(id: u64, spans: &[TextSpan]) -> Option<String> {
         "background": first.background,
     });
     Some(format!("__call('set_text_style', {style});\n"))
+}
+
+/// The recorded line of a File > Save or Save As to `path`
+/// (`selection_only`: Save As with only the selected objects) (#5134).
+pub fn save_script_line(path: &std::path::Path, selection_only: bool) -> String {
+    let p = serde_json::to_string(&path.to_string_lossy()).unwrap_or_default();
+    if selection_only {
+        format!("doc.SaveAs({p}, true);\n")
+    } else {
+        format!("doc.SaveAs({p});\n")
+    }
+}
+
+/// The recorded line of a File > Export to `path` (`selection_only`:
+/// only the selected objects) (#5134).
+pub fn export_script_line(path: &std::path::Path, selection_only: bool) -> String {
+    let p = serde_json::to_string(&path.to_string_lossy()).unwrap_or_default();
+    if selection_only {
+        format!("doc.Export({p}, '', true);\n")
+    } else {
+        format!("doc.Export({p});\n")
+    }
 }
 
 /// Turn recorded commands into a script the user can edit and replay.

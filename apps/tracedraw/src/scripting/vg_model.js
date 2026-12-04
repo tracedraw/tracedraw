@@ -165,7 +165,8 @@ for (const k in __consts) globalThis[k] = __consts[k];
 
 const __filterExt = { [cdrCDR]: 'cdr', [cdrPNG]: 'png', [cdrJPEG]: 'jpg', [cdrBMP]: 'bmp',
   [cdrTIFF]: 'tif', [cdrGIF]: 'gif', [cdrPDF]: 'pdf', [cdrSVG]: 'svg', [cdrEPS]: 'eps',
-  [cdrPSInterpreted]: 'ps', [cdrWEBP]: 'webp' };
+  [cdrPSInterpreted]: 'ps', [cdrWEBP]: 'webp', [cdrAI]: 'ai', [cdrDXF]: 'dxf', [cdrEMF]: 'emf',
+  [cdrWMF]: 'wmf', [cdrPLT]: 'plt' };
 
 // ----- Units and geometry -------------------------------------------------
 
@@ -965,7 +966,8 @@ class ShapeRange extends __Geo {
   UngroupAll() { this._ids().forEach(id => __call('vg_ungroup', { id: id, all: true })); }
   UngroupAllEx() { const out = []; this._ids().forEach(id => out.push(...__call('vg_ungroup', { id: id, all: true }).ids)); return new ShapeRange(out); }
   UngroupEx() { const out = []; this._ids().forEach(id => out.push(...__call('vg_ungroup', { id: id, all: false }).ids)); return new ShapeRange(out); }
-  BreakApart() { this._ids().forEach(id => __call('vg_break_apart', { id: id })); }
+  BreakApart() { this.BreakApartEx(); }
+  BreakApartEx() { const out = []; this._ids().forEach(id => out.push(...__call('vg_break_apart', { id: id }).ids)); if (out.length) __call('select', { ids: out, add: false }); return new ShapeRange(out); }
   Duplicate(OffsetX, OffsetY) { return new ShapeRange(__call('vg_duplicate', { ids: this._ids(), dx: __mm(OffsetX || 0), dy: __mm(OffsetY || 0) }).ids); }
   Copy() { __call('vg_copy', { ids: this._ids() }); }
   Cut() { __call('vg_cut', { ids: this._ids() }); }
@@ -1317,7 +1319,9 @@ class Pages {
 // An export waiting for Finish (ExportBitmap / ExportEx).
 class ExportFilter {
   constructor(args) { this.args = args; }
-  Finish() { __call('vg_export', this.args); }
+  // The filter's settings a macro sets before Finish: Version picks the
+  // classic AI file (8 and older) or the newer one.
+  Finish() { __call('vg_export', Object.assign({ version: Number(this.Version) || 0 }, this.args)); }
   get HasDialog() { return false; }
   ShowDialog() { return true; }
   Reset() { }
@@ -1396,10 +1400,10 @@ class Document {
   }
   Export(FileName, Filter, Range, Options, PaletteOptions) {
     const fmt = __filterExt[Filter] || '';
-    __call('vg_export', { path: String(FileName), format: fmt, page: this._d.page });
+    __call('vg_export', { path: String(FileName), format: fmt, page: this._d.page, selection: Range === cdrSelection });
   }
   ExportEx(FileName, Filter, Range, Options, PaletteOptions) {
-    return new ExportFilter({ path: String(FileName), format: __filterExt[Filter] || '', page: this._d.page });
+    return new ExportFilter({ path: String(FileName), format: __filterExt[Filter] || '', page: this._d.page, selection: Range === cdrSelection });
   }
   ExportBitmap(FileName, Filter, Range, ImageType, Width, Height, ResolutionX, ResolutionY,
     AntiAliasingType, Dithered, Transparent, UseColorProfile, MaintainLayers, Compression, PaletteOptions, ExportArea) {
@@ -2276,12 +2280,14 @@ globalThis.CreateStructExportOptions = Application.CreateStructExportOptions;
   Document.prototype.Export = function (FileName, Filter, Range, Options, PaletteOptions) {
     if (!Options || typeof Options !== 'object') return plain.call(this, FileName, Filter, Range, Options, PaletteOptions);
     __call('vg_export', { path: String(FileName), format: __filterExt[Filter] || '', page: this._d.page,
+      selection: Range === cdrSelection,
       w: Number(Options.SizeX) || 0, h: Number(Options.SizeY) || 0, dpi: Number(Options.ResolutionX) || 0 });
   };
   const ex = Document.prototype.ExportEx;
   Document.prototype.ExportEx = function (FileName, Filter, Range, Options, PaletteOptions) {
     if (!Options || typeof Options !== 'object') return ex.call(this, FileName, Filter, Range, Options, PaletteOptions);
     return new ExportFilter({ path: String(FileName), format: __filterExt[Filter] || '', page: this._d.page,
+      selection: Range === cdrSelection,
       w: Number(Options.SizeX) || 0, h: Number(Options.SizeY) || 0, dpi: Number(Options.ResolutionX) || 0 });
   };
 }

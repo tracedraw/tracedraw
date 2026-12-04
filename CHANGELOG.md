@@ -30,6 +30,12 @@ full, row-by-row status.
 - Show Grid draws the grid inside the page too: the page's white paper (added for merge modes in 0.57.0) covered it there (#5030).
 - Show Printable Area draws its dashed frame again: the page's white paper covered it (#5016).
 - Align keys (L, R, T, B, E, C, P and their Shift distribute keys) pressed at once after a click or box that selects wait for that selection, so two objects selected quickly line up with each other rather than one going to the page's centre on its own.
+- Linked text frames: typing past the end of a full frame goes on in the next one, in order, with the caret following; each letter used to go to the start of the next frame, so the words came out backwards. Backspace at the start of a frame deletes the last character of the frame before, and the first word of a frame is no longer capitalized as a sentence start (#5139).
+- PDF opened as pictures: a large file is read off the interface's thread with the window that shows how far it got, and the pages are made pictures a few at a time with a bar and Stop, so a book at 300 or 600 dpi no longer leaves the program not responding (#5126).
+- PgUp/PgDn between pages of different sizes: the last page's picture no longer flashes on the new page; a quick page is drawn in the same frame, a slow one on its thread with only the paper shown meanwhile (#5113, thanks @ratmanz0000 for #5148).
+- Mockup panel: the preview zooms with the wheel about the pointer (up to 16 times), a drag on the background moves the zoomed view, double-click fits it again, Shift moves a corner a fifth as far, and Larger preview opens it in a window of its own, for placing corners on a small print area (#5150).
+- Script > Record keeps File > Save, Save As and Export as script lines, and scripts can export to every format: `doc.Export(path, '', true)` writes only the selected objects (#5134).
+- Macros: ExportEx and Export write .ai (classic for Version 8 and older), .dxf, .emf, .wmf and .plt, and the selection alone with cdrSelection (#5134); BreakApartEx and BreakApart break a contour, blend or extrude into the object and its steps and leave the pieces selected, as Break Apart does from the menu (#5147).
 
 ## 0.58.0 (2026-12-04)
 

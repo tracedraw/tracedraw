@@ -1140,6 +1140,46 @@ mod tests {
     }
 
     #[test]
+    fn typing_past_a_full_frame_goes_on_in_the_next_in_order() {
+        // #5139: once the first frame was full, each letter typed went to
+        // the start of the next frame, so the words came out backwards.
+        tracedraw_text::install();
+        let mut app = App::headless();
+        let a = frame(&mut app, "", 30.0, 8.0);
+        let b = frame(&mut app, "", 60.0, 60.0);
+        app.select(vec![a, b]);
+        app.link_text_frames();
+        assert_eq!(app.next_frame(a), Some(b));
+        app.begin_text_edit(a);
+        let typed = "I am the egg man. I am the walrus. I am a number of other things";
+        for ch in typed.chars() {
+            app.text_insert(&ch.to_string());
+        }
+        let text_of = |app: &App, id: ShapeId| -> String {
+            match &app.doc().find_shape(id).unwrap().kind {
+                ShapeKind::Text { spans, .. } => spans.iter().map(|s| s.text.as_str()).collect(),
+                _ => String::new(),
+            }
+        };
+        let (ta, tb) = (text_of(&app, a), text_of(&app, b));
+        assert!(!tb.is_empty(), "nothing flowed: {ta:?}");
+        assert_eq!(format!("{ta}{tb}"), typed);
+        // The caret went along: it is at the end, in the second frame.
+        let te = app.text_edit.clone().expect("editing");
+        assert_eq!(te.shape, b);
+        assert_eq!(te.caret, tb.chars().count());
+        // Backspace at the start of the second frame takes the last
+        // character of the first.
+        let n = tb.chars().count();
+        for _ in 0..n {
+            app.text_delete_backward();
+        }
+        app.text_delete_backward();
+        let all = format!("{}{}", text_of(&app, a), text_of(&app, b));
+        assert_eq!(all, &typed[..typed.len() - n - 1]);
+    }
+
+    #[test]
     fn linking_flows_overflow_into_the_second_frame() {
         tracedraw_text::install();
         let mut app = App::headless();

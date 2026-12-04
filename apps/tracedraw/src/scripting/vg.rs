@@ -170,6 +170,42 @@ impl HostInner {
             .unwrap_or(self.page)
     }
 
+    /// Break an object's contour, blend or extrude into plain objects in
+    /// its place in the stack: the object keeps its id, the steps get new
+    /// ones. The ids come back bottom first.
+    fn break_effects_apart(&mut self, s: &Shape) -> Result<Vec<u64>, String> {
+        let (layer, index) = self.doc.locate(s.id).map_err(|e| e.to_string())?;
+        let above = self
+            .doc
+            .layer(layer)
+            .ok()
+            .and_then(|l| l.shapes.get(index + 1).map(|o| o.id));
+        let mut fresh = Vec::new();
+        let parts = tracedraw_core::live::break_apart(s, || {
+            let id = self.doc.ids_mut().shape();
+            fresh.push(id);
+            id
+        });
+        if let Some(last) = fresh.last() {
+            self.next_id = self.next_id.max(last.raw() + 1);
+        }
+        self.run(Command::DeleteShapes {
+            shapes: vec![s.id],
+        })?;
+        let added: Vec<ShapeId> = parts.iter().map(|p| p.id).collect();
+        for p in parts {
+            self.run(Command::AddShape { layer, shape: p })?;
+        }
+        if let Some(reference) = above {
+            self.run(Command::OrderRelative {
+                shapes: added.clone(),
+                reference,
+                in_front: false,
+            })?;
+        }
+        Ok(added.iter().map(|i| i.raw()).collect())
+    }
+
     /// A copy of `s` with new ids for it and everything inside it, and no
     /// identity of its own yet (the engine gives one).
     pub(super) fn fresh_ids(&mut self, mut s: Shape) -> Shape {
@@ -555,6 +591,20 @@ impl HostInner {
             "vg_break_apart" => {
                 let id = ShapeId(id_arg(a, "id")?);
                 let s = self.shape(id.raw())?;
+                // A contour, blend or extrude breaks into the object and its
+                // steps, as Break Apart does from the menu (#5147).
+                if s.effects.iter().any(|e| {
+                    matches!(
+                        e,
+                        tracedraw_core::live::Effect::Contour { .. }
+                            | tracedraw_core::live::Effect::Blend { .. }
+                            | tracedraw_core::live::Effect::Extrude { .. }
+                    )
+                }) {
+                    let out = self.break_effects_apart(&s)?;
+                    self.selection = out.iter().map(|i| ShapeId(*i)).collect();
+                    return Ok(Some(json!({ "ids": out })));
+                }
                 let path = match &s.kind {
                     ShapeKind::Path { path, .. } => path.clone(),
                     _ => s.local_path(),
@@ -600,6 +650,9 @@ impl HostInner {
                         })?;
                     }
                 }
+                // The pieces come out selected, as from the menu: macros
+                // read them back from `ActiveSelectionRange` (#5147).
+                self.selection = out.iter().map(|i| ShapeId(*i)).collect();
                 json!({"ids": out})
             }
             "vg_boolean" => {
@@ -998,6 +1051,23 @@ impl HostInner {
                     .iter()
                     .position(|pg| pg.id == page)
                     .unwrap_or(0);
+                // Range = cdrSelection: the selected objects alone, on a
+                // page their size (#5134).
+                let selection: Vec<Shape> =
+                    if a.get("selection").and_then(|v| v.as_bool()) == Some(true) {
+                        self.selection
+                            .iter()
+                            .filter_map(|id| self.doc.shape_on_page(*id))
+                            .collect()
+                    } else {
+                        Vec::new()
+                    };
+                let picked = (!selection.is_empty())
+                    .then(|| crate::export::shapes_document(&self.doc, selection));
+                let (doc, idx, page) = match &picked {
+                    Some(d) => (d, 0, d.pages[0].id),
+                    None => (&self.doc, idx, page),
+                };
                 let dpi = num(a, "dpi", 0.0);
                 let size_px = (num(a, "w", 0.0), num(a, "h", 0.0));
                 let raster = |doc: &tracedraw_core::Document| -> Result<image::RgbaImage, String> {
@@ -1042,32 +1112,51 @@ impl HostInner {
                         Ok(out.into_inner())
                     };
                 let data = match ext.as_str() {
-                    "svg" => tracedraw_io::svg::page_to_svg(&self.doc, idx).into_bytes(),
+                    "svg" => tracedraw_io::svg::page_to_svg(doc, idx).into_bytes(),
                     "pdf" if a.get("current_page").and_then(|v| v.as_bool()) == Some(true) => {
                         // PDFSettings.PublishRange = pdfCurrentPage.
-                        let one = if self.doc.master.iter().any(|l| l.page_range.is_some()) {
-                            self.doc.with_master_layers_on_pages(&[idx])
+                        let one = if doc.master.iter().any(|l| l.page_range.is_some()) {
+                            doc.with_master_layers_on_pages(&[idx])
                         } else {
-                            let mut one = self.doc.clone();
+                            let mut one = doc.clone();
                             one.pages.retain(|pg| pg.id == page);
                             one
                         };
                         tracedraw_io::pdf::document_to_pdf(&one)
                     }
-                    "pdf" => tracedraw_io::pdf::document_to_pdf(&self.doc),
-                    "eps" | "ps" => tracedraw_io::eps::document_to_ps(&self.doc).into_bytes(),
-                    "cdr" => tracedraw_cdr::write::document_to_cdr(&self.doc),
+                    "pdf" => tracedraw_io::pdf::document_to_pdf(doc),
+                    "eps" | "ps" => tracedraw_io::eps::document_to_ps(doc).into_bytes(),
+                    "cdr" => tracedraw_cdr::write::document_to_cdr(doc),
+                    // Version 8 and older: the classic AI file; newer
+                    // versions (and none given) the PDF-based one.
+                    "ai" if (1..=8).contains(&(num(a, "version", 0.0) as i64)) => {
+                        tracedraw_io::ai::page_to_ai8(&tracedraw_io::for_output(doc), idx)
+                            .into_bytes()
+                    }
+                    "ai" => {
+                        let mut one = doc.clone();
+                        one.pages.retain(|pg| pg.id == page);
+                        tracedraw_io::pdf::document_to_pdf(&tracedraw_io::for_output(&one))
+                    }
+                    "dxf" => tracedraw_io::dxf::page_to_dxf(&tracedraw_io::for_output(doc), idx)
+                        .into_bytes(),
+                    "emf" => tracedraw_io::emf::page_to_emf(&tracedraw_io::for_output(doc), idx),
+                    "wmf" => tracedraw_io::emf::page_to_wmf(&tracedraw_io::for_output(doc), idx),
+                    "plt" | "hpgl" => {
+                        tracedraw_io::plt::page_to_plt(&tracedraw_io::for_output(doc), idx)
+                            .into_bytes()
+                    }
                     "tdraw" => tracedraw_text::fonts()
-                        .with_carried_fonts(&self.doc)
+                        .with_carried_fonts(doc)
                         .to_json()
                         .map_err(|e| e.to_string())?
                         .into_bytes(),
-                    "png" => encode(&raster(&self.doc)?, image::ImageFormat::Png)?,
-                    "jpg" | "jpeg" => encode(&raster(&self.doc)?, image::ImageFormat::Jpeg)?,
-                    "bmp" => encode(&raster(&self.doc)?, image::ImageFormat::Bmp)?,
-                    "tif" | "tiff" => encode(&raster(&self.doc)?, image::ImageFormat::Tiff)?,
-                    "gif" => encode(&raster(&self.doc)?, image::ImageFormat::Gif)?,
-                    "webp" => encode(&raster(&self.doc)?, image::ImageFormat::WebP)?,
+                    "png" => encode(&raster(doc)?, image::ImageFormat::Png)?,
+                    "jpg" | "jpeg" => encode(&raster(doc)?, image::ImageFormat::Jpeg)?,
+                    "bmp" => encode(&raster(doc)?, image::ImageFormat::Bmp)?,
+                    "tif" | "tiff" => encode(&raster(doc)?, image::ImageFormat::Tiff)?,
+                    "gif" => encode(&raster(doc)?, image::ImageFormat::Gif)?,
+                    "webp" => encode(&raster(doc)?, image::ImageFormat::WebP)?,
                     other => return Err(format!("this format cannot be exported: {other}")),
                 };
                 crate::files::write(p, data).map_err(|e| e.to_string())?;

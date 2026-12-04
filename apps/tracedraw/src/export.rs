@@ -42,6 +42,34 @@ pub(crate) fn selection_document(app: &App) -> (Document, Rect) {
     (doc, bounds)
 }
 
+/// A document of one page holding `shapes` (page coordinates of
+/// `source`), the page sized to what they cover, outlines included: what
+/// a macro's export of the selection writes (#5134).
+pub(crate) fn shapes_document(source: &Document, shapes: Vec<Shape>) -> Document {
+    let bounds = shapes
+        .iter()
+        .map(|shape| {
+            let reach = outline_reach_within(shape, shape.transform);
+            shape.bounds().inflate(reach, reach)
+        })
+        .reduce(|a, b| a.union(b))
+        .unwrap_or_else(|| Rect::new(0.0, 0.0, 0.1, 0.1));
+    let mut doc = selection_export_base(source, bounds);
+    doc.fonts = source.fonts.clone();
+    doc.metadata.fill_open_curves = source.metadata.fill_open_curves;
+    if let Some(layer) = doc
+        .pages
+        .first_mut()
+        .and_then(|page| page.layers.first_mut())
+    {
+        layer.shapes = shapes
+            .into_iter()
+            .map(|shape| move_to_crop_origin(shape, bounds))
+            .collect();
+    }
+    doc
+}
+
 /// A temporary document with each object cropped onto its own page.
 pub(crate) fn object_pages_document(app: &App, shapes: Vec<Shape>) -> Document {
     let mut doc = selection_export_base(app.doc(), app.page_rect());

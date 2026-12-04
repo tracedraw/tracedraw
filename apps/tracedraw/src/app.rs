@@ -2278,6 +2278,14 @@ pub struct App {
     /// of the drawing (Zoom To Fit #4020, a dimension style #4026), each
     /// after the number of commands recorded before it.
     pub recorded_lines: Vec<(usize, String)>,
+    /// The characters of a linked text's frames before the frame being
+    /// edited, as they were before the edit's flow: the caret set next
+    /// counts from the chain's start, so it follows its characters into
+    /// the frame they flowed to (#5139).
+    pub(crate) text_flow_prefix: Option<usize>,
+    /// The pages of a PDF opened as pictures still being made pictures,
+    /// a few each frame, with a window saying how far it got (#5126).
+    pub(crate) page_pictures: Option<crate::ui::pdf_import_dialog::PagePictures>,
     pub workspace: Workspace,
     /// Window > Workspace > Custom: the layout kept and whether it is the
     /// one in use (kept here as well as in the settings, which Options
@@ -4081,6 +4089,8 @@ impl App {
             text_hyphenation: false,
             recording: None,
             recorded_lines: Vec::new(),
+            text_flow_prefix: None,
+            page_pictures: None,
             workspace: Workspace::Default,
             custom_workspace: None,
             custom_workspace_on: false,
@@ -10309,7 +10319,9 @@ impl App {
         }
         // A drawing read already off the interface's thread (#2849).
         let opened_read: Option<crate::opening::OpenRead> = match self.opened_read.take() {
-            Some((p, read)) if p == path && matches!(ext.as_str(), "tdraw" | "cdr" | "cmx") => {
+            Some((p, read))
+                if p == path && matches!(ext.as_str(), "tdraw" | "cdr" | "cmx" | "pdf" | "ai") =>
+            {
                 Some(read)
             }
             _ => None,
@@ -10355,6 +10367,8 @@ impl App {
         // file was read again and again, the two windows taking turns
         // (#4525).
         if ext != "tdraw"
+            && ext != "pdf"
+            && ext != "ai"
             && opened_read.is_none()
             && self.save_on_worker
             && self.open_noticed.as_ref() != Some(&path)
@@ -10643,16 +10657,45 @@ impl App {
             if as_picture.is_some() {
                 options.text_as_curves = true;
             }
-            let parsed = crate::files::read(&path)
-                .map_err(|e| ImportError::Failed(e.to_string()))
-                .and_then(|bytes| {
-                    tracedraw_io::pdf_import::parse_with_options(
-                        &bytes,
-                        &mut tracedraw_core::id::IdSource::default(),
-                        password,
+            // A large PDF is read off the interface's thread, with the
+            // window that shows how far it got; the open goes on here
+            // once it is read (#5126).
+            if opened_read.is_none() {
+                if let Some(size) = crate::opening::wants_background(&path) {
+                    if let Some(old) = &self.opening {
+                        if old.path != path {
+                            self.opening_next.push((path, password.to_string()));
+                        }
+                        return;
+                    }
+                    // The answers given stand when the open goes on.
+                    self.pdf_text_chosen = true;
+                    self.pdf_open_picture = as_picture;
+                    self.opening = Some(crate::opening::Opening::start_pdf(
+                        path,
+                        password.to_string(),
+                        size,
                         options,
-                    )
-                });
+                    ));
+                    return;
+                }
+            }
+            let parsed = match opened_read {
+                Some(Ok(crate::opening::OpenedFile::Pdf(Some(pdf)))) => Ok(*pdf),
+                Some(Ok(crate::opening::OpenedFile::Pdf(None))) => Err(ImportError::NeedsPassword),
+                Some(Ok(_)) => Err(ImportError::Failed("the opened file is not a PDF".into())),
+                Some(Err(e)) => Err(ImportError::Failed(e)),
+                None => crate::files::read(&path)
+                    .map_err(|e| ImportError::Failed(e.to_string()))
+                    .and_then(|bytes| {
+                        tracedraw_io::pdf_import::parse_with_options(
+                            &bytes,
+                            &mut tracedraw_core::id::IdSource::default(),
+                            password,
+                            options,
+                        )
+                    }),
+            };
             if matches!(parsed, Err(ImportError::NeedsPassword)) {
                 // The answer stands for the password's retry.
                 self.pdf_text_chosen = true;
@@ -10780,7 +10823,7 @@ impl App {
                     Ok((doc, msg))
                 }
                 Some(Ok(crate::opening::OpenedFile::Damaged { message, .. })) => Err(message),
-                Some(Ok(crate::opening::OpenedFile::Tdraw(..))) => {
+                Some(Ok(crate::opening::OpenedFile::Tdraw(..) | crate::opening::OpenedFile::Pdf(..))) => {
                     Err("the opened file is not a CMX file".into())
                 }
                 Some(Err(e)) => Err(e),
@@ -10815,7 +10858,7 @@ impl App {
                 Some(Ok(crate::opening::OpenedFile::Damaged { message, why })) => {
                     Err((message, Some(why)))
                 }
-                Some(Ok(crate::opening::OpenedFile::Tdraw(..))) => {
+                Some(Ok(crate::opening::OpenedFile::Tdraw(..) | crate::opening::OpenedFile::Pdf(..))) => {
                     Err(("the opened file is not a .cdr file".into(), None))
                 }
                 Some(Err(e)) => Err((e, None)),
@@ -10841,9 +10884,11 @@ impl App {
                     tdraw_version = Some(known);
                     Ok((d, crate::i18n::tr("status.opened")))
                 }
-                Ok(crate::opening::OpenedFile::Cdr(..) | crate::opening::OpenedFile::Damaged { .. }) => {
-                    Err("the opened file is not a drawing of TraceDraw's own".into())
-                }
+                Ok(
+                    crate::opening::OpenedFile::Cdr(..)
+                    | crate::opening::OpenedFile::Damaged { .. }
+                    | crate::opening::OpenedFile::Pdf(..),
+                ) => Err("the opened file is not a drawing of TraceDraw's own".into()),
                 Err(e) => Err(e),
             }
         } else {
@@ -11027,6 +11072,8 @@ impl App {
     }
 
     fn save_to_with(&mut self, path: PathBuf, progress: bool) {
+        // Script > Record keeps the save (#5134).
+        self.note_recorded_line(&crate::scripting::save_script_line(&path, false));
         // A save still being written ends first: two never write at once.
         self.wait_for_saving();
         // Time counted for the active task goes into the file too.

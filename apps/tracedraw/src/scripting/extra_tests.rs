@@ -483,3 +483,29 @@ fn scripts_keep_name_value_pairs_with_the_drawing() {
     .unwrap();
     assert_eq!(out, vec!["labels 2"]);
 }
+
+/// Script > Record keeps File > Save As and File > Export (#5134), and
+/// the recorded lines write the files again when the script runs.
+#[test]
+fn recording_keeps_saves_and_exports() {
+    let dir = std::env::temp_dir().join(format!("tracedraw-rec-save-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let mut app = App::headless();
+    js(&mut app, "ActiveLayer.CreateRectangle(10, 10, 20, 20, 0);");
+    app.toggle_recording();
+    app.save_to(dir.join("a.tdraw"));
+    app.note_recorded_line(&crate::scripting::export_script_line(&dir.join("b.dxf"), true));
+    app.toggle_recording();
+    let script = app.script_source.clone();
+    assert!(script.contains("doc.SaveAs("), "{script}");
+    assert!(script.contains("a.tdraw"), "{script}");
+    assert!(script.contains("doc.Export(") && script.contains("b.dxf"), "{script}");
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let id = top(&app)[0].id;
+    app.select(vec![id]);
+    js(&mut app, &format!("const doc = Application.ActiveDocument; {}", script.lines().filter(|l| l.starts_with("doc.")).collect::<Vec<_>>().join("\n")));
+    assert!(dir.join("a.tdraw").exists());
+    assert!(std::fs::read_to_string(dir.join("b.dxf")).unwrap().contains("ENTITIES"));
+    let _ = std::fs::remove_dir_all(&dir);
+}
