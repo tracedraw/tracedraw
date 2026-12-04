@@ -2197,6 +2197,9 @@ struct Metrics {
     /// The font size, mm.
     size: f64,
     ascent: f64,
+    /// The face's Windows ascent (`ascent` where it gives none): where
+    /// the first line of a frame laid out that way hangs (#5143).
+    win_ascent: f64,
     descent: f64,
     line_height: f64,
     underline_pos: f64,
@@ -4385,6 +4388,7 @@ impl FontSystem {
             return Metrics {
                 size: s,
                 ascent: s * 0.8,
+                win_ascent: s * 0.8,
                 descent: s * 0.2,
                 line_height: s * 1.2,
                 underline_pos: -s * 0.1,
@@ -4401,11 +4405,18 @@ impl FontSystem {
         let asc = face.ascender() as f64 * scale;
         let desc = -(face.descender() as f64) * scale;
         let gap = face.line_gap() as f64 * scale;
+        let win = face
+            .tables()
+            .os2
+            .map(|t| f64::from(t.windows_ascender()) * scale)
+            .filter(|w| *w > 0.0)
+            .unwrap_or(asc);
         let ul = face.underline_metrics();
         let st = face.strikeout_metrics();
         Metrics {
             size: span.size_pt * PT_MM,
             ascent: asc,
+            win_ascent: win,
             descent: desc,
             line_height: asc + desc + gap,
             underline_pos: ul.map(|u| u.position as f64 * scale).unwrap_or(-desc * 0.5),
@@ -5890,6 +5901,17 @@ impl FontSystem {
                 _ => y,
             }
         };
+        // How far the first line of a column hangs from the frame top:
+        // the line's ascent, or its Windows ascent for text read from
+        // .cdr files (#5143).
+        let win_hang = !artistic && !vertical && para.first_line_win_ascent;
+        let hang = |m: &Metrics| -> f64 {
+            if win_hang {
+                m.win_ascent
+            } else {
+                m.ascent
+            }
+        };
         // The baseline after one at `y` in column `col` for a line with
         // metrics `m` that moves down by `advance`: (column, baseline). A
         // line that would leave the frame goes to the top of the next
@@ -5898,7 +5920,7 @@ impl FontSystem {
             let next = snap(y - advance);
             match frame_h {
                 Some(h) if next - m.descent < -h - 1e-6 && (y != 0.0 || col > 0) => {
-                    (col + 1, snap(-m.ascent))
+                    (col + 1, snap(-hang(m)))
                 }
                 _ => (col, next),
             }
@@ -6065,7 +6087,7 @@ impl FontSystem {
             // How far a line moves down from the one before it.
             let advance_of = |m: &Metrics, first: bool, prev: Option<usize>| -> f64 {
                 let Some(pp) = prev else {
-                    return m.ascent;
+                    return hang(m);
                 };
                 let mut a = ps.line_step(m.line_height, m.size);
                 if first {
@@ -6194,7 +6216,7 @@ impl FontSystem {
                         if let Some(h) = frame_h {
                             if ty - m_est.descent < -h - 1e-6 {
                                 c += 1;
-                                ty = snap(-m_est.ascent);
+                                ty = snap(-hang(&m_est));
                             }
                         }
                     };
@@ -7035,6 +7057,7 @@ fn line_metrics(glyphs: &[Glyph], metrics: &[Metrics], fallback: Metrics) -> Met
     for g in glyphs {
         let gm = metrics[g.span];
         m.ascent = m.ascent.max(gm.ascent);
+        m.win_ascent = m.win_ascent.max(gm.win_ascent);
         m.descent = m.descent.max(gm.descent);
         m.line_height = m.line_height.max(gm.line_height);
         m.size = m.size.max(gm.size);
@@ -12526,6 +12549,47 @@ mod tests {
         let one = plain.outline(&[TextSpan::new("A", "Selawik", 100.0)]);
         let with = plain.outline(&[TextSpan::new("A\u{AD}", "Selawik", 100.0)]);
         assert_eq!(with.path.elements().len(), one.path.elements().len());
+    }
+
+    /// #5143: a face whose Windows ascent is larger than its line ascent.
+    /// Paragraph text read from .cdr files hangs its first line by the
+    /// Windows ascent (the reporter's file set it about 7 mm too high at
+    /// 65 pt); other text keeps hanging by the line ascent, and a face
+    /// whose two ascents agree sits where it did.
+    #[test]
+    fn cdr_frames_hang_their_first_line_by_the_windows_ascent() {
+        let face = ttf_parser::Face::parse(SELAWIK, 0).expect("font");
+        let upm = f64::from(face.units_per_em());
+        let line_ascent = f64::from(face.ascender());
+        let mut os2 = face
+            .raw_face()
+            .table(ttf_parser::Tag::from_bytes(b"OS/2"))
+            .expect("OS/2")
+            .to_vec();
+        let taller = (line_ascent * 1.4) as u16;
+        os2[74..76].copy_from_slice(&taller.to_be_bytes());
+        let tall = with_table(SELAWIK, b"OS/2", &os2);
+        let first_baseline = |font: &[u8], win: bool| {
+            let fonts = system_with(&[font]);
+            let mut para = ParagraphStyle::default();
+            para.first_line_win_ascent = win;
+            let l = fonts.layout(&TextRequest {
+                spans: &[TextSpan::new("Hi", "Selawik", 72.0)],
+                frame: Some(Size::new(200.0, 100.0)),
+                align: TextAlign::Left,
+                para: &para,
+                on_path: None,
+            });
+            l.lines[0].baseline
+        };
+        let mm = 72.0 * PT_MM / upm;
+        let plain = first_baseline(&tall, false);
+        assert!((plain + line_ascent * mm).abs() < 1e-6, "{plain}");
+        let cdr = first_baseline(&tall, true);
+        assert!((cdr + f64::from(taller) * mm).abs() < 1e-6, "{cdr}");
+        // Selawik's own ascents agree: the same place either way.
+        let (a, b) = (first_baseline(SELAWIK, true), first_baseline(SELAWIK, false));
+        assert!((a - b).abs() < 1e-9, "{a} {b}");
     }
 
     /// A font with a symbol character map beside its Unicode one, the

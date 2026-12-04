@@ -9388,6 +9388,10 @@ const SPINE_SLACK_MM: f64 = 0.01;
 /// its resolved style, the values of `base` where it says nothing.
 fn paragraph_spacing(style: &text::RunStyle, base: &ParagraphStyle) -> ParagraphStyle {
     let mut p = base.clone();
+    // The first line hangs from the frame top by the face's Windows
+    // ascent (#5143: a face whose line ascent is smaller set its text
+    // about a third of its size too high).
+    p.first_line_win_ascent = true;
     // The font's line height, which our leading counts in (taken as 1.15
     // times the size, as common text faces have it).
     let size_mm = style.size_pt.unwrap_or(12.0) * 25.4 / 72.0;
@@ -9802,6 +9806,8 @@ pub(crate) mod tests {
         st.indent_pt = Some((0.0, 3.0 * MM_PT, 0.0));
         let p = paragraph_spacing(&st, &ParagraphStyle::default());
         assert!((p.first_line_indent - 3.0).abs() < 1e-9, "{p:?}");
+        // The first line hangs by the face's Windows ascent (#5143).
+        assert!(p.first_line_win_ascent);
     }
 
     /// A paragraph's automatic hyphenation (`autoHyphenate` of the style

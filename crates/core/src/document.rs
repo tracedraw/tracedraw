@@ -2082,6 +2082,12 @@ pub struct ParagraphStyle {
     /// word keeps its own font.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub type_block: bool,
+    /// The first line of a frame hangs from its top by the ascent the
+    /// font gives for Windows (its `OS/2` table) rather than its line
+    /// ascent: paragraph text read from .cdr files is laid out that way,
+    /// so a face whose two ascents differ keeps its place (#5143).
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub first_line_win_ascent: bool,
     /// Align baselines to a grid of this pitch in mm (Text > Align to
     /// Baseline Grid); 0 = off. Only paragraph text snaps. The grid is the
     /// page's (from its top and the grid's start offset) for a frame that
@@ -2477,6 +2483,7 @@ impl Default for ParagraphStyle {
             hyphenate: false,
             fit_to_frame: false,
             type_block: false,
+            first_line_win_ascent: false,
             baseline_grid_mm: 0.0,
             vertical_align: VerticalAlign::Top,
             vertical: false,
