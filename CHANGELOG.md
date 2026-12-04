@@ -6,6 +6,8 @@ full, row-by-row status.
 
 ## Unreleased
 
+- .cdr: a drawing with black and white pictures placed many times opens in seconds: each picture is coloured once for each pair of colours, and not at all where it keeps its own; a drawing with 900 such placings took three minutes to open (#5164).
+- Extrude on an open path (a spiral, an open curve) makes a ribbon: a side for each stretch between the places where the ribbon turns over, with an edge line there joining the front and the back, each side shaded for the face that shows; one side ran round the whole path, its fill broke into rings and no walls showed (#5156).
 - Text > Curves to Text reads text that was converted to curves by the outlines of its letters, so small letters, figures, punctuation and ligatures come back too, in the font they were set in (#5167); it read capitals only, and a row in mixed case stayed curves.
 - Intersect with a group of artwork (as the target, or a plain shape intersected with one group) keeps the artwork: each object of the group is cut on its own and keeps its fill, outline and place in the order, and a clip frame among them keeps what it holds; the result was one curve, and the lettering and the clip frame's contents were lost (#5153).
 - Area Fill: the objects of a symbol close off areas as the symbol draws them, with Live on and off; the symbol was passed over and the area ran past it (#5162).

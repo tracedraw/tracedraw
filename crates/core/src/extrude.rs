@@ -647,8 +647,13 @@ impl Body {
         }
         let run = a2.midpoint(b2) - a.midpoint(b);
         // Open subpaths show both sides.
-        if closed && sign * normal.dot(run) <= 0.0 {
-            return None;
+        if sign * normal.dot(run) <= 0.0 {
+            if closed {
+                return None;
+            }
+            // The other side of an open ribbon is what shows: lit as
+            // that side (#5156).
+            normal = -normal;
         }
         let lit =
             (0.55 + 0.45 * k * (normal.dot(light) + 1.0) / 2.0 + 0.45 * (1.0 - k)).clamp(0.2, 1.0);
@@ -886,6 +891,21 @@ impl Body {
                     })
                     .collect();
                 let dir = |i: usize| (pts[(i + 1) % n] - pts[i]).normalize();
+                // Which side of an open subpath's edge shows: where it turns
+                // over (a spiral's rim) the ribbon has an edge of its own,
+                // a silhouette, and the side before and after are surfaces
+                // of their own; one surface round a whole spiral crossed
+                // itself into rings of fill and drew no walls (#5156).
+                let facing = |i: usize| -> bool {
+                    let (a, b) = (pts[i], pts[(i + 1) % n]);
+                    let e = b - a;
+                    let mut normal = Vec2::new(e.y, -e.x);
+                    if !out_right {
+                        normal = -normal;
+                    }
+                    let run = self.copy_of(a).midpoint(self.copy_of(b)) - a.midpoint(b);
+                    sign * normal.dot(run) > 0.0
+                };
                 let starts = |i: usize| -> bool {
                     if shown[i].is_none() {
                         return false;
@@ -897,7 +917,11 @@ impl Body {
                     };
                     match prev {
                         None => true,
-                        Some(p) => shown[p].is_none() || dir(p).dot(dir(i)) < corner,
+                        Some(p) => {
+                            shown[p].is_none()
+                                || dir(p).dot(dir(i)) < corner
+                                || (!closed && facing(p) != facing(i))
+                        }
                     }
                 };
                 let runs: Vec<Vec<usize>> = match (0..edges).find(|&i| starts(i)) {
@@ -1108,6 +1132,53 @@ mod tests {
             bevel: 0.0,
             solid: Default::default(),
         }
+    }
+
+    /// #5156: an open spiral extrudes as a rolled ribbon: a surface for
+    /// each stretch between the rims where the ribbon turns over, each
+    /// with a silhouette line at its ends, none crossing itself. One
+    /// surface ran round the whole spiral, its fill crossed into rings
+    /// and no walls showed.
+    #[test]
+    fn an_open_spiral_extrudes_as_a_ribbon_with_walls() {
+        let mut path = BezPath::new();
+        let turns = 3.0;
+        let steps = 240;
+        for i in 0..=steps {
+            let t = i as f64 / steps as f64 * turns * std::f64::consts::TAU;
+            let r = 2.0 + 3.0 * t;
+            let p = Point::new(50.0 + r * t.cos(), 50.0 + r * t.sin());
+            if i == 0 {
+                path.move_to(p);
+            } else {
+                path.line_to(p);
+            }
+        }
+        let mut s = Shape::new(ShapeId(1), ShapeKind::Path { path, closed: false });
+        s.fill = Fill::Solid(Color::rgb8(0, 160, 60));
+        s.stroke = Some(crate::Stroke::hairline(Color::BLACK));
+        let f = body(ExtrudeKind::BackParallel).faces(&s);
+        // The far copy, then the sides: two a turn, give or take one at
+        // the ends.
+        let sides = &f.below[1..];
+        assert!(sides.len() >= 2 * turns as usize - 1, "{}", sides.len());
+        for side in sides {
+            let ShapeKind::Path { path, .. } = &side.kind else {
+                panic!("a path");
+            };
+            // A side's outline does not cross itself: its signed area is
+            // its whole area.
+            let signed = path.area().abs();
+            let whole = crate::shaping::filled_area(path, crate::shaping::FillRule::NonZero);
+            assert!((signed - whole).abs() < 0.05 * whole.max(1.0), "{signed} vs {whole}");
+            assert!(side.fill != Fill::None);
+        }
+        // As a wire frame, the silhouette lines join the front and back.
+        let mut wire = s.clone();
+        wire.fill = Fill::None;
+        let f = body(ExtrudeKind::BackParallel).faces(&wire);
+        assert!(f.below.len() >= 2 * turns as usize, "{}", f.below.len());
+        assert!(f.below.iter().all(|s| s.fill == Fill::None));
     }
 
     #[test]

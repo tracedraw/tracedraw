@@ -704,6 +704,10 @@ struct Ctx<'a> {
     pending_inks: Option<tracedraw_core::picture_inks::PictureInks>,
     /// The palette of the 1-bit picture of the bitmap object just read.
     pending_mono: Option<[[u8; 3]; 2]>,
+    /// The 1-bit pictures already coloured, by the picture they came from
+    /// and the two colours: a picture placed many times is coloured once
+    /// (#5164).
+    mono_coloured: MonoColoured,
     /// Groups of `LIST clpt` by their `spnd` number: the contents of clip
     /// containers.
     clip_groups: HashMap<u32, &'a Chunk>,
@@ -843,6 +847,7 @@ impl<'a> Ctx<'a> {
             pending_cmyk: false,
             pending_inks: None,
             pending_mono: None,
+            mono_coloured: HashMap::new(),
             clip_groups: HashMap::new(),
             pending_clip: None,
             symbol_defs: HashMap::new(),
@@ -5824,7 +5829,7 @@ impl<'a> Ctx<'a> {
                             }
                         }
                         if let Some(palette) = self.pending_mono.take() {
-                            colour_mono_bitmap(&mut shape, palette);
+                            colour_mono_bitmap(&mut shape, palette, &mut self.mono_coloured);
                         }
                         if let Some(crop) = self.pending_crop.take() {
                             shape = crop_to_clip_frame(shape, crop, ids);
@@ -7381,7 +7386,12 @@ fn decode_bitmap(
 /// kept from the picture when not set. Neither is drawn as an outline
 /// or a fill of its own: a coloured 1-bit picture opened black, framed
 /// by an outline of the colour it had (#3410).
-fn colour_mono_bitmap(shape: &mut Shape, palette: [[u8; 3]; 2]) {
+///
+/// Each picture is coloured once for each pair of colours (`done`), and
+/// not at all when its colours stay: a drawing with large 1-bit pictures
+/// placed hundreds of times took minutes to open, each placing
+/// unpacking and packing its picture again (#5164).
+fn colour_mono_bitmap(shape: &mut Shape, palette: [[u8; 3]; 2], done: &mut MonoColoured) {
     let ShapeKind::Bitmap { png, .. } = &mut shape.kind else {
         return;
     };
@@ -7405,6 +7415,14 @@ fn colour_mono_bitmap(shape: &mut Shape, palette: [[u8; 3]; 2]) {
     if let Some(c) = paper {
         to[1 - dark] = c;
     }
+    if to == palette {
+        return;
+    }
+    let key = (png.as_ptr() as usize, png.len(), to);
+    if let Some(made) = done.get(&key) {
+        *png = made.clone();
+        return;
+    }
     let Ok(pm) = tiny_skia::Pixmap::decode_png(png) else {
         return;
     };
@@ -7419,7 +7437,12 @@ fn colour_mono_bitmap(shape: &mut Shape, palette: [[u8; 3]; 2]) {
         rgba.extend_from_slice(&[to[i][0], to[i][1], to[i][2], c.alpha()]);
     }
     *png = encode_png(pm.width(), pm.height(), &rgba).into();
+    done.insert(key, png.clone());
 }
+
+/// 1-bit pictures coloured, by the picture's bytes (where they lie and
+/// how many) and the two colours.
+type MonoColoured = HashMap<(usize, usize, [[u8; 3]; 2]), tracedraw_core::SharedBytes>;
 
 /// `f` over `items` in order, on up to four threads where the platform
 /// has them (a browser does not).
@@ -9691,7 +9714,7 @@ pub(crate) mod tests {
                 ..Default::default()
             });
             s.fill = fill;
-            colour_mono_bitmap(&mut s, [[0, 0, 0], [255, 255, 255]]);
+            colour_mono_bitmap(&mut s, [[0, 0, 0], [255, 255, 255]], &mut HashMap::new());
             let ShapeKind::Bitmap { png, .. } = &s.kind else {
                 panic!("not a picture")
             };
@@ -9714,6 +9737,46 @@ pub(crate) mod tests {
         let (s, px) = picture(None, Fill::None);
         assert_eq!(px, vec![[0, 0, 0], [255, 255, 255]]);
         assert!(s.stroke.is_none());
+    }
+
+    /// #5164: a 1-bit picture placed many times in the same colours is
+    /// coloured once, every placing sharing the result; placings that keep
+    /// the picture's own colours share the picture itself.
+    #[test]
+    fn a_one_bit_picture_placed_again_is_coloured_once() {
+        let png: tracedraw_core::SharedBytes =
+            encode_png(2, 1, &[0, 0, 0, 255, 255, 255, 255, 255]).into();
+        let mut done = HashMap::new();
+        let place = |done: &mut MonoColoured, ink: Option<Color>| {
+            let mut s = Shape::new(
+                tracedraw_core::ShapeId(1),
+                ShapeKind::Bitmap {
+                    rect: Rect::new(0.0, 0.0, 2.0, 1.0),
+                    width_px: 2,
+                    height_px: 1,
+                    png: png.clone(),
+                    fx: None,
+                },
+            );
+            s.stroke = ink.map(|c| tracedraw_core::Stroke {
+                color: c,
+                ..Default::default()
+            });
+            colour_mono_bitmap(&mut s, [[0, 0, 0], [255, 255, 255]], done);
+            let ShapeKind::Bitmap { png, .. } = s.kind else {
+                panic!("not a picture")
+            };
+            png
+        };
+        let red = Some(Color::rgb8(200, 0, 0));
+        let (a, b) = (place(&mut done, red), place(&mut done, red));
+        assert!(tracedraw_core::SharedBytes::ptr_eq(&a, &b), "coloured once");
+        assert!(!tracedraw_core::SharedBytes::ptr_eq(&a, &png));
+        assert_eq!(done.len(), 1);
+        let plain = place(&mut done, None);
+        assert!(tracedraw_core::SharedBytes::ptr_eq(&plain, &png), "left as it is");
+        let black = place(&mut done, Some(Color::rgb8(0, 0, 0)));
+        assert!(tracedraw_core::SharedBytes::ptr_eq(&black, &png));
     }
 
     /// The indent record of #2669: left 1.5 mm, first line 1 mm from the
