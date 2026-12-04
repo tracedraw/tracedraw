@@ -283,6 +283,7 @@ fn exact(key: &str) -> Option<Src> {
         "flow.zoom_in" => Src::Pic(Pic::ZoomIn),
         "flow.zoom_out" => Src::Pic(Pic::ZoomOut),
         "flow.zoom_fit" => Src::Pic(Pic::ZoomAll),
+        "pins.fit" => Src::Pic(Pic::ZoomAll),
         // The picture property bar.
         "toolbar.edit_bitmap" => Src::Pic(Pic::EditBitmap),
         "toolbar.replace_bitmap" => Src::B(B::Picture),

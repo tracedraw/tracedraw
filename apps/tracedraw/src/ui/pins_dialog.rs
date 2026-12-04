@@ -1,7 +1,9 @@
 //! Effects > Bend with Pins: the selection drawn in a preview, pins
 //! stuck in it with a click and dragged, the bent outline shown as it
-//! goes; OK makes the selected objects curves and bends them, in one
-//! step to undo.
+//! goes and the bent objects on the drawing once a pin is let go; OK
+//! makes the selected objects curves and bends them, in one step to undo.
+//! The preview zooms with the wheel and pans with the middle button
+//! (#5152), and shows the objects themselves, pictures too (#5184).
 
 use crate::app::App;
 use crate::i18n::tr;
@@ -25,6 +27,11 @@ pub struct PinsState {
     pub how: pins::Stiffness,
     /// The mesh over the selection is drawn bent with it (#4804).
     pub mesh: bool,
+    /// The part of the page the preview showed when it opened (Fit).
+    pub home: Rect,
+    /// The bend the drawing shows now (pins, reach, mode), while Preview
+    /// is on (#5184).
+    pub shown: Option<(Vec<Pin>, u64, pins::Stiffness)>,
 }
 
 impl Default for PinsState {
@@ -37,6 +44,8 @@ impl Default for PinsState {
             drag: None,
             how: pins::Stiffness::Rigid,
             mesh: true,
+            home: Rect::new(0.0, 0.0, 100.0, 100.0),
+            shown: None,
         }
     }
 }
@@ -57,17 +66,54 @@ impl App {
         };
         // Room around the objects to drag pins out into.
         let pad = 0.25 * b.width().max(b.height()).max(1.0);
+        self.end_pins_preview();
         self.dialog = Dialog::Pins(PinsState {
             outlines,
             view: b.inflate(pad, pad),
+            home: b.inflate(pad, pad),
             ..Default::default()
         });
+    }
+
+    /// Show `st`'s bend on the drawing (#5184): taken back and made anew
+    /// only when the pins, the reach or the mode changed. Off with
+    /// Preview cleared or without pins.
+    pub fn preview_pins(&mut self, st: &mut PinsState) {
+        let want = (self.dialog_preview && !st.pins.is_empty())
+            .then(|| (st.pins.clone(), st.reach.to_bits(), st.how));
+        if want == st.shown && self.pins_preview == want.is_some() {
+            return;
+        }
+        self.end_pins_preview();
+        if want.is_some() {
+            self.engine.begin_preview();
+            self.pins_preview = true;
+            if !self.bend_selection(st) {
+                self.end_pins_preview();
+            }
+        }
+        st.shown = want;
+    }
+
+    /// Take back the bend Bend with Pins shows on the drawing.
+    pub fn end_pins_preview(&mut self) {
+        if std::mem::take(&mut self.pins_preview) {
+            self.engine.withdraw_preview();
+            self.raster.borrow_mut().invalidate();
+        }
     }
 
     /// Bend the selected objects by `st`'s pins: each made curves (its
     /// envelope and other warps made part of it), then bent, in one step
     /// to undo. False when nothing bent.
     pub fn apply_pins(&mut self, st: &PinsState) -> bool {
+        // What the drawing shows goes first: the bend starts from the
+        // objects as they were.
+        self.end_pins_preview();
+        self.bend_selection(st)
+    }
+
+    fn bend_selection(&mut self, st: &PinsState) -> bool {
         if st.pins.is_empty() {
             return false;
         }
@@ -135,32 +181,92 @@ fn mesh_lines(b: Rect, n: usize) -> Vec<BezPath> {
     out
 }
 
-/// The preview: the outlines as they were (light) and bent (dark), the
+/// The picture of the drawing the preview shows behind the outlines: the
+/// part of the page `view` at `size` pixels, made at drawing revision
+/// `rev` (#5184).
+#[derive(Clone)]
+struct PinsPicture {
+    rev: u64,
+    view: Rect,
+    size: [usize; 2],
+    texture: egui::TextureHandle,
+}
+
+/// How long the view must rest before the picture is made again for it
+/// (seconds): while zooming or panning the last one is stretched.
+const PICTURE_REST: f64 = 0.2;
+
+/// The view `v` zoomed by `factor` about `at` (page space): `at` stays
+/// under the pointer.
+fn zoom_view(v: Rect, at: Point, factor: f64) -> Rect {
+    let f = factor.clamp(0.05, 20.0);
+    let w = (v.width() / f).clamp(1e-3, 1e7);
+    let h = (v.height() / f).clamp(1e-3, 1e7);
+    let tx = if v.width() > 0.0 { (at.x - v.x0) / v.width() } else { 0.5 };
+    let ty = if v.height() > 0.0 { (at.y - v.y0) / v.height() } else { 0.5 };
+    let x0 = at.x - tx * w;
+    let y0 = at.y - ty * h;
+    Rect::new(x0, y0, x0 + w, y0 + h)
+}
+
+/// The pin under the screen point `s`, if any: the nearest within reach
+/// of a finger, so a pin is caught even when the press lands on its edge
+/// (#5152).
+fn pin_at(s: egui::Pos2, pins: &[Pin], to: impl Fn(Point) -> egui::Pos2) -> Option<usize> {
+    pins.iter()
+        .enumerate()
+        .map(|(i, pin)| (i, to(pin.to).distance(s)))
+        .filter(|(_, d)| *d <= 10.0)
+        .min_by(|a, b| a.1.total_cmp(&b.1))
+        .map(|(i, _)| i)
+}
+
+/// The preview: the objects themselves (from the drawing, bent once the
+/// pins rest), their outlines as they were (light) and bent (dark), the
 /// pins as dots with a line from where each was stuck. A click on an
-/// empty spot sticks a pin, a drag moves one, a right click takes it out.
-fn preview(ui: &mut Ui, st: &mut PinsState) {
+/// empty spot sticks a pin, a drag moves one (or sticks one and moves
+/// it), a right click takes it out; the wheel zooms and the middle
+/// button pans.
+fn preview(app: &App, ui: &mut Ui, st: &mut PinsState, height: f32) {
     let w = ui.available_width().max(240.0);
-    let (rect, resp) = ui.allocate_exact_size(egui::vec2(w, 300.0), egui::Sense::click_and_drag());
+    let (rect, resp) =
+        ui.allocate_exact_size(egui::vec2(w, height.max(200.0)), egui::Sense::click_and_drag());
+    // The wheel and the middle button work the view.
+    if resp.hovered() {
+        let (scroll, pinch, at) = ui.input(|i| {
+            (
+                i.smooth_scroll_delta.y + i.smooth_scroll_delta.x,
+                i.zoom_delta(),
+                i.pointer.hover_pos(),
+            )
+        });
+        let factor = f64::from(pinch) * (f64::from(scroll) * 0.002).exp();
+        if (factor - 1.0).abs() > 1e-4 {
+            if let Some(at) = at {
+                let p = screen_to_page(rect, st.view, at);
+                st.view = zoom_view(st.view, p, factor);
+                moved_now(ui);
+            }
+            ui.input_mut(|i| {
+                i.smooth_scroll_delta = egui::Vec2::ZERO;
+            });
+        }
+    }
+    if resp.dragged_by(egui::PointerButton::Middle) {
+        let scale = view_scale(rect, st.view);
+        let d = resp.drag_delta();
+        let (dx, dy) = (-f64::from(d.x) / scale, f64::from(d.y) / scale);
+        st.view = Rect::new(st.view.x0 + dx, st.view.y0 + dy, st.view.x1 + dx, st.view.y1 + dy);
+        moved_now(ui);
+    }
     let p = ui.painter_at(rect);
     p.rect_filled(rect, 2.0, Color32::WHITE);
     let v = st.view;
-    let scale = (rect.width() as f64 / v.width()).min(rect.height() as f64 / v.height());
-    let off = egui::vec2(
-        (rect.width() - (v.width() * scale) as f32) / 2.0,
-        (rect.height() - (v.height() * scale) as f32) / 2.0,
-    );
-    let to = |q: Point| {
-        egui::pos2(
-            rect.left() + off.x + ((q.x - v.x0) * scale) as f32,
-            rect.bottom() - off.y - ((q.y - v.y0) * scale) as f32,
-        )
-    };
-    let from = |s: egui::Pos2| {
-        Point::new(
-            v.x0 + (s.x - rect.left() - off.x) as f64 / scale,
-            v.y0 + (rect.bottom() - off.y - s.y) as f64 / scale,
-        )
-    };
+    let to = |q: Point| page_to_screen(rect, v, q);
+    let from = |s: egui::Pos2| screen_to_page(rect, v, s);
+    let scale = view_scale(rect, v);
+    // The objects as the drawing has them (#5184).
+    picture(app, ui, &p, rect, v, st.drag.is_some());
     let draw = |path: &BezPath, color: Color32, width: f32| {
         let mut pts: Vec<egui::Pos2> = Vec::new();
         let flush = |pts: &mut Vec<egui::Pos2>| {
@@ -209,24 +315,37 @@ fn preview(ui: &mut Ui, st: &mut PinsState) {
         }
     }
     for o in &st.outlines {
-        draw(o, Color32::from_gray(if bent { 0xC8 } else { 0x40 }), 1.0);
+        draw(o, Color32::from_rgba_unmultiplied(0x40, 0x40, 0x40, if bent { 0x50 } else { 0xA0 }), 1.0);
         if bent {
             let b = pins::bend_path_as(o, Affine::IDENTITY, &st.pins, st.reach, st.how);
             draw(&b, Color32::from_rgb(0x20, 0x50, 0xA0), 1.5);
         }
     }
-    let hit =
-        |s: egui::Pos2, pins: &[Pin]| pins.iter().position(|pin| to(pin.to).distance(s) <= 7.0);
-    if let Some(pos) = resp.interact_pointer_pos() {
-        if resp.drag_started() {
-            st.drag = hit(pos, &st.pins);
-        }
-        if resp.dragged() {
-            if let Some(i) = st.drag {
-                st.pins[i].to = from(pos);
+    // A pin is caught where the button went down, not where the pointer
+    // is once the drag begins (a few pixels on): a quick drag used to
+    // miss the pin and leave it where it was (#5152).
+    if resp.drag_started_by(egui::PointerButton::Primary) {
+        let origin = ui.input(|i| i.pointer.press_origin()).or(resp.interact_pointer_pos());
+        if let Some(o) = origin {
+            st.drag = pin_at(o, &st.pins, to);
+            if st.drag.is_none() && rect.contains(o) {
+                // A drag from an empty spot sticks a pin there and moves it.
+                let at = from(o);
+                st.pins.push(Pin {
+                    from: pins::unbend_point_as(&st.pins, at, st.reach, st.how),
+                    to: at,
+                });
+                st.drag = Some(st.pins.len() - 1);
             }
         }
-        if resp.clicked() && hit(pos, &st.pins).is_none() {
+    }
+    if let Some(pos) = resp.interact_pointer_pos() {
+        if resp.dragged_by(egui::PointerButton::Primary) {
+            if let Some(pin) = st.drag.and_then(|i| st.pins.get_mut(i)) {
+                pin.to = from(pos);
+            }
+        }
+        if resp.clicked() && pin_at(pos, &st.pins, to).is_none() {
             let at = from(pos);
             let reach = st.reach;
             st.pins.push(Pin {
@@ -235,7 +354,7 @@ fn preview(ui: &mut Ui, st: &mut PinsState) {
             });
         }
         if resp.secondary_clicked() {
-            if let Some(i) = hit(pos, &st.pins) {
+            if let Some(i) = pin_at(pos, &st.pins, to) {
                 st.pins.remove(i);
             }
         }
@@ -251,54 +370,204 @@ fn preview(ui: &mut Ui, st: &mut PinsState) {
         p.circle_filled(b, 5.0, Color32::from_rgb(0xD0, 0x30, 0x30));
         p.circle_stroke(b, 5.0, egui::Stroke::new(1.0, Color32::WHITE));
     }
+    p.rect_stroke(
+        rect,
+        2.0,
+        egui::Stroke::new(1.0, crate::theme::Tokens::control_border()),
+        egui::StrokeKind::Inside,
+    );
+}
+
+fn rest_id() -> egui::Id {
+    egui::Id::new("pins_view_moved")
+}
+
+/// Note that the view moved now (the time read before the context's data
+/// is locked: reading input inside `data_mut` would wait on itself).
+fn moved_now(ui: &Ui) {
+    let now = ui.input(|i| i.time);
+    ui.ctx().data_mut(|d| d.insert_temp(rest_id(), now));
+}
+
+/// Pixels per millimetre with `v` fitted into `rect`.
+fn view_scale(rect: egui::Rect, v: Rect) -> f64 {
+    (f64::from(rect.width()) / v.width().max(1e-9)).min(f64::from(rect.height()) / v.height().max(1e-9))
+}
+
+/// Where `v` sits in `rect`: centred, its offset from the top left.
+fn view_offset(rect: egui::Rect, v: Rect) -> egui::Vec2 {
+    let scale = view_scale(rect, v);
+    egui::vec2(
+        (rect.width() - (v.width() * scale) as f32) / 2.0,
+        (rect.height() - (v.height() * scale) as f32) / 2.0,
+    )
+}
+
+fn page_to_screen(rect: egui::Rect, v: Rect, q: Point) -> egui::Pos2 {
+    let scale = view_scale(rect, v);
+    let off = view_offset(rect, v);
+    egui::pos2(
+        rect.left() + off.x + ((q.x - v.x0) * scale) as f32,
+        rect.bottom() - off.y - ((q.y - v.y0) * scale) as f32,
+    )
+}
+
+fn screen_to_page(rect: egui::Rect, v: Rect, s: egui::Pos2) -> Point {
+    let scale = view_scale(rect, v);
+    let off = view_offset(rect, v);
+    Point::new(
+        v.x0 + f64::from(s.x - rect.left() - off.x) / scale,
+        v.y0 + f64::from(rect.bottom() - off.y - s.y) / scale,
+    )
+}
+
+/// Draw the drawing's objects into the preview, the selection clear and
+/// the rest faded: the picture is made again when the drawing changed
+/// (the bend shown on it) or the view rested somewhere new; until then
+/// the last one is drawn where its part of the page now lies, so zooming
+/// and panning stay smooth.
+fn picture(app: &App, ui: &Ui, p: &egui::Painter, rect: egui::Rect, v: Rect, dragging: bool) {
+    let ctx = ui.ctx();
+    let id = egui::Id::new("pins_picture");
+    let size = [rect.width().round().max(1.0) as usize, rect.height().round().max(1.0) as usize];
+    let rev = app.engine.revision();
+    let old: Option<PinsPicture> = ctx.data(|d| d.get_temp(id));
+    let now = ui.input(|i| i.time);
+    let moved = ctx.data(|d| d.get_temp::<f64>(rest_id())).unwrap_or(f64::NEG_INFINITY);
+    let resting = now - moved >= PICTURE_REST;
+    let stale = match &old {
+        Some(o) => o.rev != rev || o.size != size || o.view != v,
+        None => true,
+    };
+    let mut shown = old;
+    if stale && !dragging && (resting || shown.as_ref().is_none_or(|o| o.rev != rev)) {
+        if let Some(t) = render_view(app, ctx, v, size) {
+            let pic = PinsPicture {
+                rev,
+                view: v,
+                size,
+                texture: t,
+            };
+            ctx.data_mut(|d| d.insert_temp(id, pic.clone()));
+            shown = Some(pic);
+        }
+    } else if stale && !resting {
+        ctx.request_repaint_after(std::time::Duration::from_secs_f64(PICTURE_REST));
+    }
+    if let Some(pic) = shown {
+        // The picture's own part of the page, placed by the view now.
+        let (sw, sh) = (pic.size[0] as f32, pic.size[1] as f32);
+        let r = egui::Rect::from_min_size(rect.min, egui::vec2(sw, sh));
+        let a = screen_to_page(r, pic.view, r.left_top());
+        let b = screen_to_page(r, pic.view, r.right_bottom());
+        let screen = egui::Rect::from_two_pos(
+            page_to_screen(rect, v, Point::new(a.x, a.y)),
+            page_to_screen(rect, v, Point::new(b.x, b.y)),
+        );
+        p.image(
+            pic.texture.id(),
+            screen,
+            egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)),
+            Color32::WHITE,
+        );
+    }
+}
+
+/// The page's part `v` drawn at `size` pixels, the selection clear and the
+/// other objects faded.
+fn render_view(app: &App, ctx: &Context, v: Rect, size: [usize; 2]) -> Option<egui::TextureHandle> {
+    let r = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(size[0] as f32, size[1] as f32));
+    let scale = view_scale(r, v);
+    let o = page_to_screen(r, v, Point::ZERO);
+    let opts = tracedraw_render::RenderOptions {
+        width: size[0] as u32,
+        height: size[1] as u32,
+        view: tracedraw_render::ViewTransform {
+            zoom: scale,
+            origin_x: f64::from(o.x),
+            origin_y: f64::from(o.y),
+            stretch_y: 1.0,
+        },
+        draft: true,
+        focus: Some((app.selection.clone(), 0.25)),
+        ..Default::default()
+    };
+    let pm = tracedraw_render::render_page(app.doc(), app.page, &opts)?;
+    let image = egui::ColorImage::from_rgba_premultiplied(
+        [pm.width() as usize, pm.height() as usize],
+        pm.data(),
+    );
+    Some(ctx.load_texture("pins_picture", image, egui::TextureOptions::LINEAR))
 }
 
 pub fn dialog(app: &mut App, ctx: &Context, st: &mut PinsState, close: &mut bool) {
-    window(ctx, tr("pins.title")).show(ctx, |ui| {
-        ui.set_width(480.0);
-        ui.label(
-            egui::RichText::new(tr("pins.how"))
-                .small()
-                .color(crate::theme::Tokens::text_dim()),
-        );
-        preview(ui, st);
-        ui.horizontal(|ui| {
-            ui.label(tr("pins.mode"));
-            crate::ui::keynav::ComboBox::from_id_salt("pins_mode")
-                .selected_text(tr(st.how.key()))
-                .width(110.0)
-                .show_ui(ui, |ui| {
-                    for h in pins::Stiffness::ALL {
-                        if ui.selectable_label(st.how == h, tr(h.key())).clicked() {
-                            st.how = h;
+    let mut preview_on = app.dialog_preview;
+    window(ctx, tr("pins.title"))
+        .resizable(egui::vec2(720.0, 640.0), egui::vec2(480.0, 440.0))
+        .beside_drawing()
+        .show(ctx, |ui| {
+            ui.label(
+                egui::RichText::new(format!("{} {}", tr("pins.how"), tr("pins.zoom_hint")))
+                    .small()
+                    .color(crate::theme::Tokens::text_dim()),
+            );
+            // The preview takes the room the rows below leave.
+            let rows = 3.0 * (ui.spacing().interact_size.y + ui.spacing().item_spacing.y) + 46.0;
+            let h = (ui.available_height() - rows).max(260.0);
+            preview(app, ui, st, h);
+            ui.horizontal(|ui| {
+                ui.label(tr("pins.mode"));
+                crate::ui::keynav::ComboBox::from_id_salt("pins_mode")
+                    .selected_text(tr(st.how.key()))
+                    .width(110.0)
+                    .show_ui(ui, |ui| {
+                        for h in pins::Stiffness::ALL {
+                            if ui.selectable_label(st.how == h, tr(h.key())).clicked() {
+                                st.how = h;
+                            }
                         }
-                    }
-                })
-                .response
-                .rich_tip(crate::ui::tips::keyed("pins.mode"));
-            ui.checkbox(&mut st.mesh, tr("pins.show_mesh"))
-                .rich_tip(crate::ui::tips::keyed("pins.show_mesh"));
-        });
-        ui.horizontal(|ui| {
-            ui.label(tr("pins.reach"));
-            ui.add(egui::Slider::new(&mut st.reach, 1.0..=3.0).step_by(0.1))
-                .rich_tip(crate::ui::tips::keyed("pins.reach"));
-            if ui
-                .add_enabled(!st.pins.is_empty(), crate::ui::btn_icons::Ib::new("pins.clear"))
-                .rich_tip(crate::ui::tips::keyed("pins.clear"))
-                .clicked()
-            {
-                st.pins.clear();
+                    })
+                    .response
+                    .rich_tip(crate::ui::tips::keyed("pins.mode"));
+                ui.checkbox(&mut st.mesh, tr("pins.show_mesh"))
+                    .rich_tip(crate::ui::tips::keyed("pins.show_mesh"));
+                ui.checkbox(&mut preview_on, tr("dialog.preview"))
+                    .rich_tip(crate::ui::tips::pair("dialog.preview", "dialog.live_preview_desc"));
+            });
+            ui.horizontal(|ui| {
+                ui.label(tr("pins.reach"));
+                ui.add(egui::Slider::new(&mut st.reach, 1.0..=3.0).step_by(0.1))
+                    .rich_tip(crate::ui::tips::keyed("pins.reach"));
+                if ui
+                    .add_enabled(!st.pins.is_empty(), crate::ui::btn_icons::Ib::new("pins.clear"))
+                    .rich_tip(crate::ui::tips::keyed("pins.clear"))
+                    .clicked()
+                {
+                    st.pins.clear();
+                }
+                if ui
+                    .add_enabled(st.view != st.home, crate::ui::btn_icons::Ib::new("pins.fit"))
+                    .rich_tip(crate::ui::tips::keyed("pins.fit"))
+                    .clicked()
+                {
+                    st.view = st.home;
+                }
+            });
+            ui.add_space(6.0);
+            if ok_cancel(ui, close) {
+                let st2 = st.clone();
+                if st2.pins.is_empty() || app.apply_pins(&st2) {
+                    st.shown = None;
+                    *close = true;
+                }
             }
         });
-        ui.add_space(6.0);
-        if ok_cancel(ui, close) {
-            let st2 = st.clone();
-            if st2.pins.is_empty() || app.apply_pins(&st2) {
-                *close = true;
-            }
-        }
-    });
+    app.dialog_preview = preview_on;
+    // The drawing shows the bend once the pins rest (a picture bends at
+    // every step of a drag otherwise).
+    if !*close && !ctx.input(|i| i.pointer.any_down()) {
+        app.preview_pins(st);
+    }
 }
 
 #[cfg(test)]
@@ -349,5 +618,84 @@ mod tests {
         app.undo();
         let s = app.doc().find_shape(id).unwrap();
         assert!(matches!(s.kind, ShapeKind::Rect { .. }));
+    }
+
+    #[test]
+    fn the_drawing_shows_the_bend_and_cancel_takes_it_back() {
+        // #5184: the bend shows on the drawing while the dialog is open;
+        // closing without OK leaves the drawing and its history as they
+        // were, OK makes it one step.
+        let mut app = App::headless();
+        let layer = app.active_layer().unwrap();
+        let id = app.engine.new_shape_id();
+        let rect = Shape::new(
+            id,
+            ShapeKind::Rect {
+                rect: Rect::new(0.0, 0.0, 100.0, 10.0),
+                radius: 0.0,
+                corners: None,
+            },
+        );
+        app.run(Command::AddShape { layer, shape: rect });
+        app.select(vec![id]);
+        let undo_before = app.engine.history_labels().0.len();
+        app.open_pins_dialog();
+        let Dialog::Pins(mut st) = app.dialog.clone() else {
+            panic!("{:?}", app.dialog);
+        };
+        st.pins = vec![
+            Pin { from: Point::new(5.0, 5.0), to: Point::new(5.0, 5.0) },
+            Pin { from: Point::new(95.0, 5.0), to: Point::new(85.0, 45.0) },
+        ];
+        app.preview_pins(&mut st);
+        assert!(app.pins_preview);
+        assert!(matches!(app.doc().find_shape(id).unwrap().kind, ShapeKind::Path { .. }));
+        // The same pins: nothing made again.
+        let rev = app.engine.revision();
+        app.preview_pins(&mut st);
+        assert_eq!(app.engine.revision(), rev);
+        // Preview off takes it back.
+        app.dialog_preview = false;
+        app.preview_pins(&mut st);
+        assert!(!app.pins_preview);
+        assert!(matches!(app.doc().find_shape(id).unwrap().kind, ShapeKind::Rect { .. }));
+        app.dialog_preview = true;
+        app.preview_pins(&mut st);
+        app.end_pins_preview();
+        assert!(matches!(app.doc().find_shape(id).unwrap().kind, ShapeKind::Rect { .. }));
+        assert_eq!(app.engine.history_labels().0.len(), undo_before);
+        // Shown, then OK: one step, bent from the objects as they were.
+        st.shown = None;
+        app.preview_pins(&mut st);
+        assert!(app.apply_pins(&st));
+        assert!(!app.pins_preview);
+        assert_eq!(app.engine.history_labels().0.len(), undo_before + 1);
+        let s = app.doc().find_shape(id).unwrap().clone();
+        let ShapeKind::Path { path, .. } = &s.kind else {
+            panic!("{:?}", s.kind);
+        };
+        let b = tracedraw_core::geometry::Shape::bounding_box(path);
+        assert!(b.y1 > 40.0 && b.y1 < 60.0, "bent once, not twice: {b:?}");
+        app.undo();
+        assert!(matches!(app.doc().find_shape(id).unwrap().kind, ShapeKind::Rect { .. }));
+    }
+
+    #[test]
+    fn the_preview_zooms_about_the_pointer_and_catches_pins_by_their_edge() {
+        let v = Rect::new(0.0, 0.0, 100.0, 50.0);
+        let z = zoom_view(v, Point::new(25.0, 10.0), 2.0);
+        assert!((z.width() - 50.0).abs() < 1e-9 && (z.height() - 25.0).abs() < 1e-9);
+        // The point under the pointer stays where it was in the view.
+        assert!(((25.0 - z.x0) / z.width() - 0.25).abs() < 1e-9);
+        assert!(((10.0 - z.y0) / z.height() - 0.2).abs() < 1e-9);
+        let rect = egui::Rect::from_min_size(egui::pos2(10.0, 20.0), egui::vec2(400.0, 200.0));
+        let q = Point::new(30.0, 40.0);
+        let s = page_to_screen(rect, v, q);
+        let back = screen_to_page(rect, v, s);
+        assert!((back.x - q.x).abs() < 1e-3 && (back.y - q.y).abs() < 1e-3);
+        let pins = [Pin { from: q, to: q }];
+        let to = |p: Point| page_to_screen(rect, v, p);
+        assert_eq!(pin_at(s + egui::vec2(8.0, 0.0), &pins, to), Some(0));
+        assert_eq!(pin_at(s + egui::vec2(14.0, 0.0), &pins, to), None);
     }
 }

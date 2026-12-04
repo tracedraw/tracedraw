@@ -1693,6 +1693,8 @@ impl<'a> Gen<'a> {
             "getboundingbox" => &[0, 1, 2, 3],
             "getposition" | "getsize" => &[0, 1],
             "getdashandgaplength" => &[1, 2],
+            // Segment.GetPointPositionAt x, y, Offset, OffsetType (#5176).
+            "getpointpositionat" => &[0, 1],
             _ => return Ok(None),
         };
         let js = self.expr(cx, call)?;

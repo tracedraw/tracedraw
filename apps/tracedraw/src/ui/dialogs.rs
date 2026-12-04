@@ -2440,6 +2440,10 @@ pub fn show(app: &mut App, ctx: &Context) {
     if app.recolor_preview && !matches!(app.dialog, Dialog::Recolor(_)) {
         app.end_recolor_preview();
     }
+    // And for Bend with Pins' (#5184).
+    if app.pins_preview && !matches!(app.dialog, Dialog::Pins(_)) {
+        app.end_pins_preview();
+    }
     // The Trace dialog's live preview goes with the dialog.
     if !matches!(app.dialog, Dialog::Trace(_)) && app.trace_live.is_active() {
         app.trace_live.clear();
@@ -4646,6 +4650,7 @@ pub fn show(app: &mut App, ctx: &Context) {
         app.end_edit_fill_preview();
         app.end_outline_pen_preview();
         app.end_recolor_preview();
+        app.end_pins_preview();
     }
     // A closing dialog may have opened the next one (the next unsaved
     // drawing's question); keep that.

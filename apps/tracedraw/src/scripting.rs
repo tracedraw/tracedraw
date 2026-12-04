@@ -61,6 +61,9 @@ struct HostInner {
     /// The view steps a script asked for (#4020), taken once its objects
     /// are in the drawing.
     view_steps: Vec<crate::view_steps::Taken>,
+    /// The macro's project as it changed it through `Application.VBE`
+    /// (#5175), for the app to keep.
+    vbe: Option<Value>,
     /// What a macro's `Copy` or `Cut` took, for its `Paste`: the macro's
     /// own, not the system clipboard, which macros do not reach.
     clip: Vec<Shape>,
@@ -523,6 +526,7 @@ fn host_for(app: &App, trust: Trust) -> HostInner {
         status: None,
         simulate_overprints: None,
         view_steps: Vec::new(),
+        vbe: None,
         clip: Vec::new(),
         dims: DimSettings {
             style: app.dimension_style.clone(),
@@ -874,6 +878,7 @@ fn blank_host(doc: Document, trust: Trust) -> HostInner {
         status: None,
         simulate_overprints: None,
         view_steps: Vec::new(),
+        vbe: None,
         clip: Vec::new(),
         dims: DimSettings::default(),
     }

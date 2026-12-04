@@ -928,6 +928,28 @@ impl HostInner {
                 }
                 json!({})
             }
+            // Layer.MoveAbove / MoveBelow (#5176): next to a layer of the
+            // same page (or both master layers); later layers lie on top.
+            "vg_layer_move" => {
+                let layer = LayerId(id_arg(a, "layer")?);
+                let other = LayerId(id_arg(a, "other")?);
+                let above = a.get("above").and_then(|v| v.as_bool()).unwrap_or(true);
+                if layer == other {
+                    return Ok(Some(json!({})));
+                }
+                let lists = std::iter::once(&self.doc.master).chain(self.doc.pages.iter().map(|p| &p.layers));
+                let mut order: Option<Vec<LayerId>> = None;
+                for l in lists {
+                    if l.iter().any(|x| x.id == layer) && l.iter().any(|x| x.id == other) {
+                        order = Some(l.iter().map(|x| x.id).filter(|id| *id != layer).collect());
+                    }
+                }
+                let order = order.ok_or("the layers are not on the same page")?;
+                let j = order.iter().position(|id| *id == other).ok_or("no layer")?;
+                let index = if above { j + 1 } else { j };
+                self.run(Command::ReorderLayer { layer, index })?;
+                json!({})
+            }
             "vg_delete_layer" => {
                 let layer = LayerId(id_arg(a, "layer")?);
                 self.run(Command::DeleteLayer { layer })?;
@@ -949,6 +971,34 @@ impl HostInner {
                 let path = s.page_path();
                 let len: f64 = path.segments().map(|seg| seg.arclen(1e-4)).sum();
                 json!({"length": len})
+            }
+            // SubPath.Segments and Segment (#5176): each segment between two
+            // nodes with its kind, control points and length, page mm.
+            "curve_segments" => {
+                let s = self.shape(id_arg(a, "id")?)?;
+                let segs = curve_segments(&s);
+                json!({"segments": segs.iter().map(|g| {
+                    let pts: Vec<f64> = g.points().iter().flat_map(|p| [p.x, p.y]).collect();
+                    json!({"sub": g.sub, "start": g.start, "end": g.end,
+                           "curve": g.is_curve(), "p": pts, "length": g.length()})
+                }).collect::<Vec<_>>()})
+            }
+            // Segment.GetPointPositionAt (#5176): `kind` 0 the curve's own
+            // parameter, 1 a share of the length (0..1), 2 a length in mm
+            // from the start.
+            "segment_point" => {
+                let s = self.shape(id_arg(a, "id")?)?;
+                let segs = curve_segments(&s);
+                let i = a.get("seg").and_then(|v| v.as_u64()).unwrap_or(0) as usize;
+                let g = segs.get(i).ok_or("no segment")?;
+                let kind = a.get("kind").and_then(|v| v.as_u64()).unwrap_or(1);
+                let p = g.point_at(num(a, "offset", 0.0), kind);
+                json!({"x": p.x, "y": p.y})
+            }
+            // Application.VBE changed the macro's project (#5175).
+            "vbe_put" => {
+                self.vbe = a.get("project").cloned();
+                json!({})
             }
             // Application.FontList: the families the font lists offer.
             "vg_fonts" => json!({"families": tracedraw_text::fonts().families()}),
@@ -1848,6 +1898,134 @@ impl HostInner {
 }
 
 /// The JavaScript object model.
+/// One segment of a curve as macros see it (#5176): from node `start` to
+/// node `end` (path element indices), in subpath `sub` (0-based).
+#[derive(Debug, Clone, Copy)]
+pub(super) struct Segment {
+    pub sub: usize,
+    pub start: usize,
+    pub end: usize,
+    pub seg: kurbo::PathSeg,
+}
+
+impl Segment {
+    pub fn is_curve(&self) -> bool {
+        !matches!(self.seg, kurbo::PathSeg::Line(_))
+    }
+
+    /// Start, first control point, second control point, end. A straight
+    /// segment has its control points on its ends.
+    pub fn points(&self) -> [kurbo::Point; 4] {
+        match self.seg.to_cubic() {
+            kurbo::CubicBez { p0, p1, p2, p3 } => [p0, p1, p2, p3],
+        }
+    }
+
+    pub fn length(&self) -> f64 {
+        use kurbo::ParamCurveArclen;
+        self.seg.arclen(1e-6)
+    }
+
+    /// The point at `offset`: `kind` 0 is the curve's own parameter
+    /// (0..1), 1 a share of the length (0..1), 2 a length from the start.
+    pub fn point_at(&self, offset: f64, kind: u64) -> kurbo::Point {
+        use kurbo::{ParamCurve, ParamCurveArclen};
+        let offset = if offset.is_finite() { offset } else { 0.0 };
+        let t = match kind {
+            0 => offset.clamp(0.0, 1.0),
+            _ => {
+                let len = self.length();
+                let want = if kind == 2 { offset } else { offset * len };
+                let want = want.clamp(0.0, len);
+                if want <= 0.0 {
+                    0.0
+                } else if want >= len {
+                    1.0
+                } else {
+                    self.seg.inv_arclen(want, 1e-6)
+                }
+            }
+        };
+        self.seg.eval(t)
+    }
+}
+
+/// The segments of a shape's curve in page coordinates, in the order of
+/// its nodes; a closed subpath ends with the segment back to its first
+/// node. Other objects read as the curve they draw.
+pub(super) fn curve_segments(s: &Shape) -> Vec<Segment> {
+    use kurbo::{PathEl, PathSeg};
+    // Found on the curve as stored, as its nodes are, then placed.
+    let owned;
+    let path = match &s.kind {
+        ShapeKind::Path { path, .. } => path,
+        _ => {
+            owned = s.local_path();
+            &owned
+        }
+    };
+    let t = s.transform;
+    let els = path.elements();
+    let mut out = Vec::new();
+    let mut sub = 0usize;
+    let mut started = false;
+    let (mut start_pt, mut start_ix) = (kurbo::Point::ZERO, 0usize);
+    let (mut last_pt, mut last_ix) = (kurbo::Point::ZERO, 0usize);
+    for (i, el) in els.iter().enumerate() {
+        // The element that draws back onto the first node: the subpath's
+        // own closing (its end is the first node, not a node of its own).
+        let closes_onto_start = || {
+            matches!(els.get(i + 1), Some(PathEl::ClosePath))
+        };
+        let seg_to = |end: kurbo::Point| -> Option<(kurbo::Point, usize)> {
+            if closes_onto_start() && end.distance(start_pt) < 1e-9 {
+                Some((start_pt, start_ix))
+            } else {
+                None
+            }
+        };
+        match *el {
+            PathEl::MoveTo(p) => {
+                if started {
+                    sub += 1;
+                }
+                started = true;
+                start_pt = p;
+                start_ix = i;
+                last_pt = p;
+                last_ix = i;
+            }
+            PathEl::LineTo(p) | PathEl::QuadTo(_, p) | PathEl::CurveTo(_, _, p) => {
+                let seg = match *el {
+                    PathEl::LineTo(p) => PathSeg::Line(kurbo::Line::new(last_pt, p)),
+                    PathEl::QuadTo(c, p) => PathSeg::Quad(kurbo::QuadBez::new(last_pt, c, p)),
+                    PathEl::CurveTo(c1, c2, p) => {
+                        PathSeg::Cubic(kurbo::CubicBez::new(last_pt, c1, c2, p))
+                    }
+                    _ => continue,
+                };
+                let end = seg_to(p).map(|(_, ix)| ix).unwrap_or(i);
+                out.push(Segment { sub, start: last_ix, end, seg: t * seg });
+                last_pt = p;
+                last_ix = end;
+            }
+            PathEl::ClosePath => {
+                if last_pt.distance(start_pt) >= 1e-9 {
+                    out.push(Segment {
+                        sub,
+                        start: last_ix,
+                        end: start_ix,
+                        seg: t * PathSeg::Line(kurbo::Line::new(last_pt, start_pt)),
+                    });
+                }
+                last_pt = start_pt;
+                last_ix = start_ix;
+            }
+        }
+    }
+    out
+}
+
 pub(super) const PRELUDE: &str = include_str!("vg_model.js");
 
 /// The object model with the parameter names of its methods set as

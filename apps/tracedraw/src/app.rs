@@ -1664,6 +1664,8 @@ pub struct App {
     pub outline_preview: bool,
     /// The Recolor dialog shows its change on the drawing.
     pub recolor_preview: bool,
+    /// Bend with Pins shows its bend on the drawing (#5184).
+    pub pins_preview: bool,
     /// A bitmap effect dialog's effect shown on the selection while it is
     /// open, made off the interface thread (see `fx::preview`).
     pub fx_preview: crate::fx::preview::FxPreview,
@@ -3836,6 +3838,7 @@ impl App {
             fill_preview: false,
             outline_preview: false,
             recolor_preview: false,
+            pins_preview: false,
             fx_preview: Default::default(),
             selected_cache: std::cell::RefCell::new(None),
             canvas_markers: Default::default(),
