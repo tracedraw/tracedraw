@@ -2914,21 +2914,32 @@ pub(crate) fn merge_mode_list(
     ir.response
 }
 
+/// See [`transparency_state`].
+pub(crate) type TransparencyState = (
+    crate::effects_ui::TransparencySettings,
+    Option<usize>,
+    Vec<crate::mixed::TransparencyField>,
+    bool,
+);
+
 /// What the Transparency part shows: the settings of the first selected
 /// object (the defaults with nothing selected), its kind as
 /// [`crate::mixed::ShapeTransparency::kind`] (`None` when the selection's
 /// kinds differ), the settings that differ across the selection, and
 /// whether anything is selected. A change sends only the changed setting
 /// to each object.
-pub(crate) fn transparency_state(
-    app: &App,
-) -> (
-    crate::effects_ui::TransparencySettings,
-    Option<usize>,
-    Vec<crate::mixed::TransparencyField>,
-    bool,
-) {
+///
+/// While a merge mode is previewed, what it showed before the preview:
+/// an object with no transparency previewed in another mode showed
+/// Uniform, the bar widened and moved the list out from under the
+/// pointer, and the preview went on and off (#5181).
+pub(crate) fn transparency_state(app: &App) -> TransparencyState {
     use crate::mixed::{transparency_mixed, TransparencyField as F};
+    if app.live_merge.is_some() {
+        if let Some(was) = &app.live_merge_was {
+            return was.clone();
+        }
+    }
     let ts = app.selection_transparency();
     let mixed = transparency_mixed(&ts);
     let has_selection = !ts.is_empty();

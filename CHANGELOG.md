@@ -6,6 +6,7 @@ full, row-by-row status.
 
 ## Unreleased
 
+- Transparency: pointing at a merge mode in the list of an object with no transparency no longer flickers; the bar keeps showing what the object has while the mode is previewed, so the list stays under the pointer (it showed Uniform, grew and moved) (#5181).
 - Color Eyedropper: on the outline of a filled object with a merge mode, a transparency or a gradient, the outline's own colour is read; what showed there was read back in the fill's inks, so a black outline round a yellow CMYK fill gave a colour of yellow ink or one no object had (#5185).
 - Color docker: Apply while choosing is on from the start, so a colour picked in the viewer, the sliders or the code goes to the selected objects at once, and the docker remembers it and Lock between sessions; the colour went nowhere until Fill was pressed (#5182).
 - Align and Distribute: Space by rows and columns keeps the selected objects in the rows and columns they stand in and sets the gap between columns and between rows, edge to edge, lined up across the grid; empty places in a row stay empty (#5180).

@@ -2652,6 +2652,9 @@ pub struct App {
     /// A transparency merge mode shown on the selection while the list
     /// points at it, and the one in use before (#4469).
     pub live_merge: Option<(tracedraw_core::live::MergeMode, tracedraw_core::live::MergeMode, egui::Id)>,
+    /// What the Transparency part showed before that preview: the bars
+    /// keep showing it while it lasts (#5181).
+    pub live_merge_was: Option<crate::ui::toolbar::TransparencyState>,
     /// A variable font axis slider is being dragged: the text shows its
     /// value as a preview the history does not keep (#870).
     pub live_axis: bool,
@@ -4240,6 +4243,7 @@ impl App {
             fill_node: None,
             live_font: None,
             live_merge: None,
+            live_merge_was: None,
             live_axis: false,
             blend_accel_objects: 0.0,
             blend_accel_colors: 0.0,

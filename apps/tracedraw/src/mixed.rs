@@ -516,7 +516,8 @@ impl App {
         let Some(m) = want else {
             return;
         };
-        let (mut set, _, mixed, has) = crate::ui::toolbar::transparency_state(self);
+        let was = crate::ui::toolbar::transparency_state(self);
+        let (mut set, _, mixed, has) = was.clone();
         if !has || (set.merge == m && !mixed.contains(&TransparencyField::Merge)) {
             return;
         }
@@ -525,11 +526,13 @@ impl App {
         set.merge = m;
         self.patch_transparency(&set, &[TransparencyField::Merge]);
         self.live_merge = Some((m, saved, owner));
+        self.live_merge_was = Some(was);
     }
 
     /// End a merge mode preview: the selection as it was, the history
     /// untouched.
     pub fn end_merge_preview(&mut self) {
+        self.live_merge_was = None;
         if self.live_merge.take().is_some() {
             self.engine.withdraw_preview();
         }
@@ -1072,6 +1075,31 @@ mod tests {
         assert_eq!(app.selection_transparency()[0].merge, MergeMode::Normal);
         assert_eq!(app.engine.undo_label(), steps, "no step");
         assert!(!app.engine.in_preview());
+    }
+
+    /// #5181: previewing a merge mode on an object with no transparency
+    /// gave it Uniform for the preview, the bar showed Uniform, grew and
+    /// moved the list out from under the pointer, and the preview went on
+    /// and off. The bar keeps showing what the object had until the
+    /// preview ends.
+    #[test]
+    fn a_merge_mode_preview_leaves_the_bar_as_it_was() {
+        let mut app = App::headless();
+        let (a, _b) = two_rects(&mut app);
+        app.select(vec![a]);
+        let (_, kind, _, _) = crate::ui::toolbar::transparency_state(&app);
+        assert_eq!(kind, Some(0), "no transparency");
+        let list = egui::Id::new("list");
+        app.preview_merge(list, Some(MergeMode::Add));
+        assert!(app.live_merge.is_some(), "previewed");
+        assert_eq!(app.selection_transparency()[0].merge, MergeMode::Add);
+        let (set, kind, _, _) = crate::ui::toolbar::transparency_state(&app);
+        assert_eq!(kind, Some(0), "the bar still shows no transparency");
+        assert_eq!(set.merge, MergeMode::Normal);
+        app.preview_merge(list, None);
+        assert!(app.live_merge_was.is_none());
+        let (_, kind, _, _) = crate::ui::toolbar::transparency_state(&app);
+        assert_eq!(kind, Some(0));
     }
 
     #[test]
