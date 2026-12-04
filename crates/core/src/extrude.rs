@@ -1569,4 +1569,180 @@ mod tests {
             "{b:?}"
         );
     }
+    /// Concave shapes (such as a star, square and circle welded together,
+    /// or a long slanted edge behind a protruding tooth) have side surfaces
+    /// that overlap on the page. For every extrusion type, where two filled
+    /// sides overlap, the farther one must be drawn before the nearer one
+    /// so back sides stay hidden behind nearer sides.
+    #[test]
+    fn overlapping_sides_draw_farther_before_nearer() {
+        let depth_at = |b: &Body, poly: &[Point], p: Point| -> Option<f64> {
+            let n = poly.len();
+            let d = b.depth.clamp(0.0, 0.99);
+            for i in 0..n {
+                let (ea, eb) = (poly[i], poly[(i + 1) % n]);
+                let e = eb - ea;
+                if b.kind.parallel() {
+                    let det = e.cross(b.vector);
+                    if det.abs() < 1e-9 {
+                        continue;
+                    }
+                    let r = p - ea;
+                    let u = r.cross(b.vector) / det;
+                    let t = e.cross(r) / det;
+                    if (-1e-6..=1.0 + 1e-6).contains(&u) && (0.01..0.99).contains(&t) {
+                        return Some(t);
+                    }
+                } else {
+                    let dv = p - b.vanishing;
+                    let lp = dv.hypot();
+                    if lp < 1e-9 || d <= 1e-9 {
+                        continue;
+                    }
+                    let dir = dv / lp;
+                    let p0 = ea - b.vanishing;
+                    let det = dir.cross(e);
+                    if det.abs() < 1e-9 {
+                        continue;
+                    }
+                    let s_seg = p0.cross(e) / det;
+                    let u = p0.cross(dir) / det;
+                    if (-1e-6..=1.0 + 1e-6).contains(&u) && s_seg > 1e-9 {
+                        let t = match b.kind {
+                            ExtrudeKind::SmallBack | ExtrudeKind::SmallFront => {
+                                (1.0 - lp / s_seg) / d
+                            }
+                            _ => (lp / s_seg - 1.0) / d,
+                        };
+                        if (0.01..0.99).contains(&t) {
+                            return Some(t);
+                        }
+                    }
+                }
+            }
+            None
+        };
+
+        // Star + square + circle welded into one outline, as Shape Builder does.
+        let star = crate::geometry::polygon_path(Rect::new(0.0, 10.0, 40.0, 50.0), 5, 0.5);
+        let rect = Rect::new(25.0, 15.0, 60.0, 45.0).to_path(0.01);
+        let circle = crate::geometry::ellipse_path(Rect::new(45.0, 5.0, 85.0, 45.0));
+        let welded = crate::shaping::overlay(
+            &crate::shaping::overlay(&star, &rect, crate::shaping::Op::Weld),
+            &circle,
+            crate::shaping::Op::Weld,
+        );
+        let combo = crate::shaping::onto_sources(&welded, &[&star, &rect, &circle]);
+
+        // Long slanted edge behind a short protruding tooth: the mean depth
+        // key alone misorders this pair even with the right sign.
+        let mut tooth = BezPath::new();
+        for (i, (x, y)) in [
+            (0.0, 0.0),
+            (10.0, 0.0),
+            (10.0, 10.0),
+            (16.0, 10.0),
+            (16.0, 18.0),
+            (10.0, 18.0),
+            (10.0, 22.0),
+            (35.0, 100.0),
+            (20.0, 100.0),
+            (0.0, 20.0),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            if i == 0 {
+                tooth.move_to((x, y));
+            } else {
+                tooth.line_to((x, y));
+            }
+        }
+        tooth.close_path();
+
+        for (label, path) in [("combo", combo), ("tooth", tooth)] {
+            let mut s = square(Fill::Solid(Color::rgb8(40, 120, 200)));
+            s.stroke = Some(crate::Stroke::hairline(Color::BLACK));
+            s.kind = ShapeKind::Path { path, closed: true };
+            for kind in ExtrudeKind::ALL {
+                let mut b = body(kind);
+                b.vector = Vec2::new(25.0, 15.0);
+                b.vanishing = Point::new(140.0, 95.0);
+                b.depth = 0.45;
+                let f = b.faces(&s);
+                let sides: &[Shape] = if kind.front() {
+                    let keep = f.above.len().saturating_sub(1);
+                    &f.above[..keep]
+                } else {
+                    f.below.get(1..).unwrap_or(&[])
+                };
+                let polys: Vec<(BezPath, Vec<Point>, Rect)> = sides
+                    .iter()
+                    .map(|side| {
+                        let p = side.page_path();
+                        let pts = polylines(&p)
+                            .into_iter()
+                            .next()
+                            .map(|(v, _)| v)
+                            .unwrap_or_default();
+                        let bb = kurbo::Shape::bounding_box(&p);
+                        (p, pts, bb)
+                    })
+                    .collect();
+                let mut overlaps = 0usize;
+                for i in 0..polys.len() {
+                    for j in (i + 1)..polys.len() {
+                        let inter = polys[i].2.intersect(polys[j].2);
+                        if inter.width() <= 1e-6 || inter.height() <= 1e-6 {
+                            continue;
+                        }
+                        let mut diffs = Vec::new();
+                        for gx in 1..10 {
+                            for gy in 1..10 {
+                                let p = Point::new(
+                                    inter.x0 + inter.width() * gx as f64 / 10.0,
+                                    inter.y0 + inter.height() * gy as f64 / 10.0,
+                                );
+                                if !kurbo::Shape::contains(&polys[i].0, p)
+                                    || !kurbo::Shape::contains(&polys[j].0, p)
+                                {
+                                    continue;
+                                }
+                                let (Some(ti), Some(tj)) = (
+                                    depth_at(&b, &polys[i].1, p),
+                                    depth_at(&b, &polys[j].1, p),
+                                ) else {
+                                    continue;
+                                };
+                                let zi = if kind.front() { ti } else { -ti };
+                                let zj = if kind.front() { tj } else { -tj };
+                                diffs.push(zi - zj);
+                            }
+                        }
+                        if !diffs.is_empty() {
+                            overlaps += 1;
+                            let worst = diffs.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+                            assert!(
+                                worst <= 1e-3,
+                                "{label} {kind:?}: side {i} drawn before {j} is nearer by {worst}"
+                            );
+                        }
+                    }
+                }
+                assert!(overlaps >= 1, "{label} {kind:?}: expected overlapping side surfaces");
+            }
+        }
+    }
+
+    #[test]
+    fn a_non_wrapping_piece_does_not_wrap_around_the_outline() {
+        let circle = crate::geometry::ellipse_path(Rect::new(0.0, 0.0, 20.0, 20.0));
+        let (_, sources) = polylines_from(&circle);
+        let source = &sources[0];
+        // Passing wrap = false with b <= a must yield nothing instead of
+        // sweeping all the way around the back of the closed outline.
+        assert!(source.piece(1.5, 1.5, false).is_empty());
+        assert!(source.piece(1.5, 1.4, false).is_empty());
+        assert!(!source.piece(1.5, 1.4, true).is_empty());
+    }
 }
