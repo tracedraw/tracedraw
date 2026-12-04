@@ -628,6 +628,11 @@ impl App {
                         Key::ArrowRight if ctrl => self.text_move(CaretMove::WordRight, shift),
                         Key::ArrowLeft => self.text_move(CaretMove::Left, shift),
                         Key::ArrowRight => self.text_move(CaretMove::Right, shift),
+                        // Ctrl+Up and Ctrl+Down go to the start and the
+                        // end of the text; with Shift they select up to
+                        // there (#5018, #5021).
+                        Key::ArrowUp if ctrl => self.text_move(CaretMove::TextStart, shift),
+                        Key::ArrowDown if ctrl => self.text_move(CaretMove::TextEnd, shift),
                         Key::ArrowUp => self.text_move(CaretMove::Up, shift),
                         Key::ArrowDown => self.text_move(CaretMove::Down, shift),
                         Key::Home if ctrl => self.text_move(CaretMove::TextStart, shift),
@@ -2901,6 +2906,55 @@ mod tests {
         // Text that only looks like markup is text.
         app.text_paste_text(Some("<b>".into()));
         assert_eq!(app.edit_text(), "xHello<b>");
+    }
+
+    /// #5018, #5021: Ctrl+Up and Ctrl+Down take the caret to the start and
+    /// the end of the whole text; with Shift they select up to there.
+    #[test]
+    fn ctrl_up_and_down_go_to_the_start_and_end_of_the_text() {
+        let mut app = App::headless();
+        app.start_text(Point::new(0.0, 80.0), None);
+        app.text_insert("one two\nthree four\nfive");
+        let ctx = crate::theme::ui_context();
+        let press = |app: &mut App, key: egui::Key, shift: bool| {
+            let modifiers = egui::Modifiers {
+                shift,
+                ..egui::Modifiers::COMMAND
+            };
+            let input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(800.0, 600.0),
+                )),
+                events: vec![egui::Event::Key {
+                    key,
+                    physical_key: None,
+                    pressed: true,
+                    repeat: false,
+                    modifiers,
+                }],
+                ..Default::default()
+            };
+            let mut out = ctx.run_ui(input, |ui| app.text_keyboard(ui.ctx()));
+            out.textures_delta.clear();
+        };
+        let len = app.edit_text().chars().count();
+        let caret = |app: &App| app.text_edit.as_ref().map(|t| (t.caret, t.anchor));
+        app.text_move(CaretMove::Left, false);
+        app.text_move(CaretMove::Up, false);
+        press(&mut app, egui::Key::ArrowUp, false);
+        assert_eq!(caret(&app), Some((0, 0)));
+        press(&mut app, egui::Key::ArrowDown, false);
+        assert_eq!(caret(&app), Some((len, len)));
+        app.text_move(CaretMove::WordLeft, false);
+        let from = caret(&app).expect("editing").0;
+        press(&mut app, egui::Key::ArrowUp, true);
+        assert_eq!(caret(&app), Some((0, from)));
+        assert_eq!(app.text_selected(), "one two\nthree four\n");
+        app.text_move(CaretMove::Right, false);
+        let from = caret(&app).expect("editing").0;
+        press(&mut app, egui::Key::ArrowDown, true);
+        assert_eq!(caret(&app), Some((len, from)));
     }
 
     /// Ctrl+C and Ctrl+V as the windowing layer gives them while editing:

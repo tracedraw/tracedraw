@@ -896,8 +896,14 @@ impl App {
     /// selections. Breaking the text apart gives its lines back.
     fn combine_texts(&mut self, ids: &[tracedraw_core::ShapeId]) -> bool {
         let doc = self.doc();
-        let mut parts: Vec<(tracedraw_core::ShapeId, Vec<tracedraw_core::document::TextSpan>, Point, f64)> =
-            Vec::new();
+        #[allow(clippy::type_complexity)]
+        let mut parts: Vec<(
+            tracedraw_core::ShapeId,
+            Vec<tracedraw_core::document::TextSpan>,
+            Point,
+            f64,
+            Point,
+        )> = Vec::new();
         let mut first: Option<Shape> = None;
         let mut parent = None;
         for id in ids {
@@ -906,7 +912,7 @@ impl App {
             };
             let ShapeKind::Text {
                 spans,
-                origin,
+                origin: own_origin,
                 frame: None,
                 on_path: None,
                 ..
@@ -920,20 +926,31 @@ impl App {
             let Ok((here, _)) = doc.locate(*id) else {
                 return false;
             };
-            match (&first, parent) {
+            // Each text's place in the first one's own space: texts moved
+            // apart (lines pasted from another program, each placed by its
+            // own move, #5002) combine as well as texts typed in place.
+            let origin = match (&first, parent) {
                 (None, _) => {
                     first = Some(s.clone());
                     parent = Some(here);
+                    *own_origin
                 }
                 (Some(f), Some(p)) => {
-                    if p != here || !f.transform.as_coeffs().iter().zip(s.transform.as_coeffs()).all(|(a, b)| (a - b).abs() < 1e-9) {
+                    let (a, b) = (f.transform.as_coeffs(), s.transform.as_coeffs());
+                    if p != here
+                        || !a[..4]
+                            .iter()
+                            .zip(&b[..4])
+                            .all(|(a, b)| (a - b).abs() < 1e-9)
+                    {
                         return false;
                     }
+                    f.transform.inverse() * s.transform * *own_origin
                 }
                 _ => return false,
-            }
+            };
             let size = spans.iter().map(|t| t.size_pt).fold(0.0, f64::max) * 25.4 / 72.0;
-            parts.push((*id, spans.clone(), *origin, size));
+            parts.push((*id, spans.clone(), origin, size, *own_origin));
         }
         if parts.len() < 2 {
             return false;
@@ -951,7 +968,8 @@ impl App {
             return false;
         };
         let keep = parts[0].0;
-        let origin = parts[0].2;
+        // In the kept text's own space.
+        let origin = parts[0].4;
         let mut spans = parts[0].1.clone();
         for w in parts.windows(2) {
             let (prev, next) = (&w[0], &w[1]);

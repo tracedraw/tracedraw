@@ -669,6 +669,8 @@ impl App {
                         Key::Tab => self.table_tab(shift, ctrl),
                         Key::ArrowLeft => self.cell_move(CaretMove::Left, shift),
                         Key::ArrowRight => self.cell_move(CaretMove::Right, shift),
+                        Key::ArrowUp if ctrl => self.cell_move(CaretMove::TextStart, shift),
+                        Key::ArrowDown if ctrl => self.cell_move(CaretMove::TextEnd, shift),
                         Key::ArrowUp => self.cell_move(CaretMove::Up, shift),
                         Key::ArrowDown => self.cell_move(CaretMove::Down, shift),
                         Key::Home if ctrl => self.cell_move(CaretMove::TextStart, shift),

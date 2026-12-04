@@ -148,10 +148,13 @@ fn menu_row_at(
     label_x: f32,
 ) -> (egui::Response, egui::layers::ShapeIdx) {
     // Fixed width like a native menu; longer translations widen their row.
+    // Arabic labels: their words from right to left (#5151).
+    let seen = tracedraw_text::seen_word_order(label);
+    let shown = seen.as_deref().unwrap_or(label);
     let needed = ui.fonts_mut(|f| {
         let l = f
             .layout_no_wrap(
-                label.to_string(),
+                shown.to_string(),
                 egui::FontId::proportional(FONT),
                 crate::theme::Tokens::text(),
             )
@@ -209,7 +212,7 @@ fn menu_row_at(
     } else {
         crate::theme::Tokens::menu_text_off()
     };
-    if let Some((at, _)) = access {
+    if let Some((at, _)) = access.filter(|_| seen.is_none()) {
         access::underline(
             painter,
             egui::pos2(rect.left() + label_x, rect.center().y),
@@ -241,7 +244,7 @@ fn menu_row_at(
     painter.text(
         egui::pos2(rect.left() + label_x, rect.center().y),
         egui::Align2::LEFT_CENTER,
-        label,
+        shown,
         egui::FontId::proportional(FONT),
         color,
     );
@@ -1503,21 +1506,36 @@ pub(crate) mod access {
         color: egui::Color32,
     ) -> egui::WidgetText {
         let mut job = egui::text::LayoutJob::default();
-        for (i, ch) in label.chars().enumerate() {
-            job.append(
-                &ch.to_string(),
-                0.0,
-                egui::TextFormat {
-                    font_id: egui::FontId::proportional(size),
-                    color,
-                    underline: if Some(i) == at {
-                        egui::Stroke::new(1.0, color)
-                    } else {
-                        egui::Stroke::NONE
-                    },
-                    ..Default::default()
-                },
-            );
+        let format = |underline: bool| egui::TextFormat {
+            font_id: egui::FontId::proportional(size),
+            color,
+            underline: if underline {
+                egui::Stroke::new(1.0, color)
+            } else {
+                egui::Stroke::NONE
+            },
+            ..Default::default()
+        };
+        // An Arabic title: its words from right to left and its letters
+        // in one piece, so that they join (#5151); a letter laid out on
+        // its own stood apart from the next.
+        if let Some(seen) = tracedraw_text::seen_word_order(label) {
+            job.append(&seen, 0.0, format(false));
+            return job.into();
+        }
+        let chars: Vec<char> = label.chars().collect();
+        let at = at.filter(|&i| i < chars.len());
+        let (before, rest) = chars.split_at(at.unwrap_or(chars.len()));
+        let before: String = before.iter().collect();
+        if !before.is_empty() {
+            job.append(&before, 0.0, format(false));
+        }
+        if let Some((key, after)) = rest.split_first() {
+            job.append(&key.to_string(), 0.0, format(true));
+            let after: String = after.iter().collect();
+            if !after.is_empty() {
+                job.append(&after, 0.0, format(false));
+            }
         }
         job.into()
     }

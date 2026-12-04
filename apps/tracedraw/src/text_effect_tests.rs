@@ -1104,3 +1104,47 @@ fn break_apart_and_combine_keep_frame_text_as_text() {
     );
     assert_eq!(app.engine.undo_label(), Some("Combine"));
 }
+
+/// #5002: lines of text pasted from another program come as one text per
+/// line, each placed by its own move rather than by its starting point;
+/// Combine makes them one text (not curves), lines in reading order, the
+/// top line keeping its place.
+#[test]
+fn combine_joins_texts_placed_by_their_own_moves() {
+    tracedraw_text::install();
+    let mut app = App::headless();
+    let mut line = |s: &str, at: (f64, f64)| -> ShapeId {
+        let id = app
+            .new_shape(ShapeKind::Text {
+                spans: vec![tracedraw_core::document::TextSpan::new(s, "Sans", 24.0)],
+                origin: Point::new(0.0, 0.0),
+                frame: None,
+                align: Default::default(),
+                para: Default::default(),
+                on_path: None,
+            })
+            .expect("text");
+        app.run(tracedraw_core::Command::TransformShapes {
+            shapes: vec![id],
+            transform: tracedraw_core::geometry::Affine::translate(at),
+        });
+        id
+    };
+    let second = line("second line", (20.0, 90.0));
+    let first = line("first line", (20.0, 100.0));
+    let place = app.doc().find_shape(first).expect("first").bounds();
+    app.select(vec![second, first]);
+    app.combine();
+    assert_eq!(app.selection.len(), 1);
+    let one = app.doc().find_shape(app.selection[0]).expect("combined");
+    assert!(
+        matches!(&one.kind, ShapeKind::Text { spans, frame: None, .. } if spans_text(spans) == "first line\nsecond line"),
+        "{:?}",
+        one.kind
+    );
+    let b = one.bounds();
+    assert!(
+        (b.x0 - place.x0).abs() < 0.5 && (b.y1 - place.y1).abs() < 0.5,
+        "{b:?} {place:?}"
+    );
+}

@@ -9,6 +9,10 @@ full, row-by-row status.
 - Workflow window: it no longer blocks the main window; with it open, objects are selected on the page and the dockers work, and Preview or Run take the selection as it is when pressed (#5144).
 - Workflow window: the number fields and sliders of the step settings step with the mouse wheel like everywhere else, plain for whole units, Ctrl for finer steps and Shift for ten (#5145).
 - Workflow window: the flow canvas zooms with Ctrl+wheel about the pointer and with Zoom In, Zoom Out and Fit to View buttons (+, - and 0 after a click on the canvas); the middle button or Space+drag moves the view, and the zoom is kept while the program runs (#5146).
+- Text: Ctrl+Up and Ctrl+Down take the cursor to the start and the end of the text, and with Shift they select up to there, also in table cells (#5018, #5021).
+- Combine (Ctrl+L) joins lines of text pasted from another program into one text, as it does texts typed here; each line was placed by its own move and the lines became curves (#5002).
+- Resample: the paper chosen under "Fit to" stays shown in the list while the size is the one it gave (#4880).
+- Arabic interface: menu items and menu titles show their words from right to left, and the letters of a menu title join (#5151).
 
 ## 0.58.0 (2026-12-04)
 

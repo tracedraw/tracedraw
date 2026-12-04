@@ -4254,12 +4254,25 @@ pub fn show(app: &mut App, ctx: &Context) {
                             papers.push((name.to_string(), *size));
                         }
                     }
+                    // The paper chosen shows in the list while the size
+                    // is still the one it gave (#4880).
+                    let same = |a: (f64, f64), b: (f64, f64)| {
+                        (a.0 - b.0).abs() < 0.01 && (a.1 - b.1).abs() < 0.01
+                    };
+                    let chosen = st.fitted_paper().and_then(|p| {
+                        papers
+                            .iter()
+                            .position(|(_, size)| same((size.width, size.height), p))
+                    });
+                    let shown = chosen
+                        .map(|i| papers[i].0.clone())
+                        .unwrap_or_else(|| tr("resample.fit_pick"));
                     crate::ui::keynav::ComboBox::from_id_salt("resample_fit")
-                        .selected_text(tr("resample.fit_pick"))
+                        .selected_text(shown)
                         .width(140.0)
                         .show_ui(ui, |ui| {
-                            for (name, size) in &papers {
-                                if ui.selectable_label(false, name).clicked() {
+                            for (i, (name, size)) in papers.iter().enumerate() {
+                                if ui.selectable_label(chosen == Some(i), name).clicked() {
                                     st.fit_paper((size.width, size.height));
                                 }
                             }
