@@ -3895,8 +3895,9 @@ fn version_15_objects_carry_the_arguments_its_files_have() {
             }
         });
         let has = |kind: u32, arg: u32| seen.iter().any(|(k, a)| *k == kind && a.contains(&arg));
-        // No bare transparency value where these versions keep a record.
-        assert_eq!(has(3, 8000) || has(1, 8000), v < 13, "{v}");
+        // No bare transparency value where versions 13 to 15 keep a
+        // record; from 16 the record the files hold (#5125).
+        assert_eq!(has(3, 8000) || has(1, 8000), !(13..16).contains(&v), "{v}");
         // Text: 16015 in every version but 14 (its files, which open, were
         // written without it and stay so).
         assert_eq!(has(4, 16015), v != 14, "{v}");
@@ -10865,5 +10866,148 @@ fn a_subpath_back_at_its_start_is_written_closed() {
         let bytes = document_to_cdr_version(&doc, v);
         let findings = crate::check::check_bytes(&bytes).expect("checks");
         assert!(findings.is_empty(), "{v}: {findings:?}");
+    }
+}
+
+/// #5125: a version 16+ object's transparency goes into argument 8000
+/// too (the 117-byte record tagged 1300 the files hold, with a `ttil`
+/// beside the `ftil`), and a fountain fill's clear colours into the
+/// style string's fill alphas, so the program that reads the files shows
+/// them: saved as version 17 and 23 the objects opened opaque there. The
+/// package without TraceDraw's own members reads back with each.
+#[test]
+fn transparencies_go_into_the_record_and_fill_alphas_from_16() {
+    use tracedraw_core::live::{Effect, MergeMode};
+    use tracedraw_core::style::{FountainHandles, FountainKind};
+    let mut doc = Document::new("w", Size::new(200.0, 200.0));
+    let mut ids = doc.ids().clone();
+    let rect = |ids: &mut tracedraw_core::id::IdSource, y: f64| {
+        Shape::new(
+            ids.shape(),
+            ShapeKind::Rect {
+                rect: Rect::new(10.0, y, 60.0, y + 40.0),
+                radius: 0.0,
+                corners: None,
+            },
+        )
+    };
+    // A blue rectangle fading out downwards (a linear mask, white to black).
+    let mut graded = rect(&mut ids, 10.0);
+    graded.fill = Fill::Solid(Color::rgb8(0, 170, 240));
+    graded.effects.push(Effect::Transparency {
+        mask: Fill::linear(Color::WHITE, Color::BLACK, -90.0),
+        merge: MergeMode::Normal,
+        target: 2,
+    });
+    // A half see-through one.
+    let mut half = rect(&mut ids, 60.0);
+    half.fill = Fill::Solid(Color::rgb8(200, 0, 0));
+    half.opacity = 0.5;
+    // A yellow one whose fountain runs to a clear white over its lower
+    // half (placed by its nodes).
+    let mut faded = rect(&mut ids, 110.0);
+    let mut f = tracedraw_core::Fountain::two(FountainKind::Linear, Color::rgb8(255, 255, 0), Color::WHITE, -90.0);
+    f.stops[1].opacity = 0.0;
+    let b = faded.page_path().bounding_box();
+    f.set_handles(
+        b,
+        FountainHandles {
+            start: Point::new(0.0, 0.0),
+            end: Point::new(0.0, 1.0),
+            skew: Point::new(1.0, 0.0),
+        },
+    );
+    faded.fill = Fill::Fountain(f);
+    doc.pages[0].layers[0].shapes = vec![graded, half, faded];
+    doc.set_ids(ids);
+    for v in [16u16, 17, 23, 27] {
+        let bytes = document_to_cdr_version(&doc, v);
+        let (stripped, _) = package_with_bytes_replaced(&bytes, b"loda", b"loda");
+        let (_, tree, riff) = chunk_ids(&stripped);
+        let mut records = Vec::new();
+        let mut ttils = 0;
+        tree.root.walk(&mut |c, _| {
+            if c.is(b"loda") {
+                for (ty, body) in loda_args(tree.data(&riff, c)) {
+                    if ty == 8000 {
+                        records.push(body);
+                    }
+                }
+            }
+            if c.is(b"ttil") {
+                ttils += 1;
+            }
+        });
+        assert_eq!(records.len(), 2, "{v}: one record each for the graded and the half");
+        assert_eq!(ttils, 2, "{v}");
+        for r in &records {
+            assert_eq!(r.len(), 8 + 117, "{v}");
+            assert_eq!(&r[..9], &[0x14, 5, 0, 0, 117, 0, 0, 0, 5], "{v}");
+        }
+        let kinds: Vec<u16> = records
+            .iter()
+            .map(|r| u16::from_le_bytes([r[8 + 37], r[8 + 38]]))
+            .collect();
+        let mut sorted = kinds.clone();
+        sorted.sort();
+        assert_eq!(sorted, [0, 1], "{v}: a uniform and a linear one");
+        let uniform = &records[kinds.iter().position(|k| *k == 0).expect("uniform")];
+        let percent = f64::from_le_bytes(uniform[8 + 61..8 + 69].try_into().expect("f64"));
+        assert!((percent - 50.0).abs() < 1e-9, "{v}: {percent}");
+        let (back, _) = crate::open_bytes(&stripped, "back").expect("reads back");
+        let shapes = &back.pages[0].layers[0].shapes;
+        assert_eq!(shapes.len(), 3, "{v}");
+        let mask = shapes[0].effects.iter().find_map(|e| match e {
+            Effect::Transparency {
+                mask: Fill::Fountain(f),
+                ..
+            } => Some(f.clone()),
+            _ => None,
+        });
+        let mask = mask.unwrap_or_else(|| panic!("{v}: no mask"));
+        let top = shapes[0].page_path().bounding_box();
+        // White (opaque) at the top edge, black at the bottom one.
+        let at = |y: f64| {
+            let t = mask
+                .param_at(top, Point::new(top.center().x, y))
+                .unwrap_or(f64::NAN);
+            mask.color_at(t.clamp(0.0, 1.0)).luminance()
+        };
+        assert!(at(top.y1) > 0.9 && at(top.y0) < 0.1, "{v}: {} {}", at(top.y1), at(top.y0));
+        assert!((shapes[1].opacity - 0.5).abs() < 0.01, "{v}: {}", shapes[1].opacity);
+        let Fill::Fountain(f) = &shapes[2].fill else {
+            panic!("{v}: {:?}", shapes[2].fill);
+        };
+        let clear: Vec<f32> = f.stops.iter().map(|s| s.opacity).collect();
+        assert!(clear.iter().any(|o| *o < 0.01) && clear.iter().any(|o| *o > 0.99), "{v}: {clear:?}");
+        // The run covers the lower half only: a padded edge.
+        assert!(f.edge_pad > 0.2, "{v}: {}", f.edge_pad);
+    }
+}
+
+/// #5138: a text whose characters have a dashed outline of their own
+/// goes out with that outline as the object's (whose record holds the
+/// dashes; the character outline of the style string has none that is
+/// read or written), and opens dashed.
+#[test]
+fn a_dashed_character_outline_stays_dashed() {
+    let mut ids = tracedraw_core::id::IdSource::default();
+    let mut sp = TextSpan::new("SAMPLE", "Arial", 60.0);
+    let mut pen = Stroke::new(Color::rgb8(61, 190, 160), 2.0);
+    pen.dash = vec![4.0, 2.0];
+    sp.outline = Some(pen.clone());
+    let t = text_shape(&mut ids, vec![sp], TextAlign::Left);
+    let doc = doc_with(vec![t]);
+    for v in [17u16, 27] {
+        let bytes = document_to_cdr_version(&doc, v);
+        let (stripped, _) = package_with_bytes_replaced(&bytes, b"loda", b"loda");
+        let (back, _) = crate::open_bytes(&stripped, "back").expect("reads back");
+        let s = &back.pages[0].layers[0].shapes[0];
+        let ShapeKind::Text { spans, .. } = &s.kind else {
+            panic!("{v}: {:?}", s.kind);
+        };
+        let drawn = spans[0].outline.clone().or_else(|| s.stroke.clone()).expect("an outline");
+        assert_eq!(drawn.dash, pen.dash, "{v}");
+        assert!((drawn.width - 2.0).abs() < 0.01, "{v}: {}", drawn.width);
     }
 }

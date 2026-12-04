@@ -70,6 +70,43 @@ pub(crate) fn links(d: &[u8]) -> Vec<(u32, u32)> {
     out
 }
 
+/// The entry kind of a blend along a path in the link table (#5111).
+const LINK_BLEND_ON_PATH: u32 = 0x20;
+
+/// The blends along a path of a link table (`lnkt`, #5111): (the blend's
+/// linked group's number, the number of the path it follows). Such an
+/// entry is of kind 0x20 and holds four numbers: the group, the blend's
+/// upper and lower objects and the path (a version 27 file whose six
+/// blends of 20 steps each follow a curve standing just after the lower
+/// object: 1, 2, 3, 4 for the first). Entries that do not read are left
+/// out.
+pub(crate) fn blend_paths(d: &[u8]) -> Vec<(u32, u32)> {
+    let mut out = Vec::new();
+    let (Some(count), Some(table)) = (u32_at(d, 4), u32_at(d, 8)) else {
+        return out;
+    };
+    for k in 0..(count as usize).min(MAX_LINKS) {
+        let Some(entry) = k
+            .checked_mul(4)
+            .and_then(|o| (table as usize).checked_add(o))
+            .and_then(|at| u32_at(d, at))
+            .map(|n| n as usize)
+        else {
+            break;
+        };
+        let field = |i: usize| entry.checked_add(4 * i).and_then(|at| u32_at(d, at));
+        if field(0) != Some(LINK_BLEND_ON_PATH) {
+            continue;
+        }
+        if let (Some(group), Some(path)) = (field(1), field(4)) {
+            if path != 0 && path != group {
+                out.push((group, path));
+            }
+        }
+    }
+    out
+}
+
 /// An identity from a `spid` chunk's 16 bytes; `None` for any other
 /// length or all zeros.
 pub(crate) fn uid_of_spid(d: &[u8]) -> Option<Uid> {
@@ -129,6 +166,26 @@ mod tests {
         // Cut short or empty: nothing, and no panic.
         assert!(links(&d[..22]).is_empty());
         assert!(links(&[]).is_empty());
+    }
+
+    /// #5111: a version 27 file's blends along a path are entries of
+    /// kind 0x20 holding the group, the two ends and the path.
+    #[test]
+    fn the_link_table_names_the_path_of_a_blend() {
+        let n = 2u32;
+        let first = 12 + 4 * (n + 1);
+        let mut d = Vec::new();
+        for v in [first + 32 * n, n, 12, first, first + 32, first + 64] {
+            d.extend(v.to_le_bytes());
+        }
+        for e in [[0x20u32, 1, 2, 3, 4, 0, 0, 0], [0x100, 5, 6, 0, 0, 0, 0, 0]] {
+            for v in e {
+                d.extend(v.to_le_bytes());
+            }
+        }
+        assert_eq!(blend_paths(&d), vec![(1, 4)]);
+        assert!(blend_paths(&d[..40]).is_empty());
+        assert!(blend_paths(&[]).is_empty());
     }
 
     #[test]

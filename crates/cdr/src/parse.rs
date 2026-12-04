@@ -762,6 +762,9 @@ struct Ctx<'a> {
     /// The document's link table (`lnkt`): a linked group's number to the
     /// number of the object it is linked to (see [`crate::artistic`]).
     links: HashMap<u32, u32>,
+    /// Blends along a path from the link table (#5111): the blend's
+    /// linked group's number to the number of the path it follows.
+    blend_paths: HashMap<u32, u32>,
     /// While `links` has any: the objects read, by their numbers
     /// (`spnd`), and the file's identities (`spid`) of each.
     spnd_shapes: HashMap<u32, tracedraw_core::ShapeId>,
@@ -863,6 +866,7 @@ impl<'a> Ctx<'a> {
             pending_text_transform: None,
             facing_pages: false,
             links: HashMap::new(),
+            blend_paths: HashMap::new(),
             spnd_shapes: HashMap::new(),
             spids: HashMap::new(),
             text_chains: HashMap::new(),
@@ -996,6 +1000,8 @@ pub(crate) fn parse_document_kept_data(
         } else if c.is(b"lnkt") {
             let pairs = crate::artistic::links(ctx.data(c));
             ctx.links.extend(pairs);
+            let paths = crate::artistic::blend_paths(ctx.data(c));
+            ctx.blend_paths.extend(paths);
         } else if c.is(b"ole2") {
             let pictures = crate::ole::embedded_pictures(ctx.data(c));
             ctx.embedded.extend(pictures);
@@ -4667,7 +4673,7 @@ impl<'a> Ctx<'a> {
                         .chars()
                         .filter(|c| *c != '\0' && !c.is_whitespace())
                         .collect();
-                    !(t.is_empty() || t == "{}")
+                    !(t.is_empty() || t == "{}" || only_empty_sections(&t))
                 })
         });
         if counted || styled {
@@ -5536,6 +5542,7 @@ impl<'a> Ctx<'a> {
         if let Some(l) = lens {
             shape.effects.push(tracedraw_core::live::Effect::Lens(l));
         }
+        dash_character_outlines(&mut shape);
         if let Some(mut fitted) = self.pending_on_path.take() {
             fitted.page_box = self
                 .object_bbox(oc)
@@ -5776,7 +5783,7 @@ impl<'a> Ctx<'a> {
         // Blends found in this list: where their linked group stood among
         // the objects read, and their step count (see `blend_steps`).
         let first = out.len();
-        let mut blends: Vec<(usize, u32, crate::blend_record::Settings)> = Vec::new();
+        let mut blends: Vec<(usize, u32, crate::blend_record::Settings, Option<u32>)> = Vec::new();
         // Contours found in this list: where their steps start and end
         // among the objects read, and their offset (see `contour_record`).
         let mut contours: Vec<(usize, usize, f64)> = Vec::new();
@@ -6018,7 +6025,15 @@ impl<'a> Ctx<'a> {
                         shadows.push((owner, shadow));
                     } else if let Some((steps, settings)) = self.blend_steps(c) {
                         let steps = self.budget_blend_steps(steps);
-                        blends.push((before, steps, settings));
+                        // The path a blend follows, from the link table
+                        // (#5111).
+                        let path = c
+                            .children
+                            .iter()
+                            .find(|k| k.is(b"spnd"))
+                            .and_then(|sp| self.reader(self.data(sp)).u32())
+                            .and_then(|n| self.blend_paths.get(&n).copied());
+                        blends.push((before, steps, settings, path));
                     }
                 } else if let Some(offset) = self.contour_record(c) {
                     // A contour keeps its steps as objects of its linked
@@ -6061,7 +6076,7 @@ impl<'a> Ctx<'a> {
                 CdrShadow::Unread => {}
             }
         }
-        for (at, steps, set) in blends {
+        for (at, steps, set, path_number) in blends {
             // The objects on either side of the group are its ends.
             if at <= first || at >= out.len() {
                 self.report
@@ -6080,13 +6095,33 @@ impl<'a> Ctx<'a> {
                 (Some(start), Some(end)) => Some(tracedraw_core::live::BlendNodes { start, end }),
                 _ => None,
             };
+            // A blend along a path (#5111): its steps follow the curve
+            // the link table names, from where the start object sits on
+            // it to where the end object does.
+            let path = path_number
+                .and_then(|n| self.spnd_shapes.get(&n).copied())
+                .and_then(|id| out.iter().find(|s| s.id == id))
+                .map(|s| s.page_path())
+                .filter(|p| p.elements().len() > 1);
+            let path_range = path.as_ref().map(|p| {
+                use tracedraw_core::geometry::Shape as _;
+                let centre = |s: &Shape| s.page_path().bounding_box().center();
+                [
+                    share_nearest(p, centre(&out[at])),
+                    share_nearest(p, centre(&end)),
+                ]
+            });
+            if path_number.is_some() && path.is_none() {
+                self.report
+                    .warn("a blend along a path whose path was not found; its steps go straight");
+            }
             out[at].effects.push(tracedraw_core::live::Effect::Blend {
                 end: Box::new(end),
                 steps,
                 accel_objects: set.accel_objects,
                 accel_colors: set.accel_colors,
                 rotation: set.rotation,
-                path: None,
+                path,
                 rotate_on_path: false,
                 end_id: Some(end_id),
                 options: tracedraw_core::live::BlendOptions {
@@ -6094,6 +6129,7 @@ impl<'a> Ctx<'a> {
                     loop_rotation: set.loop_rotation,
                     accel_sizing: set.accel_sizing,
                     color_blend: set.color_blend,
+                    path_range,
                     ..Default::default()
                 },
             });
@@ -6232,7 +6268,7 @@ impl<'a> Ctx<'a> {
         for (ti, fitted) in texts {
             let found = match curves.as_slice() {
                 [only] if group => Some((*only, None)),
-                _ => path_for_text(shapes, &curves, &fitted)
+                _ => path_for_text(shapes, ti, &curves, &fitted)
                     .map(|ci| (ci, None))
                     .or_else(|| {
                         let cap = shapes.get(ti).map(cap_height_mm).unwrap_or(0.0);
@@ -7747,18 +7783,27 @@ fn text_starts_at_offset(page_path: BezPath, fitted: &OnPathText) -> bool {
     back < 0.25 * (back + on)
 }
 
-/// The curve among `curves` that a fitted text follows: the one whose
-/// baseline puts the point the text's offset names inside the fitted
-/// text's box on the page (1 mm to spare), the nearest such point to the
-/// box's centre when several do.
-fn path_for_text(shapes: &[Shape], curves: &[usize], fitted: &OnPathText) -> Option<usize> {
+/// The curve among `curves` that a fitted text (`shapes[text]`) follows:
+/// the one whose baseline puts the point the text's offset names inside
+/// the fitted text's box on the page (1 mm to spare). When several do
+/// (rings of a label one inside the other, #4996: a text set 2 mm inside
+/// the second ring also lands in its box from the innermost ring), the
+/// one on which the laid-out letters fill the file's box best; without a
+/// text engine to measure them, the nearest such point to the box's
+/// centre.
+fn path_for_text(
+    shapes: &[Shape],
+    text: usize,
+    curves: &[usize],
+    fitted: &OnPathText,
+) -> Option<usize> {
     // The text's start lies on its path, inside the text's box or just
     // outside it (text set below a path, seen in version 12 files: 0.8 mm
     // out on a 340 mm box), so the box grows by 2 % of its size.
     let pb = fitted.page_box?;
     let grow = 1.0 + 0.02 * pb.width().max(pb.height());
     let b = pb.inflate(grow, grow);
-    let mut best: Option<(usize, f64)> = None;
+    let mut found: Vec<(usize, f64)> = Vec::new();
     for &ci in curves {
         let Some(curve) = shapes.get(ci) else {
             continue;
@@ -7771,15 +7816,42 @@ fn path_for_text(shapes: &[Shape], curves: &[usize], fitted: &OnPathText) -> Opt
             "text on path: curve {ci} ({:?}) puts the text at {p:?} (box {b:?})",
             curve.bounds()
         );
-        if !b.contains(p) {
-            continue;
-        }
-        let d = (p - b.center()).hypot();
-        if best.map(|(_, bd)| d < bd).unwrap_or(true) {
-            best = Some((ci, d));
+        if b.contains(p) {
+            found.push((ci, (p - b.center()).hypot()));
         }
     }
-    best.map(|(ci, _)| ci)
+    let nearest = found
+        .iter()
+        .min_by(|a, c| a.1.total_cmp(&c.1))
+        .map(|(ci, _)| *ci);
+    if found.len() < 2 {
+        return nearest;
+    }
+    let mut best: Option<(usize, f64)> = None;
+    for (ci, _) in &found {
+        let (Some(t), Some(curve)) = (shapes.get(text), shapes.get(*ci)) else {
+            continue;
+        };
+        let mut t = t.clone();
+        if !fit_text(&mut t, curve, fitted) {
+            continue;
+        }
+        let r = t.bounds();
+        let edges = [r.x0, r.y0, r.x1, r.y1];
+        if !edges.iter().all(|v| v.is_finite()) || r.width() <= 0.0 || r.height() <= 0.0 {
+            // No text engine to measure the letters.
+            return nearest;
+        }
+        let miss = (r.x0 - pb.x0).abs()
+            + (r.y0 - pb.y0).abs()
+            + (r.x1 - pb.x1).abs()
+            + (r.y1 - pb.y1).abs();
+        log::debug!("text on path: curve {ci} lays the letters out in {r:?}");
+        if best.is_none_or(|(_, m)| miss < m) {
+            best = Some((*ci, miss));
+        }
+    }
+    best.map(|(ci, _)| ci).or(nearest)
 }
 
 /// Where a fitted text lies along its path when the file's settings do
@@ -8122,6 +8194,66 @@ fn contour_effect(
         accel_objects: 0.0,
         accel_colors: 0.0,
     })
+}
+
+/// The characters' own outlines of a text whose object outline is
+/// dashed take its dashes when they are the same pen (width): the style
+/// string's outline gives no dash pattern that is read, and a text with
+/// a dashed outline opened with a solid one (#5138: a version 27 file
+/// whose outline record holds the dashes and whose characters' outline
+/// is the same 5.648 pt pen).
+fn dash_character_outlines(shape: &mut Shape) {
+    let Some(st) = shape.stroke.as_ref().filter(|st| !st.dash.is_empty()) else {
+        return;
+    };
+    let (dash, width) = (st.dash.clone(), st.width);
+    let ShapeKind::Text { spans, .. } = &mut shape.kind else {
+        return;
+    };
+    for sp in spans.iter_mut() {
+        if let Some(o) = sp.outline.as_mut() {
+            if o.dash.is_empty() && o.width > 0.0 && (o.width - width).abs() <= 0.01 * width.max(0.01) {
+                o.dash = dash.clone();
+            }
+        }
+    }
+}
+
+/// A style string whose members are all empty sections other than a
+/// fill, an outline or a transparency, as `{"halo":{}}`: it says nothing
+/// of a look, as the blend records of a version 27 file hold it (#5111).
+fn only_empty_sections(t: &str) -> bool {
+    let Some(inner) = t.strip_prefix('{').and_then(|t| t.strip_suffix('}')) else {
+        return false;
+    };
+    !inner.is_empty()
+        && inner.split(',').all(|m| {
+            m.split_once(':').is_some_and(|(k, v)| {
+                k.len() >= 2
+                    && k.starts_with('"')
+                    && k.ends_with('"')
+                    && !matches!(k, "\"fill\"" | "\"outline\"" | "\"transparency\"")
+                    && v == "{}"
+            })
+        })
+}
+
+/// The share of `path`'s length (0 its start, 1 its end) at the point of
+/// it nearest `p`, to a two-hundredth: where a blend's object sits on the
+/// path it follows (#5111).
+fn share_nearest(path: &BezPath, p: Point) -> f64 {
+    const SAMPLES: usize = 200;
+    let mut best = (f64::INFINITY, 0.0);
+    for k in 0..=SAMPLES {
+        let share = k as f64 / SAMPLES as f64;
+        if let Some((q, _)) = tracedraw_core::live::point_along(path, share) {
+            let d = (q - p).hypot();
+            if d < best.0 {
+                best = (d, share);
+            }
+        }
+    }
+    best.1
 }
 
 /// Where a blend's steps start on an end object, in its own coordinates:
@@ -9448,6 +9580,57 @@ fn grey_mask(f: &tracedraw_core::Fountain) -> Fill {
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
+
+    /// #5138: a character outline of the same pen as the text's dashed
+    /// object outline takes its dashes; another pen keeps its own.
+    #[test]
+    fn character_outlines_take_the_object_s_dashes() {
+        let mut pen = Stroke::new(Color::BLACK, 2.0);
+        let mut sp = TextSpan::new("A", "Arial", 12.0);
+        sp.outline = Some(pen.clone());
+        let mut other = TextSpan::new("B", "Arial", 12.0);
+        other.outline = Some(Stroke::new(Color::BLACK, 0.5));
+        let mut t = Shape::new(
+            tracedraw_core::ShapeId(1),
+            ShapeKind::Text {
+                spans: vec![sp, other],
+                origin: Point::ZERO,
+                frame: None,
+                align: tracedraw_core::TextAlign::Left,
+                para: Default::default(),
+                on_path: None,
+            },
+        );
+        pen.dash = vec![3.0, 1.0];
+        t.stroke = Some(pen);
+        dash_character_outlines(&mut t);
+        let ShapeKind::Text { spans, .. } = &t.kind else {
+            panic!("text");
+        };
+        assert_eq!(spans[0].outline.as_ref().map(|o| o.dash.clone()), Some(vec![3.0, 1.0]));
+        assert!(spans[1].outline.as_ref().is_some_and(|o| o.dash.is_empty()));
+    }
+
+    /// #5111: a blend record whose style string holds only empty
+    /// sections (`{"halo":{}}`) is still a blend; one with a look is not.
+    #[test]
+    fn empty_style_sections_say_nothing() {
+        assert!(only_empty_sections(r#"{"halo":{}}"#));
+        assert!(!only_empty_sections(r#"{"halo":{},"fill":{}}"#));
+        assert!(!only_empty_sections(r#"{"fill":{"type":"1"}}"#));
+        assert!(!only_empty_sections("{}"));
+        assert!(!only_empty_sections("halo"));
+    }
+
+    /// #5111: the share of a straight path nearest a point.
+    #[test]
+    fn a_point_sits_at_its_share_of_a_path() {
+        let mut p = BezPath::new();
+        p.move_to((0.0, 0.0));
+        p.line_to((100.0, 0.0));
+        assert!((share_nearest(&p, Point::new(25.0, 3.0)) - 0.25).abs() < 0.01);
+        assert!((share_nearest(&p, Point::new(120.0, 0.0)) - 1.0).abs() < 1e-9);
+    }
 
     /// #4899: a known low reading of free RAM is used as it is (only 0
     /// means unknown), and less free RAM never gives a larger budget.

@@ -3923,9 +3923,20 @@ fn blend(
     // by an even share and keeps its shape. Mixed point by point, as two
     // different outlines are, the steps shrank toward the middle and
     // turned unevenly, the first and last most of all (#1260).
+    // Nodes given in each object's own space that pair the copies node
+    // for node (the same nodes of the one outline) change nothing: two
+    // copies of one outline so paired, the second turned, shrank toward
+    // the middle of a blend along a path (#5111). Other pairings twist
+    // the steps (#597).
     let local = start.local_path();
+    let same_nodes = options.map_nodes.is_none_or(|m| {
+        m.start
+            .iter()
+            .zip(&m.end)
+            .all(|(p, q)| (*p - *q).hypot() < 1e-6)
+    });
     let turned =
-        (nodes.is_none() && local == end.local_path()).then(|| local.bounding_box().center());
+        (same_nodes && local == end.local_path()).then(|| local.bounding_box().center());
     let fa = start.fill.preview_color();
     let fb = end.fill.preview_color();
     // An outline on one object only: the steps take it, so a blend from
@@ -4030,7 +4041,12 @@ fn blend(
             .iter()
             .any(|e| matches!(e, PathEl::ClosePath));
         s.kind = ShapeKind::Path { path: geo, closed };
-        if let (Some(x), Some(y)) = (fa, fb) {
+        if let Some(f) = blend_fountains(&start.fill, &end.fill, tc as f32, options.color_blend) {
+            // Two fountain fills: each step a fountain between them, not
+            // one flat colour (#5111: steps between two balls shaded by
+            // radial fountains drew as flat discs).
+            s.fill = Fill::Fountain(f);
+        } else if let (Some(x), Some(y)) = (fa, fb) {
             s.fill = Fill::Solid(blend_color(x, y, tc as f32, options.color_blend));
         }
         if let (Some(st), Some(x), Some(y)) = (&mut s.stroke, ca, cb) {
@@ -4045,6 +4061,48 @@ fn blend(
         out.push(s);
     }
     out
+}
+
+/// The fill of a blend step `t` of the way from a fountain fill `a` to
+/// a fountain fill `b` of the same kind and number of colours: each
+/// colour, its place and opacity mixed, the angle, centre and edge pad
+/// too (#5111). `None` for other pairs, whose steps take one colour.
+fn blend_fountains(
+    a: &Fill,
+    b: &Fill,
+    t: f32,
+    how: ColorBlend,
+) -> Option<crate::style::Fountain> {
+    let (Fill::Fountain(fa), Fill::Fountain(fb)) = (a, b) else {
+        return None;
+    };
+    if fa.kind != fb.kind
+        || fa.stops.len() != fb.stops.len()
+        || fa.stops.is_empty()
+        || fa.handles.is_some() != fb.handles.is_some()
+    {
+        return None;
+    }
+    let tf = f64::from(t);
+    let mix = |x: f64, y: f64| x + (y - x) * tf;
+    let mut f = fa.clone();
+    for (s, e) in f.stops.iter_mut().zip(&fb.stops) {
+        s.color = blend_color(s.color, e.color, t, how);
+        s.pos = mix(s.pos, e.pos);
+        s.opacity += (e.opacity - s.opacity) * t;
+    }
+    f.angle = mix(fa.angle, fb.angle);
+    f.offset = Point::new(mix(fa.offset.x, fb.offset.x), mix(fa.offset.y, fb.offset.y));
+    f.edge_pad = mix(fa.edge_pad, fb.edge_pad);
+    if let (Some(ha), Some(hb)) = (fa.handles, fb.handles) {
+        let lp = |p: Point, q: Point| Point::new(mix(p.x, q.x), mix(p.y, q.y));
+        f.handles = Some(crate::style::FountainHandles {
+            start: lp(ha.start, hb.start),
+            end: lp(ha.end, hb.end),
+            skew: lp(ha.skew, hb.skew),
+        });
+    }
+    Some(f)
 }
 
 /// Where a step `to` of the way along a blend's path goes: the
@@ -8242,6 +8300,52 @@ mod tests {
         let mid = ev.above[1].bounds().center();
         let want = first.midpoint(end);
         assert!((mid - want).hypot() < 0.5, "{mid:?} not {want:?}");
+    }
+
+    /// #5111: steps between two objects shaded by fountain fills are
+    /// fountains between the two (they were one flat colour), and two
+    /// copies of one outline paired by given nodes keep their size.
+    #[test]
+    fn steps_between_fountains_are_fountains() {
+        use crate::style::{Fountain, FountainKind};
+        let mut a = rect_shape();
+        let white = Color::rgb8(255, 255, 255);
+        let red = Color::rgb8(255, 0, 0);
+        let blue = Color::rgb8(0, 0, 255);
+        a.fill = Fill::Fountain(Fountain::two(FountainKind::Radial, white, red, 0.0));
+        let mut b = a.clone();
+        b.id = crate::ShapeId(2);
+        b.fill = Fill::Fountain(Fountain::two(FountainKind::Radial, white, blue, 0.0));
+        b.transform = Affine::translate((100.0, 0.0));
+        let mut start = a.clone();
+        let size = a.page_path().bounding_box().width();
+        start.effects.push(Effect::Blend {
+            end: Box::new(b.clone()),
+            steps: 1,
+            accel_objects: 0.0,
+            accel_colors: 0.0,
+            rotation: 0.0,
+            path: None,
+            rotate_on_path: false,
+            end_id: Some(b.id),
+            options: BlendOptions {
+                map_nodes: Some(BlendNodes {
+                    start: [Point::new(0.0, 0.0), Point::new(20.0, 0.0)],
+                    end: [Point::new(0.0, 0.0), Point::new(20.0, 0.0)],
+                }),
+                ..Default::default()
+            },
+        });
+        let ev = evaluate(&start);
+        let step = ev.above.first().expect("a step");
+        let Fill::Fountain(f) = &step.fill else {
+            panic!("{:?}", step.fill);
+        };
+        assert_eq!(f.kind, FountainKind::Radial);
+        let [r, _, bl] = f.stops[1].color.to_rgb8();
+        assert!(r > 100 && bl > 100, "half way: {:?}", f.stops[1].color);
+        let w = step.page_path().bounding_box().width();
+        assert!((w - size).abs() < 0.5, "{w} not {size}");
     }
 
     /// A blend asking for more steps than the Blend tool offers draws
