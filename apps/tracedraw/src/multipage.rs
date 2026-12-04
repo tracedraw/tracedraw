@@ -1652,6 +1652,49 @@ mod tests {
         assert!(facing_layout(&[], PageId(1), GAP_MM, PageSide::Left).is_empty());
     }
 
+    /// #5121: turning the pages of facing pages with the page arrows
+    /// keeps the spreads in the same place on screen. The view was kept
+    /// from the page's own centre, so going from a right page to the next
+    /// spread's left page moved the spread a page width each time.
+    #[test]
+    fn facing_spreads_stay_in_place_when_turned() {
+        for same_view in [true, false] {
+            let mut app = App::headless();
+            app.show_welcome = false;
+            app.settings.same_view_on_every_page = same_view;
+            app.canvas_rect =
+                egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(1200.0, 700.0));
+            for _ in 0..6 {
+                app.add_page();
+            }
+            app.set_facing_pages(true, tracedraw_core::spreads::PageSide::Right);
+            app.page = app.doc().pages[1].id;
+            app.fit_pending = false;
+            app.view.zoom = 0.8;
+            app.view.origin = egui::pos2(400.0, 500.0);
+            let centre = |app: &App| {
+                let r = app.shown_spread_rect(app.page).expect("shown");
+                app.view.to_screen(r.center())
+            };
+            let first = centre(&app);
+            for i in 2..7 {
+                app.goto_page(i);
+                assert_eq!(app.page, app.doc().pages[i].id);
+                let now = centre(&app);
+                assert!(
+                    (now - first).length() < 1e-2,
+                    "page {} same_view {same_view}: {first:?} -> {now:?}",
+                    i + 1
+                );
+            }
+            for i in (1..6).rev() {
+                app.goto_page(i);
+                let now = centre(&app);
+                assert!((now - first).length() < 1e-2, "back to page {}: {now:?}", i + 1);
+            }
+        }
+    }
+
     /// An app with four pages, a rectangle on page 2 reaching over the
     /// spine onto page 3, page 2 current.
     fn facing_app() -> App {

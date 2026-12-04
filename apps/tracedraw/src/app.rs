@@ -8946,9 +8946,16 @@ impl App {
             return;
         }
         // A copy of an object of a merged group stays in that group, just
-        // over its original, and merges with the others (#4348).
+        // over its original, and merges with the others (#4348). So does
+        // a copy of an object inside the group in focus: put on the
+        // layer, it was outside the focus, faded and out of reach until
+        // focus mode was left (#5105).
+        let focus = self.focus_target();
+        let in_focus = |orig: ShapeId| {
+            focus.is_some_and(|f| f != orig && self.doc().ancestors(orig).contains(&f))
+        };
         for (orig, copy) in &pairs {
-            if self.merge_group_of(*orig).is_some() {
+            if self.merge_group_of(*orig).is_some() || in_focus(*orig) {
                 cmds.push(Command::PlaceBeside {
                     shapes: vec![*copy],
                     reference: *orig,
@@ -13491,7 +13498,10 @@ impl App {
         if new != self.page {
             self.page_views.insert(self.page, self.view);
         }
-        let left = self.page_rect();
+        // With facing pages the spread is what stays in place (#5121):
+        // kept from the page's own centre, the spread moved a page width
+        // on screen at each turn to the next spread.
+        let left = self.shown_spread_rect(self.page).unwrap_or_else(|| self.page_rect());
         self.page = new;
         self.selection.clear();
         self.selected_layers.clear();
@@ -13502,7 +13512,7 @@ impl App {
         // it was from the page's centre (#4538: it was kept from the top
         // left corner, so a page of another size jumped).
         let same_place = |app: &mut Self| {
-            let r = app.page_rect();
+            let r = app.shown_spread_rect(app.page).unwrap_or_else(|| app.page_rect());
             let z = app.view.zoom;
             let (lc, rc) = (left.center(), r.center());
             app.view.origin.x += (lc.x - rc.x) as f32 * z;

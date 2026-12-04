@@ -17,6 +17,11 @@ full, row-by-row status.
 - Combine (Ctrl+L) joins lines of text pasted from another program into one text, as it does texts typed here; each line was placed by its own move and the lines became curves (#5002).
 - Resample: the paper chosen under "Fit to" stays shown in the list while the size is the one it gave (#4880).
 - Arabic interface: menu items and menu titles show their words from right to left, and the letters of a menu title join (#5151).
+- Facing pages: turning the pages with the page arrows or Page Up and Page Down keeps the spreads in the same place on screen; each turn to the next spread moved it sideways by a page width (#5121).
+- Guidelines keep one thickness at display scales such as 125 % and 150 %: drawn in whole screen pixels, they no longer change between one and two pixels with the zoom and the scroll (#5123).
+- Print: turning off the preview beside the settings makes the dialog narrow again instead of keeping the empty room the preview took (#5124).
+- Focus mode: Duplicate on an object of the group in focus puts the copy in that group, over its original, so it can be picked and edited without leaving focus mode (#5105).
+- Linux: the Print dialog's Properties button opens TurboPrint's own window for a TurboPrint printer also where the printer's driver file can't be read by users; the printer's CUPS details (its model and device) now tell it (#4969).
 
 ## 0.58.0 (2026-12-04)
 

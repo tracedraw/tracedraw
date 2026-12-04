@@ -7903,6 +7903,7 @@ fn print_dialog(app: &mut App, ctx: &Context, st: &mut PrintState, close: &mut b
         // Look again shortly while the list is read.
         ctx.request_repaint_after(std::time::Duration::from_millis(100));
     }
+    let preview_was = app.settings.printing.inline_preview;
     window(ctx, tr("dialog.print")).show(ctx, |ui| {
         let issues = if app.settings.printing.preflight {
             st.preflight
@@ -8058,6 +8059,11 @@ fn print_dialog(app: &mut App, ctx: &Context, st: &mut PrintState, close: &mut b
     });
     if *close || !app.settings.printing.inline_preview {
         app.print_inline = None;
+    }
+    // The preview pane turned off: the dialog fits the settings again
+    // instead of keeping the room the pane took (#5124).
+    if preview_was && !app.settings.printing.inline_preview {
+        crate::ui::chrome::forget_widest(ctx, tr("dialog.print"));
     }
     // The tiles on the page stay after the dialog closes, until turned
     // off here (#4562).

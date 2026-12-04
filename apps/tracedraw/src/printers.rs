@@ -255,7 +255,21 @@ pub fn starting_printer(remembered: Option<&str>, printers: &[Printer]) -> Optio
 /// the printer's page of the CUPS web interface in the browser.
 #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
 pub fn properties_command(printer: &str) -> (String, Vec<String>) {
-    let driver = std::fs::read(format!("/etc/cups/ppd/{printer}.ppd")).unwrap_or_default();
+    let mut driver = std::fs::read(format!("/etc/cups/ppd/{printer}.ppd")).unwrap_or_default();
+    // The PPD files are readable by the print system only on many
+    // distributions (root:lp, 0640), so the driver was never seen and a
+    // TurboPrint printer still opened the CUPS page (#4969): CUPS also
+    // tells the printer's make and model and its device to anyone.
+    if !cfg!(any(target_os = "windows", target_os = "macos")) {
+        if let Ok(out) = std::process::Command::new("lpoptions")
+            .args(["-p", printer])
+            .env("LC_ALL", "C")
+            .output()
+        {
+            driver.push(b'\n');
+            driver.extend_from_slice(&out.stdout);
+        }
+    }
     properties_command_with(printer, &driver, &on_path)
 }
 
@@ -269,24 +283,30 @@ const SETTINGS_TOOL: &str = "system-config-printer";
 /// CUPS page is the last resort: the user wanted the driver's window.
 struct DesktopTool {
     program: &'static str,
-    /// The words the printer's PPD file holds when the tool is the
-    /// driver's own; empty for a tool for every printer.
-    driver: &'static [u8],
+    /// Words one of which the printer's PPD file or its CUPS attributes
+    /// hold when the tool is the driver's own (its name, its backend's
+    /// device address); empty for a tool for every printer.
+    driver: &'static [&'static [u8]],
     /// Whether the printer's name follows the arguments.
     names_printer: bool,
     args: &'static [&'static str],
 }
 
 const DESKTOP_TOOLS: [DesktopTool; 4] = [
-    DesktopTool { program: "turboprint", driver: b"TurboPrint", names_printer: false, args: &[] },
+    DesktopTool {
+        program: "turboprint",
+        driver: &[b"TurboPrint", b"turboprint", b"tpu:/"],
+        names_printer: false,
+        args: &[],
+    },
     DesktopTool {
         program: SETTINGS_TOOL,
-        driver: b"",
+        driver: &[],
         names_printer: true,
         args: &["--configure-printer"],
     },
-    DesktopTool { program: "configure-printer", driver: b"", names_printer: true, args: &[] },
-    DesktopTool { program: "gnome-control-center", driver: b"", names_printer: false, args: &["printers"] },
+    DesktopTool { program: "configure-printer", driver: &[], names_printer: true, args: &[] },
+    DesktopTool { program: "gnome-control-center", driver: &[], names_printer: false, args: &["printers"] },
 ];
 
 /// Whether `program` is on the PATH (never looked for on Windows or
@@ -325,7 +345,10 @@ fn properties_command_with(
         );
     }
     let for_printer = |t: &DesktopTool| {
-        t.driver.is_empty() || driver.windows(t.driver.len()).any(|w| w == t.driver)
+        t.driver.is_empty()
+            || t.driver
+                .iter()
+                .any(|word| driver.windows(word.len()).any(|w| w == *word))
     };
     if let Some(t) = DESKTOP_TOOLS
         .iter()
@@ -1803,6 +1826,14 @@ mod tests {
             let all = |_: &str| true;
             let ppd = b"*PPD-Adobe: \"4.3\"\n*Manufacturer: \"TurboPrint\"\n";
             assert_eq!(properties_command_with("Epson", ppd, &all).0, "turboprint");
+            // The PPD file unreadable: what `lpoptions -p` tells of the
+            // printer (its model, its TurboPrint device) is enough.
+            let cups = b"\ndevice-uri=tpu://Epson/USB printer-make-and-model='Epson XP-950 TurboPrint' printer-type=8564756";
+            assert_eq!(properties_command_with("Epson", cups, &all).0, "turboprint");
+            let uri_only = b"\ndevice-uri=tpu://Epson/USB printer-make-and-model='Epson XP-950'";
+            assert_eq!(properties_command_with("Epson", uri_only, &all).0, "turboprint");
+            let other = b"\ndevice-uri=usb://HP/LaserJet printer-make-and-model='HP LaserJet'";
+            assert_eq!(properties_command_with("HP", other, &all).0, "system-config-printer");
             assert_eq!(properties_command_with("Epson", b"", &all).0, "system-config-printer");
             assert_eq!(
                 properties_command_with("Epson", b"", &|p| p == "configure-printer"),

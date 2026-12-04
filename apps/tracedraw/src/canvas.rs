@@ -4860,6 +4860,16 @@ fn flatten_seen(path: &BezPath, view: &View, seen: Rect) -> Vec<Vec<Pos2>> {
     out
 }
 
+/// For straight guidelines at `ppp` screen pixels per interface point:
+/// the snap of a coordinate (points) to the screen pixel it falls in, and
+/// the line's width in points, a whole number of screen pixels (one at
+/// 100 % and 125 %, two from 150 %), the same wherever the line falls.
+fn guide_pixel_grid(ppp: f32) -> (impl Fn(f32) -> f32, f32) {
+    let ppp = if ppp.is_finite() && ppp > 0.0 { ppp } else { 1.0 };
+    let width = ppp.round().max(1.0) / ppp;
+    (move |v: f32| (v * ppp).floor() / ppp, width)
+}
+
 /// A line of `pattern` (on and off lengths in pixels; empty for solid).
 /// Horizontal and vertical lines are drawn on whole pixels.
 fn pattern_line(painter: &Painter, a: Pos2, b: Pos2, color: Color32, pattern: &[f32]) {
@@ -4867,6 +4877,11 @@ fn pattern_line(painter: &Painter, a: Pos2, b: Pos2, color: Color32, pattern: &[
     let axis = (a.x - b.x).abs() < 0.01 || (a.y - b.y).abs() < 0.01;
     if axis && len > 0.0 {
         let mut px = crate::ui::rulers::Pixels::default();
+        // Whole screen pixels, not interface points: at a display scale
+        // such as 125 % a point-wide line covered one pixel or two by
+        // where it fell, so guidelines changed thickness with the zoom
+        // and the scroll (#5123).
+        let (snap, width) = guide_pixel_grid(painter.pixels_per_point());
         let dir = (b - a) / len;
         let mut t = 0.0;
         let mut i = 0;
@@ -4881,11 +4896,11 @@ fn pattern_line(painter: &Painter, a: Pos2, b: Pos2, color: Color32, pattern: &[
                 let p1 = a + dir * (t + l).min(len);
                 let r = ERect::from_two_pos(p0, p1);
                 let r = if (a.x - b.x).abs() < 0.01 {
-                    let x = r.min.x.floor();
-                    ERect::from_min_max(Pos2::new(x, r.min.y), Pos2::new(x + 1.0, r.max.y))
+                    let x = snap(r.min.x);
+                    ERect::from_min_max(Pos2::new(x, r.min.y), Pos2::new(x + width, r.max.y))
                 } else {
-                    let y = r.min.y.floor();
-                    ERect::from_min_max(Pos2::new(r.min.x, y), Pos2::new(r.max.x, y + 1.0))
+                    let y = snap(r.min.y);
+                    ERect::from_min_max(Pos2::new(r.min.x, y), Pos2::new(r.max.x, y + width))
                 };
                 px.rect(r, color);
             }
@@ -5889,6 +5904,27 @@ mod node_look_tests {
 
 #[cfg(test)]
 mod tests {
+    use super::guide_pixel_grid;
+
+    /// #5123: straight guidelines cover the same whole number of screen
+    /// pixels wherever they fall, at every display scale.
+    #[test]
+    fn guidelines_keep_one_thickness_at_any_scale() {
+        for ppp in [1.0f32, 1.25, 1.5, 1.75, 2.0, 2.5] {
+            let (snap, width) = guide_pixel_grid(ppp);
+            let want = ppp.round().max(1.0);
+            for k in 0..400 {
+                let v = 13.0 + k as f32 * 0.37;
+                let x0 = snap(v) * ppp;
+                let x1 = (snap(v) + width) * ppp;
+                assert!((x0 - x0.round()).abs() < 1e-3, "ppp {ppp}: starts at {x0}");
+                assert!((x1 - x0 - want).abs() < 1e-3, "ppp {ppp}: {} px", x1 - x0);
+            }
+        }
+        let (snap, width) = guide_pixel_grid(f32::NAN);
+        assert_eq!((snap(3.6), width), (3.0, 1.0));
+    }
+
     use super::*;
 
     /// The whole-path flattening the outline distance and nearest point
