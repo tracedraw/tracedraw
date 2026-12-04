@@ -77,6 +77,9 @@ pub struct FontSystem {
     /// The face drawing a letter the span's own face lacks, by letter and
     /// style (`None`: no face has it).
     fallbacks: Mutex<HashMap<(char, bool, bool), Option<fontdb::ID>>>,
+    /// The general stand-in for a missing family by style (see
+    /// [`FontSystem::text_face`]).
+    text_faces: Mutex<HashMap<(bool, bool), Option<fontdb::ID>>>,
     /// Counts the times fonts were added, so views drawn with stand-ins
     /// know to draw again.
     generation: AtomicU64,
@@ -1471,6 +1474,93 @@ pub(crate) fn has_outlines(face: &ttf_parser::Face) -> bool {
     t.glyf.is_some() || t.cff.is_some() || t.cff2.is_some()
 }
 
+/// Sans-serif families found on many computers, tried in turn for text
+/// in a family that is missing with none of its stand-ins installed.
+const TEXT_FACES: &[&str] = &[
+    "Noto Sans",
+    "Open Sans",
+    "Roboto",
+    "Ubuntu",
+    "Cantarell",
+    "Droid Sans",
+    "Verdana",
+    "Segoe UI",
+    "Helvetica",
+    "Helvetica Neue",
+    "FreeSans",
+    "Bitstream Vera Sans",
+];
+
+/// The face draws the basic Latin letters as outlines.
+fn draws_latin(db: &fontdb::Database, id: fontdb::ID) -> bool {
+    db.with_face_data(id, |d, i| {
+        ttf_parser::Face::parse(d, i)
+            .ok()
+            .filter(has_outlines)
+            .is_some_and(|f| "AZaz09".chars().all(|c| face_glyph(&f, c).is_some()))
+    })
+    .unwrap_or(false)
+}
+
+/// See [`FontSystem::text_face`]: the first of [`TEXT_FACES`] installed
+/// that draws Latin letters, else the system's sans-serif face, else the
+/// first face that draws them, upright (or italic, as asked) of the
+/// weight asked for when there is one; `None` when no face does.
+fn find_text_face(db: &fontdb::Database, bold: bool, italic: bool) -> Option<fontdb::ID> {
+    let weight = if bold {
+        fontdb::Weight::BOLD
+    } else {
+        fontdb::Weight::NORMAL
+    };
+    let style = if italic {
+        fontdb::Style::Italic
+    } else {
+        fontdb::Style::Normal
+    };
+    let query = |family: fontdb::Family| {
+        db.query(&fontdb::Query {
+            families: &[family],
+            weight,
+            stretch: fontdb::Stretch::Normal,
+            style,
+        })
+    };
+    let named = TEXT_FACES
+        .iter()
+        .map(|n| fontdb::Family::Name(n))
+        .chain([fontdb::Family::SansSerif]);
+    for family in named {
+        if let Some(id) = query(family).filter(|id| draws_latin(db, *id)) {
+            return Some(id);
+        }
+    }
+    // Lower is better: a sans-serif of the style asked for, then any
+    // face of that style, then any face.
+    let rank = |f: &fontdb::FaceInfo| {
+        let fits = (f.style == fontdb::Style::Normal) != italic && (f.weight.0 >= 600) == bold;
+        let sans = f.families.iter().any(|(n, _)| {
+            let n = n.to_lowercase();
+            n.contains("sans") && !n.contains("mono")
+        });
+        match (fits, sans) {
+            (true, true) => 0,
+            (true, false) => 1,
+            _ => 2,
+        }
+    };
+    let mut best: Option<(u8, fontdb::ID)> = None;
+    for f in db.faces() {
+        let r = rank(f);
+        if best.is_none_or(|(b, _)| r < b) && draws_latin(db, f.id) {
+            if r == 0 {
+                return Some(f.id);
+            }
+            best = Some((r, f.id));
+        }
+    }
+    best.map(|(_, id)| id)
+}
+
 /// A letter of a symbol-encoded family as the character it draws; others
 /// unchanged.
 pub fn symbol_to_unicode(c: char) -> char {
@@ -2715,6 +2805,7 @@ impl FontSystem {
             offered: RwLock::new(Vec::new()),
             requests: Mutex::new((Vec::new(), Vec::new())),
             fallbacks: Mutex::new(HashMap::new()),
+            text_faces: Mutex::new(HashMap::new()),
             generation: AtomicU64::new(0),
             legacy: RwLock::new(legacy),
             chosen: RwLock::new(HashMap::new()),
@@ -2827,6 +2918,9 @@ impl FontSystem {
             c.clear();
         }
         if let Ok(mut f) = self.fallbacks.lock() {
+            f.clear();
+        }
+        if let Ok(mut f) = self.text_faces.lock() {
             f.clear();
         }
         self.generation.fetch_add(1, Ordering::Relaxed);
@@ -3876,7 +3970,6 @@ impl FontSystem {
         fams.extend([
             fontdb::Family::Name("DejaVu Sans"),
             fontdb::Family::Name("Arial"),
-            fontdb::Family::SansSerif,
         ]);
         let q = fontdb::Query {
             families: &fams,
@@ -3885,8 +3978,36 @@ impl FontSystem {
             style,
         };
         db.query(&q)
+            .or_else(|| self.text_face(&db, bold, italic))
+            // No face draws letters: anything rather than nothing.
             .or_else(|| db.faces().next().map(|f| f.id))
             .map(|id| (id, target))
+    }
+
+    /// The face that draws text in a family neither installed nor stood
+    /// in for by one of [`substitutes`]: a sans-serif face that draws
+    /// letters as outlines, worked out once (until fonts change). It was
+    /// the database's default sans-serif name, which is Arial and so not
+    /// there either, and then the first face loaded, whichever that was:
+    /// on a computer with thousands of fonts that could be a colour emoji
+    /// or symbol font, so that every letter of the text was looked for in
+    /// the other fonts and the drawing named it as Arial's stand-in
+    /// (#4636).
+    fn text_face(&self, db: &fontdb::Database, bold: bool, italic: bool) -> Option<fontdb::ID> {
+        let key = (bold, italic);
+        if let Some(hit) = self
+            .text_faces
+            .lock()
+            .ok()
+            .and_then(|m| m.get(&key).copied())
+        {
+            return hit;
+        }
+        let found = find_text_face(db, bold, italic);
+        if let Ok(mut m) = self.text_faces.lock() {
+            m.insert(key, found);
+        }
+        found
     }
 
     /// The face of `family` itself that draws its text, with the weight
@@ -12870,6 +12991,36 @@ mod tests {
         if let Some(installed) = f.families().first() {
             assert_eq!(f.substitute(installed), None);
         }
+    }
+
+    /// With neither the missing family nor any of its stand-ins
+    /// installed, text is drawn with a face that draws its letters, not
+    /// with the first font loaded: on a computer with thousands of fonts
+    /// that was a symbol or colour emoji font, every letter was looked
+    /// for in the other fonts, and Arial was said to be drawn with it
+    /// (#4636).
+    #[test]
+    fn a_missing_family_with_no_stand_in_is_drawn_with_a_font_of_letters() {
+        const TEST_SYMBOL: &[u8] = include_bytes!("../testdata/TestSymbol.ttf");
+        let f = system_with(&[TEST_SYMBOL, QUICKSAND]);
+        let letters = system_with(&[QUICKSAND]).families()[0].clone();
+        assert!(f.has_family("TestSymbol"));
+        for family in ["Arial", "Unknown Face 4636"] {
+            assert_eq!(f.substitute(family).as_deref(), Some(letters.as_str()));
+            for (bold, italic) in [(false, false), (true, false), (false, true)] {
+                let id = f.face_for(family, bold, italic).expect("face");
+                let db = f.db();
+                let face = db.face(id).expect("info");
+                assert!(face.families.iter().any(|(n, _)| *n == letters), "{family}");
+            }
+        }
+        // The text keeps one face: none of its letters is looked up
+        // elsewhere.
+        let id = f.face_for("Arial", false, false).expect("face");
+        assert_eq!(f.coverage_runs(id, "Proprietor 350/-", false, false).len(), 1);
+        // Only a symbol font: it is still used rather than nothing.
+        let only = system_with(&[TEST_SYMBOL]);
+        assert_eq!(only.substitute("Arial").as_deref(), Some("TestSymbol"));
     }
 
     #[test]

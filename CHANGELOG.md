@@ -6,6 +6,7 @@ full, row-by-row status.
 
 ## Unreleased
 
+- Fonts: text in a family that is not installed, with none of its usual stand-ins installed either, is drawn with a font that has letters (a sans-serif when there is one); it took the first font loaded, which on a computer with many fonts could be a colour emoji or symbol font, so every letter was looked up in the other fonts and Arial was said to be drawn with the emoji font (#4636).
 - Gradient fill: Sharp in the blend settings draws the colours with no blends, each node's colour up to a hard edge half way to the next node; the midpoints and the acceleration move the edges, and SVG, PDF and the other exports keep them hard (#5192).
 - Text > Baseline > Align Text Baselines and Align Text Tops line the selected texts up with the last selected one by their first baselines or by the tops of their first lines, whatever letters they hold; other objects go by their bottom or top edge (#5192).
 - Options > General: Only one TraceDraw at a time (off by default): starting TraceDraw again, with files or without, brings the running window to the front instead of opening another; `--new-instance` still opens another window (#5188).
