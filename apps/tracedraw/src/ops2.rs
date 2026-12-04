@@ -2402,6 +2402,22 @@ impl App {
         self.status = tr("status.pattern_created");
     }
 
+    /// The selected objects become a vector pattern fill that the pattern
+    /// lists offer, without changing the default fill: the objects drawn
+    /// next keep their own fill (the Shape Generator's Make Pattern Fill,
+    /// #4901). False with nothing selected.
+    pub fn make_vector_pattern_from_selection(&mut self) -> bool {
+        let shapes = self.selected_shapes();
+        if shapes.is_empty() {
+            return false;
+        }
+        let fill = Fill::Pattern(tracedraw_core::Pattern::vector_from_shapes(&shapes));
+        self.made_patterns.retain(|f| *f != fill);
+        self.made_patterns.push(fill);
+        self.status = tr("status.pattern_made");
+        true
+    }
+
     /// Edit > Copy Properties From (Ctrl+Shift+A): the dialog that asks
     /// what to copy; its OK waits for a click on the object to copy from
     /// (#1345).

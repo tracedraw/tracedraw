@@ -33675,3 +33675,83 @@ fn a_right_click_on_typed_text_keeps_its_selection() {
     assert!(app.context_menu.is_some(), "the menu opens");
     assert!(app.editing_text(), "the text's own menu");
 }
+
+/// D#5149: two objects selected by a box drag and C pressed in the same
+/// frame as the release: the key waits for the selection the release
+/// makes, so the two line up on the last one instead of the first
+/// going to the page's centre on its own.
+#[test]
+fn an_align_key_right_after_a_selecting_release_aligns_the_new_selection() {
+    let (ctx, mut app, a) = setup();
+    let b = app
+        .new_shape(ShapeKind::Rect {
+            rect: Rect::new(110.0, 60.0, 150.0, 90.0),
+            radius: 0.0,
+            corners: None,
+        })
+        .expect("rect");
+    app.select(vec![a]);
+    frame(&ctx, &mut app, Vec::new(), Modifiers::NONE);
+    let centre_x = |app: &App, id: ShapeId| {
+        app.doc().find_shape(id).expect("shape").bounds().center().x
+    };
+    let (ax, bx) = (centre_x(&app, a), centre_x(&app, b));
+    // A box round both, from an empty place.
+    let from = app.view.to_screen(Point::new(0.0, 120.0));
+    let to = app.view.to_screen(Point::new(170.0, 0.0));
+    frame(&ctx, &mut app, vec![Event::PointerMoved(from)], Modifiers::NONE);
+    frame(
+        &ctx,
+        &mut app,
+        vec![button(from, true, PointerButton::Primary, Modifiers::NONE)],
+        Modifiers::NONE,
+    );
+    for k in 1..=4 {
+        let at = from + (to - from) * (k as f32 / 4.0);
+        frame(&ctx, &mut app, vec![Event::PointerMoved(at)], Modifiers::NONE);
+    }
+    frame(
+        &ctx,
+        &mut app,
+        vec![
+            button(to, false, PointerButton::Primary, Modifiers::NONE),
+            key(egui::Key::C, Modifiers::NONE),
+            key_up(egui::Key::C, Modifiers::NONE),
+        ],
+        Modifiers::NONE,
+    );
+    frame(&ctx, &mut app, Vec::new(), Modifiers::NONE);
+    frame(&ctx, &mut app, Vec::new(), Modifiers::NONE);
+    assert_eq!(app.selection.len(), 2, "both selected");
+    let (na, nb) = (centre_x(&app, a), centre_x(&app, b));
+    assert!((na - nb).abs() < 1e-6, "lined up: {na} {nb}");
+    let page_x = app.page_rect().center().x;
+    // On one of the two objects' old centres, not the page's.
+    assert!(
+        (na - ax).abs() < 1e-6 || (na - bx).abs() < 1e-6,
+        "{na} not {ax} or {bx} (page {page_x})"
+    );
+}
+
+/// #5031: deleting every node of a curve deletes the curve, rather than
+/// leaving an empty curve of no nodes at the origin; one undo brings it
+/// back.
+#[test]
+fn deleting_every_node_deletes_the_curve() {
+    let (ctx, mut app, id) = setup();
+    app.convert_to_curves();
+    app.set_tool(Tool::Shape);
+    frame(&ctx, &mut app, Vec::new(), Modifiers::NONE);
+    let all: Vec<usize> = match app.doc().find_shape(id).map(|s| s.kind.clone()) {
+        Some(ShapeKind::Path { path, .. }) => {
+            tracedraw_core::nodes::node_points(&path).map(|(i, _)| i).collect()
+        }
+        other => panic!("not a curve: {other:?}"),
+    };
+    app.node_selection = all.into_iter().map(|i| (id, i)).collect();
+    app.delete_selected_nodes();
+    assert!(app.doc().find_shape(id).is_none(), "the curve is gone");
+    assert!(app.selection.is_empty());
+    app.undo();
+    assert!(app.doc().find_shape(id).is_some(), "back with one undo");
+}

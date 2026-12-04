@@ -1817,20 +1817,37 @@ impl App {
             by_shape.entry(id).or_default().push(i);
         }
         let mut cmds = Vec::new();
+        let mut gone: Vec<ShapeId> = Vec::new();
         for (id, idxs) in by_shape {
             let Some((path, closed, _)) = self.path_of(id) else {
                 continue;
             };
+            let left = nodes::delete_nodes(&path, &idxs);
+            // A curve left with no node at all draws nothing: the object
+            // goes rather than staying as an empty curve at the origin
+            // (#5031).
+            if !left.elements().iter().any(|e| matches!(e, PathEl::MoveTo(_))) {
+                gone.push(id);
+                continue;
+            }
             cmds.push(Command::SetShapeKind {
                 shape: id,
                 kind: ShapeKind::Path {
-                    path: nodes::delete_nodes(&path, &idxs),
+                    path: left,
                     closed,
                 },
             });
         }
+        if !gone.is_empty() {
+            cmds.push(Command::DeleteShapes {
+                shapes: gone.clone(),
+            });
+        }
         if !cmds.is_empty() {
             let _ = self.engine.run_batch("Delete Nodes", &cmds);
+            if !gone.is_empty() {
+                self.engine.document().retain_existing(&mut self.selection);
+            }
         }
         self.node_selection.clear();
     }

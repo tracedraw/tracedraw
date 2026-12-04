@@ -514,14 +514,7 @@ impl App {
     /// The guidelines that cut the objects with Use Guidelines on: those
     /// the page shows (#3558).
     pub fn builder_lines(&self) -> Vec<tracedraw_core::document::GuideLine> {
-        let mut lines = Vec::new();
-        if self.builder.use_guides {
-            lines = self.shown_guide_lines();
-        }
-        // Only a grid the page shows cuts, as with guidelines (#4682).
-        if self.builder.use_grid && self.show_grid {
-            lines.extend(self.builder_grid_lines());
-        }
+        let mut lines = self.builder_lines_off_page();
         if self.builder.use_page {
             use tracedraw_core::document::GuideLine;
             let r = self.page_rect();
@@ -535,13 +528,24 @@ impl App {
         lines
     }
 
+    /// The guidelines and grid lines that cut with the property bar's
+    /// choices, without the page's edges.
+    fn builder_lines_off_page(&self) -> Vec<tracedraw_core::document::GuideLine> {
+        let mut lines = Vec::new();
+        if self.builder.use_guides {
+            lines = self.shown_guide_lines();
+        }
+        // Only a grid the page shows cuts, as with guidelines (#4682).
+        if self.builder.use_grid && self.show_grid {
+            lines.extend(self.builder_grid_lines());
+        }
+        lines
+    }
+
     /// The document grid's lines over the page and the selected objects,
     /// through the grid's origin at its spacing (#4390). None when the
     /// grid is so fine that more than 400 lines a side would cross them.
     pub fn builder_grid_lines(&self) -> Vec<tracedraw_core::document::GuideLine> {
-        use tracedraw_core::document::GuideLine;
-        let g = self.doc().metadata.grid;
-        let o = self.grid_origin();
         let mut r = self.page_rect();
         for q in self.builder_pieces() {
             let b = q.area.bounding_box();
@@ -555,6 +559,32 @@ impl App {
                 r = r.union(b);
             }
         }
+        // The part of the window shown too, so the grid cuts off the page
+        // as it does on it: lines over the page alone left the places
+        // round it with only some of the grid's directions, cells of the
+        // wrong shape (#5038). Too many lines that way: the page and the
+        // selection only.
+        let seen = self
+            .view
+            .visible_page_rect(self.canvas_rect)
+            .intersect(self.builder_guide_bounds());
+        if seen.width() > 1e-6 && seen.height() > 1e-6 && seen.union(r) != r {
+            let lines = self.builder_grid_lines_over(r.union(seen));
+            if !lines.is_empty() {
+                return lines;
+            }
+        }
+        self.builder_grid_lines_over(r)
+    }
+
+    /// The document grid's lines across `r` (see [`Self::builder_grid_lines`]).
+    fn builder_grid_lines_over(
+        &self,
+        r: tracedraw_core::geometry::Rect,
+    ) -> Vec<tracedraw_core::document::GuideLine> {
+        use tracedraw_core::document::GuideLine;
+        let g = self.doc().metadata.grid;
+        let o = self.grid_origin();
         // An angled grid (isometric and the like, from the Grid panel):
         // its own lines, slanted, and its third direction. Only the
         // straight lines of the plain grid cut before (#4743).
@@ -621,7 +651,36 @@ impl App {
             .map(|q| polygon(&q.area))
             .collect();
         let open: Vec<BezPath> = self.builder_open_lines().into_iter().map(|(_, o)| o).collect();
-        let lines = self.builder_lines();
+        let page = self.page_rect();
+        let part = if self.builder.use_page && !page.contains(p) {
+            // Off the page, its edges do not run on as lines across the
+            // drawing: the part is found without them and the page cut
+            // out of it (#5037: the edges cut objects and rooms far off
+            // the page).
+            let lines = self.builder_lines_off_page();
+            let part = self.builder_part_among(&areas, &open, &lines, p)?;
+            overlay_parts(&part, &page.to_path(1e-3), Op::Trim)
+                .into_iter()
+                .find(|q| inside(q, p))?
+        } else {
+            self.builder_part_among(&areas, &open, &self.builder_lines(), p)?
+        };
+        *self.builder.hover.borrow_mut() = Some(Hover {
+            key,
+            part: part.clone(),
+        });
+        Some(part)
+    }
+
+    /// The part under `p` that the selected `areas` and open curves
+    /// `open` and the cutting `lines` make.
+    fn builder_part_among(
+        &self,
+        areas: &[BezPath],
+        open: &[BezPath],
+        lines: &[tracedraw_core::document::GuideLine],
+        p: Point,
+    ) -> Option<BezPath> {
         // Nothing selected to cut, Use Guidelines on: the rooms the
         // guidelines close in are the parts (#4123).
         let part = if areas.is_empty() && open.is_empty() {
@@ -640,10 +699,6 @@ impl App {
                 },
             }
         };
-        *self.builder.hover.borrow_mut() = Some(Hover {
-            key,
-            part: part.clone(),
-        });
         Some(part)
     }
 
@@ -2275,6 +2330,73 @@ mod tests {
             .builder_part_at(Point::new(r.x0 + 1.0, r.center().y))
             .expect("half the page");
         assert!((area(&half) - r.area() / 2.0).abs() < 1e-3, "{}", area(&half));
+    }
+
+    /// #5037: with Use Page on, the page's edges cut only along the
+    /// page: an object off the page, beside its corner, is not cut where
+    /// an edge would run on past the page.
+    #[test]
+    fn use_page_edges_do_not_run_on_past_the_page() {
+        let mut app = App::headless();
+        let r = app.page_rect();
+        // Right of the page, across the line of its top edge.
+        let a = square(&mut app, r.x1 + 10.0, r.y1 - 10.0, r.x1 + 30.0, r.y1 + 10.0);
+        app.select(vec![a]);
+        app.set_tool(Tool::ShapeBuilder);
+        app.builder.use_page = true;
+        let p = Point::new(r.x1 + 20.0, r.y1 + 5.0);
+        let whole = app.builder_part_at(p).expect("the square");
+        assert!((area(&whole) - 400.0).abs() < 1e-6, "{}", area(&whole));
+        // Running onto the page, it is still cut at the page's edge.
+        let b = square(&mut app, r.x1 - 10.0, r.y1 - 30.0, r.x1 + 10.0, r.y1 - 20.0);
+        app.select(vec![b]);
+        let off = app
+            .builder_part_at(Point::new(r.x1 + 5.0, r.y1 - 25.0))
+            .expect("its part off the page");
+        assert!((area(&off) - 100.0).abs() < 1e-6, "{}", area(&off));
+    }
+
+    /// #5038: Use Grid cuts by the grid off the page too, as far as the
+    /// window shows: a cell off the page, with nothing selected, is one
+    /// cell, also for an isometric grid.
+    #[test]
+    fn use_grid_makes_whole_cells_off_the_page() {
+        use tracedraw_core::document::{GridKind, GridMode};
+        let mut app = App::headless();
+        app.set_tool(Tool::ShapeBuilder);
+        app.builder.use_grid = true;
+        app.show_grid = true;
+        app.canvas_rect = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1600.0, 1000.0));
+        let page = app.page_rect();
+        app.view.fit(page.inflate(page.width(), page.height()), app.canvas_rect);
+        let seen = app.view.visible_page_rect(app.canvas_rect);
+        assert!(seen.x0 < page.x0 - 50.0, "{seen:?}");
+        let g = app.doc().metadata.grid;
+        let o = app.grid_origin();
+        let q = Point::new(
+            o.x + ((page.x0 - 60.0 - o.x) / g.spacing_x).floor() * g.spacing_x + 0.37 * g.spacing_x,
+            o.y + ((page.y0 - 60.0 - o.y) / g.spacing_y).floor() * g.spacing_y + 0.41 * g.spacing_y,
+        );
+        let cell = app.builder_part_at(q).expect("a grid cell off the page");
+        assert!((area(&cell) - g.spacing_x * g.spacing_y).abs() < 1e-6, "{}", area(&cell));
+        // An isometric grid: a cell off the page is as big as one on it.
+        let mut grid = app.doc().metadata.grid;
+        grid.mode = GridMode::Advanced;
+        grid.kind = GridKind::Isometric;
+        grid.third_axis = true;
+        let mut meta = app.doc().metadata.clone();
+        meta.grid = grid;
+        app.run(Command::SetMetadata { metadata: meta });
+        let on = app.builder_part_at(page.center()).expect("a cell on the page");
+        let off = app
+            .builder_part_at(Point::new(page.x0 - 63.3, page.y0 - 61.7))
+            .expect("a cell off the page");
+        assert!(
+            (area(&on) - area(&off)).abs() < 1e-3 * area(&on).max(1.0),
+            "{} vs {}",
+            area(&on),
+            area(&off)
+        );
     }
 
     /// With Use Guidelines on and an object still selected, a room of

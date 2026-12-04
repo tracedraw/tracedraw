@@ -890,15 +890,6 @@ fn draw_page_margins(app: &App, painter: &Painter) {
 
 /// The page border and the bleed line: those drawn under the drawing
 /// (`above` false), or those Options asks over it (`above` true, #4527).
-/// Whether the current page has a background of its own, drawn in the
-/// page's picture.
-pub(crate) fn page_has_background(app: &App) -> bool {
-    app.doc()
-        .pages
-        .get(app.page_index())
-        .is_some_and(|p| p.background.is_some())
-}
-
 fn paint_border_and_bleed(app: &App, painter: &Painter, paper: ERect, shown: Rect, above: bool) {
     if app.show_page_border && app.settings.page_border_above == above {
         page_frame(painter, paper, page_border_stroke(app));
@@ -1172,15 +1163,6 @@ fn draw_page(app: &App, painter: &Painter, rect: ERect, preview: Option<Affine>)
         }
         painter.rect_filled(paper, 0.0, Tokens::PAGE);
         paint_border_and_bleed(app, painter, paper, shown, false);
-        if app.show_printable_area {
-            // Printable area: the page minus the printer's hard margins, as
-            // the system reports them, else a typical 5 mm (#1924).
-            let r = view.rect_to_screen(printable_rect(app, shown));
-            dashed_rect(painter, r, Tokens::text_dim());
-        }
-        if let Some((t, k)) = &app.print_tiles {
-            paint_print_tiles(painter, view, t, *k, shown);
-        }
     } else if let Some(origin) = app.symbol_edit_origin() {
         let o = view.to_screen(origin).round();
         let mark = EStroke::new(1.0, Tokens::page_border());
@@ -1188,10 +1170,11 @@ fn draw_page(app: &App, painter: &Painter, rect: ERect, preview: Option<Affine>)
         painter.line_segment([o + egui::vec2(0.0, -6.0), o + egui::vec2(0.0, 6.0)], mark);
     }
 
-    // A page with a background (Document Setup) has it drawn in the
-    // page's picture, which covered the grid inside the page: there the
-    // grid goes over the picture instead (#4914).
-    let grid_over = !clean_sheet && page_has_background(app);
+    // The page's picture holds white paper under the objects (#4787)
+    // and any page background (#4914), which covered a grid drawn
+    // beneath it inside the page: the grid goes over the picture, so it
+    // shows on the page as round it (#5030).
+    let grid_over = !clean_sheet;
     if app.show_grid && !grid_over {
         draw_grid(app, painter, rect);
     }
@@ -1252,6 +1235,17 @@ fn draw_page(app: &App, painter: &Painter, rect: ERect, preview: Option<Affine>)
     }
 
     if !clean_sheet {
+        // The printable area and the print tiles over the page's picture:
+        // its white paper hid them beneath it (#5016).
+        if app.show_printable_area {
+            // Printable area: the page minus the printer's hard margins, as
+            // the system reports them, else a typical 5 mm (#1924).
+            let r = view.rect_to_screen(printable_rect(app, shown));
+            dashed_rect(painter, r, Tokens::text_dim());
+        }
+        if let Some((t, k)) = &app.print_tiles {
+            paint_print_tiles(painter, view, t, *k, shown);
+        }
         // The page border and the bleed over the drawing, when Options
         // asks (#4527).
         paint_border_and_bleed(app, painter, paper, shown, true);
@@ -7409,21 +7403,6 @@ mod tests {
     /// with the view's preferences.
     /// The page border's top band over `paper` (see [`page_frame`]), as
     /// the stroke it stands for.
-    /// A page background is drawn in the page's picture, which hid the
-    /// grid inside the page; with one the grid goes over the picture
-    /// (#4914).
-    #[test]
-    fn a_page_background_puts_the_grid_over_the_picture() {
-        let mut app = App::headless();
-        assert!(!page_has_background(&app));
-        let page = app.doc().pages[0].id;
-        app.run(tracedraw_core::Command::SetPageBackground {
-            page,
-            background: Some(tracedraw_core::Fill::Solid(tracedraw_core::Color::WHITE)),
-        });
-        assert!(page_has_background(&app));
-    }
-
     fn border_band(r: &epaint::RectShape, paper: ERect) -> Option<EStroke> {
         let w = paper.min.y - r.rect.min.y;
         (w > 0.0

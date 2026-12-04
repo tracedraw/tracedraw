@@ -4682,6 +4682,7 @@ status.outline_color = "Konturkoloro" # mt
 status.page_n_of_m = "{n} el {m}" # mt
 status.palette_sample = "Alklaku koloron en la desegnaĵo por aldoni ĝin al la dokumenta paletro; tenu Ctrl por aldoni plurajn" # mt
 status.pattern_created = "Ŝablono kreita el la elektaĵo kaj difinita kiel defaŭlta plenigo" # mt
+status.pattern_made = "Ŝablona plenigo kreita el la objektoj; elektu ĝin en la ŝablona listo de Plenigo"
 status.pdf_needs_password = "{name} bezonas pasvorton por malfermiĝi." # mt
 status.pdf_not_opened = "{name} ne malfermiĝis: necesas pasvorto." # mt
 status.picture_mosaic_indexed = "{n} bildoj en biblioteko" # mt

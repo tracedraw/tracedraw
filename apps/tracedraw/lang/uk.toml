@@ -4119,6 +4119,7 @@ status.outline_color = "Колір обведення" # mt
 status.page_n_of_m = "{n} з {m}" # mt
 status.palette_sample = "Клацніть колір малюнка, щоб додати його до палітри документа; утримуйте Ctrl для додавання кількох" # mt
 status.pattern_created = "Візерунок створено з вибраних об'єктів і задано як типову заливку" # mt
+status.pattern_made = "Візерункову заливку створено з об'єктів; виберіть її у списку візерунків заливки"
 status.pdf_needs_password = "Для відкриття {name} потрібен пароль." # mt
 status.pdf_not_opened = "{name} не відкрито: потрібен пароль." # mt
 status.picture_mosaic_indexed = "Зображень у бібліотеці: {n}" # mt

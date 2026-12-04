@@ -1482,6 +1482,10 @@ pub struct App {
     /// The Shape Generator tool's preview, kept between the frames of a
     /// drag.
     pub shape_gen_tool_cache: std::cell::RefCell<Option<crate::shape_gen_tool::ToolPreview>>,
+    /// Pattern fills made in this session without becoming the default
+    /// fill (the Shape Generator's Make Pattern Fill, #4901), newest
+    /// last: the pattern lists offer them after the default fill.
+    pub made_patterns: Vec<tracedraw_core::Fill>,
     /// Speech Balloon tool (#2179): the style, the tail's width (percent
     /// of the body's smaller side) and bend for new balloons, and the
     /// balloon whose tail tip is being dragged.
@@ -3735,6 +3739,7 @@ impl App {
             shape_gen: Default::default(),
             shape_gen_growth: None,
             shape_gen_tool_cache: Default::default(),
+            made_patterns: Vec::new(),
             balloon_style: Default::default(),
             balloon_width: 30.0,
             balloon_bend: 0.0,

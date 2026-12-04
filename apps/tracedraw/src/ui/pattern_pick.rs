@@ -146,6 +146,11 @@ impl App {
         let mut lib = PatternLibrary::default();
         // The default fill first: a pattern just created lands there.
         lib.add(&doc.defaults.graphic.fill);
+        // Then the patterns made without becoming the default, newest
+        // first (#4901).
+        for f in self.made_patterns.iter().rev() {
+            lib.add(f);
+        }
         for layer in doc.all_layers() {
             for s in &layer.shapes {
                 lib.add_shape(s);

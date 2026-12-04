@@ -22,6 +22,14 @@ full, row-by-row status.
 - Print: turning off the preview beside the settings makes the dialog narrow again instead of keeping the empty room the preview took (#5124).
 - Focus mode: Duplicate on an object of the group in focus puts the copy in that group, over its original, so it can be picked and edited without leaving focus mode (#5105).
 - Linux: the Print dialog's Properties button opens TurboPrint's own window for a TurboPrint printer also where the printer's driver file can't be read by users; the printer's CUPS details (its model and device) now tell it (#4969).
+- Object > Convert to Ellipse works on any closed shape (a curve, rectangle, polygon or star, an arc or pie), which becomes the ellipse of its box, and on open curves, which become an open arc from end to end through their middle (a straight line the half circle over it); before it did nothing unless the curve already ran round an ellipse (#5026).
+- Shape tool: deleting every node of a curve deletes the curve, instead of leaving an empty curve of no nodes at the page's origin (#5031).
+- Shape Generator: Make Pattern Fill no longer makes the pattern the default fill, so the rectangles, ellipses and other shapes drawn next are not filled with it; the pattern is offered first in the Fill pattern lists (#4901).
+- Shape Builder with Use Page: the page's edges cut only along the page, not on past its corners across objects and guideline rooms beside it (#5037).
+- Shape Builder with Use Grid: the grid cuts off the page as on it, as far as the window shows; off the page an isometric or other angled grid had only some of its directions, so the parts had the wrong shape (#5038).
+- Show Grid draws the grid inside the page too: the page's white paper (added for merge modes in 0.57.0) covered it there (#5030).
+- Show Printable Area draws its dashed frame again: the page's white paper covered it (#5016).
+- Align keys (L, R, T, B, E, C, P and their Shift distribute keys) pressed at once after a click or box that selects wait for that selection, so two objects selected quickly line up with each other rather than one going to the page's centre on its own.
 
 ## 0.58.0 (2026-12-04)
 

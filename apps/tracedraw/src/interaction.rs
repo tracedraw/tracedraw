@@ -201,6 +201,37 @@ fn is_paste_key(key: egui::Key, mods: Modifiers) -> bool {
     key == Key::Paste || (mods.command && key == Key::V) || (mods.shift && key == Key::Insert)
 }
 
+/// The presses of the align and distribute keys (L, R, T, B, E, C, P,
+/// plain or with Shift, and Shift+A) that come after a press or release
+/// of a pointer button among `events` (see D#5149), with their releases.
+fn align_keys_after_click(events: &[egui::Event]) -> Vec<egui::Event> {
+    use egui::{Event, Key};
+    const KEYS: [Key; 8] = [Key::L, Key::R, Key::T, Key::B, Key::E, Key::C, Key::P, Key::A];
+    let mut clicked = false;
+    let mut late: Vec<egui::Event> = Vec::new();
+    for e in events {
+        match e {
+            Event::PointerButton { .. } => clicked = true,
+            Event::Key {
+                key, modifiers, ..
+            } if KEYS.contains(key)
+                && (modifiers.is_none() || *modifiers == egui::Modifiers::SHIFT) =>
+            {
+                // A release goes with its press, so the key is not left
+                // held in the next frame.
+                let pressed_late = matches!(e, Event::Key { pressed: true, .. }) && clicked;
+                let released_late = matches!(e, Event::Key { pressed: false, .. })
+                    && late.iter().any(|l| matches!(l, Event::Key { key: k, .. } if k == key));
+                if pressed_late || released_late {
+                    late.push(e.clone());
+                }
+            }
+            _ => {}
+        }
+    }
+    late
+}
+
 /// Whether a paste shortcut went up without a paste event or a press
 /// before it. The windowing layer turns the shortcut into a paste event
 /// only while the system clipboard holds text and drops the key press
@@ -5677,6 +5708,21 @@ impl App {
         // while a text is being edited (#342).
         if ctx.egui_wants_keyboard_input() {
             return;
+        }
+        // An align or distribute key pressed right after a click, both
+        // in this frame: the click (Shift+click adding an object) is
+        // handled with the drawing, after the keys, so the key would
+        // align what was selected before it, one object to the page.
+        // It waits for the next frame, when the click has selected
+        // (D#5149: two objects selected quickly and C pressed at once
+        // sent one to the page's centre).
+        if self.text_edit.is_none() && !dialog_open && self.curve.is_none() {
+            let late = ctx.input(|i| align_keys_after_click(&i.events));
+            if !late.is_empty() {
+                ctx.input_mut(|i| i.events.retain(|e| !late.contains(e)));
+                self.deferred_keys.extend(late);
+                ctx.request_repaint();
+            }
         }
         // Q held with no modifier while the drawing has the keyboard (no
         // text being typed, no dialog): snapping is off until it is let
