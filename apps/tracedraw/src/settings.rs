@@ -2686,6 +2686,12 @@ pub struct PanelPrefs {
     /// its viewer, sliders and palette views.
     pub color_model: String,
     pub color_views: [bool; 3],
+    /// The Color docker's Lock and Apply while choosing; Apply while
+    /// choosing is on unless turned off: a colour picked in the docker
+    /// went nowhere until Fill was pressed, and the choice was forgotten
+    /// on the next start (#5182).
+    pub color_lock: bool,
+    pub color_live: bool,
     /// Align and Distribute: the target (`AlignTo::id`), Use Outline and
     /// where Distribute spreads (`DistributeTo::id`).
     pub align_to: String,
@@ -2704,6 +2710,8 @@ impl Default for PanelPrefs {
         PanelPrefs {
             color_model: "CMYK".into(),
             color_views: [true, true, false],
+            color_lock: false,
+            color_live: true,
             align_to: "active".into(),
             align_use_outline: false,
             distribute_to: "selection".into(),

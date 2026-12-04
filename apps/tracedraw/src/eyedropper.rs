@@ -864,6 +864,21 @@ impl App {
                 });
             }
         }
+        // On the outline of a filled object with a gradient, a
+        // transparency or a merge mode: the outline's own colour, in its
+        // own model. What shows there was read and given back in the
+        // fill's inks, so a black outline round a yellow CMYK fill gave a
+        // colour of yellow ink, or one no object had (#5185).
+        if !outline && !beneath && shows_other_than_its_fill(s) {
+            if let Some(st) = s.stroke.as_ref().filter(|_| !matches!(s.fill, Fill::None)) {
+                // Within the outline as drawn: a hairline does not take
+                // the gradient's edge from it.
+                let reach = crate::interaction::outline_reach(s, s.transform);
+                if reach > 0.0 && crate::canvas::path_within(&s.page_path(), p, reach) {
+                    return Some(st.color);
+                }
+            }
+        }
         if !outline && !beneath && shows_other_than_its_fill(s) {
             // A gradient, a transparency, a merge mode or an effect: the
             // colour is read as the drawing shows it there, with what
@@ -2141,6 +2156,61 @@ mod tests {
         app.eyedropper_click(Point::new(45.0, 5.0), true, true, false);
         let s = app.eyedropper_attrs.as_ref().expect("sample");
         assert!((s.height - 20.0).abs() < 1e-6);
+    }
+
+    /// #5185: on the outline of a CMYK filled object with a merge mode,
+    /// a transparency or a gradient, the outline's own colour is read;
+    /// what showed there was read in the fill's inks (a black outline
+    /// round a yellow fill gave a colour no object had). Inside, the fill
+    /// is still read as it shows.
+    #[test]
+    fn the_outline_colour_is_read_over_a_merged_cmyk_object() {
+        use tracedraw_core::live::MergeMode;
+        let yellow = Color::Cmyk { c: 0.0, m: 0.0, y: 1.0, k: 0.0 };
+        let black = Color::Cmyk { c: 0.0, m: 0.0, y: 0.0, k: 1.0 };
+        for case in 0..3 {
+            let mut app = App::headless();
+            let a = rect(&mut app, Rect::new(0.0, 0.0, 40.0, 40.0));
+            app.run(Command::SetFill {
+                shapes: vec![a],
+                fill: if case == 2 {
+                    let mut f = tracedraw_core::style::Fountain::default();
+                    f.stops[0].color = yellow;
+                    if let Some(last) = f.stops.last_mut() {
+                        last.color = Color::Cmyk { c: 1.0, m: 0.0, y: 0.0, k: 0.0 };
+                    }
+                    Fill::Fountain(f)
+                } else {
+                    Fill::Solid(yellow)
+                },
+            });
+            app.run(Command::SetStroke {
+                shapes: vec![a],
+                stroke: Some(tracedraw_core::Stroke {
+                    color: black,
+                    width: 4.0,
+                    ..Default::default()
+                }),
+            });
+            if case == 0 {
+                app.run(Command::SetEffects {
+                    shape: a,
+                    effects: vec![Effect::Transparency {
+                        mask: Fill::Solid(Color::WHITE),
+                        merge: MergeMode::Multiply,
+                        target: 2,
+                    }],
+                });
+            } else if case == 1 {
+                app.run(Command::SetOpacity {
+                    shapes: vec![a],
+                    opacity: 0.5,
+                });
+            }
+            assert_eq!(app.sample_color_at(Point::new(0.0, 20.0), false), Some(black), "case {case}");
+            assert_eq!(app.sample_color_at(Point::new(1.5, 20.0), false), Some(black), "case {case}");
+            assert_ne!(app.sample_color_at(Point::new(20.0, 20.0), false), Some(black), "case {case}");
+        }
     }
 
     /// The attributes eyedropper copies transparency by default, a

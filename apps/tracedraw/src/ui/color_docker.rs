@@ -77,7 +77,8 @@ impl Default for ColorDockerState {
             new_ink: String::new(),
             ink_rename: None,
             lock: false,
-            live: false,
+            // On unless turned off (#5182).
+            live: true,
             hex: false,
         }
     }
@@ -2154,10 +2155,13 @@ pub(crate) mod tests {
             app.doc().find_shape(id).and_then(|s| s.stroke.as_ref().map(|k| k.color)),
             Some(blue)
         );
-        // The viewer: nothing until Apply while choosing is on.
+        // The viewer: nothing with Apply while choosing turned off.
         let green = Color::rgb8(0, 255, 0);
+        app.color_docker.live = false;
         take_pick(&mut app, green, None);
         assert_eq!(fill_of(&app), Some(Fill::Solid(red)));
+        // On, as it starts (#5182): the colour goes to the fill.
+        assert!(ColorDockerState::default().live);
         app.color_docker.live = true;
         let undo_len = |app: &App| app.engine.history_labels().0.len();
         let undo_before = undo_len(&app);

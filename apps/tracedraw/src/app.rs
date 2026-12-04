@@ -5168,6 +5168,8 @@ impl App {
             }
             .into(),
             color_views: self.color_docker.shown,
+            color_lock: self.color_docker.lock,
+            color_live: self.color_docker.live,
             align_to: self.align_to.id().into(),
             align_use_outline: self.align_use_outline,
             distribute_to: self.distribute_to.id().into(),
@@ -5192,6 +5194,8 @@ impl App {
             }
         }
         self.color_docker.shown = p.color_views;
+        self.color_docker.lock = p.color_lock;
+        self.color_docker.live = p.color_live;
         self.align_to = crate::ops2::AlignTo::from_id(&p.align_to);
         self.align_use_outline = p.align_use_outline;
         self.distribute_to = crate::ops::DistributeTo::from_id(&p.distribute_to);
@@ -15613,6 +15617,9 @@ mod tests {
         app.settings.snap.align.each_object = true;
         app.color_model = 0;
         app.color_docker.shown = [false, true, true];
+        // #5182: the Color docker's Lock and Apply while choosing stay.
+        app.color_docker.lock = true;
+        app.color_docker.live = false;
         app.align_to = crate::ops2::AlignTo::PageCenter;
         app.distribute_to = crate::ops::DistributeTo::Page;
         app.envelope_mode = tracedraw_core::envelope::Mode::DoubleArc;
@@ -15649,6 +15656,7 @@ mod tests {
         assert!(next.settings.snap.align.each_object);
         assert_eq!(next.color_model, 0);
         assert_eq!(next.color_docker.shown, [false, true, true]);
+        assert!(next.color_docker.lock && !next.color_docker.live);
         assert_eq!(next.align_to, crate::ops2::AlignTo::PageCenter);
         assert_eq!(next.distribute_to, crate::ops::DistributeTo::Page);
         assert_eq!(next.settings.bars.dock(Bar::Palette), Dock::Right);
