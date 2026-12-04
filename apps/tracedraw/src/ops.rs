@@ -167,6 +167,84 @@ impl Default for GridArrange {
     }
 }
 
+/// Bands of `boxes` along x (`across`: columns) or y (rows): indexes
+/// into `boxes`, the bands in order of position (columns left to right,
+/// rows top to bottom). A box joins a band when its centre lies inside
+/// the band's extent and the band's centre inside the box, so boxes a
+/// little out of line still share their column or row, and a box that
+/// stands between two bands starts its own.
+fn bands(boxes: &[Rect], across: bool) -> Vec<Vec<usize>> {
+    let lo = |b: &Rect| if across { b.x0 } else { b.y0 };
+    let hi = |b: &Rect| if across { b.x1 } else { b.y1 };
+    let mid = |b: &Rect| (lo(b) + hi(b)) / 2.0;
+    let mut order: Vec<usize> = (0..boxes.len()).collect();
+    order.sort_by(|&a, &b| mid(&boxes[a]).total_cmp(&mid(&boxes[b])));
+    // Each band: its members, extent and sum of centres.
+    let mut out: Vec<(Vec<usize>, f64, f64, f64)> = Vec::new();
+    for i in order {
+        let b = &boxes[i];
+        let joins = out.last().is_some_and(|(m, l, h, sum)| {
+            let centre = sum / m.len() as f64;
+            mid(b) >= *l && mid(b) <= *h && centre >= lo(b) && centre <= hi(b)
+        });
+        match out.last_mut() {
+            Some((m, l, h, sum)) if joins => {
+                m.push(i);
+                *l = l.min(lo(b));
+                *h = h.max(hi(b));
+                *sum += mid(b);
+            }
+            _ => out.push((vec![i], lo(b), hi(b), mid(b))),
+        }
+    }
+    let mut bands: Vec<Vec<usize>> = out.into_iter().map(|(m, ..)| m).collect();
+    // Rows go from the top down (y grows upwards).
+    if !across {
+        bands.reverse();
+    }
+    bands
+}
+
+/// Space by rows and columns (#5180): the moves that put `boxes` into
+/// the rows and columns they stand in now, `gap_x` apart from one column
+/// to the next and `gap_y` from one row to the next, edge to edge. Each
+/// column is as wide as its widest box and each row as tall as its
+/// tallest; every box keeps its row and column (an empty place in a
+/// row stays empty) and sits at the centre of its cell, so the grid
+/// lines up across. The top left corner of the boxes stays put. One move
+/// a box, in the order of `boxes`.
+pub(crate) fn rows_columns_plan(boxes: &[Rect], gap_x: f64, gap_y: f64) -> Vec<Vec2> {
+    let mut moves = vec![Vec2::ZERO; boxes.len()];
+    if boxes.len() < 2 || boxes.iter().any(|b| !b.is_finite()) {
+        return moves;
+    }
+    let gap_x = if gap_x.is_finite() { gap_x } else { 0.0 };
+    let gap_y = if gap_y.is_finite() { gap_y } else { 0.0 };
+    let cols = bands(boxes, true);
+    let rows = bands(boxes, false);
+    let left = boxes.iter().map(|b| b.x0).fold(f64::INFINITY, f64::min);
+    let top = boxes.iter().map(|b| b.y1).fold(f64::NEG_INFINITY, f64::max);
+    let mut cx = vec![0.0; boxes.len()];
+    let mut x = left;
+    for col in &cols {
+        let w = col.iter().map(|&i| boxes[i].width()).fold(0.0, f64::max);
+        for &i in col {
+            cx[i] = x + w / 2.0;
+        }
+        x += w + gap_x;
+    }
+    let mut y = top;
+    for row in &rows {
+        let h = row.iter().map(|&i| boxes[i].height()).fold(0.0, f64::max);
+        for &i in row {
+            let c = boxes[i].center();
+            moves[i] = Vec2::new(cx[i] - c.x, y - h / 2.0 - c.y);
+        }
+        y -= h + gap_y;
+    }
+    moves
+}
+
 fn gap_x_of(g: &GridArrange) -> f64 {
     if g.gap_x.is_finite() {
         g.gap_x.max(0.0)
@@ -460,6 +538,32 @@ impl App {
         }
         if !cmds.is_empty() {
             let _ = self.run_batch_keeping_lines("Distribute", &cmds);
+        }
+    }
+
+    /// Align and Distribute > Space by rows and columns (#5180): the
+    /// selected objects stay in the rows and columns they stand in and
+    /// go `gap_x` apart from column to column and `gap_y` from row to
+    /// row (mm, edge to edge), lined up across the grid; see
+    /// [`rows_columns_plan`]. One undo step.
+    pub fn space_rows_and_columns(&mut self, gap_x: f64, gap_y: f64) {
+        let shapes = self.selected_shapes();
+        if shapes.len() < 2 {
+            return;
+        }
+        let boxes: Vec<Rect> = shapes.iter().map(|s| self.align_box(s)).collect();
+        let moves = rows_columns_plan(&boxes, gap_x, gap_y);
+        let cmds: Vec<Command> = shapes
+            .iter()
+            .zip(moves)
+            .filter(|(_, d)| d.hypot() > 1e-9)
+            .map(|(s, d)| Command::TransformShapes {
+                shapes: vec![s.id],
+                transform: Affine::translate(d),
+            })
+            .collect();
+        if !cmds.is_empty() {
+            let _ = self.run_batch_keeping_lines("Space Rows and Columns", &cmds);
         }
     }
 

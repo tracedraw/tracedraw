@@ -6,7 +6,10 @@
 //! edges along x; top edges, centres, gaps and bottom edges along y) and
 //! where they spread the objects (between the outermost, across the page,
 //! or a set spacing apart, whose box and slider spread the selection
-//! again live while they change, see `spacing_row`).
+//! again live while they change, see `spacing_row`). Space by rows and
+//! columns: one button and the gaps between columns and between rows,
+//! which put the selection's rows and columns that far apart, edge to
+//! edge, lined up across (#5180, see `rows_columns_row`).
 //! See `docs/behavior/align-distribute.md`.
 
 use crate::app::App;
@@ -29,6 +32,7 @@ enum Icon {
     To(AlignTo),
     Extent(DistributeTo),
     Outline,
+    RowsColumns,
 }
 
 /// Draws on a 16 x 16 grid in `r`, with x and y swapped when `swap` (the
@@ -267,6 +271,17 @@ fn paint(p: &Painter, r: Rect, icon: Icon, color: Color32) {
                 }
             }
         }
+        Icon::RowsColumns => {
+            // Four blocks in two rows and two columns, the gaps between
+            // them marked across and down.
+            let pen = pen(false);
+            pen.block(1.0, 1.0, 6.0, 6.0);
+            pen.block(10.0, 1.0, 15.0, 6.0);
+            pen.block(1.0, 10.0, 6.0, 15.0);
+            pen.block(10.0, 10.0, 15.0, 15.0);
+            pen.line(6.0, 8.0, 10.0, 8.0, 0.9);
+            pen.line(8.0, 6.0, 8.0, 10.0, 0.9);
+        }
         Icon::Outline => {
             let pen = pen(false);
             pen.dotted(1.0, 1.0, 15.0, 15.0);
@@ -494,6 +509,58 @@ fn spacing_row(app: &mut App, ui: &mut Ui) {
     }
 }
 
+/// Space by rows and columns (#5180): the button, then the gap between
+/// columns and the gap between rows (in the ruler unit through the
+/// drawing scale, kept as mm). The button needs two or more objects.
+fn rows_columns_row(app: &mut App, ui: &mut Ui) {
+    let units = app.units;
+    let unit_mm = units.world_mm();
+    let unit_mm = if unit_mm.is_finite() && unit_mm > 0.0 {
+        unit_mm
+    } else {
+        1.0
+    };
+    let can = app.selection.len() >= 2;
+    ui.label(tr("docker.rows_columns"));
+    ui.horizontal_wrapped(|ui| {
+        ui.spacing_mut().item_spacing.x = 4.0;
+        if button(
+            ui,
+            Icon::RowsColumns,
+            &crate::ui::tips::pair("docker.rows_columns_button", "docker.rows_columns_tip"),
+            can,
+            false,
+        )
+        .clicked()
+        {
+            keep_gap(app);
+            let [gx, gy] = app.rows_columns_gap;
+            app.space_rows_and_columns(gx, gy);
+        }
+        for (i, (label, tip)) in [
+            ("docker.rows_columns_gap_x", "docker.rows_columns_gap_x_tip"),
+            ("docker.rows_columns_gap_y", "docker.rows_columns_gap_y_tip"),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            ui.label(tr(label));
+            let mut v = app.rows_columns_gap[i] / unit_mm;
+            let resp = ui
+                .add(
+                    crate::ui::field::NumField::new(&mut v)
+                        .speed(0.1)
+                        .max_decimals(4)
+                        .suffix(format!(" {}", units.short())),
+                )
+                .rich_tip(crate::ui::tips::pair(label, tip));
+            if resp.changed() && v.is_finite() {
+                app.rows_columns_gap[i] = v * unit_mm;
+            }
+        }
+    });
+}
+
 /// Draw the docker.
 pub fn align_distribute(app: &mut App, ui: &mut Ui) {
     let has = !app.selection.is_empty();
@@ -636,6 +703,8 @@ pub fn align_distribute(app: &mut App, ui: &mut Ui) {
             }),
         );
     }
+    ui.add_space(4.0);
+    rows_columns_row(app, ui);
 }
 
 #[cfg(test)]
@@ -1035,5 +1104,76 @@ mod tests {
             let mut out = ctx.run_ui(input, |ui| align_distribute(&mut app, ui));
             out.textures_delta.clear();
         }
+    }
+
+    /// Space by rows and columns (#5180): a print layout a little out of
+    /// line, with an empty place in its second row, keeps its rows and
+    /// columns, gets the set gaps edge to edge and lines up across; the
+    /// top left corner stays and the whole change is one undo step.
+    #[test]
+    fn space_by_rows_and_columns_keeps_the_grid() {
+        let mut app = App::headless();
+        let a = rect(&mut app, 0.0, 80.0, 20.0, 100.0);
+        let b = rect(&mut app, 27.0, 78.0, 47.0, 98.0);
+        let c = rect(&mut app, 60.0, 81.0, 80.0, 101.0);
+        let d = rect(&mut app, 2.0, 42.0, 22.0, 62.0);
+        let f = rect(&mut app, 58.0, 40.0, 78.0, 60.0);
+        app.select(vec![a, b, c, d, f]);
+        let steps = |app: &App| app.engine.history_labels().0.len();
+        let before = steps(&app);
+        app.space_rows_and_columns(5.0, 4.0);
+        assert_eq!(steps(&app), before + 1, "one undo step");
+        // Columns at x 0, 25 and 50, rows from the top (101) down.
+        for (id, x0, y1) in [
+            (a, 0.0, 101.0),
+            (b, 25.0, 101.0),
+            (c, 50.0, 101.0),
+            (d, 0.0, 77.0),
+            (f, 50.0, 77.0),
+        ] {
+            let r = bounds(&app, id);
+            assert!(near(r.x0, x0) && near(r.y1, y1), "{id:?} {r:?}");
+        }
+        // Edge to edge: 5 between columns, 4 between rows.
+        assert!(near(bounds(&app, b).x0 - bounds(&app, a).x1, 5.0));
+        assert!(near(bounds(&app, a).y0 - bounds(&app, d).y1, 4.0));
+        // Fewer than two objects: nothing moves.
+        app.select(vec![a]);
+        let r = bounds(&app, a);
+        app.space_rows_and_columns(50.0, 50.0);
+        assert_eq!(bounds(&app, a), r);
+    }
+
+    /// Rows and columns of different sizes: each column as wide as its
+    /// widest object, each row as tall as its tallest, every object at
+    /// its cell's centre.
+    #[test]
+    fn rows_and_columns_of_different_sizes_centre_in_their_cells() {
+        use tracedraw_core::Rect as R;
+        let boxes = [
+            R::new(0.0, 90.0, 30.0, 100.0),
+            R::new(40.0, 94.0, 50.0, 100.0),
+            R::new(5.0, 60.0, 25.0, 80.0),
+            R::new(41.0, 70.0, 49.0, 78.0),
+        ];
+        let moves = crate::ops::rows_columns_plan(&boxes, 2.0, 3.0);
+        let placed: Vec<R> = boxes
+            .iter()
+            .zip(&moves)
+            .map(|(b, m)| *b + *m)
+            .collect();
+        // Column 0 is 30 wide, so column 1 (10 wide) is centred at 37.
+        assert!(near(placed[1].center().x, 37.0), "{:?}", placed[1]);
+        assert!(near(placed[2].center().x, 15.0), "{:?}", placed[2]);
+        // Row 0 is 10 tall (90 to 100), row 1 is 20 tall from 87 down.
+        assert!(near(placed[1].center().y, 95.0), "{:?}", placed[1]);
+        assert!(near(placed[2].center().y, 77.0), "{:?}", placed[2]);
+        assert!(near(placed[3].center().y, 77.0), "{:?}", placed[3]);
+        // Nonsense gaps count as none; one box or none moves nothing.
+        let none = crate::ops::rows_columns_plan(&boxes, f64::NAN, f64::INFINITY);
+        assert_eq!(none.len(), 4);
+        assert!(crate::ops::rows_columns_plan(&boxes[..1], 1.0, 1.0)
+            .iter()
+            .all(|m| m.hypot() == 0.0));
     }
 }

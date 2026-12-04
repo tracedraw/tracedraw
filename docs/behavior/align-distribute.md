@@ -76,6 +76,25 @@ are spread:
   Distribute button used on the selection the spacing only changes.
   Check: `ui::align_docker::tests::the_set_spacing_spreads_the_selection_live_in_one_undo_step`.
 
+## Space by rows and columns
+
+Under Distribute (#5180): a button and two gaps, Columns and Rows (in
+the ruler unit through the drawing scale, kept between sessions, 5 mm at
+first), measured edge to edge. The button (two or more objects) finds
+the rows and columns the selected objects stand in: a box joins a
+column when its centre lies inside the column's extent and the
+column's centre inside the box, so a layout a little out of line still
+reads as a grid (rows the same way, from the top down). Each column is
+as wide as its widest object and each row as tall as its tallest; the
+columns go the Columns gap apart and the rows the Rows gap apart, from
+the selection's top left corner, which stays put. Every object keeps
+its row and column, an empty place in a row stays empty, and each
+object sits at its cell's centre, so the grid lines up across instead
+of each row being spread on its own. One undo step
+(`ops::rows_columns_plan`).
+Checks: `ui::align_docker::tests::space_by_rows_and_columns_keeps_the_grid`,
+`ui::align_docker::tests::rows_and_columns_of_different_sizes_centre_in_their_cells`.
+
 ## Checks
 
 - `ui::align_docker::tests::align_follows_the_target_the_docker_shows`

@@ -2699,6 +2699,9 @@ pub struct PanelPrefs {
     pub distribute_to: String,
     /// Distribute with a set spacing: the distance, mm (#2005).
     pub distribute_gap: f64,
+    /// Space by rows and columns: the gaps between columns and rows, mm
+    /// (#5180).
+    pub rows_columns_gap: [f64; 2],
     /// The Shaping docker's operation (`Shaping::id`) and what Weld,
     /// Trim and Intersect leave: [source objects, target] each.
     pub shaping_op: String,
@@ -2716,6 +2719,7 @@ impl Default for PanelPrefs {
             align_use_outline: false,
             distribute_to: "selection".into(),
             distribute_gap: 1.0,
+            rows_columns_gap: [5.0, 5.0],
             shaping_op: "weld".into(),
             shaping_leave: [[false, false], [true, false], [true, true]],
         }

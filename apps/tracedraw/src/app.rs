@@ -2353,6 +2353,9 @@ pub struct App {
     pub distribute_to: crate::ops::DistributeTo,
     /// Distribute with a set spacing: the distance, mm (#2005).
     pub distribute_gap: f64,
+    /// Space by rows and columns: the gap between columns and between
+    /// rows, mm, edge to edge (#5180).
+    pub rows_columns_gap: [f64; 2],
     /// The last Distribute button used with a set spacing and the
     /// selection it spread: changing the spacing then spreads it again,
     /// live (`align_docker::GapLive`).
@@ -4132,6 +4135,7 @@ impl App {
             align_use_outline: false,
             distribute_to: Default::default(),
             distribute_gap: 1.0,
+            rows_columns_gap: [5.0, 5.0],
             distribute_last: None,
             gap_live: None,
             lens: Default::default(),
@@ -5174,6 +5178,7 @@ impl App {
             align_use_outline: self.align_use_outline,
             distribute_to: self.distribute_to.id().into(),
             distribute_gap: self.distribute_gap,
+            rows_columns_gap: self.rows_columns_gap,
             shaping_op: self.shaping_op.id().into(),
             shaping_leave: self.shaping_leave,
         }
@@ -5201,6 +5206,9 @@ impl App {
         self.distribute_to = crate::ops::DistributeTo::from_id(&p.distribute_to);
         if p.distribute_gap.is_finite() {
             self.distribute_gap = p.distribute_gap;
+        }
+        if p.rows_columns_gap.iter().all(|g| g.is_finite()) {
+            self.rows_columns_gap = p.rows_columns_gap;
         }
         self.shaping_op = crate::ops::Shaping::from_id(&p.shaping_op);
         self.shaping_leave = p.shaping_leave;
