@@ -684,12 +684,12 @@ impl PageWriter<'_> {
     /// dictionary names it: a sampled function (type 0, a stream of
     /// [`SAMPLED_FUNCTION_SIZE`] colours) when the colours follow a hue
     /// path, a smooth transition or an acceleration, otherwise the
-    /// stitching function over the stops, inline. A stepped fountain
+    /// stitching function over the stops, inline. A stepped or sharp fountain
     /// takes the stitching function too: its bands are the function's
     /// constant segments, exact where a sampled function's values would
     /// be interpolated between.
     fn fountain_function(&mut self, ft: &tracedraw_core::Fountain, cmyk: bool) -> String {
-        if ft.has_blend_options() && !ft.stepped() {
+        if ft.has_blend_options() && !ft.hard_edged() {
             let id = sampled_function_in(ft, self.pdf, cmyk);
             return format!("{id} 0 R");
         }
@@ -2163,7 +2163,7 @@ fn stitching_function_in(ft: &tracedraw_core::Fountain, cmyk_only: bool) -> Stri
 /// colour of no ink at all (white). Not one whose colours follow a hue
 /// path or a smooth blend, which a spot tint cannot.
 fn one_spot_ink(ft: &tracedraw_core::Fountain) -> Option<u32> {
-    if ft.has_blend_options() && !ft.stepped() {
+    if ft.has_blend_options() && !ft.hard_edged() {
         return None;
     }
     let mut ink = None;

@@ -4383,8 +4383,8 @@ pub fn blend_direction_key(how: ColorBlend) -> &'static str {
     }
 }
 
-/// The blend direction, the steps, the smooth transition and the
-/// acceleration (#1208).
+/// The blend direction, the steps, sharp colours (#5192), the smooth
+/// transition and the acceleration (#1208).
 fn fountain_blend_editor(ui: &mut Ui, f: &mut Fountain) -> bool {
     let mut changed = false;
     ui.horizontal_wrapped(|ui| {
@@ -4435,10 +4435,19 @@ fn fountain_blend_editor(ui: &mut Ui, f: &mut Fountain) -> bool {
             }
         }
     });
+    // Sharp: no blends, each colour up to a hard edge between two nodes,
+    // which the midpoints and the acceleration move (#5192).
     changed |= ui
-        .checkbox(&mut f.smooth, tr("docker.smooth_transition"))
-        .rich_tip(tr("docker.smooth_transition_tip"))
+        .checkbox(&mut f.sharp, tr("docker.fountain_sharp"))
+        .rich_tip(tr("docker.fountain_sharp_tip"))
         .changed();
+    // The smooth transition eases blends, which a sharp fill has none of.
+    ui.add_enabled_ui(!f.sharp, |ui| {
+        changed |= ui
+            .checkbox(&mut f.smooth, tr("docker.smooth_transition"))
+            .rich_tip(tr("docker.smooth_transition_tip"))
+            .changed();
+    });
     changed |= ui
         .checkbox(&mut f.dither, tr("docker.fountain_dither"))
         .rich_tip(tr("docker.fountain_dither_tip"))

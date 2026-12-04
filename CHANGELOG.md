@@ -6,6 +6,9 @@ full, row-by-row status.
 
 ## Unreleased
 
+- Gradient fill: Sharp in the blend settings draws the colours with no blends, each node's colour up to a hard edge half way to the next node; the midpoints and the acceleration move the edges, and SVG, PDF and the other exports keep them hard (#5192).
+- Text > Baseline > Align Text Baselines and Align Text Tops line the selected texts up with the last selected one by their first baselines or by the tops of their first lines, whatever letters they hold; other objects go by their bottom or top edge (#5192).
+- Options > General: Only one TraceDraw at a time (off by default): starting TraceDraw again, with files or without, brings the running window to the front instead of opening another; `--new-instance` still opens another window (#5188).
 - Transparency: pointing at a merge mode in the list of an object with no transparency no longer flickers; the bar keeps showing what the object has while the mode is previewed, so the list stays under the pointer (it showed Uniform, grew and moved) (#5181).
 - Color Eyedropper: on the outline of a filled object with a merge mode, a transparency or a gradient, the outline's own colour is read; what showed there was read back in the fill's inks, so a black outline round a yellow CMYK fill gave a colour of yellow ink or one no object had (#5185).
 - Color docker: Apply while choosing is on from the start, so a colour picked in the viewer, the sliders or the code goes to the selected objects at once, and the docker remembers it and Lock between sessions; the colour went nowhere until Fill was pressed (#5182).

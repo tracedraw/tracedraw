@@ -1023,7 +1023,7 @@ fn paint_value(
             // fountain (0 on the edge) runs from the centre out as a
             // radial one.
             let mut stops = f.resolved_stops();
-            if !f.stepped() && stops.len() > MAX_SAMPLED_STOPS {
+            if !f.hard_edged() && stops.len() > MAX_SAMPLED_STOPS {
                 stops = resample_stops(&stops, MAX_SAMPLED_STOPS);
             }
             if f.kind == tracedraw_core::FountainKind::Shaped {

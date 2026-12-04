@@ -397,6 +397,66 @@ impl App {
         self.align_with(how, crate::ops2::AlignTo::PageCenter);
     }
 
+    /// The line Align Text Baselines (`top` false) or Align Text Tops
+    /// (`top` true) lines `s` up by, as a height on the page (#5192): a
+    /// text's first baseline, or the top of its first line (the font's
+    /// ascent above that baseline), whatever letters it holds; any other
+    /// object's bottom or top edge.
+    pub(crate) fn text_line_y(&self, s: &Shape, top: bool) -> Option<f64> {
+        if matches!(s.kind, ShapeKind::Text { .. }) {
+            let parent = self.doc().parent_transform(s.id).unwrap_or(Affine::IDENTITY);
+            if let Some((layout, to_page)) = crate::text_editing::layout_of_text_shape(s, parent)
+            {
+                if let Some(line) = layout.lines.first() {
+                    let x = line.edges.first().copied().unwrap_or(0.0);
+                    let y = if top {
+                        line.baseline + line.ascent
+                    } else {
+                        line.baseline
+                    };
+                    let p = to_page * Point::new(x, y);
+                    if p.y.is_finite() {
+                        return Some(p.y);
+                    }
+                }
+            }
+        }
+        let b = self.align_box(s);
+        let y = if top { b.y1 } else { b.y0 };
+        y.is_finite().then_some(y)
+    }
+
+    /// Text > Baseline > Align Text Baselines or Align Text
+    /// Tops (#5192): the selected objects move up or down until their
+    /// first baselines (or the tops of their first lines) are level with
+    /// the last-selected object's, so texts of different sizes and letters
+    /// sit on one line. Needs two objects.
+    pub fn align_text_lines(&mut self, top: bool) {
+        let shapes = self.selected_shapes();
+        if shapes.len() < 2 {
+            return;
+        }
+        let Some(target) = shapes.last().and_then(|s| self.text_line_y(s, top)) else {
+            return;
+        };
+        let mut cmds = Vec::new();
+        for s in &shapes[..shapes.len() - 1] {
+            let Some(y) = self.text_line_y(s, top) else {
+                continue;
+            };
+            let d = target - y;
+            if d.abs() > 1e-9 {
+                cmds.push(Command::TransformShapes {
+                    shapes: vec![s.id],
+                    transform: Affine::translate(Vec2::new(0.0, d)),
+                });
+            }
+        }
+        if !cmds.is_empty() {
+            let _ = self.run_batch_keeping_lines("Align", &cmds);
+        }
+    }
+
     /// Distribute between the outermost selected objects (the menu).
     pub fn distribute(&mut self, how: Distribute) {
         self.distribute_with(how, DistributeTo::Selection);
@@ -3205,6 +3265,63 @@ mod smoke_tests {
         geometry::{Point, Rect, Shape as _},
         TextAlign,
     };
+
+    /// #5192: Align Text Baselines puts texts of different sizes on one
+    /// baseline, whatever letters they hold (a "y" hangs below it), and
+    /// Align Text Tops levels the tops of their first lines; the last
+    /// selected text stays put; a rectangle goes by its bottom or top.
+    #[test]
+    fn texts_align_by_their_baselines_or_tops() {
+        if tracedraw_text::fonts().families().is_empty() {
+            return;
+        }
+        let mut app = App::headless();
+        let mut text = |app: &mut App, s: &str, size: f64, at: Point| {
+            app.new_shape(ShapeKind::Text {
+                spans: vec![TextSpan::new(s, "Arial", size)],
+                origin: at,
+                frame: None,
+                align: TextAlign::Left,
+                para: ParagraphStyle::default(),
+                on_path: None,
+            })
+            .expect("a text")
+        };
+        let small = text(&mut app, "yyy", 12.0, Point::new(20.0, 50.0));
+        let big = text(&mut app, "ABC", 48.0, Point::new(80.0, 120.0));
+        let line = |app: &App, id, top| {
+            let s = app.doc().shape_on_page(id).expect("text");
+            app.text_line_y(&s, top).expect("a line")
+        };
+        let base_big = line(&app, big, false);
+        app.select(vec![small, big]);
+        app.align_text_lines(false);
+        assert!((line(&app, small, false) - base_big).abs() < 1e-6);
+        assert!((line(&app, big, false) - base_big).abs() < 1e-9, "the target stays");
+        app.undo();
+        let top_big = line(&app, big, true);
+        assert!(top_big > base_big, "the top line is above the baseline");
+        app.select(vec![small, big]);
+        app.align_text_lines(true);
+        assert!((line(&app, small, true) - top_big).abs() < 1e-6);
+        // A rectangle goes by its own bottom.
+        let r = app
+            .new_shape(ShapeKind::Rect {
+                rect: Rect::new(0.0, 0.0, 10.0, 10.0),
+                radius: 0.0,
+                corners: None,
+            })
+            .expect("rect");
+        app.select(vec![r, big]);
+        app.align_text_lines(false);
+        let rb = app.doc().shape_on_page(r).expect("rect").bounds().y0;
+        assert!((rb - base_big).abs() < 1e-6, "{rb} {base_big}");
+        // One object: nothing to line up with.
+        app.select(vec![r]);
+        app.align_text_lines(true);
+        let rb2 = app.doc().shape_on_page(r).expect("rect").bounds().y0;
+        assert!((rb2 - rb).abs() < 1e-12);
+    }
 
     /// Arrange in Grid (#3489): different objects go into rows of the
     /// chosen number of cells, in the order they were selected, each at

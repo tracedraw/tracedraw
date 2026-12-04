@@ -511,7 +511,9 @@ pub fn run() -> eframe::Result<()> {
     let (inbox, handed_over) = std::sync::mpsc::channel();
     let mut primary = None;
     if instance::hands_over(&args) {
-        match instance::claim(settings::config_dir().as_deref(), &files, inbox.clone()) {
+        let dir = settings::config_dir();
+        let one_window = settings::one_window_only(dir.as_deref());
+        match instance::claim_with(dir.as_deref(), &files, inbox.clone(), one_window) {
             instance::Claim::HandedOver => return Ok(()),
             instance::Claim::Primary(p) => primary = Some(p),
             instance::Claim::Alone => {}

@@ -6028,6 +6028,18 @@ fn text_menu(app: &mut App, ui: &mut Ui) {
         ) {
             app.toggle_baseline_grid();
         }
+        // Texts lined up by their first baselines or the tops of their
+        // first lines, whatever letters they hold; the last selected one
+        // stays put (#5192).
+        let two = app.selection.len() >= 2;
+        for (key, top) in [
+            ("menu.text.align_text_baselines", false),
+            ("menu.text.align_text_tops", true),
+        ] {
+            if item(ui, key, "", two) {
+                app.align_text_lines(top);
+            }
+        }
     });
     sep(ui);
     // Hyphenation, in one submenu (#4565).

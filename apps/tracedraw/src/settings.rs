@@ -603,6 +603,14 @@ pub struct Settings {
     /// type either, so a `.cdr` could not be chosen (#3811).
     #[serde(default = "default_system_save_dialog")]
     pub system_save_dialog: bool,
+    /// Options > General: only one TraceDraw runs at a time (#5188). A
+    /// later start, with files or without, goes to the running window,
+    /// which comes to the front, and ends; `--new-instance` still opens a
+    /// window of its own. Off by default: a start without files opens a
+    /// window of its own, as before. Read at start-up, before the rest of
+    /// the settings (see [`one_window_only`]).
+    #[serde(default)]
+    pub single_instance: bool,
     /// Customization > Appearance: dialogs open in the middle of the
     /// window and stay there; off, they move by their title bar and open
     /// where they were left.
@@ -3117,6 +3125,7 @@ impl Default for Settings {
             gl_drawn: false,
             system_title_bar: true,
             system_save_dialog: default_system_save_dialog(),
+            single_instance: false,
             center_dialogs: true,
             ui_shadows: true,
             translucent_menus: false,
@@ -3237,6 +3246,26 @@ fn work_dir_beside(exe: Option<&std::path::Path>, name: &str) -> PathBuf {
     exe.and_then(portable_dir)
         .unwrap_or_else(std::env::temp_dir)
         .join(name)
+}
+
+/// [`Settings::single_instance`] as the settings file in `dir` holds it,
+/// read on its own before anything else starts (the window that later
+/// starts go to is claimed first thing): false without a file, or for one
+/// that cannot be read.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn one_window_only(dir: Option<&std::path::Path>) -> bool {
+    #[derive(Deserialize)]
+    struct Only {
+        #[serde(default)]
+        single_instance: bool,
+    }
+    let Some(dir) = dir else {
+        return false;
+    };
+    std::fs::read(dir.join("settings.json"))
+        .ok()
+        .and_then(|b| serde_json::from_slice::<Only>(&b).ok())
+        .is_some_and(|o| o.single_instance)
 }
 
 pub fn config_dir() -> Option<PathBuf> {

@@ -1343,6 +1343,14 @@ fn general_page(app: &mut App, ui: &mut Ui) {
             tr("options.window_buttons"),
         )
         .rich_tip(crate::ui::tips::keyed("options.window_buttons"));
+        // Only one TraceDraw at a time: a later start goes to the running
+        // window (#5188); off by default.
+        #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+        ui.checkbox(
+            &mut app.settings.single_instance,
+            tr("options.single_instance"),
+        )
+        .rich_tip(crate::ui::tips::keyed("options.single_instance"));
     });
     chrome::section(ui, &tr("options.undo_levels"));
     ui.indent("undo", |ui| {
