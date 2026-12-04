@@ -23972,6 +23972,99 @@ fn live_smart_fill_paints_a_cell_that_follows_its_lines() {
     assert!(painted(&app).is_empty());
 }
 
+/// Live fills as objects of their own (#5064): with the option on, a
+/// live Area Fill click makes an object listed with the others, the
+/// lines left ungrouped; when a line moves the object takes the new
+/// shape of the area, in the same undo step; an area that opens leaves
+/// it as it was; Fill All Areas makes live objects too.
+#[test]
+fn live_fills_as_objects_follow_their_lines() {
+    let (ctx, mut app, _) = setup();
+    app.select(Vec::new());
+    let line = |a: (f64, f64), b: (f64, f64)| {
+        let mut p = tracedraw_core::BezPath::new();
+        p.move_to(a);
+        p.line_to(b);
+        ShapeKind::Path {
+            path: p,
+            closed: false,
+        }
+    };
+    let mut ids = Vec::new();
+    for (a, b) in [
+        ((100.0, 100.0), (130.0, 100.0)),
+        ((130.0, 100.0), (130.0, 130.0)),
+        ((130.0, 130.0), (100.0, 130.0)),
+        ((100.0, 130.0), (100.0, 100.0)),
+        ((110.0, 95.0), (110.0, 135.0)),
+    ] {
+        ids.push(app.new_shape(line(a, b)).expect("line"));
+    }
+    app.select(Vec::new());
+    let count = shape_count(&app);
+    app.settings.live_fills_as_objects = true;
+    app.set_tool(Tool::AreaFill);
+    app.area_fill_live = true;
+    app.area_fill_mode = 1;
+    app.area_fill_color = tracedraw_core::Color::rgb8(255, 0, 0);
+    click_page(&ctx, &mut app, Point::new(105.0, 115.0));
+    assert_eq!(shape_count(&app), count + 1);
+    let [fill] = app.selection[..] else {
+        panic!("the fill selected: {:?}", app.selection);
+    };
+    let layer_ids = |app: &App| -> Vec<ShapeId> {
+        app.doc()
+            .layers_for_page(app.page)
+            .unwrap_or_default()
+            .iter()
+            .flat_map(|l| l.shapes.iter().map(|s| s.id))
+            .collect()
+    };
+    // The lines stay loose, the fill is an object beside them.
+    for id in ids.iter().chain([&fill]) {
+        assert!(layer_ids(&app).contains(id), "{id:?} on the layer");
+    }
+    let bounds = |app: &App| {
+        let s = app.doc().find_shape(fill).expect("fill");
+        assert!(s.live_area.is_some());
+        tracedraw_core::geometry::Shape::bounding_box(&s.page_path())
+    };
+    assert!((bounds(&app).x1 - 110.0).abs() < 1e-6, "{:?}", bounds(&app));
+    // The middle line moves right: the fill widens with it.
+    app.run(tracedraw_core::Command::TransformShapes {
+        shapes: vec![ids[4]],
+        transform: Affine::translate((8.0, 0.0)),
+    });
+    assert!((bounds(&app).x1 - 118.0).abs() < 1e-6, "{:?}", bounds(&app));
+    // One undo takes back the move and the fill's new shape.
+    app.undo();
+    assert!((bounds(&app).x1 - 110.0).abs() < 1e-6, "{:?}", bounds(&app));
+    // The left side goes: the area opens and the fill stays as it was.
+    app.run(tracedraw_core::Command::DeleteShapes {
+        shapes: vec![ids[3]],
+    });
+    assert!((bounds(&app).x1 - 110.0).abs() < 1e-6, "{:?}", bounds(&app));
+    assert!((bounds(&app).x0 - 100.0).abs() < 1e-6, "{:?}", bounds(&app));
+    app.undo();
+    // Fill All Areas makes live objects, the lines still loose.
+    app.select(Vec::new());
+    let n = app.area_fill_all();
+    let made: Vec<_> = app
+        .selection
+        .iter()
+        .map(|id| tracedraw_core::geometry::Shape::bounding_box(&app.doc().find_shape(*id).unwrap().page_path()))
+        .collect();
+    // The two cells (the fill is no wall) and the setup's rectangle.
+    assert_eq!(n, 3, "{made:?}");
+    for id in &ids {
+        assert!(layer_ids(&app).contains(id), "{id:?} loose");
+    }
+    for id in app.selection.clone() {
+        let s = app.doc().find_shape(id).expect("area");
+        assert!(s.live_area.is_some(), "a live object");
+    }
+}
+
 /// Live Area Fill on lines that are not grouped (#4199): the lines
 /// round the click are grouped and the cell is a live fill of that
 /// group; a line far away stays out of it, and one undo takes back both.

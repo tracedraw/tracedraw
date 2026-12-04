@@ -915,6 +915,13 @@ pub struct Settings {
     /// Off by default: the object picked last is the one cut (#3898).
     #[serde(default)]
     pub trim_last_cuts: bool,
+    /// Options > Edit > Area Fill: live fills as objects of their own
+    /// (#5064): with Live on the Area Fill bar, each area becomes an
+    /// object listed in the Objects panel, its lines left ungrouped, and
+    /// it takes the new shape of the area when they change. Off (the
+    /// default): live fills belong to the group of their lines.
+    #[serde(default)]
+    pub live_fills_as_objects: bool,
     /// Options > Display: the Crop tool's pointer over a handle of the
     /// crop area shows the resize arrows of the way it drags. Off by
     /// default (#4918).
@@ -3069,6 +3076,7 @@ impl Default for Settings {
             custom_miter_limit: false,
             new_miter_limit: default_new_miter_limit(),
             trim_last_cuts: false,
+            live_fills_as_objects: false,
             crop_handle_arrows: false,
             builder_minus_cursor: false,
             one_transparency_tool: false,

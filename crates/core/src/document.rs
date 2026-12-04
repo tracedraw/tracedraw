@@ -3612,6 +3612,23 @@ pub struct Shape {
     /// drawn, printed or exported (see [`crate::toc`]).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub toc: Option<crate::toc::TocField>,
+    /// A live area fill made as an object of its own (Area Fill with Live
+    /// and the option to keep live fills as objects, #5064): the point
+    /// inside it, in the object's own space, and whether the outlines
+    /// count as wide as they are drawn. When the outlines around it
+    /// change, the object takes the new shape of the area they close.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub live_area: Option<LiveArea>,
+}
+
+/// See [`Shape::live_area`].
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct LiveArea {
+    /// A point inside the area, in the object's own space.
+    pub seed: Point,
+    /// "Up to outline edges": the area stops at the outlines' inner edges.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub edges: bool,
 }
 
 /// What a QR code holds: the kind of content, which decides the fields
@@ -4315,6 +4332,7 @@ impl Shape {
             content_link: None,
             toc_level: None,
             toc: None,
+            live_area: None,
         }
     }
 

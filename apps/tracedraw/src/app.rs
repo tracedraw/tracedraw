@@ -2686,6 +2686,10 @@ pub struct App {
     /// group close off as a live fill of the group, which follows its
     /// lines when they move ([`tracedraw_core::live_paint`]).
     pub area_fill_live: bool,
+    /// What the walls of the page's live area objects were the last time
+    /// they were fitted (#5064): a hash, so a change that touches no
+    /// outline does not look for the areas again.
+    pub live_area_sig: Option<u64>,
     /// The live fill a Ctrl+click chose (#4300): its group and its index
     /// among the group's fills ([`crate::live_fill_pick`]).
     pub live_fill_pick: Option<(ShapeId, usize)>,
@@ -4260,6 +4264,7 @@ impl App {
             area_outline_color: Color::BLACK,
             area_fill_outline_edges: false,
             area_fill_live: false,
+            live_area_sig: None,
             live_fill_pick: None,
             area_fill_guides: false,
             mesh_rows: 2,
@@ -7300,6 +7305,12 @@ impl App {
             }
         }
         for k in self.reseat_live_fills(live_groups) {
+            if let Err(e) = self.engine.amend(&k) {
+                self.status = e.to_string();
+            }
+        }
+        // Live area objects take the new shape of their areas (#5064).
+        if let Some(k) = self.refit_live_areas() {
             if let Err(e) = self.engine.amend(&k) {
                 self.status = e.to_string();
             }

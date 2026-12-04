@@ -1832,6 +1832,18 @@ fn edit_page(app: &mut App, ui: &mut Ui) {
                 "options.trim_last_cuts_tip",
             ));
         ui.end_row();
+        // Area Fill with Live: each area an object of its own, the lines
+        // left ungrouped (#5064).
+        ui.label("");
+        ui.checkbox(
+            &mut app.settings.live_fills_as_objects,
+            tr("options.live_fills_as_objects"),
+        )
+        .rich_tip(crate::ui::tips::pair(
+            "options.live_fills_as_objects",
+            "options.live_fills_as_objects_tip",
+        ));
+        ui.end_row();
     });
     // Focus mode.
     crate::ui::chrome::section(ui, &tr("options.focus_inactive"));

@@ -217,13 +217,13 @@ pub fn fill_at(group: &Shape, fills: &[(f64, f64, Color)], p: Point, edges: bool
 
 /// A point well inside `area`: of a grid over its bounds, the one
 /// inside it farthest from its edges.
-fn point_inside(area: &BezPath) -> Option<Point> {
+pub fn point_inside(area: &BezPath) -> Option<Point> {
     points_inside(area).into_iter().next()
 }
 
 /// The points of a grid over `area`'s bounds that lie inside it, the
 /// farthest from its edges first.
-fn points_inside(area: &BezPath) -> Vec<Point> {
+pub fn points_inside(area: &BezPath) -> Vec<Point> {
     use kurbo::{ParamCurveNearest, Shape as _};
     let b = area.bounding_box();
     if !(b.width() > 0.0 && b.height() > 0.0) {
