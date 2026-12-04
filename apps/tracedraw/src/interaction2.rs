@@ -559,6 +559,10 @@ impl App {
         let edges = self.area_fill_outline_edges;
         let (mut parts, mut bands) = (Vec::new(), Vec::new());
         for s in &shapes {
+            // A symbol instance's objects are walls as the symbol draws
+            // them; the bare instance knows only a placeholder box (#5162).
+            let drawn = self.with_symbols_drawn(s);
+            let s = drawn.as_ref().unwrap_or(s);
             area_fill_collect(s, Affine::IDENTITY, edges, &mut parts, &mut bands);
         }
         use tracedraw_core::shaping::{self, FillRule, Op};
@@ -640,6 +644,10 @@ impl App {
         let edges = self.area_fill_outline_edges;
         let (mut parts, mut bands) = (Vec::new(), Vec::new());
         for s in &shapes {
+            // A symbol instance's objects are walls as the symbol draws
+            // them; the bare instance knows only a placeholder box (#5162).
+            let drawn = self.with_symbols_drawn(s);
+            let s = drawn.as_ref().unwrap_or(s);
             area_fill_collect(s, Affine::IDENTITY, edges, &mut parts, &mut bands);
         }
         // A click on a drawn outline fills nothing, as on a thin one.
@@ -762,13 +770,14 @@ impl App {
             .parent_transform(group.id)
             .unwrap_or(Affine::IDENTITY);
         let local = (parent * group.transform).inverse() * p;
-        if !tracedraw_core::live_paint::paint_at_with(&group, &mut fills, local, color, edges) {
+        let walls = self.symbols_drawn(&group);
+        if !tracedraw_core::live_paint::paint_at_with(&walls, &mut fills, local, color, edges) {
             if let Some(mark) = grouped {
                 // Nothing painted: the objects are not left grouped.
                 self.engine.end_group(mark, "Area Fill");
                 self.undo();
             }
-            return tracedraw_core::live_paint::region_at_with(&group, local, edges).is_some();
+            return tracedraw_core::live_paint::region_at_with(&walls, local, edges).is_some();
         }
         let live = Effect::LivePaint {
             fills,
@@ -825,19 +834,21 @@ impl App {
         let mut kids = vec![group.clone()];
         kids.extend(loose.iter().cloned());
         let all = Shape::new(ShapeId(u64::MAX), ShapeKind::Group { children: kids });
+        let all = self.symbols_drawn(&all);
         let edges = self.area_fill_outline_edges;
         let area = tracedraw_core::live_paint::region_at_with(&all, p, edges)?;
         let around = kurbo::Shape::bounding_box(&area).inflate(0.5, 0.5);
         let mut walls = loose.clone();
         walls.push(group.clone());
+        let walls: Vec<Shape> = walls.iter().map(|s| self.symbols_drawn(s)).collect();
         let around = around.inflate(half_widths(&walls, edges), half_widths(&walls, edges));
         let touches = |b: Rect| b.x0 <= around.x1 && b.x1 >= around.x0 && b.y0 <= around.y1 && b.y1 >= around.y0;
-        if !touches(kurbo::Shape::bounding_box(&group.page_path())) {
+        if !touches(self.drawn_box(group)) {
             return None;
         }
         let members: Vec<ShapeId> = loose
             .iter()
-            .filter(|s| touches(kurbo::Shape::bounding_box(&s.page_path())))
+            .filter(|s| touches(self.drawn_box(s)))
             .map(|s| s.id)
             .collect();
         if members.is_empty() {
@@ -856,6 +867,18 @@ impl App {
                 None
             }
         }
+    }
+
+    /// `s` with its symbol instances drawn as their symbols' objects:
+    /// the walls a live fill stops at (#5162).
+    pub(crate) fn symbols_drawn(&self, s: &Shape) -> Shape {
+        self.with_symbols_drawn(s).unwrap_or_else(|| s.clone())
+    }
+
+    /// The box of what `s` draws on the page, symbol instances as their
+    /// symbols' objects (#5162).
+    fn drawn_box(&self, s: &Shape) -> Rect {
+        kurbo::Shape::bounding_box(&self.symbols_drawn(s).page_path())
     }
 
     /// The colour a live fill takes from the Area Fill bar; none with
@@ -942,7 +965,8 @@ impl App {
             })
             .unwrap_or_default();
         let edges = self.area_fill_outline_edges;
-        let n = tracedraw_core::live_paint::paint_all(&group, &mut fills, color, edges);
+        let walls = self.symbols_drawn(&group);
+        let n = tracedraw_core::live_paint::paint_all(&walls, &mut fills, color, edges);
         if n > 0 {
             let live = Effect::LivePaint {
                 fills,
@@ -1012,17 +1036,19 @@ impl App {
                 return None;
             }
             let all = Shape::new(ShapeId(u64::MAX), ShapeKind::Group { children: shapes.clone() });
+            let all = self.symbols_drawn(&all);
             let area = tracedraw_core::live_paint::region_at_with(&all, p, edges)?;
             Some((shapes, area))
         })?;
         let around = kurbo::Shape::bounding_box(&area).inflate(0.5, 0.5);
         // With the lines as wide as drawn, the area stops at their inner
         // edges, half a width from their middles (#5067).
-        let around = around.inflate(half_widths(&shapes, edges), half_widths(&shapes, edges));
+        let drawn: Vec<Shape> = shapes.iter().map(|s| self.symbols_drawn(s)).collect();
+        let around = around.inflate(half_widths(&drawn, edges), half_widths(&drawn, edges));
         let members: Vec<ShapeId> = shapes
             .iter()
             .filter(|s| {
-                let b = kurbo::Shape::bounding_box(&s.page_path());
+                let b = self.drawn_box(s);
                 b.x0 <= around.x1 && b.x1 >= around.x0 && b.y0 <= around.y1 && b.y1 >= around.y0
             })
             .map(|s| s.id)

@@ -2269,7 +2269,7 @@ impl Renderer<'_> {
         // Live effects: geometry warps, extra objects below and above, and
         // the pixel effects (lens, non-uniform transparency).
         if !shape.effects.is_empty() {
-            let ev = tracedraw_core::live::evaluate(shape);
+            let ev = tracedraw_core::live::evaluate_with(shape, self.symbols);
             // What the effects draw keeps the object's id (a symmetry's
             // mirrored copies, a warped outline), while the shared box
             // cache holds the object's own box under that id: a band of

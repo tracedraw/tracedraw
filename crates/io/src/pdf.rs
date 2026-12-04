@@ -1029,7 +1029,7 @@ impl PageWriter<'_> {
             return;
         }
         if !shape.effects.is_empty() {
-            let ev = tracedraw_core::live::evaluate(shape);
+            let ev = tracedraw_core::live::evaluate_with(shape, self.symbols);
             // An object whose effects draw objects of their own (the body
             // of an extrusion, a contour's steps) casts the shadow of all
             // of it, once, beneath all of it, as the drawing window draws

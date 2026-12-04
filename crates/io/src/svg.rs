@@ -284,7 +284,7 @@ fn write_unlinked(
     }
     let pad = "  ".repeat(indent);
     if !shape.effects.is_empty() {
-        let ev = tracedraw_core::live::evaluate(shape);
+        let ev = tracedraw_core::live::evaluate_with(shape, symbols);
         let _ = writeln!(
             out,
             "{pad}<g id=\"{}\" data-effects=\"{}\">",

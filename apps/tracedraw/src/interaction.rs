@@ -3034,7 +3034,11 @@ impl App {
             // not selected takes the press (#2640); over the selection the
             // press moves it. The rotation handles of a guideline in rotate
             // mode win over objects.
-            if self.guide_wins_press(p) && self.press_guide(p, mods.shift) {
+            // Shift with objects selected adds objects only: a guideline
+            // under the pointer is passed over, so a slip onto one does not
+            // drop the selection being built (#5168).
+            let guide_ok = !(mods.shift && !self.selection.is_empty());
+            if guide_ok && self.guide_wins_press(p) && self.press_guide(p, mods.shift) {
                 return;
             }
             // Ctrl takes the object inside a group, unless the press is on
@@ -3129,7 +3133,13 @@ impl App {
             }
             // A guideline over an object takes the click as it takes the
             // press, unless the object is selected (#3424).
-            if self.guide_wins_press(p) && self.click_guide(p, mods.shift) {
+            // Shift with objects selected passes guidelines over (#5168).
+            let guide_ok = !(mods.shift && !self.selection.is_empty());
+            if !guide_ok && self.pick_guide_at(p).is_some() && self.pick_at(p).is_none() {
+                // Nothing but the guideline there: the selection stays.
+                return;
+            }
+            if guide_ok && self.guide_wins_press(p) && self.click_guide(p, mods.shift) {
                 // The second click of a double click: the Guidelines panel
                 // on it. The click took the guideline and the double click
                 // further down was never reached, so it only selected the

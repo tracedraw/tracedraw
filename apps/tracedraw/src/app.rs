@@ -7264,6 +7264,7 @@ impl App {
         };
         self.break_clone_links_for(&cmd);
         let keep = self.edited_lines_kept(std::slice::from_ref(&cmd));
+        let live_groups = self.live_groups_moved_in(&cmd);
         if let Err(e) = self.engine.run(&cmd) {
             self.status = format!("{}: {e}", cmd.label());
             self.repeat_refs.clear();
@@ -7275,6 +7276,11 @@ impl App {
             }
         }
         if let Some(k) = self.drawn_behind(&cmd) {
+            if let Err(e) = self.engine.amend(&k) {
+                self.status = e.to_string();
+            }
+        }
+        for k in self.reseat_live_fills(live_groups) {
             if let Err(e) = self.engine.amend(&k) {
                 self.status = e.to_string();
             }
@@ -7313,6 +7319,58 @@ impl App {
         if let Some(rec) = &mut self.recording {
             rec.push(cmd);
         }
+    }
+
+    /// The groups with a live fill (and their lines as they are) holding
+    /// an object `cmd` moves, turns or resizes, for
+    /// [`Self::reseat_live_fills`] once it has run (#5165).
+    fn live_groups_moved_in(&self, cmd: &Command) -> Vec<Shape> {
+        let Command::TransformShapes { shapes, .. } = cmd else {
+            return Vec::new();
+        };
+        let mut out: Vec<Shape> = Vec::new();
+        for id in shapes {
+            for g in self.doc().ancestors(*id) {
+                if out.iter().any(|s| s.id == g) {
+                    continue;
+                }
+                let Some(s) = self.doc().find_shape(g) else {
+                    continue;
+                };
+                if s.effects.iter().any(|e| matches!(e, tracedraw_core::live::Effect::LivePaint { .. })) {
+                    out.push(s.clone());
+                }
+            }
+        }
+        out
+    }
+
+    /// A line of a group with a live fill moved past the point the fill
+    /// was clicked at: the fill dropped though its area was still closed
+    /// (#5165). Each fill's point moves into what is left of its area;
+    /// the commands to amend the step with.
+    fn reseat_live_fills(&self, before: Vec<Shape>) -> Vec<Command> {
+        let mut out = Vec::new();
+        for old in before {
+            let Some(now) = self.doc().find_shape(old.id).cloned() else {
+                continue;
+            };
+            let mut effects = now.effects.clone();
+            let Some(tracedraw_core::live::Effect::LivePaint { fills, edges, .. }) = effects
+                .iter_mut()
+                .find(|e| matches!(e, tracedraw_core::live::Effect::LivePaint { .. }))
+            else {
+                continue;
+            };
+            let (was, is) = (self.symbols_drawn(&old), self.symbols_drawn(&now));
+            if tracedraw_core::live_paint::reseat_fills(&was, &is, fills, *edges) {
+                out.push(Command::SetEffects {
+                    shape: now.id,
+                    effects,
+                });
+            }
+        }
+        out
     }
 
     /// Clear editing state for a shared layer excluded from the current page.

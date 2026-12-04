@@ -2629,6 +2629,26 @@ impl App {
         let attrs = match op {
             Shaping::FrontMinusBack => ordered.last().cloned().unwrap_or(target.clone()),
             Shaping::BackMinusFront => ordered[0].clone(),
+            // Intersect of a plain object with a group of artwork: the
+            // group's objects are what is kept, cut to the object, as
+            // with the group as the target (#5153).
+            Shaping::Intersect
+                if pieces.is_empty()
+                    && !open_target
+                    && !matches!(
+                        target.kind,
+                        ShapeKind::Group { .. } | ShapeKind::ClipFrame { .. } | ShapeKind::Bitmap { .. }
+                    ) =>
+            {
+                let groups: Vec<&Shape> = ordered
+                    .iter()
+                    .filter(|s| s.id != target.id && matches!(s.kind, ShapeKind::Group { .. }))
+                    .collect();
+                match groups[..] {
+                    [g] if ordered.len() == 2 => g.clone(),
+                    _ => target.clone(),
+                }
+            }
             _ => target.clone(),
         };
         let Some(layer) = self.active_layer() else {
@@ -2817,6 +2837,83 @@ impl App {
                 return;
             }
             Shape::new(id, ShapeKind::Group { children })
+        } else if op == Shaping::Intersect && pieces.is_empty() {
+            // Intersect with a group of artwork keeps the artwork: each of
+            // its objects cut to the other objects, with its own fill and
+            // outline, in its order, a clip frame keeping what it holds;
+            // the result was one curve with the attributes of the group's
+            // first object, the lettering and the clip frames' contents
+            // lost (#5153).
+            let cutter = ordered
+                .iter()
+                .zip(&paths)
+                .filter(|(s, _)| s.id != attrs.id)
+                .map(|(_, p)| p.clone())
+                .reduce(|a, b| overlay(&a, &b, Op::Intersect))
+                .unwrap_or_default();
+            let mut children = Vec::new();
+            for leaf in &leaves {
+                if let Some((frame, contents)) = clip_frame_parts(leaf) {
+                    let p = overlay(&shaping_area(&frame), &cutter, Op::Intersect);
+                    if p.elements().is_empty() {
+                        continue;
+                    }
+                    let mut f = Shape::new(
+                        self.engine.new_shape_id(),
+                        ShapeKind::Path {
+                            path: p,
+                            closed: true,
+                        },
+                    );
+                    f.fill = frame.fill.for_result(frame.transform, &f.page_path());
+                    f.stroke = frame.stroke.clone();
+                    f.opacity = frame.opacity;
+                    let contents = contents
+                        .into_iter()
+                        .map(|c| {
+                            let nid = self.engine.new_shape_id();
+                            crate::app::reid_pub(c, nid, &mut self.engine)
+                        })
+                        .collect();
+                    let mut clip = Shape::new(
+                        self.engine.new_shape_id(),
+                        ShapeKind::ClipFrame {
+                            frame: Box::new(f),
+                            contents,
+                        },
+                    );
+                    clip.opacity = leaf.opacity;
+                    children.push(clip);
+                    continue;
+                }
+                let p = overlay(&shaping_area(leaf), &cutter, Op::Intersect);
+                if p.elements().is_empty() {
+                    continue;
+                }
+                let mut piece = Shape::new(
+                    self.engine.new_shape_id(),
+                    ShapeKind::Path {
+                        path: p,
+                        closed: true,
+                    },
+                );
+                piece.fill = leaf.fill.for_result(leaf.transform, &piece.page_path());
+                piece.stroke = leaf.stroke.clone();
+                piece.opacity = leaf.opacity;
+                children.push(piece);
+            }
+            match children.len() {
+                0 => {
+                    self.status = crate::i18n::tr("status.shaping_empty");
+                    return;
+                }
+                1 => {
+                    let mut one = children.remove(0);
+                    one.id = id;
+                    one
+                }
+                _ => Shape::new(id, ShapeKind::Group { children }),
+            }
         } else {
             // Weld and Intersect with a group: the attributes of its
             // first object with a fill (else its first).

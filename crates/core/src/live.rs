@@ -1969,6 +1969,24 @@ impl Evaluations {
 static EVALUATED: std::sync::LazyLock<std::sync::Mutex<Evaluations>> =
     std::sync::LazyLock::new(Default::default);
 
+/// [`evaluate`] with `symbols` resolving the symbol instances a group
+/// with a live fill holds: the instances' objects close the areas as the
+/// symbol draws them (#5162). A bare instance only knows a placeholder
+/// box, so a live fill beside it spilled past it.
+pub fn evaluate_with(shape: &Shape, symbols: &[crate::document::Symbol]) -> Evaluated {
+    let mut ev = evaluate(shape);
+    let live_paint = shape
+        .effects
+        .iter()
+        .any(|e| matches!(e, Effect::LivePaint { .. }));
+    if live_paint && !symbols.is_empty() && shape.holds_symbol_instance() {
+        if let Some(drawn) = shape.with_symbols_drawn(symbols) {
+            ev.below = evaluate(&drawn).below;
+        }
+    }
+    ev
+}
+
 /// Evaluate every effect of `shape` in order. Geometry effects replace the
 /// main shape's kind with a path; object effects add shapes.
 ///

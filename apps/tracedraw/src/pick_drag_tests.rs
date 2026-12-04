@@ -15474,6 +15474,48 @@ fn the_software_renderer_note_says_hardware_acceleration_is_off() {
     assert_ne!(app.status, off);
 }
 
+/// #5168: building a selection with Shift, a slip onto a guideline does
+/// not drop the objects for the guideline: Shift with objects selected
+/// passes guidelines over. With nothing selected, Shift+click still picks
+/// guidelines.
+#[test]
+fn shift_click_on_a_guideline_keeps_the_object_selection() {
+    use tracedraw_core::document::Guide;
+    let (ctx, mut app, first) = setup();
+    let second = app
+        .new_shape(ShapeKind::Rect {
+            rect: Rect::new(100.0, 10.0, 150.0, 40.0),
+            radius: 0.0,
+            corners: None,
+        })
+        .expect("rect");
+    app.add_guide(Guide::horizontal(150.0));
+    app.select(vec![first]);
+    frame(&ctx, &mut app, Vec::new(), Modifiers::NONE);
+    let on_guide = app.view.to_screen(Point::new(100.0, 150.0));
+    click_at(&ctx, &mut app, on_guide, Modifiers::SHIFT);
+    assert_eq!(app.selection, vec![first], "the selection stays");
+    assert!(app.selected_guides.is_empty(), "the guideline is passed over");
+    // A press and drag from the guideline with Shift does not take it
+    // either.
+    let below = app.view.to_screen(Point::new(100.0, 170.0));
+    drag(&ctx, &mut app, on_guide, below, Modifiers::SHIFT, Vec::new());
+    assert!(app.selected_guides.is_empty());
+    assert!(app.selection.contains(&first), "{:?}", app.selection);
+    assert!(matches!(
+        app.page_guides()[0].line,
+        tracedraw_core::document::GuideLine::Horizontal { y } if (y - 150.0).abs() < 1e-9
+    ));
+    // Shift+click on the next object adds it.
+    let on_second = app.view.to_screen(Point::new(125.0, 25.0));
+    click_at(&ctx, &mut app, on_second, Modifiers::SHIFT);
+    assert!(app.selection.contains(&first) && app.selection.contains(&second));
+    // Nothing selected: Shift+click picks the guideline as before.
+    app.select(Vec::new());
+    click_at(&ctx, &mut app, on_guide, Modifiers::SHIFT);
+    assert_eq!(app.selected_guides, vec![0]);
+}
+
 /// The arrow keys nudge the selected guidelines when no object is
 /// selected: plain by the nudge distance, Shift by the super nudge, Ctrl
 /// by the micro nudge, one undo step per press; locked ones stay (#781).
@@ -24057,6 +24099,55 @@ fn second_live_area_fill_takes_in_the_lines_beside_the_group() {
     assert_eq!(live_fills(&app, group), 1);
 }
 
+/// #5165: a wide line of a live fill's group moved past the point the
+/// area was clicked at: the fill stays in what is left of its area while
+/// the lines still close it, and one undo brings the line and the fill
+/// back together.
+#[test]
+fn a_live_fill_stays_when_its_wide_line_moves_past_the_click() {
+    let (ctx, mut app, _) = setup();
+    let ids = live_square_lines(&mut app);
+    // Only the square: the line across it goes out of the way.
+    app.run(tracedraw_core::Command::TransformShapes {
+        shapes: vec![ids[4]],
+        transform: tracedraw_core::geometry::Affine::translate((300.0, 0.0)),
+    });
+    for id in &ids[..4] {
+        app.select(vec![*id]);
+        app.apply_outline_width(4.0);
+    }
+    app.select(ids[..4].to_vec());
+    app.group_selection();
+    let [group] = app.selection[..] else {
+        panic!("one group: {:?}", app.selection);
+    };
+    app.set_tool(Tool::AreaFill);
+    app.area_fill_live = true;
+    app.area_fill_outline_edges = true;
+    app.area_fill_mode = 1;
+    click_page(&ctx, &mut app, Point::new(104.0, 115.0));
+    assert_eq!(live_fills(&app, group), 1);
+    let drawn = |app: &App| {
+        let g = app.doc().find_shape(group).expect("group").clone();
+        tracedraw_core::live::evaluate(&g).below
+    };
+    assert_eq!(drawn(&app).len(), 1);
+    // The left line moves 12 to the right, past the point clicked.
+    app.run(tracedraw_core::Command::TransformShapes {
+        shapes: vec![ids[3]],
+        transform: tracedraw_core::geometry::Affine::translate((12.0, 0.0)),
+    });
+    let cells = drawn(&app);
+    assert_eq!(cells.len(), 1, "the fill stays");
+    let b = tracedraw_core::geometry::Shape::bounding_box(&cells[0].page_path());
+    assert!((b.x0 - 114.0).abs() < 0.1 && (b.x1 - 128.0).abs() < 0.1, "{b:?}");
+    app.undo();
+    let cells = drawn(&app);
+    assert_eq!(cells.len(), 1);
+    let b = tracedraw_core::geometry::Shape::bounding_box(&cells[0].page_path());
+    assert!((b.x0 - 102.0).abs() < 0.1, "{b:?}");
+}
+
 /// #5070: with another layer active, a live fill on lines of the layer
 /// below is still live (it stays with its lines).
 #[test]
@@ -24114,6 +24205,56 @@ fn fill_all_areas_live_and_a_click_picks_the_fill() {
     // Away from every fill and object: nothing.
     click_page(&ctx, &mut app, Point::new(300.0, 300.0));
     assert!(app.selection.is_empty());
+}
+
+/// #5162: Area Fill stops at the objects of a symbol instance, with Live
+/// off and on; the bare instance only knew a placeholder box, so the area
+/// beside it was open (or ran past it).
+#[test]
+fn area_fill_stops_at_a_symbols_outlines() {
+    for live in [false, true] {
+        let (_ctx, mut app, _) = setup();
+        let ids = live_square_lines(&mut app);
+        // The square's right side becomes a symbol instance.
+        app.select(vec![ids[1]]);
+        app.create_symbol_from_selection();
+        let [inst] = app.selection[..] else {
+            panic!("one instance selected: {:?}", app.selection);
+        };
+        assert!(matches!(
+            app.doc().find_shape(inst).expect("instance").kind,
+            ShapeKind::SymbolInstance { .. }
+        ));
+        app.select(Vec::new());
+        app.set_tool(Tool::AreaFill);
+        app.area_fill_live = live;
+        app.area_fill_mode = 1;
+        let count = shape_count(&app);
+        if live {
+            assert!(app.live_paint_at(Point::new(120.0, 115.0)), "a live fill");
+        } else {
+            app.area_fill_at(Point::new(120.0, 115.0));
+        }
+        if live {
+            let [group] = app.selection[..] else {
+                panic!("one group selected: {:?}", app.selection);
+            };
+            assert_eq!(live_fills(&app, group), 1, "live: one fill");
+            let g = app.doc().find_shape(group).expect("group").clone();
+            let ev = tracedraw_core::live::evaluate_with(&g, &app.doc().symbols);
+            let b = ev.below.first().expect("the live fill draws").bounds();
+            assert!((b.x1 - 130.0).abs() < 0.5, "live fill ends at the symbol: {b:?}");
+            assert!((b.x0 - 110.0).abs() < 0.5, "{b:?}");
+        } else {
+            assert_eq!(shape_count(&app), count + 1, "an area is made");
+            let [made] = app.selection[..] else {
+                panic!("the area selected: {:?}", app.selection);
+            };
+            let b = app.doc().find_shape(made).expect("area").bounds();
+            assert!((b.x1 - 130.0).abs() < 0.5, "area ends at the symbol: {b:?}");
+            assert!((b.x0 - 110.0).abs() < 0.5, "{b:?}");
+        }
+    }
 }
 
 /// The Shape tool reads Ctrl while a node is dragged, not only at the
