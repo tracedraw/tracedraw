@@ -2409,9 +2409,11 @@ impl TextDirection {
 
 /// How a justified paragraph in Arabic script fills its lines (see
 /// [`ParagraphStyle::kashida`], #3827): only by widening the spaces
-/// between words (`Off`), or also by stretching the joins between
-/// connected letters (kashida), a little (`Low`), more (`Medium`) or as
-/// far as the line needs (`High`).
+/// between words (`Off`), or by stretching the joins between connected
+/// letters (kashida) with the spaces kept at their own width (#5210):
+/// only as much as each line needs (`Low`), or with every word also
+/// lengthened a little (`Medium`) or more (`High`), so the paragraph
+/// runs longer and takes more lines.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Kashida {
@@ -2430,15 +2432,30 @@ impl Kashida {
         *self == Kashida::Off
     }
 
-    /// The share of a line's room the stretched joins take (the rest
-    /// widens the spaces), and the most one join is stretched by, in ems
-    /// of the font size.
+    /// The share of a line's room the stretched joins take (the spaces
+    /// widen only for what is left once every join has its most), and
+    /// the most one join is stretched by to fill a line, in ems of the
+    /// font size. The spaces keep their own width with kashida on
+    /// (#5210).
     pub fn share_and_cap(self) -> (f64, f64) {
         match self {
             Kashida::Off => (0.0, 0.0),
-            Kashida::Low => (0.35, 0.5),
-            Kashida::Medium => (0.7, 1.0),
-            Kashida::High => (1.0, 2.5),
+            Kashida::Low => (1.0, 2.5),
+            Kashida::Medium => (1.0, 3.0),
+            Kashida::High => (1.0, 3.5),
+        }
+    }
+
+    /// How far every word of connected letters is lengthened at its best
+    /// join before the lines are broken, in ems of the font size: none
+    /// for `Low`, which only fills each line, a little for `Medium` and
+    /// more for `High`, so the text runs longer and takes more lines
+    /// (#5210).
+    pub fn grow_em(self) -> f64 {
+        match self {
+            Kashida::Off | Kashida::Low => 0.0,
+            Kashida::Medium => 0.5,
+            Kashida::High => 0.8,
         }
     }
 }

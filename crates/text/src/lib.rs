@@ -2170,6 +2170,9 @@ struct Glyph {
     /// the cluster with a kashida (1 the best place, see
     /// [`kashida::rank`]); 0 when its letter does not join the next.
     kashida: u8,
+    /// A kashida drawn before this cluster that lengthens its word
+    /// whatever the line (Medium and High, #5210), in `advance` (mm).
+    grow: f64,
 }
 
 /// Where a shaped glyph's outline comes from.
@@ -5169,12 +5172,75 @@ impl FontSystem {
                 spacing,
                 src: Some(src),
                 kashida,
+                grow: 0.0,
             });
         }
         // Right to left the glyphs come as they are seen: back to text
         // order, for the line breaker (#628).
         if rtl {
             out.reverse();
+        }
+        out
+    }
+
+    /// The kashida of span `si`'s face, shaped once for a layout; `None`
+    /// when the face has none (#3827).
+    fn tatweel(
+        &self,
+        spans: &[TextSpan],
+        si: usize,
+        size_scale: f64,
+        ps: &ParagraphStyle,
+    ) -> Option<Glyph> {
+        let span = spans.get(si)?;
+        self.shape_run(span, si, "\u{0640}", size_scale, 0, ps, &[])
+            .into_iter()
+            .next()
+            .filter(|t| t.advance > 1e-6 && t.src.as_ref().is_some_and(|s| s.gid != 0))
+    }
+
+    /// `glyphs` with every word of connected letters lengthened at its
+    /// best join by the paragraph's kashida growth (Medium and High,
+    /// #5210), the join chosen as a line's stretch chooses it
+    /// ([`kashida_widths`]): so the text runs longer and takes more lines.
+    fn grow_words(
+        &self,
+        glyphs: &[Glyph],
+        spans: &[TextSpan],
+        metrics: &[Metrics],
+        size_scale: f64,
+        ps: &ParagraphStyle,
+    ) -> Vec<Glyph> {
+        let mut out = glyphs.to_vec();
+        let grow = ps.kashida.grow_em();
+        let mut has: HashMap<usize, bool> = HashMap::new();
+        let mut best: Option<(u8, usize)> = None;
+        let mut chosen: Vec<usize> = Vec::new();
+        for i in 0..out.len() {
+            let g = &out[i];
+            if g.ch.is_whitespace() || !g.rtl {
+                chosen.extend(best.take().map(|b| b.1));
+                continue;
+            }
+            if g.kashida == 0 {
+                continue;
+            }
+            let next = out[i + 1..].iter().find(|n| n.char_idx != g.char_idx);
+            if !next.is_some_and(|n| n.rtl && n.char_idx == g.char_end) {
+                continue;
+            }
+            let face_has = *has
+                .entry(g.span)
+                .or_insert_with(|| self.tatweel(spans, g.span, size_scale, ps).is_some());
+            if face_has && best.is_none_or(|(r, _)| g.kashida <= r) {
+                best = Some((g.kashida, i));
+            }
+        }
+        chosen.extend(best.map(|b| b.1));
+        for i in chosen {
+            let w = grow * metrics.get(out[i].span).map_or(0.0, |m| m.size);
+            out[i].advance += w;
+            out[i].grow = w;
         }
         out
     }
@@ -5693,6 +5759,7 @@ impl FontSystem {
                                 src: None,
                                 spacing: 0.0,
                                 kashida: 0,
+                                grow: 0.0,
                             })
                         }
                         char_idx += 1;
@@ -5948,7 +6015,21 @@ impl FontSystem {
         // over the next line, #2575).
         let mut cap_below: Option<(f64, f64, usize, f64)> = None;
         'paragraphs: for (pi, glyphs) in paragraphs.iter().enumerate() {
-            let (_, ps) = style_of(pi);
+            let (p_align, ps) = style_of(pi);
+            // Medium and High kashida lengthen every word of connected
+            // letters before the lines are broken (#5210).
+            let grown: Vec<Glyph>;
+            let glyphs: &Vec<Glyph> = if ps.kashida.grow_em() > 0.0
+                && !artistic
+                && !vertical
+                && req.on_path.is_none()
+                && matches!(p_align, TextAlign::Justify | TextAlign::ForceJustify)
+            {
+                grown = self.grow_words(glyphs, spans, metrics, size_scale, ps);
+                &grown
+            } else {
+                glyphs
+            };
             // A paragraph running right to left (#2670): its indents
             // change sides, the first line's going to the right edge.
             let mirrored: ParagraphStyle;
@@ -6552,17 +6633,9 @@ impl FontSystem {
                         // Arabic-script words take their share by
                         // stretching a join; the spaces take the rest.
                         for g in glyphs.iter().filter(|g| g.kashida > 0) {
-                            tatweels.entry(g.span).or_insert_with(|| {
-                                spans.get(g.span).and_then(|span| {
-                                    self.shape_run(span, g.span, "\u{0640}", size_scale, 0, ps, &[])
-                                        .into_iter()
-                                        .next()
-                                        .filter(|t| {
-                                            t.advance > 1e-6
-                                                && t.src.as_ref().is_some_and(|s| s.gid != 0)
-                                        })
-                                })
-                            });
+                            tatweels
+                                .entry(g.span)
+                                .or_insert_with(|| self.tatweel(spans, g.span, size_scale, ps));
                         }
                         kash = kashida_widths(
                             glyphs,
@@ -6728,9 +6801,19 @@ impl FontSystem {
                 // A stretched join: the kashida drawn, widened, on the
                 // left of the cluster before it (that cluster's first
                 // glyph seen), where its next letter ends (#3827).
-                let lead = match kash.iter().position(|(c, _)| *c == g.char_idx) {
-                    Some(p) => {
-                        let (_, w) = kash.swap_remove(p);
+                // A word lengthened before the lines were broken (#5210)
+                // draws its kashida there too, the line's stretch added.
+                let stretch = match kash.iter().position(|(c, _)| *c == g.char_idx) {
+                    Some(p) => kash.swap_remove(p).1,
+                    None => 0.0,
+                };
+                if g.grow > 0.0 {
+                    tatweels
+                        .entry(g.span)
+                        .or_insert_with(|| self.tatweel(spans, g.span, size_scale, ps));
+                }
+                let lead = match Some(stretch + g.grow).filter(|w| *w > 1e-9) {
+                    Some(w) => {
                         if let Some(Some(t)) = tatweels.get(&g.span).filter(|_| span_drawn(g.span))
                         {
                             let stretched = Glyph {
@@ -6769,7 +6852,7 @@ impl FontSystem {
                     let gp = a * g.path.as_ref().clone();
                     line_path.extend(gp.elements().iter().copied());
                 }
-                let adv = g.advance + extras.get(gi).copied().unwrap_or(0.0);
+                let adv = g.advance - g.grow + extras.get(gi).copied().unwrap_or(0.0);
                 let span = &spans[g.span];
                 if !span.layout_only {
                     // A word-only line skips the spaces (#1209).
@@ -8164,6 +8247,7 @@ mod tests {
                 src: None,
                 spacing: 0.0,
                 kashida: 0,
+                grow: 0.0,
             })
             .collect();
         let metrics = [Metrics::default()];
@@ -8621,6 +8705,7 @@ mod tests {
             src: None,
             spacing: 0.0,
             kashida: 0,
+            grow: 0.0,
             joins: false,
         };
         let order = |v: &[(u8, char)]| {
@@ -9893,6 +9978,7 @@ mod tests {
                 src: None,
                 spacing: 0.0,
                 kashida: 0,
+                grow: 0.0,
             })
             .collect()
     }
@@ -9975,10 +10061,9 @@ mod tests {
     }
 
     /// Kashida (#3827): each word stretches its best-ranked join, the
-    /// last of equal ones; the joins share the setting's part of the room
-    /// up to their most, the spaces taking the rest, and a line without
-    /// spaces offers them all of it, still up to their most. A face
-    /// without a kashida stretches nothing.
+    /// last of equal ones; the joins share all the room up to their most,
+    /// the spaces taking only what is left (#5210), with or without
+    /// spaces on the line. A face without a kashida stretches nothing.
     #[test]
     fn a_justified_line_stretches_the_best_join_of_each_word() {
         use tracedraw_core::document::Kashida;
@@ -9994,14 +10079,16 @@ mod tests {
         let size = |_| 4.0;
         let w = kashida_widths(&g, 9.0, Kashida::High, size, |_| true);
         assert_eq!(w.iter().map(|k| k.0).collect::<Vec<_>>(), [1, 6]);
-        // High: all the room, up to 2.5 ems (10 mm) each.
+        // High: all the room, up to 3.5 ems (14 mm) each.
         assert!(w.iter().all(|k| (k.1 - 4.5).abs() < 1e-9), "{w:?}");
         let w = kashida_widths(&g, 100.0, Kashida::High, size, |_| true);
-        assert!(w.iter().all(|k| (k.1 - 10.0).abs() < 1e-9), "{w:?}");
-        // Low: about a third, up to half an em.
+        assert!(w.iter().all(|k| (k.1 - 14.0).abs() < 1e-9), "{w:?}");
+        // Low: all the room too (the spaces keep their width, #5210), up
+        // to 2.5 ems.
         let w = kashida_widths(&g, 3.0, Kashida::Low, size, |_| true);
-        let low: f64 = w.iter().map(|k| k.1).sum();
-        assert!(low > 0.0 && low < 3.0 * 0.5, "{w:?}");
+        assert!(w.iter().all(|k| (k.1 - 1.5).abs() < 1e-9), "{w:?}");
+        let w = kashida_widths(&g, 100.0, Kashida::Low, size, |_| true);
+        assert!(w.iter().all(|k| (k.1 - 10.0).abs() < 1e-9), "{w:?}");
         assert!(kashida_widths(&g, 9.0, Kashida::Off, size, |_| true).is_empty());
         assert!(kashida_widths(&g, 9.0, Kashida::High, size, |_| false).is_empty());
         // No spaces: the one word may take the whole room, but no more
@@ -10012,9 +10099,9 @@ mod tests {
         assert_eq!(w.len(), 1);
         assert!((w[0].1 - 1.5).abs() < 1e-9, "{w:?}");
         let w = kashida_widths(&one, 30.0, Kashida::Low, size, |_| true);
-        assert!((w[0].1 - 2.0).abs() < 1e-9, "{w:?}");
-        let w = kashida_widths(&one, 30.0, Kashida::High, size, |_| true);
         assert!((w[0].1 - 10.0).abs() < 1e-9, "{w:?}");
+        let w = kashida_widths(&one, 30.0, Kashida::High, size, |_| true);
+        assert!((w[0].1 - 14.0).abs() < 1e-9, "{w:?}");
         // Never after a word's last letter, nor joining the next line.
         let mut end = g.clone();
         end[3].kashida = 1;
@@ -10079,12 +10166,47 @@ mod tests {
         };
         assert!(stretched(&off_g).is_empty());
         let mut total = Vec::new();
-        for k in [Kashida::Low, Kashida::High] {
+        let mut counts = Vec::new();
+        // The width of each space between a line's words, from its caret
+        // edges.
+        let space_widths = |l: &LineBox| -> Vec<f64> {
+            let end = (l.start_char..l.end_char.min(chars.len()))
+                .rev()
+                .find(|c| chars[*c] != ' ')
+                .unwrap_or(l.start_char);
+            (l.start_char..end)
+                .filter(|c| chars[*c] == ' ')
+                .filter_map(|c| {
+                    let i = c - l.start_char;
+                    Some((l.edges.get(i + 1)? - l.edges.get(i)?).abs())
+                })
+                .collect()
+        };
+        // How far the spaces of a layout's lines (its last left out)
+        // differ in width: justified by widening them, they differ.
+        let spread = |l: &TextLayout| -> f64 {
+            let w: Vec<f64> = l.lines[..l.lines.len() - 1]
+                .iter()
+                .flat_map(|b| space_widths(b))
+                .collect();
+            let max = w.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+            let min = w.iter().copied().fold(f64::INFINITY, f64::min);
+            max - min
+        };
+        assert!(spread(&off) > 0.1, "{}", spread(&off));
+        for k in [Kashida::Low, Kashida::Medium, Kashida::High] {
             let (lay, g) = req(&style(k));
             let ranges = |l: &TextLayout| -> Vec<(usize, usize)> {
                 l.lines.iter().map(|b| (b.start_char, b.end_char)).collect()
             };
-            assert_eq!(ranges(&lay), ranges(&off), "{k:?}");
+            // Low only fills each line: the lines break where they did.
+            // Medium and High lengthen the words: more lines (#5210).
+            if k == Kashida::Low {
+                assert_eq!(ranges(&lay), ranges(&off), "{k:?}");
+            }
+            counts.push(lay.lines.len());
+            // The spaces keep their own width (#5210): all alike.
+            assert!(spread(&lay) < 0.05, "{k:?}: {}", spread(&lay));
             for b in &lay.lines[..lay.lines.len() - 1] {
                 let lo = b.edges.iter().copied().fold(f64::INFINITY, f64::min);
                 let hi = b.edges.iter().copied().fold(f64::NEG_INFINITY, f64::max);
@@ -10104,23 +10226,50 @@ mod tests {
             }
             total.push(s.iter().map(|x| x.1).sum::<f64>());
         }
-        assert!(total[1] > total[0] && total[0] > 0.0, "{total:?}");
+        assert!(total[2] > total[0] && total[0] > 0.0, "{total:?}");
+        assert!(
+            counts[0] <= counts[1] && counts[1] <= counts[2] && counts[0] < counts[2],
+            "{counts:?} lines (Off {})",
+            off.lines.len()
+        );
     }
 
     /// #5212: in a column so narrow that each word stands alone on its
     /// line, a kashida stretches a word's join no more than the setting's
-    /// most (2.5 ems for High, half an em for Low) instead of drawing it
-    /// out into a long bar; what is left stays open at the left, the
-    /// word set from the right edge.
+    /// most (2.5 ems for Low) instead of drawing it out into a long bar;
+    /// what is left stays open at the left, the word set from the right
+    /// edge.
     #[test]
     fn a_lone_word_is_not_drawn_out_past_the_kashida_most() {
         if !has_fonts() {
             return;
         }
         use tracedraw_core::document::Kashida;
-        // Six Arabic words, twice.
-        let text = "\u{0643}\u{062A}\u{0628} \u{0627}\u{0644}\u{0645}\u{062F}\u{0631}\u{0633}\u{0629} \u{0641}\u{064A} \u{0627}\u{0644}\u{0643}\u{0628}\u{064A}\u{0631}\u{0629} \u{062F}\u{0631}\u{0633}\u{0647} \u{0627}\u{0644}\u{0637}\u{0627}\u{0644}\u{0628} ".repeat(2);
-        let width = 16.0;
+        // A long Arabic word (al-madrasa), six times.
+        let a = "\u{0627}\u{0644}\u{0645}\u{062F}\u{0631}\u{0633}\u{0629}";
+        let text = format!("{a} ").repeat(6);
+        let plain = |t: &str| {
+            let spans = [span(t)];
+            fonts()
+                .layout(&TextRequest {
+                    spans: &spans,
+                    frame: None,
+                    align: TextAlign::Left,
+                    para: &ParagraphStyle::default(),
+                    on_path: None,
+                })
+                .path
+                .bounding_box()
+                .width()
+        };
+        let wa = plain(a);
+        let space = plain(&format!("{a} {a}")) - 2.0 * wa;
+        let most = 2.5 * 12.0 * PT_MM;
+        // Room for one word and its most, not for two words.
+        let width = wa + most + 2.0;
+        if width >= 2.0 * wa + space {
+            return;
+        }
         let tatweel = fonts().glyph_layout(&TextRequest {
             spans: &[span("\u{0640}")],
             frame: None,
@@ -10138,44 +10287,38 @@ mod tests {
         };
         // The kashida's own width, drawn besides the stretch.
         let own = tatweel.glyphs[0].path.bounding_box().width();
-        for (k, ems) in [(Kashida::High, 2.5), (Kashida::Low, 0.5)] {
-            let para = ParagraphStyle {
-                kashida: k,
-                ..ParagraphStyle::default()
-            };
-            let spans = [span(&text)];
-            let r = TextRequest {
-                spans: &spans,
-                frame: Some(Size::new(width, 200.0)),
-                align: TextAlign::Justify,
-                para: &para,
-                on_path: None,
-            };
-            let lay = fonts().layout(&r);
-            let g = fonts().glyph_layout(&r);
-            if g.glyphs.iter().any(|g| g.glyph_id == 0) {
-                return;
-            }
-            let most = ems * 12.0 * PT_MM + own;
-            let mut stretched = 0;
-            for p in g.glyphs.iter().filter(|p| p.glyph_id == t_id && p.text.is_empty()) {
-                let w = p.path.bounding_box().width();
-                assert!(w <= most + 0.05, "{k:?}: {w} > {most}");
-                stretched += 1;
-            }
-            assert!(stretched > 0, "{k:?}");
-            // Each line but the last ends at the right edge; with Low a
-            // lone word too short to fill it leaves room at the left.
-            let mut open = 0;
-            for b in &lay.lines[..lay.lines.len() - 1] {
-                let lo = b.edges.iter().copied().fold(f64::INFINITY, f64::min);
-                let hi = b.edges.iter().copied().fold(f64::NEG_INFINITY, f64::max);
-                assert!((hi - width).abs() < 0.05, "{k:?}: {lo} {hi}");
-                if lo > 0.5 {
-                    open += 1;
-                }
-            }
-            assert!(k == Kashida::High || open > 0, "{k:?}");
+        let para = ParagraphStyle {
+            kashida: Kashida::Low,
+            ..ParagraphStyle::default()
+        };
+        let spans = [span(&text)];
+        let r = TextRequest {
+            spans: &spans,
+            frame: Some(Size::new(width, 200.0)),
+            align: TextAlign::Justify,
+            para: &para,
+            on_path: None,
+        };
+        let lay = fonts().layout(&r);
+        let g = fonts().glyph_layout(&r);
+        if g.glyphs.iter().any(|g| g.glyph_id == 0) {
+            return;
+        }
+        let mut stretched = 0;
+        for p in g.glyphs.iter().filter(|p| p.glyph_id == t_id && p.text.is_empty()) {
+            let w = p.path.bounding_box().width();
+            assert!(w <= most + own + 0.05, "{w} > {most}");
+            stretched += 1;
+        }
+        assert!(stretched > 0);
+        // Each line but the last ends at the right edge, the room the
+        // word's join could not take left open at the left.
+        assert!(lay.lines.len() >= 4, "{}", lay.lines.len());
+        for l in &lay.lines[..lay.lines.len() - 1] {
+            let lo = l.edges.iter().copied().fold(f64::INFINITY, f64::min);
+            let hi = l.edges.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+            assert!((hi - width).abs() < 0.05, "{lo} {hi}");
+            assert!(lo > 0.5, "{lo} {hi}");
         }
     }
 
