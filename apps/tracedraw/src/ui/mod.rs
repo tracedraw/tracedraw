@@ -949,6 +949,7 @@ fn root_frame(app: &mut App, ui: &mut Ui) {
             .show(ui, |ui| welcome::welcome_screen(app, ui));
         update_card::show(app, &ctx);
         command_search::show(app, &ctx);
+        crate::ui::workflow::window(app, &ctx);
         dialogs::show(app, &ctx);
         return;
     }
@@ -959,6 +960,7 @@ fn root_frame(app: &mut App, ui: &mut Ui) {
             .show(ui, |_| {});
         update_card::show(app, &ctx);
         command_search::show(app, &ctx);
+        crate::ui::workflow::window(app, &ctx);
         dialogs::show(app, &ctx);
         return;
     }
@@ -968,6 +970,7 @@ fn root_frame(app: &mut App, ui: &mut Ui) {
             .show(ui, |ui| preview::page_sorter(app, ui));
         update_card::show(app, &ctx);
         command_search::show(app, &ctx);
+        crate::ui::workflow::window(app, &ctx);
         dialogs::show(app, &ctx);
         return;
     }
@@ -1003,6 +1006,9 @@ fn root_frame(app: &mut App, ui: &mut Ui) {
     }
     update_card::show(app, &ctx);
     command_search::show(app, &ctx);
+    // Tools > Workflow: a window beside the main window, not a dialog
+    // (#5144); a dialog opened after it blocks it with the rest.
+    crate::ui::workflow::window(app, &ctx);
     dialogs::show(app, &ctx);
     // A change this frame made to a master shows on its clones at once.
     let before = app.engine.revision();

@@ -6,6 +6,10 @@ full, row-by-row status.
 
 ## Unreleased
 
+- Workflow window: it no longer blocks the main window; with it open, objects are selected on the page and the dockers work, and Preview or Run take the selection as it is when pressed (#5144).
+- Workflow window: the number fields and sliders of the step settings step with the mouse wheel like everywhere else, plain for whole units, Ctrl for finer steps and Shift for ten (#5145).
+- Workflow window: the flow canvas zooms with Ctrl+wheel about the pointer and with Zoom In, Zoom Out and Fit to View buttons (+, - and 0 after a click on the canvas); the middle button or Space+drag moves the view, and the zoom is kept while the program runs (#5146).
+
 ## 0.58.0 (2026-12-04)
 
 - Windows 32-bit: when the system cannot start another helper thread (a large drawing using up the address space), drawing and reading go on with fewer threads instead of the program stopping with "failed to spawn thread", as it did while typing text (#5081).

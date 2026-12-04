@@ -276,6 +276,9 @@ fn exact(key: &str) -> Option<Src> {
         "tracecut.zoom_out" => Src::Pic(Pic::ZoomOut),
         "tracecut.zoom_fit" | "tracecut.zoom_actual" => Src::Pic(Pic::ZoomAll),
         "tracecut.zoom_selection" => Src::Pic(Pic::ZoomSelected),
+        "flow.zoom_in" => Src::Pic(Pic::ZoomIn),
+        "flow.zoom_out" => Src::Pic(Pic::ZoomOut),
+        "flow.zoom_fit" => Src::Pic(Pic::ZoomAll),
         // The picture property bar.
         "toolbar.edit_bitmap" => Src::Pic(Pic::EditBitmap),
         "toolbar.replace_bitmap" => Src::B(B::Picture),
