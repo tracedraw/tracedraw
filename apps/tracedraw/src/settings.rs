@@ -556,6 +556,10 @@ pub struct Settings {
     /// as `ui_scale`, which is ignored.
     #[serde(default)]
     pub ui_size: f32,
+    /// Customization > Appearance > Sharp interface: the interface size
+    /// rounded to whole screen pixels per point (D#5140), off at first.
+    #[serde(default)]
+    pub sharp_ui: bool,
     /// Options > General: show the splash screen while TraceDraw starts.
     #[serde(default = "default_true")]
     pub show_splash: bool,
@@ -3085,6 +3089,7 @@ impl Default for Settings {
             toolbox_button_size: None,
             toolbox_captions: Captions::ImageOnly,
             ui_size: 0.0,
+            sharp_ui: false,
             show_splash: true,
             splash_seconds: 0.0,
             hardware_acceleration: true,

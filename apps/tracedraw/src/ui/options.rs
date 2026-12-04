@@ -3629,6 +3629,11 @@ fn appearance_page(app: &mut App, ui: &mut Ui) {
         }
     }
     ui.label(egui::RichText::new(tr("options.ui_scale_hint")).color(Tokens::text_dim()));
+    ui.checkbox(&mut app.settings.sharp_ui, tr("options.sharp_ui"))
+        .rich_tip(crate::ui::tips::pair(
+            "options.sharp_ui",
+            "options.sharp_ui_tip",
+        ));
     let sys = crate::system_prefs::get();
     // Greyed with the reason where the system's text size cannot be read
     // (#1412): macOS has none for programs of this kind.

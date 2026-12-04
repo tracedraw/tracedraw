@@ -7,6 +7,7 @@ full, row-by-row status.
 ## Unreleased
 
 - Text > Curves to Text: a window shows what is going on while the curve is read (drawing it as a picture, comparing it with the fonts, fitting the closest, placing the text), with a bar, the time and Cancel, and at the end a message says whether the curve became text, in which font, or why not; words read back keep the spaces between them.
+- Customization > Appearance > Sharp interface (off at first): the interface size is rounded to a whole number of screen pixels per point, so on a monitor the system scales by 125 % or 150 % the menus, icons and lines are drawn pixel for pixel and text is placed on whole pixels, instead of looking soft (discussion #5140).
 - .cdr: blends along a path in files of versions 13 to 15 and 16+ follow their path again instead of going straight between the two objects, and steps between two fountain fills keep the fountain (#5111).
 - .cdr: transparencies saved by TraceDraw (uniform, graded and the transparency of fountain colours) open with their transparency in other programs too; version 16+ files now also carry the transparency record such files hold (#5125).
 - .cdr: dashed outlines on text stay dashed when the file is opened and when it is saved (#5138).

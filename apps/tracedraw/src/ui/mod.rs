@@ -202,11 +202,44 @@ use tracedraw_core::geometry::Point;
 /// bars and panels relative to the scaling the system gives the monitor
 /// the window is on, as other programs size themselves. 1 (100 %) is the
 /// system's size; 0 (no choice made) is 100 % too.
-pub(crate) fn apply_ui_scale(ctx: &egui::Context, size: f32) {
+///
+/// With `sharp` (Customization > Appearance > Sharp interface, D#5140)
+/// the size is rounded to a whole number of screen pixels per interface
+/// point: on a monitor the system scales by 125 % the interface is drawn
+/// one point to one pixel, so lines, icons and text fall on whole pixels
+/// instead of being smoothed across two.
+pub(crate) fn apply_ui_scale(ctx: &egui::Context, size: f32, sharp: bool) {
+    let wanted = BASE_ZOOM * interface_size(size);
+    let factor = match ctx.native_pixels_per_point() {
+        Some(native) if sharp => sharp_zoom(wanted, native) / wanted,
+        _ => 1.0,
+    };
+    SHARP_FACTOR.store(factor.to_bits(), std::sync::atomic::Ordering::Relaxed);
     let zoom = ui_zoom(size);
     if (ctx.zoom_factor() - zoom).abs() > 0.001 {
         ctx.set_zoom_factor(zoom);
     }
+    // Glyphs placed at quarter pixels look soft; on whole pixels they
+    // are as sharp as the font allows.
+    let binning = !sharp;
+    if ctx.global_style().visuals.text_options.subpixel_binning != binning {
+        ctx.all_styles_mut(|s| s.visuals.text_options.subpixel_binning = binning);
+    }
+}
+
+/// How much the sharp interface changes the chosen size (1 when it is
+/// off), so that drawings at zoom 100 % keep their real size.
+static SHARP_FACTOR: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0x3f80_0000);
+
+/// The zoom factor nearest `zoom` that gives a whole number of screen
+/// pixels per point on a monitor of `native` pixels per point: at least
+/// one, halves going to the smaller size.
+pub(crate) fn sharp_zoom(zoom: f32, native: f32) -> f32 {
+    if !(native > 0.0 && zoom > 0.0) {
+        return zoom;
+    }
+    let pixels = ((zoom * native) - 0.01).round().max(1.0);
+    pixels / native
 }
 
 /// Use the theme the preferences name, when it is not the one in use.
@@ -305,7 +338,8 @@ pub(crate) fn interface_size(size: f32) -> f32 {
 /// The zoom factor of the interface size `size`: egui multiplies the
 /// monitor's own scaling by it.
 pub(crate) fn ui_zoom(size: f32) -> f32 {
-    BASE_ZOOM * interface_size(size)
+    let sharp = f32::from_bits(SHARP_FACTOR.load(std::sync::atomic::Ordering::Relaxed));
+    BASE_ZOOM * interface_size(size) * sharp
 }
 
 /// A slider whose rail shows on the white and light grey panels. egui
@@ -457,9 +491,14 @@ fn root_frame(app: &mut App, ui: &mut Ui) {
     phone::update(&ctx);
     // Options > Tools > Curves: palm rejection on Android (#1832).
     crate::palm::set_enabled(app.settings.curves.pen_ignores_hand);
-    apply_ui_scale(&ctx, crate::settings::effective_ui_size(&app.settings));
     crate::theme::set_button_sizes(app.settings.button_size, app.settings.toolbox_button_size);
     apply_theme(&ctx, &crate::settings::effective_theme(&app.settings));
+    // After the theme, which sets the text options anew.
+    apply_ui_scale(
+        &ctx,
+        crate::settings::effective_ui_size(&app.settings),
+        app.settings.sharp_ui,
+    );
     apply_shadows(&ctx, app.settings.ui_shadows && !software_renderer());
     // Customization > Appearance > Translucent menus.
     crate::theme::set_menu_opacity(
@@ -1843,6 +1882,39 @@ mod tests {
         assert_eq!(50.0 / super::wheel_notch(Point, false), 1.0);
         // A zero line speed never divides by zero.
         assert!(super::smooth_wheel_notch(Line, 0.0, 800.0, false) >= 1.0);
+    }
+
+    /// D#5140: the sharp interface gives whole screen pixels per point:
+    /// at 125 % one pixel (a little smaller than the system's size), at
+    /// 150 % one too (halves go to the smaller size), at 175 % two, and
+    /// a monitor at 100 % or 200 % keeps the chosen size.
+    #[test]
+    fn the_sharp_interface_falls_on_whole_pixels() {
+        let px = |zoom: f32, native: f32| sharp_zoom(zoom, native) * native;
+        for (zoom, native, pixels) in [
+            (1.0, 1.25, 1.0),
+            (1.0, 1.5, 1.0),
+            (1.0, 1.75, 2.0),
+            (1.0, 1.0, 1.0),
+            (1.0, 2.0, 2.0),
+            (1.25, 2.0, 2.0),
+            (1.5, 1.25, 2.0),
+            (0.5, 1.0, 1.0),
+        ] {
+            assert!(
+                (px(zoom, native) - pixels).abs() < 1e-4,
+                "{zoom} at {native}"
+            );
+        }
+        assert_eq!(sharp_zoom(1.0, 0.0), 1.0);
+        // Off, the interface keeps the chosen size and smooth glyph places.
+        let ctx = egui::Context::default();
+        apply_ui_scale(&ctx, 1.25, false);
+        assert!((ui_zoom(1.25) - 1.25).abs() < 1e-6);
+        assert!(ctx.global_style().visuals.text_options.subpixel_binning);
+        apply_ui_scale(&ctx, 1.0, true);
+        assert!(!ctx.global_style().visuals.text_options.subpixel_binning);
+        apply_ui_scale(&ctx, 1.0, false);
     }
 
     #[test]
