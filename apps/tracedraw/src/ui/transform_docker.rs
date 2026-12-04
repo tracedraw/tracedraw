@@ -486,7 +486,11 @@ pub fn apply(app: &mut App) {
 }
 
 /// Open the docker on `tab`; with `toggle` (the shortcuts), close the
-/// docker column instead when it already shows that page.
+/// docker column instead when it already shows that page. Rotate and
+/// Skew also turn the selection's rotate and skew handles on, so the
+/// command shows something on the drawing even with the panel already
+/// open on that page: a Rotate button put on a bar, or a key given to
+/// it, seemed to do nothing (#5196).
 pub fn open(app: &mut App, tab: TransformTab, toggle: bool) {
     let shown =
         app.docker_shown(crate::app::DockerTab::Transformations) && app.transform.tab == tab;
@@ -495,6 +499,9 @@ pub fn open(app: &mut App, tab: TransformTab, toggle: bool) {
     } else {
         app.open_docker(crate::app::DockerTab::Transformations);
         app.transform.tab = tab;
+        if matches!(tab, TransformTab::Rotate | TransformTab::Skew) && !app.selection.is_empty() {
+            app.rotate_mode = true;
+        }
     }
 }
 
@@ -1257,6 +1264,28 @@ mod tests {
         assert!(app.show_dockers);
         open(&mut app, TransformTab::Size, true);
         assert!(!app.show_dockers);
+    }
+
+    /// Rotate run with the panel already on its page still shows the
+    /// rotate handles on the selection; Position leaves them as they
+    /// were, and with nothing selected there are none (#5196).
+    #[test]
+    fn rotate_shows_the_rotate_handles_even_with_the_page_open() {
+        let mut app = App::headless();
+        square(&mut app);
+        open(&mut app, TransformTab::Rotate, false);
+        app.rotate_mode = false;
+        open(&mut app, TransformTab::Rotate, false);
+        assert!(app.rotate_mode);
+        app.rotate_mode = false;
+        open(&mut app, TransformTab::Position, false);
+        assert!(!app.rotate_mode);
+        open(&mut app, TransformTab::Skew, false);
+        assert!(app.rotate_mode);
+        app.select(vec![]);
+        app.rotate_mode = false;
+        open(&mut app, TransformTab::Rotate, false);
+        assert!(!app.rotate_mode);
     }
 
     #[test]
