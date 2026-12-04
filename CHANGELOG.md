@@ -36,6 +36,8 @@ full, row-by-row status.
 - Mockup panel: the preview zooms with the wheel about the pointer (up to 16 times), a drag on the background moves the zoomed view, double-click fits it again, Shift moves a corner a fifth as far, and Larger preview opens it in a window of its own, for placing corners on a small print area (#5150).
 - Script > Record keeps File > Save, Save As and Export as script lines, and scripts can export to every format: `doc.Export(path, '', true)` writes only the selected objects (#5134).
 - Macros: ExportEx and Export write .ai (classic for Version 8 and older), .dxf, .emf, .wmf and .plt, and the selection alone with cdrSelection (#5134); BreakApartEx and BreakApart break a contour, blend or extrude into the object and its steps and leave the pieces selected, as Break Apart does from the menu (#5147).
+- Files dropped on the drawing window land with their middle under the pointer, at their own size, instead of in the middle of the view; a PDF that first asks how to read its text keeps the place it was dropped (PR #4886, by @muchenkezhan).
+- Extrude: on a body running to a vanishing point with raised light or a bevel, the outline of a farther side no longer shows over a nearer filled side (PR #5035, by Ogi).
 
 ## 0.58.0 (2026-12-04)
 
