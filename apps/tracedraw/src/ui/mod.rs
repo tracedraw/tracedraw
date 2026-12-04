@@ -1393,6 +1393,7 @@ pub(crate) fn drawing_window(app: &mut App, ui: &mut Ui, full: egui::Rect) {
                         // Light zoom: no glide, one jump a notch.
                         if app.settings.smooth_zoom && !app.settings.light_zoom {
                             let now = ui.input(|i| i.time);
+                            app.zoom_glide.set_eased(app.settings.eased_zoom);
                             app.zoom_glide.add(zoom_glide_notches, step, anchor, now, &app.view);
                         } else {
                             app.zoom_glide.stop();

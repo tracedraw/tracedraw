@@ -61,22 +61,25 @@
   (`smooth_wheel_notch`); a touchpad's small pixel steps (under 8
   points) zoom their share of a notch at once, unsmoothed.
 - The glide follows the wheel's speed (#1648, `view_motion.rs`): the
-  zoom still to come is kept as a logarithm and the glide moves toward
-  it as a critically damped spring (#5178): it starts gently, eases out
-  without going past, and keeps its speed when more notches come in the
-  middle of a glide, so a turn of several notches is one smooth motion
-  about the point under the pointer. `T` is the time to reach 90 % (the
-  spring's rate is `3.89 / T`). A notch after a pause (speed up to 8
-  notches a second) glides with `T = 0.18 s`; faster turns, the notches
-  of an event over the time since the last one (at most 0.25 s),
-  shorten it in proportion, `T = 0.18 * 8 / speed`, down to 0.06 s.
-  What is left under 0.0001, once the glide has slowed down, goes at
-  once, so a glide always ends; it goes on about its point when the
+  zoom still to come is kept as a logarithm and each frame takes
+  `1 - 0.1^(dt / T)` of it, `T` the time to reach 90 %. A notch after a
+  pause (speed up to 8 notches a second) glides with `T = 0.10 s`;
+  faster turns, the notches of an event over the time since the last
+  one (at most 0.25 s), shorten it in proportion,
+  `T = 0.10 * 8 / speed`, down to 0.03 s. What is left under 0.0001 goes
+  at once, so a glide always ends; it goes on about its point when the
   pointer leaves the canvas, and a repaint is asked only while it moves
   (`view_motion::tests::faster_wheel_turns_glide_shorter`,
   `view_motion::tests::a_glide_adds_up_to_the_steps_and_ends`,
-  `view_motion::tests::the_glide_eases_in_and_carries_its_speed`,
   `pick_drag_tests::a_fast_wheel_turn_glides_shorter`).
+- Eased zoom glide (Options > Tools > Zoom/Pan, off at first, under
+  Smooth zoom, #5178): the glide moves toward the zoom still to come as
+  a critically damped spring (rate `3.89 / T`, `T` 1.8 times as long:
+  0.18 s for a slow wheel). It starts gently, eases out without going
+  past, and keeps its speed when more notches come in the middle of a
+  glide, so a turn of several notches is one smooth motion about the
+  point under the pointer
+  (`view_motion::tests::the_glide_eases_in_and_carries_its_speed`).
 - Smooth zoom (Options > Tools > Zoom/Pan, on at first): off, every notch
   zooms its whole step at once
   (`pick_drag_tests::smooth_zoom_off_zooms_the_fixed_step_at_once`).

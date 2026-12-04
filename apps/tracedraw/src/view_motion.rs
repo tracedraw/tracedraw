@@ -1,7 +1,7 @@
 //! The view's own motion between input events: the wheel zoom's glide,
-//! whose length follows how fast the wheel turns (#1648) and which eases
-//! in and out, carrying its speed into the next notch (#5178), and the
-//! pan's slide after a flick (#831). A few float operations a frame, and a
+//! whose length follows how fast the wheel turns (#1648) and which, with
+//! Eased zoom glide on, eases in and out, carrying its speed into the
+//! next notch (#5178), and the pan's slide after a flick (#831). A few float operations a frame, and a
 //! repaint asked only while the view moves.
 
 use crate::app::App;
@@ -10,9 +10,12 @@ use egui::{Pos2, Vec2};
 
 /// Time a glide takes to reach 90 % of its zoom when the wheel turns
 /// slowly (a notch now and then), seconds.
-pub const GLIDE_SLOW: f32 = 0.18;
+pub const GLIDE_SLOW: f32 = 0.10;
 /// The shortest glide, for the fastest wheel turns, seconds.
-pub const GLIDE_FAST: f32 = 0.06;
+pub const GLIDE_FAST: f32 = 0.03;
+/// An eased glide (Options > Tools > Zoom/Pan > Eased zoom glide, #5178)
+/// takes this many times as long: 0.18 s for a slow wheel.
+pub const EASED_LONGER: f32 = 1.8;
 /// For a glide that eases in and out (a critically damped spring), the
 /// spring's rate times the time to 90 %: (1 + x) e^-x = 0.1 at x = 3.89.
 const RATE_TO_90: f32 = 3.89;
@@ -39,10 +42,14 @@ pub fn glide_time(notches_per_second: f32) -> f32 {
 pub struct ZoomGlide {
     /// Natural log of the zoom factor still to apply.
     left: f32,
-    /// How fast the glide zooms now, natural log of the zoom a second: a
-    /// notch in the middle of a glide goes on from this speed instead of
-    /// starting over, so a turn of several notches is one smooth motion.
+    /// How fast an eased glide zooms now, natural log of the zoom a
+    /// second: a notch in the middle of a glide goes on from this speed
+    /// instead of starting over, so a turn of several notches is one
+    /// smooth motion.
     speed: f32,
+    /// The glide eases in and out as a spring (#5178); otherwise each
+    /// frame takes a share of what is left.
+    eased: bool,
     /// The screen point the zoom goes about.
     anchor: Pos2,
     /// Time to reach 90 % of what is left, seconds.
@@ -77,11 +84,23 @@ impl ZoomGlide {
             .unwrap_or(TURN_GAP)
             .clamp(1.0 / 240.0, TURN_GAP);
         self.glide = glide_time(notches.abs() / gap);
+        if self.eased {
+            self.glide *= EASED_LONGER;
+        }
         self.last_notch = Some(now);
         self.left += notches * step.ln();
         self.anchor = anchor;
         self.aim_from(view);
         self.applied = Some(*view);
+    }
+
+    /// Eased zoom glide on or off (Options > Tools > Zoom/Pan, #5178),
+    /// for the notches that come next.
+    pub fn set_eased(&mut self, eased: bool) {
+        if eased != self.eased {
+            self.eased = eased;
+            self.speed = 0.0;
+        }
     }
 
     /// Aim the glide at `view` zoomed by everything still to come at
@@ -131,8 +150,9 @@ impl ZoomGlide {
     }
 
     /// The zoom factor for a frame `dt` seconds long (1 when nothing is
-    /// left). The glide moves as a critically damped spring toward the
-    /// zoom still to come: it starts gently, eases out without going
+    /// left). Each frame takes `1 - 0.1^(dt / glide)` of what is left;
+    /// an eased glide moves as a critically damped spring toward the zoom
+    /// still to come instead: it starts gently, eases out without going
     /// past, and keeps its speed when more notches come (#5178). The last
     /// bit goes at once, so a glide always ends.
     pub fn advance(&mut self, dt: f32) -> f32 {
@@ -150,6 +170,15 @@ impl ZoomGlide {
         } else {
             0.0
         };
+        if !self.eased {
+            let share = 1.0 - 0.1f32.powf(dt / glide);
+            let mut d = self.left * share;
+            if (self.left - d).abs() < 1e-4 {
+                d = self.left;
+            }
+            self.left -= d;
+            return d.exp();
+        }
         if !self.speed.is_finite() {
             self.speed = 0.0;
         }
@@ -540,7 +569,15 @@ mod tests {
     fn the_glide_eases_in_and_carries_its_speed() {
         let view = View::default();
         let mut g = ZoomGlide::default();
+        // Off at first: the first frame takes a large share at once.
         let step = 1.15f32;
+        g.add(1.0, step, Pos2::ZERO, 1.0, &view);
+        assert!(g.advance(1.0 / 60.0).ln() > 0.2 * step.ln());
+        g.stop();
+        g.set_eased(true);
+        g.add(1.0, step, Pos2::ZERO, 5.0, &view);
+        assert!((g.glide() - GLIDE_SLOW * EASED_LONGER).abs() < 1e-6);
+        g.stop();
         g.add(1.0, step, Pos2::ZERO, 10.0, &view);
         let first = g.advance(1.0 / 60.0).ln();
         let second = g.advance(1.0 / 60.0).ln();

@@ -5337,6 +5337,15 @@ fn zoom_pan_page(app: &mut App, ui: &mut Ui) {
             "options.smooth_zoom",
             "options.smooth_zoom_tip",
         ));
+    // The glide eased in and out, its speed kept from notch to notch
+    // (#5178, off at first).
+    ui.add_enabled_ui(app.settings.smooth_zoom && !app.settings.light_zoom, |ui| {
+        ui.checkbox(&mut app.settings.eased_zoom, tr("options.eased_zoom"))
+            .rich_tip(crate::ui::tips::pair(
+                "options.eased_zoom",
+                "options.eased_zoom_tip",
+            ));
+    });
     // Slow computers: one jump a notch, one render once the zoom stops.
     ui.checkbox(&mut app.settings.light_zoom, tr("options.light_zoom"))
         .rich_tip(crate::ui::tips::pair(

@@ -957,6 +957,11 @@ pub struct Settings {
     /// off, each notch zooms at once (#1648, #895).
     #[serde(default = "default_true")]
     pub smooth_zoom: bool,
+    /// Options > Tools > Zoom/Pan > Eased zoom glide: with Smooth zoom,
+    /// the glide starts gently, eases out and keeps its speed from notch
+    /// to notch, a little longer (off by default, #5178).
+    #[serde(default)]
+    pub eased_zoom: bool,
     /// Options > Zoom, Pan: going to another page shows the same part of
     /// it, at the same zoom, as the page left (the top right corner of
     /// page 1 gives the top right corner of page 2); off (the default),
@@ -3066,6 +3071,7 @@ impl Default for Settings {
             wheel_zoom_centers: false,
             ctrl_wheel_zooms: false,
             smooth_zoom: true,
+            eased_zoom: false,
             // Going to another page keeps the view (#4878, #4538).
             same_view_on_every_page: true,
             light_zoom: false,
