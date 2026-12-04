@@ -2408,7 +2408,52 @@ fn evaluate_now(shape: &Shape) -> Evaluated {
                 bevel,
                 space,
             } => {
-                if let Some(mut body) = extrude_body(
+                // A group: each object in it gets its own body, all toward
+                // the same vanishing point (or along the same vector), the
+                // bodies behind every object of the group (#5206).
+                if let ShapeKind::Group { children } = &main.kind {
+                    let mut leaves = Vec::new();
+                    extrude_leaves(children, main.transform, &mut leaves);
+                    let mut mains = Vec::with_capacity(leaves.len());
+                    let mut turned = false;
+                    for leaf in leaves {
+                        // The vanishing point is kept in the group's space;
+                        // the colour is the object's own.
+                        let mut probe = leaf.clone();
+                        probe.transform = main.transform;
+                        let Some(mut body) = extrude_body(
+                            &probe,
+                            *depth,
+                            *vanishing,
+                            *amount,
+                            (*shade_from, *shade_to, *solid),
+                            (*light_angle, *light_intensity),
+                            *kind,
+                            *on_object,
+                        ) else {
+                            mains.push(leaf);
+                            continue;
+                        };
+                        body.bevel = *bevel;
+                        body.solid = space.clone();
+                        let faces = body.faces(&leaf);
+                        below.extend(faces.below);
+                        above.extend(faces.above);
+                        match faces.main {
+                            Some(m) => {
+                                turned = true;
+                                mains.push(m);
+                            }
+                            None => mains.push(leaf),
+                        }
+                    }
+                    // Turned in space or bevelled: the objects are drawn
+                    // as their bodies place them.
+                    if turned {
+                        main.kind = ShapeKind::Group { children: mains };
+                        main.transform = Affine::IDENTITY;
+                    }
+                } else if let Some(mut body) = extrude_body(
                     &main,
                     *depth,
                     *vanishing,
@@ -4590,6 +4635,25 @@ pub struct BlendNodes {
 impl BlendOptions {
     pub fn is_default(&self) -> bool {
         *self == BlendOptions::default()
+    }
+}
+
+/// The objects of a group an extrusion of the group builds bodies for,
+/// each with its transform to the group's parent: the objects of nested
+/// groups too; pictures and clip frames are left out (#5206).
+fn extrude_leaves(children: &[Shape], to: Affine, out: &mut Vec<Shape>) {
+    for c in children {
+        let t = to * c.transform;
+        match &c.kind {
+            ShapeKind::Group { children } => extrude_leaves(children, t, out),
+            ShapeKind::Bitmap { .. } | ShapeKind::ClipFrame { .. } => {}
+            _ => {
+                let mut leaf = c.clone();
+                leaf.transform = t;
+                leaf.effects.clear();
+                out.push(leaf);
+            }
+        }
     }
 }
 

@@ -437,6 +437,77 @@ impl App {
         self.change_contours("Contour", Some(e), true);
     }
 
+    /// Clip Into Contour: each selected object with a contour goes inside
+    /// its outermost contour step, which becomes an object of its own (a
+    /// clip frame with the step's fill and outline, just behind where the
+    /// object was); the contour effect is taken off. A picture gets its
+    /// contour as a frame round it in one step (#5147). One undo step.
+    pub fn clip_into_contour(&mut self) {
+        let mut cmds = Vec::new();
+        let mut frames = Vec::new();
+        for s in self.selected_shapes() {
+            if !s.effects.iter().any(is_contour) {
+                continue;
+            }
+            let Ok((layer, _)) = self.doc().shape(s.id) else {
+                continue;
+            };
+            let layer = layer.id;
+            let ev = tracedraw_core::live::evaluate(&s);
+            let area = |x: &tracedraw_core::Shape| {
+                let b = x.bounds();
+                if b.width().is_finite() && b.height().is_finite() {
+                    b.area()
+                } else {
+                    0.0
+                }
+            };
+            let Some(step) = ev
+                .below
+                .iter()
+                .chain(ev.above.iter())
+                .filter(|x| !matches!(x.kind, ShapeKind::Bitmap { .. } | ShapeKind::Group { .. }))
+                .max_by(|a, b| area(a).total_cmp(&area(b)))
+            else {
+                continue;
+            };
+            let mut frame = step.clone();
+            frame.id = self.engine.new_shape_id();
+            frame.effects.clear();
+            // The steps are worked out in the object's parent's space.
+            if let Some(parent) = self.doc().parent_transform(s.id) {
+                frame.transform = parent * frame.transform;
+            }
+            let id = frame.id;
+            cmds.push(Command::SetEffects {
+                shape: s.id,
+                effects: with_contour(&s.effects, None),
+            });
+            cmds.push(Command::AddShape {
+                layer,
+                shape: frame,
+            });
+            cmds.push(Command::OrderRelative {
+                shapes: vec![id],
+                reference: s.id,
+                in_front: false,
+            });
+            cmds.push(Command::PlaceInside {
+                contents: vec![s.id],
+                frame: id,
+            });
+            frames.push(id);
+        }
+        if cmds.is_empty() {
+            return;
+        }
+        if let Err(e) = self.engine.run_batch("Clip Into Contour", &cmds) {
+            self.status = e.to_string();
+            return;
+        }
+        self.select(frames);
+    }
+
     /// Clear Contour.
     pub fn clear_contour(&mut self) {
         self.change_contours("Clear Contour", None, false);
@@ -752,6 +823,26 @@ mod tests {
         assert!(b.x0 > 5.0 && b.x1 < 55.0, "round the opaque square: {b:?}");
         app.clear_contour();
         assert!(app.begin_contour(Point::new(30.0, 30.0)));
+        app.contour_drag = None;
+        // #5147: Clip Into Contour puts the picture inside its contour,
+        // which becomes a clip frame of its own, in one undo step.
+        app.select(vec![id]);
+        app.add_contour();
+        let steps = app.engine.history_labels().0.len();
+        app.clip_into_contour();
+        assert_eq!(app.engine.history_labels().0.len(), steps + 1);
+        let frame = app.selection[0];
+        assert_ne!(frame, id);
+        let f = app.doc().find_shape(frame).expect("frame");
+        let ShapeKind::ClipFrame { contents, .. } = &f.kind else {
+            panic!("a clip frame: {:?}", f.kind);
+        };
+        assert_eq!(contents.len(), 1);
+        assert!(contents[0].effects.iter().all(|e| !is_contour(e)));
+        let fb = f.bounds();
+        assert!(fb.x0 > 5.0 && fb.x1 < 55.0, "the contour's outline: {fb:?}");
+        app.undo();
+        assert!(contour_of(&app, id).is_some());
     }
 
     /// A group takes a contour (#3245): Apply on a selected group puts

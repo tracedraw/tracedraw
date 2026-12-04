@@ -6163,7 +6163,8 @@ impl App {
         // Selection groups 0 to 9: Ctrl+number stores the selection under
         // the number, Alt+number adds the selection to it, the number
         // selects the group again (a second time also zooms to it). With
-        // text selected Ctrl+8 and Ctrl+2 keep changing the text size.
+        // text selected Ctrl+8 and Ctrl+2 (and Ctrl+4 and Ctrl+6, #5203)
+        // keep changing the text size.
         let text_selected = self
             .selected_rc()
             .iter()
@@ -6186,7 +6187,7 @@ impl App {
             let n = n as u8;
             if pressed(k, cmd)
                 && !self.selection.is_empty()
-                && !(text_selected && (n == 2 || n == 8))
+                && !(text_selected && matches!(n, 2 | 4 | 6 | 8))
             {
                 self.set_selection_group(n, self.selection.clone());
             }
@@ -6402,6 +6403,14 @@ impl App {
             }
             if pressed(Key::Num2, cmd) {
                 self.step_text_size(false);
+            }
+            // Ctrl+6 and Ctrl+4 (keypad right and left): the next or
+            // previous size of the font size list (#5203).
+            if pressed(Key::Num6, cmd) {
+                self.step_text_size_list(true);
+            }
+            if pressed(Key::Num4, cmd) {
+                self.step_text_size_list(false);
             }
             // Ctrl+Shift+> and Ctrl+Shift+<: the letters further apart
             // or closer (#193).

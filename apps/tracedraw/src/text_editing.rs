@@ -194,6 +194,24 @@ pub enum CaretMove {
 }
 
 impl App {
+    /// Ctrl+6 and Ctrl+4 (the keypad's right and left with Num Lock on):
+    /// the selected text, or the text being edited, at the next or the
+    /// previous size of the font size list (#5203).
+    pub fn step_text_size_list(&mut self, up: bool) {
+        use crate::ui::toolbar::TEXT_SIZES;
+        let now = self.text_size_pt;
+        let next = if up {
+            TEXT_SIZES.iter().copied().find(|v| *v > now + 1e-6)
+        } else {
+            TEXT_SIZES.iter().rev().copied().find(|v| *v < now - 1e-6)
+        };
+        let Some(size) = next else {
+            return;
+        };
+        self.text_size_pt = size;
+        self.apply_text_style();
+    }
+
     /// The spans of the text being edited.
     pub fn edit_spans(&self) -> Option<Vec<TextSpan>> {
         let te = self.text_edit.as_ref()?;
@@ -658,6 +676,8 @@ impl App {
                     match key {
                         Key::Num8 if ctrl => self.step_text_size(true),
                         Key::Num2 if ctrl => self.step_text_size(false),
+                        Key::Num6 if ctrl => self.step_text_size_list(true),
+                        Key::Num4 if ctrl => self.step_text_size_list(false),
                         Key::Period if ctrl && shift => {
                             self.step_char_spacing(true);
                         }
@@ -1732,6 +1752,39 @@ pub fn alt_code_char(code: &str) -> Option<char> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// #5203: Ctrl+6 and Ctrl+4 step the selected text through the font
+    /// size list, up and down, and stop at its ends.
+    #[test]
+    fn ctrl_4_and_6_step_through_the_size_list() {
+        let mut app = App::headless();
+        let id = app
+            .new_shape(ShapeKind::Text {
+                spans: vec![TextSpan::new("name", "Latha", 13.0)],
+                origin: Point::new(10.0, 100.0),
+                frame: None,
+                align: Default::default(),
+                para: Default::default(),
+                on_path: None,
+            })
+            .expect("text");
+        app.select(vec![id]);
+        app.text_size_pt = 13.0;
+        let size = |app: &App| match app.doc().find_shape(id).map(|s| &s.kind) {
+            Some(ShapeKind::Text { spans, .. }) => spans[0].size_pt,
+            _ => 0.0,
+        };
+        app.step_text_size_list(true);
+        assert_eq!(size(&app), 14.0);
+        app.step_text_size_list(true);
+        assert_eq!(size(&app), 16.0);
+        app.step_text_size_list(false);
+        app.step_text_size_list(false);
+        assert_eq!(size(&app), 12.0);
+        app.text_size_pt = 288.0;
+        app.step_text_size_list(true);
+        assert_eq!(app.text_size_pt, 288.0);
+    }
 
     /// A font chosen on the bar with the caret alone in a text goes to
     /// what is typed next there, not to the whole text: "S. " typed in

@@ -576,7 +576,7 @@ fn exact(key: &str) -> Option<Src> {
         "border_grommet.banner" => Src::B(B::Wand),
         "menu.tools.tracecut" => Src::Glyph(Glyph::TraceCut),
         // Merge.
-        "merge.place_inside" => Src::Glyph(Glyph::ClipInside),
+        "merge.place_inside" | "contour.clip_into" => Src::Glyph(Glyph::ClipInside),
         "merge.go_to" => Src::B(B::FindNext),
         "merge.create" | "merge.create_document" => Src::B(B::Merge),
         "merge.import_file" => Src::Action(Action::Import),

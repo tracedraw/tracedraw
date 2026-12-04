@@ -1793,6 +1793,24 @@ fn shapes_alike(a: &TextSpan, b: &TextSpan) -> bool {
         && a.variations == b.variations
 }
 
+/// The font draws a letter at U+00AD, the soft hyphen: a glyph of its own
+/// (not the hyphen's) taller than a third of the em, as older fonts made
+/// over the Latin codes keep a letter of their script there (#5202). A
+/// soft hyphen proper is a short dash and stays out of sight.
+fn soft_hyphen_is_letter(face: &ttf_parser::Face) -> bool {
+    let Some(g) = face.glyph_index('\u{AD}') else {
+        return false;
+    };
+    if face.glyph_index('-') == Some(g) {
+        return false;
+    }
+    let Some(b) = face.glyph_bounding_box(g) else {
+        return false;
+    };
+    let tall = f64::from(b.y_max) - f64::from(b.y_min);
+    tall > f64::from(face.units_per_em()) / 3.0
+}
+
 /// Text in which a character may continue the syllable before it: any
 /// text but plain ASCII, the only text the syllable checks are skipped
 /// for (every frame of editing lays text out, #599).
@@ -4815,9 +4833,13 @@ impl FontSystem {
         // keyboard layout sends that code for its key: it comes in as
         // U+00AD, the soft hyphen, which the shaper leaves out of every
         // font as a character nobody sees. In such a font it is drawn
-        // like the other codes (#1937).
+        // like the other codes (#1937). So is it in a font whose Unicode
+        // map puts a letter there (older Tamil fonts made over the Latin
+        // codes, Senthamil among them, #5202): its glyph is as tall as a
+        // letter, where a soft hyphen is a short dash.
         let symbol_only = text.contains('\u{AD}')
-            && face.tables().cmap.is_some_and(|c| {
+            && (soft_hyphen_is_letter(&face)
+                || face.tables().cmap.is_some_and(|c| {
                 let mut symbol = false;
                 for s in c.subtables {
                     if s.is_unicode() {
@@ -4827,7 +4849,7 @@ impl FontSystem {
                         s.platform_id == ttf_parser::PlatformId::Windows && s.encoding_id == 0;
                 }
                 symbol
-            });
+            }));
         if symbol_only {
             buffer.set_flags(rustybuzz::BufferFlags::PRESERVE_DEFAULT_IGNORABLES);
         }
@@ -12247,6 +12269,55 @@ mod tests {
                 .elements()
                 .len()
         }
+    }
+
+    /// A font whose Unicode map puts a letter at U+00AD (older Tamil
+    /// fonts made over the Latin codes keep ஷ there, and their keyboard
+    /// layout sends it): the letter draws, though the soft hyphen is a
+    /// character the shaper hides in every font of letters (#5202).
+    #[test]
+    fn a_letter_at_the_soft_hyphen_of_a_unicode_map_draws() {
+        let face = ttf_parser::Face::parse(SELAWIK, 0).expect("font");
+        let a = face.glyph_index('A').expect("A").0;
+        let mut map = Vec::new();
+        for v in [
+            4u16,
+            32,
+            0,
+            4,
+            4,
+            1,
+            0,
+            0x00AD,
+            0xFFFF,
+            0,
+            0x00AD,
+            0xFFFF,
+            a.wrapping_sub(0x00AD),
+            1,
+            0,
+            0,
+        ] {
+            map.extend_from_slice(&v.to_be_bytes());
+        }
+        let mut table = Vec::new();
+        for v in [0u16, 1, 3, 1] {
+            table.extend_from_slice(&v.to_be_bytes());
+        }
+        table.extend_from_slice(&12u32.to_be_bytes());
+        table.extend_from_slice(&map);
+        let font = with_table(SELAWIK, b"cmap", &table);
+        let fonts = system_with(&[&font, QUICKSAND]);
+        let plain = system_with(&[SELAWIK]);
+        let want = plain.outline(&[TextSpan::new("A", "Selawik", 100.0)]);
+        let got = fonts.outline(&[TextSpan::new("\u{AD}", "Selawik", 100.0)]);
+        assert_eq!(got.path.elements().len(), want.path.elements().len());
+        let (g, w) = (got.path.bounding_box(), want.path.bounding_box());
+        assert!((g.width() - w.width()).abs() < 1e-6, "{g:?} {w:?}");
+        // Selawik's own soft hyphen stays out of sight.
+        let one = plain.outline(&[TextSpan::new("A", "Selawik", 100.0)]);
+        let with = plain.outline(&[TextSpan::new("A\u{AD}", "Selawik", 100.0)]);
+        assert_eq!(with.path.elements().len(), one.path.elements().len());
     }
 
     /// A font with a symbol character map beside its Unicode one, the
