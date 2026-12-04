@@ -226,6 +226,14 @@ curve and the range the `.cdr` files' blends use, #1192;
   through HSB around the hue circle (Clockwise: the hue rising from the
   start; Counterclockwise: falling), `t'` of the colour acceleration of
   the way.
+- Fountain fills: two fountains of one kind and number of colours mix
+  colour by colour, with their angle, centre and handles (#5111); a
+  fountain and a flat colour, or two fountains of different kinds or
+  numbers of colours, give steps shaded by fountains too: both read as
+  plain stops at every place either has one and mixed, the step taking
+  the kind, angle and centre of the nearer end (mixed when the kinds
+  match). A fill of colour points, or two flat colours, gives flat
+  steps (#5039, `live::tests::steps_between_unlike_fills_carry_the_fountain`).
 - Transparency: the object's uniform transparency (its opacity) mixed
   from the start's to the end's like the colours, so a blend to a faded
   end fades; every step took the start's before
