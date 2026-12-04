@@ -20,6 +20,8 @@ use std::sync::atomic::{AtomicU8, AtomicUsize, Ordering};
 use std::sync::{Mutex, OnceLock};
 use tracedraw_core::Color;
 
+mod vector;
+
 /// The letters looked for: capitals and figures, the small print of
 /// logos. A row in lower case does not match and stays traced.
 const CHARS: &str = "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789";
@@ -82,6 +84,9 @@ struct Face {
     name: String,
     cap: f64,
     glyphs: Vec<Glyph>,
+    /// Its small letters (those it has), which only curves converted
+    /// from text are read with (`vector.rs`); the trace reads capitals.
+    lower: Vec<Glyph>,
     /// The width of its word space (font units).
     space: f64,
 }
@@ -154,37 +159,12 @@ fn load_face(name: &str, data: &[u8], index: u32) -> Option<Face> {
     let face = ttf_parser::Face::parse(data, index).ok()?;
     let mut glyphs = Vec::with_capacity(CHARS.len());
     for ch in CHARS.chars() {
-        let id = face.glyph_index(ch)?;
-        let mut pen = Pen(BezPath::new());
-        face.outline_glyph(id, &mut pen)?;
-        // Fonts may draw a letter with overlapping pieces (filled by the
-        // nonzero rule); curves fill even-odd, so the pieces are joined.
-        // A piece that crosses itself is welded with itself.
-        use tracedraw_core::shaping::{filled_area, overlay_with, FillRule, Op};
-        let raw = pen.0;
-        let nz = filled_area(&raw, FillRule::NonZero);
-        let path = if (filled_area(&raw, FillRule::EvenOdd) - nz).abs() > 1e-6 * nz.abs().max(1.0) {
-            overlay_with(&raw, &BezPath::new(), Op::Weld, FillRule::NonZero)
-        } else {
-            raw
-        };
-        let bbox = path.bounding_box();
-        let centre = area_centre(&path)?;
-        if bbox.width() <= 0.0 || bbox.height() <= 0.0 {
-            return None;
-        }
-        let adv = face
-            .glyph_hor_advance(id)
-            .map(f64::from)
-            .unwrap_or(bbox.x1);
-        glyphs.push(Glyph {
-            ch,
-            path,
-            bbox,
-            centre,
-            adv,
-        });
+        glyphs.push(load_glyph(&face, ch)?);
     }
+    let lower: Vec<Glyph> = vector::LOWER
+        .chars()
+        .filter_map(|ch| load_glyph(&face, ch))
+        .collect();
     let cap = face
         .capital_height()
         .map(f64::from)
@@ -200,7 +180,42 @@ fn load_face(name: &str, data: &[u8], index: u32) -> Option<Face> {
         name: name.to_string(),
         cap,
         glyphs,
+        lower,
         space,
+    })
+}
+
+/// The letter `ch` of `face`; `None` when the face has none.
+fn load_glyph(face: &ttf_parser::Face, ch: char) -> Option<Glyph> {
+    let id = face.glyph_index(ch)?;
+    let mut pen = Pen(BezPath::new());
+    face.outline_glyph(id, &mut pen)?;
+    // Fonts may draw a letter with overlapping pieces (filled by the
+    // nonzero rule); curves fill even-odd, so the pieces are joined.
+    // A piece that crosses itself is welded with itself.
+    use tracedraw_core::shaping::{filled_area, overlay_with, FillRule, Op};
+    let raw = pen.0;
+    let nz = filled_area(&raw, FillRule::NonZero);
+    let path = if (filled_area(&raw, FillRule::EvenOdd) - nz).abs() > 1e-6 * nz.abs().max(1.0) {
+        overlay_with(&raw, &BezPath::new(), Op::Weld, FillRule::NonZero)
+    } else {
+        raw
+    };
+    let bbox = path.bounding_box();
+    let centre = area_centre(&path)?;
+    if bbox.width() <= 0.0 || bbox.height() <= 0.0 {
+        return None;
+    }
+    let adv = face
+        .glyph_hor_advance(id)
+        .map(f64::from)
+        .unwrap_or(bbox.x1);
+    Some(Glyph {
+        ch,
+        path,
+        bbox,
+        centre,
+        adv,
     })
 }
 
@@ -238,6 +253,35 @@ fn installed_faces() -> &'static [Face] {
 
 #[cfg(target_arch = "wasm32")]
 fn installed_faces() -> &'static [Face] {
+    &[]
+}
+
+/// The installed faces of the bundled families, which come with all
+/// their letters (the bundled ones have capitals and figures only):
+/// for curves converted from text in small letters (`vector.rs`).
+#[cfg(not(target_arch = "wasm32"))]
+fn installed_twins() -> &'static [Face] {
+    static FACES: OnceLock<Vec<Face>> = OnceLock::new();
+    if FACES.get().is_none() && !tracedraw_text::fonts_loaded() {
+        return &[];
+    }
+    FACES.get_or_init(|| {
+        let mut out = Vec::new();
+        let bundled: Vec<&str> = BUNDLED.iter().map(|(n, _, _)| *n).collect();
+        tracedraw_text::fonts().each_upright_face(|family, weight, data, index| {
+            if !bundled.contains(&family) {
+                return;
+            }
+            if let Some(f) = load_face(&format!("{family} {weight}"), data, index) {
+                out.push(f);
+            }
+        });
+        out
+    })
+}
+
+#[cfg(target_arch = "wasm32")]
+fn installed_twins() -> &'static [Face] {
     &[]
 }
 
@@ -992,7 +1036,8 @@ fn read_row(
     if ink <= 0.0 {
         return None;
     }
-    let text = with_spaces(&text, &origins, &letters, f, s);
+    let advs: Vec<f64> = letters.iter().map(|&gi| f.glyphs[gi].adv * s).collect();
+    let text = with_spaces(&text, &origins, &advs, f.space * s);
     // The colour that, laid over the background as the letters cover
     // it, gives the picture best (least squares).
     let a = blur(&drawn_row, cov.w, cov.h, sigma);
@@ -1016,19 +1061,18 @@ fn read_row(
     })
 }
 
-/// `letters` (read in face `f`, drawn at `s` pixels per unit, the pen
-/// at `origins`) with a space where two stand farther apart than the
-/// face sets them, by over half its word space. The row's own spacing
-/// (letters set wide) is the lower median of the gaps; with only two
-/// letters it is at most 0.4 of a word space, so "A B" keeps its space.
-fn with_spaces(letters: &str, origins: &[f64], glyphs: &[usize], f: &Face, s: f64) -> String {
+/// `letters` (the pen at `origins`, moving on by `advs`) with a space
+/// where two stand farther apart than their face sets them, by over half
+/// its word space (`space`). The row's own spacing (letters set wide)
+/// is the lower median of the gaps; with only two letters it is at most
+/// 0.4 of a word space, so "A B" keeps its space.
+fn with_spaces(letters: &str, origins: &[f64], advs: &[f64], space: f64) -> String {
     let chars: Vec<char> = letters.chars().collect();
-    if chars.len() != origins.len() || chars.len() != glyphs.len() || chars.len() < 2 {
+    if chars.len() != origins.len() || chars.len() != advs.len() || chars.len() < 2 {
         return letters.to_string();
     }
-    let space = f.space * s;
     let extra: Vec<f64> = (0..chars.len() - 1)
-        .map(|i| origins[i + 1] - origins[i] - f.glyphs[glyphs[i]].adv * s)
+        .map(|i| origins[i + 1] - origins[i] - advs[i])
         .collect();
     let mut sorted = extra.clone();
     sorted.sort_by(f64::total_cmp);
@@ -1136,6 +1180,38 @@ pub(crate) fn read_curves(
     if !(b.width() > 0.0 && b.height() > 0.0) || !b.is_finite() {
         return Err(CurvesMiss::Empty);
     }
+    if bundled_faces().is_empty() && installed_faces().is_empty() {
+        return Err(CurvesMiss::NoFonts);
+    }
+    // Text converted to curves: read by the outlines of its letters,
+    // small letters too (#5167). Else as a picture, as the trace reads
+    // small print.
+    let near = match vector::read(path, cancel, progress) {
+        vector::Read::Text(r) => return Ok(r),
+        vector::Read::Near { face, text } => Some(CurvesMiss::TooFar { face, text }),
+        vector::Read::Nothing => None,
+    };
+    if crate::trace::cancelled(cancel) {
+        return Err(CurvesMiss::Cancelled);
+    }
+    let pixels = read_curves_as_picture(path, b, cancel, progress);
+    match (pixels, near) {
+        (Err(CurvesMiss::Cancelled), _) => Err(CurvesMiss::Cancelled),
+        (Err(CurvesMiss::TooFar { .. } | CurvesMiss::NoMatch | CurvesMiss::TooFew), Some(near)) => {
+            Err(near)
+        }
+        (r, _) => r,
+    }
+}
+
+/// [`read_curves`] by a picture of the curve (box `b`), capitals and
+/// figures only.
+fn read_curves_as_picture(
+    path: &BezPath,
+    b: Rect,
+    cancel: Option<&Cancel>,
+    progress: Option<&ReadProgress>,
+) -> Result<CurvesRead, CurvesMiss> {
     // The row's tallest letters as tall as READ_CAP pixels, y down.
     let s = READ_CAP / b.height();
     let pad = 10.0;
@@ -1175,9 +1251,6 @@ pub(crate) fn read_curves(
     let (cov, _, _) = coverage(&img, bx).ok_or(CurvesMiss::NoMatch)?;
     if runs_of(&cov).len() < 2 {
         return Err(CurvesMiss::TooFew);
-    }
-    if bundled_faces().is_empty() && installed_faces().is_empty() {
-        return Err(CurvesMiss::NoFonts);
     }
     let fit = read_row(&img, bx, cancel, progress);
     if crate::trace::cancelled(cancel) {

@@ -33755,3 +33755,66 @@ fn deleting_every_node_deletes_the_curve() {
     app.undo();
     assert!(app.doc().find_shape(id).is_some(), "back with one undo");
 }
+
+/// #5177: a corner handle of text made by Curves to Text follows the
+/// pointer: a small drag gives a small change, the far corner stays.
+#[test]
+fn a_corner_of_text_from_curves_scales_with_the_pointer() {
+    let (ctx, mut app, rect) = setup();
+    tracedraw_text::install();
+    let family = tracedraw_text::fonts().families().first().cloned();
+    let Some(family) = family else {
+        return;
+    };
+    let span = tracedraw_core::TextSpan::new("Hello World", family, 24.0);
+    let id = app
+        .new_shape(ShapeKind::Text {
+            spans: vec![span],
+            origin: Point::new(20.0, 100.0),
+            frame: None,
+            align: Default::default(),
+            para: Default::default(),
+            on_path: None,
+        })
+        .expect("text");
+    app.engine.run(&tracedraw_core::Command::DeleteShapes { shapes: vec![rect] }).ok();
+    app.select(vec![id]);
+    app.convert_to_curves();
+    // The curve scaled up first, as a converted logo often is.
+    app.engine
+        .run(&tracedraw_core::Command::TransformShapes {
+            shapes: vec![id],
+            transform: Affine::translate(Vec2::new(20.0, 100.0))
+                * Affine::scale(2.5)
+                * Affine::translate(Vec2::new(-20.0, -100.0)),
+        })
+        .ok();
+    app.curves_to_text();
+    app.wait_for_curves();
+    app.dialog = crate::ui::dialogs::Dialog::None;
+    for _ in 0..2 {
+        frame(&ctx, &mut app, Vec::new(), Modifiers::NONE);
+    }
+    assert!(matches!(app.doc().find_shape(id).unwrap().kind, ShapeKind::Text { .. }));
+    let before = bounds(&app, id);
+    let ne = handle(&app, Handle::NE);
+    let to = ne + egui::vec2(20.0, 0.0);
+    // Halfway, the preview.
+    frame(&ctx, &mut app, vec![Event::PointerMoved(ne)], Modifiers::NONE);
+    frame(&ctx, &mut app, vec![button(ne, true, PointerButton::Primary, Modifiers::NONE)], Modifiers::NONE);
+    for i in 1..=4 {
+        let p = ne + (to - ne) * (i as f32 / 4.0);
+        frame(&ctx, &mut app, vec![Event::PointerMoved(p)], Modifiers::NONE);
+    }
+    // The preview's far corner stays, its dragged one is under the
+    // pointer.
+    let t = app.preview_transform_of(&app.drag.clone()).expect("a scale");
+    let far = t * Point::new(before.x0, before.y0);
+    assert!((far - Point::new(before.x0, before.y0)).hypot() < 0.2, "{t:?}");
+    frame(&ctx, &mut app, vec![button(to, false, PointerButton::Primary, Modifiers::NONE)], Modifiers::NONE);
+    frame(&ctx, &mut app, Vec::new(), Modifiers::NONE);
+    let after = bounds(&app, id);
+    let moved = app.view.to_page(to) - app.view.to_page(ne);
+    assert!((after.x0 - before.x0).abs() < 0.2, "{before:?} {after:?}");
+    assert!((after.x1 - (before.x1 + moved.x)).abs() < 0.15 * before.width(), "{before:?} {after:?} {moved:?}");
+}

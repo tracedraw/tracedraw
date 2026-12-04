@@ -6,6 +6,7 @@ full, row-by-row status.
 
 ## Unreleased
 
+- Text > Curves to Text reads text that was converted to curves by the outlines of its letters, so small letters, figures, punctuation and ligatures come back too, in the font they were set in (#5167); it read capitals only, and a row in mixed case stayed curves.
 - Text > Curves to Text: a window shows what is going on while the curve is read (drawing it as a picture, comparing it with the fonts, fitting the closest, placing the text), with a bar, the time and Cancel, and at the end a message says whether the curve became text, in which font, or why not; words read back keep the spaces between them.
 - Customization > Appearance > Sharp interface (off at first): the interface size is rounded to a whole number of screen pixels per point, so on a monitor the system scales by 125 % or 150 % the menus, icons and lines are drawn pixel for pixel and text is placed on whole pixels, instead of looking soft (discussion #5140).
 - .cdr: blends along a path in files of versions 13 to 15 and 16+ follow their path again instead of going straight between the two objects, and steps between two fountain fills keep the fountain (#5111).

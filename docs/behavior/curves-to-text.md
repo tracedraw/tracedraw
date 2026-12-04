@@ -4,7 +4,19 @@ Text > Curves to Text (#4712) turns one selected curve that draws a row
 of capitals and figures (lettering converted to curves, or traced from
 a picture) back into artistic text.
 
-- The curve is drawn as a picture with its capitals 28 pixels tall and
+- Text converted to curves is read first by its outlines
+  (`trace_text/vector.rs`, #5167): the curve is cut into letters (a
+  counter goes with the letter round it, the dot of an i, j, ! or ? or
+  of a ligature with its letter), each font is tried at the one size
+  that makes most letters the size of its own letters, and each letter
+  is the font's letter of that size whose outline covers it best
+  (capitals, small letters, figures, . , - ! ? & ( ) / and the ff, fi,
+  fl, ffi, ffl ligatures). Letters that look alike (I and l, O and 0)
+  follow the letters next to them. The font that covers the row best,
+  on average within 12 % of the letters' area and each within 35 %, is
+  the text's font; the installed copies of the bundled families count
+  too, as the bundled ones carry capitals and figures only.
+- Otherwise the curve is drawn as a picture with its capitals 28 pixels tall and
   read the way the trace reads small print (`trace_text::read_curves`,
   see `trace-text.md`): every candidate face draws the row, and the face
   that differs least from it, within the trace's own limits, is kept,
@@ -36,5 +48,7 @@ a picture) back into artistic text.
 - Only capitals and figures are read, as in the trace; lower case does
   not match and the curve stays.
 
-Checks: `curves_to_text::tests`, `trace_text::tests::curves_read_back_as_text`,
+Checks: `curves_to_text::tests` (with
+`converted_text_comes_back_with_small_letters`),
+`pick_drag_tests::a_corner_of_text_from_curves_scales_with_the_pointer`, `trace_text::tests::curves_read_back_as_text`,
 `trace_text::tests::words_read_back_with_their_spaces`.

@@ -476,4 +476,42 @@ mod tests {
             ShapeKind::Path { .. }
         ));
     }
+
+    /// #5167: text in an installed font, small letters and marks too,
+    /// converted to curves comes back as the same text in that font.
+    #[test]
+    fn converted_text_comes_back_with_small_letters() {
+        let mut app = ready();
+        let families = tracedraw_text::fonts().families();
+        let mut done = 0;
+        for family in families.iter().take(6) {
+            let span = TextSpan::new("Hello, World! fit 2026", family.clone(), 36.0);
+            let id = app
+                .new_shape(ShapeKind::Text {
+                    spans: vec![span],
+                    origin: Point::new(40.0, 300.0),
+                    frame: None,
+                    align: Default::default(),
+                    para: Default::default(),
+                    on_path: None,
+                })
+                .expect("text");
+            app.select(vec![id]);
+            app.convert_to_curves();
+            if !matches!(app.doc().find_shape(id).expect("shape").kind, ShapeKind::Path { .. }) {
+                continue;
+            }
+            app.curves_to_text();
+            app.wait_for_curves();
+            if let ShapeKind::Text { spans, .. } = &app.doc().find_shape(id).expect("shape").kind {
+                assert_eq!(spans[0].text, "Hello, World! fit 2026", "{family}");
+                done += 1;
+            }
+            app.dialog = Dialog::None;
+        }
+        if !families.is_empty() {
+            assert!(done > 0, "no installed family read back: {families:?}");
+        }
+    }
 }
+
