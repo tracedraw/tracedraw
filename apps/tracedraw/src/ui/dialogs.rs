@@ -1469,6 +1469,14 @@ pub enum Dialog {
     /// The window of a trace running off the interface thread
     /// (`ui/trace_progress.rs`); the trace itself is `App::trace_job`.
     Tracing,
+    /// Text > Curves to Text reading the curve (`curves_to_text.rs`);
+    /// the reading itself is `App::curves_job`.
+    CurvesToText,
+    /// How Text > Curves to Text went: done, or why not.
+    CurvesToTextResult {
+        ok: bool,
+        message: String,
+    },
     /// Edit Line Style: custom dash patterns.
     LineStyle(crate::ui::line_style::State),
     /// File > New From Template.
@@ -2449,6 +2457,9 @@ pub fn show(app: &mut App, ctx: &Context) {
     if app.trace_job.is_some() && matches!(app.dialog, Dialog::None) {
         app.dialog = Dialog::Tracing;
     }
+    if app.curves_job.is_some() && matches!(app.dialog, Dialog::None) {
+        app.dialog = Dialog::CurvesToText;
+    }
     let mut dialog = std::mem::replace(&mut app.dialog, Dialog::None);
     app.dialog_help = crate::help::dialog_topic(&dialog, app.options_page);
     if !matches!(dialog, Dialog::None) {
@@ -2470,6 +2481,19 @@ pub fn show(app: &mut App, ctx: &Context) {
     match &mut dialog {
         Dialog::None => {}
         Dialog::Tracing => crate::ui::trace_progress::dialog(app, ctx, &mut close),
+        Dialog::CurvesToText => crate::curves_to_text::progress_window(app, ctx, &mut close),
+        Dialog::CurvesToTextResult { message, .. } => {
+            if crate::ui::chrome::message_box(
+                ctx,
+                crate::ui::chrome::MessageIcon::Info,
+                message,
+                &[&tr("dialog.ok")],
+            )
+            .is_some()
+            {
+                close = true;
+            }
+        }
         Dialog::LineStyle(st) => crate::ui::line_style::dialog(app, ctx, st, &mut close),
         Dialog::BitmapBw(s) => crate::ui::bitmap_dialogs::bw_dialog(app, ctx, s, &mut close),
         Dialog::RemoveBackground(st) => {

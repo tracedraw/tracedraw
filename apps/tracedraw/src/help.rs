@@ -129,6 +129,7 @@ pub fn dialog_topic(d: &Dialog, options: OptionsPage) -> &'static str {
         Dialog::Resample(_) => "bitmaps/resample-and-straighten#resample",
         Dialog::InflateBitmap(_) => "bitmaps/resample-and-straighten#inflate",
         Dialog::Trace(_) | Dialog::Tracing => "bitmaps/tracing",
+        Dialog::CurvesToText | Dialog::CurvesToTextResult { .. } => "text/adding-text",
         Dialog::Effect(_) => "effects/bitmap-effects",
         Dialog::TextDefaults { .. } => "text/fonts",
         Dialog::CopyProperties(_) => "effects/copy-and-clone#clone",
