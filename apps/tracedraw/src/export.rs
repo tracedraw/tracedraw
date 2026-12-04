@@ -760,7 +760,7 @@ fn page_file(
                     doc,
                     pid,
                     fit,
-                    ext,
+                    (ext, st.color_mode_for(ext)),
                     transparent,
                     (st.dpi, st.anti_alias, st.tiff_compression),
                     STRIP_PIXELS,
@@ -874,6 +874,72 @@ fn too_large(w: u32, h: u32) -> String {
     )
 }
 
+/// The colours of an indexed picture of the page `pid` too large to be
+/// drawn whole (`w` x `h` pixels): the palette of the page drawn at most
+/// [`STREAMED_PIXELS`] / 16 pixels, as a page drawn whole is made
+/// indexed, 255 colours when one more is wanted for clear (#5009).
+fn streamed_palette(
+    doc: &Document,
+    pid: tracedraw_core::PageId,
+    (w, h): (u32, u32),
+    anti_alias: bool,
+    transparent: bool,
+) -> Option<Vec<[u8; 3]>> {
+    let p = doc.page(pid).ok()?;
+    let most = (STREAMED_PIXELS / 16) as f64;
+    let scale = (most / (f64::from(w) * f64::from(h))).sqrt().min(1.0);
+    let (sw, sh, view) = tracedraw_render::ViewTransform::whole_page(
+        p.size.width,
+        p.size.height,
+        f64::from(w) * scale / p.size.width.max(1e-9),
+    );
+    let small = tracedraw_render::render_page(
+        doc,
+        pid,
+        &tracedraw_render::RenderOptions {
+            width: sw,
+            height: sh,
+            view,
+            anti_alias,
+            ..Default::default()
+        },
+    )?;
+    let mut img = image::RgbaImage::new(sw, sh);
+    for (out, px) in img.pixels_mut().zip(small.pixels()) {
+        let c = px.demultiply();
+        // On white unless see-through, as the strips are.
+        let a = u32::from(c.alpha());
+        let on = |v: u8| ((u32::from(v) * a + 255 * (255 - a) + 127) / 255) as u8;
+        *out = if transparent {
+            image::Rgba([c.red(), c.green(), c.blue(), c.alpha()])
+        } else {
+            image::Rgba([on(c.red()), on(c.green()), on(c.blue()), 255])
+        };
+    }
+    let most = if transparent { 255 } else { 256 };
+    let settings = crate::bitmap_modes::PalettedSettings {
+        colors: most as u32,
+        dither: crate::bitmap_modes::Dither::None,
+        ..Default::default()
+    };
+    let mut palette = crate::bitmap_modes::build_palette(&img, &settings);
+    palette.truncate(most);
+    (!palette.is_empty()).then_some(palette)
+}
+
+/// The index of the colour of `palette` nearest `c`.
+fn nearest_index(palette: &[[u8; 3]], c: [u8; 3]) -> u8 {
+    palette
+        .iter()
+        .enumerate()
+        .min_by_key(|(_, p)| {
+            (0..3)
+                .map(|k| (i32::from(p[k]) - i32::from(c[k])).pow(2))
+                .sum::<i32>()
+        })
+        .map_or(0, |(i, _)| i as u8)
+}
+
 /// The page `pid` as a PNG or TIFF (`ext`) file of `w` x `h` pixels drawn
 /// through `view`, saying it was made at `dpi`: drawn and encoded strips
 /// of at most `strip_pixels` pixels at a time, the same pixels as the page
@@ -881,11 +947,14 @@ fn too_large(w: u32, h: u32) -> String {
 /// page drawn whole took four times the picture's size in memory and
 /// failed above a billion pixels, so a banner of 180 ft exported at 50 or
 /// 72 dpi was not made (#3039). A TIFF of more than 4 GB is a BigTIFF.
+/// A PNG is written in its colour `mode` as a page drawn whole is: grey,
+/// indexed (the palette taken from the page drawn smaller) or 1-bit black
+/// and white, not in RGB whatever was chosen (#5009).
 fn streamed_picture(
     doc: &Document,
     pid: tracedraw_core::PageId,
     (w, h, view): (u32, u32, tracedraw_render::ViewTransform),
-    ext: &str,
+    (ext, mode): (&str, ExportColorMode),
     transparent: bool,
     (dpi, anti_alias, compression): (f64, bool, usize),
     strip_pixels: u64,
@@ -936,23 +1005,106 @@ fn streamed_picture(
     let mut file = std::io::Cursor::new(Vec::new());
     if ext == "png" {
         let mut enc = png::Encoder::new(&mut file, w, h);
-        enc.set_color(if transparent {
-            png::ColorType::Rgba
+        // The colours of an indexed picture: of the page drawn small
+        // enough to be whole, one more for clear when see-through.
+        let palette = (mode == ExportColorMode::Paletted)
+            .then(|| streamed_palette(doc, pid, (w, h), anti_alias, transparent))
+            .flatten();
+        let clear = palette.as_ref().map_or(0, |p| p.len()) as u8;
+        let (color, depth) = match mode {
+            ExportColorMode::Gray | ExportColorMode::BlackWhite if transparent => {
+                (png::ColorType::GrayscaleAlpha, 8)
+            }
+            ExportColorMode::Gray => (png::ColorType::Grayscale, 8),
+            ExportColorMode::BlackWhite => (png::ColorType::Grayscale, 1),
+            ExportColorMode::Paletted if palette.is_some() => (png::ColorType::Indexed, 8),
+            _ if transparent => (png::ColorType::Rgba, 8),
+            _ => (png::ColorType::Rgb, 8),
+        };
+        enc.set_color(color);
+        enc.set_depth(if depth == 1 {
+            png::BitDepth::One
         } else {
-            png::ColorType::Rgb
+            png::BitDepth::Eight
         });
-        enc.set_depth(png::BitDepth::Eight);
+        if let Some(p) = &palette {
+            let mut plte: Vec<u8> = p.iter().flat_map(|c| *c).collect();
+            if transparent {
+                plte.extend_from_slice(&[0, 0, 0]);
+                let mut trns = vec![255u8; p.len()];
+                trns.push(0);
+                enc.set_trns(trns);
+            }
+            enc.set_palette(plte);
+        }
+        if mode == ExportColorMode::BlackWhite && transparent {
+            // Marked as the page drawn whole is, so it opens as black
+            // and white.
+            let _ = enc.add_text_chunk("TraceDraw color mode".to_string(), "BlackWhite".to_string());
+        }
         let per_metre = (dpi / 0.0254).round().min(f64::from(i32::MAX)) as u32;
         enc.set_pixel_dims(Some(png::PixelDimensions {
             xppu: per_metre,
             yppu: per_metre,
             unit: png::Unit::Meter,
         }));
+        let luma = |p: &[u8]| -> u8 {
+            ((299 * u32::from(p[0]) + 587 * u32::from(p[1]) + 114 * u32::from(p[2]) + 500) / 1000)
+                as u8
+        };
+        let white =
+            |p: &[u8]| 0.299 * p[0] as f32 + 0.587 * p[1] as f32 + 0.114 * p[2] as f32 >= 127.5;
+        let mut nearest: std::collections::HashMap<[u8; 3], u8> = std::collections::HashMap::new();
+        let ch = channels;
+        // One strip's pixels in the file's own form.
+        let mut in_mode = |px: Vec<u8>| -> Vec<u8> {
+            match (color, depth) {
+                (png::ColorType::Grayscale, 1) => {
+                    let row = (w as usize).div_ceil(8);
+                    let lines = px.len() / (w as usize * ch);
+                    let mut out = vec![0u8; row * lines];
+                    for (y, line) in px.chunks_exact(w as usize * ch).enumerate() {
+                        for (x, p) in line.chunks_exact(ch).enumerate() {
+                            if white(p) {
+                                out[y * row + x / 8] |= 0x80 >> (x % 8);
+                            }
+                        }
+                    }
+                    out
+                }
+                (png::ColorType::Grayscale, _) => px.chunks_exact(ch).map(luma).collect(),
+                (png::ColorType::GrayscaleAlpha, _) => px
+                    .chunks_exact(ch)
+                    .flat_map(|p| {
+                        let a = if ch == 4 { p[3] } else { 255 };
+                        if mode == ExportColorMode::BlackWhite {
+                            [if white(p) { 255 } else { 0 }, a]
+                        } else {
+                            [luma(p), a]
+                        }
+                    })
+                    .collect(),
+                (png::ColorType::Indexed, _) => {
+                    let p = palette.as_deref().unwrap_or(&[]);
+                    px.chunks_exact(ch)
+                        .map(|c| {
+                            if ch == 4 && c[3] < 128 {
+                                return clear;
+                            }
+                            let rgb = [c[0], c[1], c[2]];
+                            *nearest.entry(rgb).or_insert_with(|| nearest_index(p, rgb))
+                        })
+                        .collect()
+                }
+                _ => px,
+            }
+        };
         let mut writer = enc.write_header().map_err(|e| e.to_string())?;
         let mut stream = writer.stream_writer().map_err(|e| e.to_string())?;
         let mut y0 = 0;
         while y0 < h {
-            std::io::Write::write_all(&mut stream, &strip(y0)?).map_err(|e| e.to_string())?;
+            std::io::Write::write_all(&mut stream, &in_mode(strip(y0)?))
+                .map_err(|e| e.to_string())?;
             y0 += rows;
         }
         stream.finish().map_err(|e| e.to_string())?;
@@ -6037,6 +6189,89 @@ mod tests {
         assert!(keeps_alpha("png") && !keeps_alpha("jpg"));
     }
 
+    /// A PNG too large to be drawn whole is written in the colour mode
+    /// chosen, as one drawn whole is: grey, indexed and 1-bit black and
+    /// white, on white or see-through, with the resolution, and much the
+    /// same pixels; not in RGB whatever the mode (#5009).
+    #[test]
+    fn a_png_written_a_strip_at_a_time_keeps_its_colour_mode() {
+        use tracedraw_core::{Color, Fill};
+        let mut app = App::headless();
+        let circle = app
+            .new_shape(ShapeKind::Ellipse {
+                rect: Rect::new(20.0, 20.0, 120.0, 90.0),
+                arc: None,
+            })
+            .expect("circle");
+        app.run(Command::SetFill {
+            shapes: vec![circle],
+            fill: Fill::Solid(Color::rgb8(220, 0, 30)),
+        });
+        let (doc, _) = export_document(&app, &ExportState::default());
+        let pid = doc.pages[0].id;
+        let kind = |png: &[u8]| {
+            let r = png::Decoder::new(std::io::Cursor::new(png.to_vec()))
+                .read_info()
+                .expect("png");
+            let i = r.info();
+            (i.color_type, i.bit_depth)
+        };
+        for mode in [
+            ExportColorMode::Gray,
+            ExportColorMode::Paletted,
+            ExportColorMode::BlackWhite,
+        ] {
+            for transparent in [false, true] {
+                let st = ExportState {
+                    format: 2,
+                    dpi: 30.0,
+                    transparent,
+                    color_mode: crate::ui::dialogs::EXPORT_COLOR_MODES
+                        .iter()
+                        .position(|m| *m == mode)
+                        .expect("mode"),
+                    ..ExportState::default()
+                };
+                assert_eq!(st.color_mode_for("png"), mode);
+                let whole = page_file(&doc, 0, "png", &st, None).expect("whole");
+                let p = doc.page(pid).unwrap();
+                let fit = tracedraw_render::ViewTransform::whole_page(
+                    p.size.width,
+                    p.size.height,
+                    st.render_dpi() / 25.4,
+                );
+                let strips = streamed_picture(
+                    &doc,
+                    pid,
+                    fit,
+                    ("png", mode),
+                    transparent,
+                    (st.dpi, true, 0),
+                    16,
+                )
+                .expect("strips");
+                let what = format!("{mode:?} transparent {transparent}");
+                let (wk, sk) = (kind(&whole), kind(&strips));
+                assert_ne!(sk.0, png::ColorType::Rgb, "{what}");
+                assert_ne!(sk.0, png::ColorType::Rgba, "{what}");
+                if !(transparent && mode == ExportColorMode::Gray) {
+                    assert_eq!(wk, sk, "{what}");
+                }
+                let a = image::load_from_memory(&whole).expect("a").to_rgba8();
+                let b = image::load_from_memory(&strips).expect("b").to_rgba8();
+                assert_eq!(a.dimensions(), b.dimensions(), "{what}");
+                let off = a
+                    .pixels()
+                    .zip(b.pixels())
+                    .filter(|(x, y)| x.0.iter().zip(y.0).any(|(u, v)| u.abs_diff(v) > 24))
+                    .count();
+                assert!(off * 50 < a.pixels().len(), "{what}: {off} pixels differ");
+                let (x, y) = crate::image_dpi::resolution(&strips).expect("dpi");
+                assert!((x - 30.0).abs() < 0.1 && (y - 30.0).abs() < 0.1, "{what}");
+            }
+        }
+    }
+
     /// #3039: a page drawn and written a strip at a time is the same
     /// picture as the page drawn whole, as PNG (on white or transparent)
     /// and TIFF, with the resolution recorded; blurred shadows that reach
@@ -6088,7 +6323,8 @@ mod tests {
             // Strips of 16 rows: many of them, each blurred shadow drawn
             // across several.
             let strips =
-                streamed_picture(&doc, pid, fit, ext, transparent, (st.dpi, true, 0), 16).expect(ext);
+                streamed_picture(&doc, pid, fit, (ext, ExportColorMode::Rgb), transparent, (st.dpi, true, 0), 16)
+                    .expect(ext);
             let a = image::load_from_memory(&whole).expect(ext).to_rgba8();
             let b = image::load_from_memory(&strips).expect(ext).to_rgba8();
             assert_eq!(a.dimensions(), (fit.0, fit.1), "{ext}");

@@ -26,6 +26,7 @@ full, row-by-row status.
 - Pictures: two pictures of the same size whose bytes differ only in places the picture cache did not sample (one edited in place, with data after the pixels) are no longer drawn as each other, at full size or zoomed out; the cache now also tells pictures apart by the checksums of their parts (#5004).
 - .cdr: texts fitted to one of several rings one inside the other sit on the right ring again (#4996).
 - Workflow window: it no longer blocks the main window; with it open, objects are selected on the page and the dockers work, and Preview or Run take the selection as it is when pressed (#5144).
+- Export: a PNG so large it is written a strip at a time keeps the colour mode chosen (grey, indexed or 1-bit black and white, on white or see-through) like a smaller one, instead of coming out in full colour (#5009).
 - Workflow window: the number fields and sliders of the step settings step with the mouse wheel like everywhere else, plain for whole units, Ctrl for finer steps and Shift for ten (#5145).
 - Workflow window: the flow canvas zooms with Ctrl+wheel about the pointer and with Zoom In, Zoom Out and Fit to View buttons (+, - and 0 after a click on the canvas); the middle button or Space+drag moves the view, and the zoom is kept while the program runs (#5146).
 - Text: Ctrl+Up and Ctrl+Down take the cursor to the start and the end of the text, and with Shift they select up to there, also in table cells (#5018, #5021).
