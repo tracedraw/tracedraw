@@ -267,6 +267,27 @@ rotation and colours still edit it. Detach from path drops the path,
 the range and Blend along full path, a straight blend again
 (`blend_link::tests::a_blend_fitted_to_a_path_places_its_ends_anywhere_along_it`).
 
+New path also takes the start and end objects onto the curve, one at
+each end (a chain of blends shares the curve out, each blend its own
+part), and when the two objects and the curve lie on one layer they
+become one group with it, which stays selected: the blend and its path
+move as one, and the group's blend is the selection's blend for the bar
+and the panel. A group of a blend and the curve of its path follows the
+curve: when the curve alone changes (its nodes edited, or it is moved
+inside the group), the blend takes its new outline and the two objects
+go back onto it, in the same undo step. One undo step takes the whole
+New path back (#5039,
+`blend_link::tests::a_new_path_takes_the_ends_and_groups_the_blend_with_it`,
+`blend_link::tests::a_blend_grouped_with_its_path_moves_with_it_and_follows_the_curve`).
+
+A double click with the Pick tool on a blend's steps, or on the group
+of a blend and its path, selects the whole blend (the group in focus)
+and takes the Blend tool, so the object and colour acceleration guide
+shows again, as when the blend was made; a double click on the group's
+curve picks the curve, and one on the start or end object itself edits
+its nodes as before (#5039,
+`blend_link::tests::a_double_click_on_a_blend_shows_its_acceleration_guide`).
+
 ## Saving as `.cdr`
 
 From version 9 a blend goes out live (#1192): the start and end objects

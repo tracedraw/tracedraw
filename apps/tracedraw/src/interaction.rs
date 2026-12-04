@@ -3342,6 +3342,12 @@ impl App {
                 if self.edit_bent_blend(id) {
                     return;
                 }
+                // A blend's steps, or the group of a blend and its path:
+                // the Blend tool on the whole blend, its acceleration
+                // guide showing (#5039).
+                if self.edit_blend_on_double_click(id, p) {
+                    return;
+                }
                 // A group or clip frame: into focus mode.
                 if self.focus_on_double_click(id) {
                     self.focus_on(id);

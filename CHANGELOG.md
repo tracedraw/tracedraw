@@ -59,6 +59,7 @@ full, row-by-row status.
 - Macros: `Application.VBE` reaches the running macro's project, so a macro shipped as one module can build its own window from code: add a form, name it, set its caption and size, add labels, text boxes, check boxes, buttons and lists with their places and captions, write its code, or find the form and rebuild it; the form is kept in the project and opens with `Show` in later runs and sessions (#5175).
 - Bend with Pins: the window is larger and can be sized or maximized; in its preview the mouse wheel zooms about the pointer, the middle button moves the view and Fit shows the whole selection again; a pin is caught where the button went down, so a quick drag no longer leaves it in place, and a drag from an empty spot sticks a pin and moves it (#5152).
 - Bend with Pins: the preview shows the selected objects themselves, pictures included, and the drawing shows the bend on the objects once a pin is let go (Preview, on at first); Cancel puts them back and OK keeps the bend as one undo step (#5184).
+- Blend along a path: New path takes the start and end objects onto the curve, one at each end, and groups the blend with the curve, so they move as one and the group stays selected and editable from the Blend bar and panel; the blend follows the curve when its nodes are edited; a double click on a blend's steps or on that group brings back the Blend tool's object and colour acceleration guide (#5039).
 
 ## 0.58.0 (2026-12-04)
 

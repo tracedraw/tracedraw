@@ -6483,21 +6483,66 @@ impl App {
     }
 
     /// Attach a path to the blend of the selected object (click on a curve).
+    /// The start and end objects go onto the path, one at each end (a
+    /// chain of blends shares it out), so the blend lies on its new route
+    /// at once; and when the objects and the curve all lie on a layer,
+    /// they are grouped, so the blend and its path move as one and the
+    /// group is what stays selected (#5039). One undo step.
     pub fn set_blend_path(&mut self, curve: ShapeId) {
-        let Some(path_shape) = self.doc().find_shape(curve).cloned() else {
+        let Some(path_shape) = self.doc().shape_on_page(curve) else {
             return;
         };
-        let path = path_shape.page_path();
-        // The blends of the selection, also one picked by its end object;
-        // a new path starts from its two ends again (#2946).
-        let mut cmds = Vec::new();
-        for (id, _) in self.selected_blends() {
-            if id == curve {
-                continue;
+        let page_path = path_shape.page_path();
+        // The blends of the selection, also one picked by its end object
+        // or by its group; a new path starts from its two ends again
+        // (#2946). A chain (one blend's end the next one's start) goes
+        // along the path in its order.
+        let mut blends: Vec<(ShapeId, Option<ShapeId>)> = self
+            .selected_blends()
+            .into_iter()
+            .filter(|(id, _)| *id != curve)
+            .map(|(id, e)| match e {
+                Effect::Blend { end_id, .. } => (id, end_id),
+                _ => (id, None),
+            })
+            .collect();
+        if blends.is_empty() {
+            return;
+        }
+        if let Some(first) = blends
+            .iter()
+            .position(|(s, _)| !blends.iter().any(|(_, e)| *e == Some(*s)))
+        {
+            let mut ordered = vec![blends.remove(first)];
+            while let Some(i) = blends
+                .iter()
+                .position(|(s, _)| ordered.last().and_then(|(_, e)| *e) == Some(*s))
+            {
+                ordered.push(blends.remove(i));
             }
-            let Some(s) = self.doc().find_shape(id) else {
+            ordered.append(&mut blends);
+            blends = ordered;
+        }
+        let n = blends.len();
+        let mut cmds = Vec::new();
+        let mut placed: Vec<ShapeId> = Vec::new();
+        for (k, (id, end_id)) in blends.iter().enumerate() {
+            let Some(s) = self.doc().find_shape(*id).cloned() else {
                 continue;
             };
+            // The path lives where the object's effects do: in the space
+            // of the group holding it, the page for an object on a layer.
+            let parent = self
+                .doc()
+                .parent_transform(*id)
+                .unwrap_or(Affine::IDENTITY);
+            let det = parent.determinant();
+            let path = if det.is_finite() && det.abs() > 1e-12 {
+                parent.inverse() * page_path.clone()
+            } else {
+                page_path.clone()
+            };
+            let range = [k as f64 / n as f64, (k + 1) as f64 / n as f64];
             let mut effects = s.effects.clone();
             for e in effects.iter_mut() {
                 if let Effect::Blend {
@@ -6505,13 +6550,61 @@ impl App {
                 } = e
                 {
                     *p = Some(path.clone());
-                    options.path_range = None;
+                    options.path_range = (n > 1).then_some(range);
                 }
             }
-            cmds.push(Command::SetEffects { shape: id, effects });
+            cmds.push(Command::SetEffects {
+                shape: *id,
+                effects,
+            });
+            // Each object's centre onto the path, once (a chain's middle
+            // objects are the end of one blend and the start of the next).
+            for (obj, share) in [(Some(*id), range[0]), (*end_id, range[1])] {
+                let Some(obj) = obj.filter(|o| !placed.contains(o)) else {
+                    continue;
+                };
+                placed.push(obj);
+                let Some(on_page) = self.doc().shape_on_page(obj) else {
+                    continue;
+                };
+                let Some((at, _)) = tracedraw_core::live::point_along(&page_path, share) else {
+                    continue;
+                };
+                let d = at - on_page.bounds().center();
+                if d.hypot() > 1e-6 && d.hypot().is_finite() {
+                    cmds.push(Command::TransformShapes {
+                        shapes: vec![obj],
+                        transform: Affine::translate(d),
+                    });
+                }
+            }
+        }
+        // The blend and its path as one group, when all of it lies on one
+        // layer (objects inside groups or frames stay where they are).
+        let mut members: Vec<ShapeId> = placed.clone();
+        members.push(curve);
+        let layer_of = |id: ShapeId| self.doc().shape(id).ok().map(|(l, _)| l.id);
+        let one_layer = members
+            .iter()
+            .map(|id| layer_of(*id))
+            .collect::<Option<Vec<_>>>()
+            .is_some_and(|ls| ls.windows(2).all(|w| w[0] == w[1]));
+        let group = one_layer && n == 1 && placed.len() == 2 && !placed.contains(&curve);
+        if group {
+            cmds.push(Command::Group { shapes: members });
         }
         if let Err(e) = self.engine.run_batch("Blend Path", &cmds) {
             self.status = e.to_string();
+            return;
+        }
+        self.refresh_blends();
+        if group {
+            if let Some(g) = blends
+                .first()
+                .and_then(|(id, _)| self.doc().ancestors(*id).first().copied())
+            {
+                self.selection = vec![g];
+            }
         }
     }
 
