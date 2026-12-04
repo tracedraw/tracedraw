@@ -1027,8 +1027,16 @@ fn outline(img: &RgbaImage, s: &Settings, cancel: Option<&Cancel>) -> Option<Vec
             |end, other| {
                 let c = raw_colors[end];
                 if black_white {
-                    return (0.299 * c[0] as f32 + 0.587 * c[1] as f32 + 0.114 * c[2] as f32
-                        >= 128.0) as usize;
+                    // Black or white by its lightness, where that colour
+                    // is still in the trace: a picture all black (or all
+                    // white) keeps one colour, at its own place (#5183).
+                    let light = 0.299 * c[0] as f32 + 0.587 * c[1] as f32 + 0.114 * c[2] as f32
+                        >= 128.0;
+                    let want = if light { [255; 3] } else { [0; 3] };
+                    return palette
+                        .iter()
+                        .position(|p| *p == want)
+                        .unwrap_or(cleaned[end]);
                 }
                 let kept = cleaned[end];
                 let true_end = palette
@@ -5582,6 +5590,32 @@ mod tests {
             pal.contains(&[0, 0, 0]) && pal.iter().any(|c| c[0] > 245),
             "{pal:?}"
         );
+    }
+
+    /// Black and white line art whose every pixel comes out black keeps
+    /// one colour: a light grey hairline the smoothing darkens, along
+    /// the top of a picture on a clear background, is black, and the
+    /// end of its edge, light in the picture, takes black too instead of
+    /// the white no longer among the colours, which stopped the program
+    /// (#5183).
+    #[test]
+    fn line_art_of_one_colour_traces_without_stopping() {
+        let w = 60u32;
+        let mut img = RgbaImage::from_pixel(w, w, Rgba([0, 0, 0, 0]));
+        for x in 0..w {
+            img.put_pixel(x, 0, Rgba([130, 130, 130, 255]));
+            for y in 1..4 {
+                img.put_pixel(x, y, Rgba([0, 0, 0, 255]));
+            }
+        }
+        for y in 10..50 {
+            for x in 10..22 {
+                img.put_pixel(x, y, Rgba([0, 0, 0, 255]));
+            }
+        }
+        let t = trace(&img, &Preset::LineArt.settings());
+        assert!(!t.is_empty());
+        assert!(t.iter().all(|t| t.color.to_rgb8() == [0, 0, 0]));
     }
 
     #[test]
