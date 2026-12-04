@@ -43,6 +43,7 @@ full, row-by-row status.
 - Shape tool: deleting every node of a curve deletes the curve, instead of leaving an empty curve of no nodes at the page's origin (#5031).
 - Shape Generator: Make Pattern Fill no longer makes the pattern the default fill, so the rectangles, ellipses and other shapes drawn next are not filled with it; the pattern is offered first in the Fill pattern lists (#4901).
 - Shape Builder with Use Page: the page's edges cut only along the page, not on past its corners across objects and guideline rooms beside it (#5037).
+- Variable outline: between width nodes along straight sides the edges run straight also when the nodes stand partway along the sides or the stretch passes a corner or the closing point of the shape; only nodes on the corners themselves were taken before, so the sides still bowed (#5065).
 - Shape Builder with Use Grid: the grid cuts off the page as on it, as far as the window shows; off the page an isometric or other angled grid had only some of its directions, so the parts had the wrong shape (#5038).
 - Show Grid draws the grid inside the page too: the page's white paper (added for merge modes in 0.57.0) covered it there (#5030).
 - Show Printable Area draws its dashed frame again: the page's white paper covered it (#5016).

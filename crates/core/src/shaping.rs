@@ -2268,13 +2268,16 @@ pub fn is_single_loop(path: &BezPath) -> bool {
 }
 
 /// The stretches of the flattened path `lines` (`total` long), from one
-/// width node to the next, that run along a straight side from a corner
-/// to a corner (or an end of an open subpath): no bend between them but
-/// within a hair of the nodes. As lengths along the whole path.
+/// width node to the next, made only of straight sides: no bend between
+/// the nodes but corners, wherever on the sides the nodes stand. On one
+/// closed loop (`closed`) the stretch from the last node across the seam
+/// to the first counts too, its end past `total`. As lengths along the
+/// whole path.
 fn straight_spans(
     lines: &[(Vec<Point>, bool)],
     nodes: &[crate::style::WidthNode],
     total: f64,
+    closed: bool,
 ) -> Vec<(f64, f64)> {
     // A turn past this (radians) is a corner, as for the joins.
     const CORNER: f64 = 0.5;
@@ -2326,19 +2329,37 @@ fn straight_spans(
     }
     let mut at: Vec<f64> = nodes.iter().map(|n| n.at.clamp(0.0, 1.0) * total).collect();
     at.sort_by(|a, b| a.total_cmp(b));
-    let on_corner = |s: f64| bends.iter().any(|(b, c)| *c && (b - s).abs() <= near);
-    at.windows(2)
-        .filter(|w| {
-            let (a, b) = (w[0], w[1]);
-            b - a > 2.0 * near
-                && on_corner(a)
-                && on_corner(b)
-                && bends
-                    .iter()
-                    .all(|(x, _)| *x <= a + near || *x >= b - near)
-        })
+    // Only corners between `a` and `b` (`b` past `total` across the
+    // seam): a gentle bend is a curve, where the reach eases. A corner
+    // must be among them or at a node: between two nodes partway along
+    // one straight side the reach still eases (#492).
+    let straight = |a: f64, b: f64| {
+        let mut corners = 0;
+        b - a > 2.0 * near
+            && bends.iter().all(|(x, corner)| {
+                let x = if *x < a - near { x + total } else { *x };
+                let x = if x > b + near { x - total } else { x };
+                if *corner && x >= a - near && x <= b + near {
+                    corners += 1;
+                }
+                *corner || x <= a + near || x >= b - near
+            })
+            && corners > 0
+    };
+    let mut spans: Vec<(f64, f64)> = at
+        .windows(2)
         .map(|w| (w[0], w[1]))
-        .collect()
+        .filter(|(a, b)| straight(*a, *b))
+        .collect();
+    // Corner nodes only were taken before: a node partway along a side,
+    // or a side between two nodes running on past a corner, or the side
+    // across the seam of a closed shape, still bowed (#5065).
+    if let (true, Some(&first), Some(&last)) = (closed, at.first(), at.last()) {
+        if straight(last, first + total) {
+            spans.push((last, first + total));
+        }
+    }
+    spans
 }
 
 /// The area of a variable-width outline: every segment of the flattened
@@ -2398,16 +2419,22 @@ pub fn variable_band_joined(
     // (#1322).
     let closed = is_single_loop(path);
     let eased = |s: f64| crate::style::width_around(base, nodes, s / total, closed);
-    let straight = straight_spans(&lines, nodes, total);
-    // Between two width nodes standing on corners of the path, along a
-    // straight side, the reach changes evenly, so the band's edges run
-    // straight from corner to corner; eased there they bowed in and out
-    // (#5065). Elsewhere it eases in and out (#492).
+    let straight = straight_spans(&lines, nodes, total, closed);
+    // Between two width nodes along straight sides the reach changes
+    // evenly, so the band's edges run straight; eased there they bowed in
+    // and out (#5065). Elsewhere it eases in and out (#492).
     let reach = |s: f64| {
-        match straight.iter().find(|(a, b)| s >= *a && s <= *b) {
-            Some(&(a, b)) if b - a > 1e-9 => {
-                let ((la, ra), (lb, rb)) = (eased(a), eased(b));
-                let u = (s - a) / (b - a);
+        let span = straight.iter().find_map(|&(a, b)| {
+            [s, s + total]
+                .into_iter()
+                .find(|t| *t >= a && *t <= b)
+                .map(|t| (a, b, t))
+        });
+        match span {
+            Some((a, b, t)) if b - a > 1e-9 => {
+                let wrap = |x: f64| if x > total { x - total } else { x };
+                let ((la, ra), (lb, rb)) = (eased(wrap(a)), eased(wrap(b)));
+                let u = (t - a) / (b - a);
                 (la + (lb - la) * u, ra + (rb - ra) * u)
             }
             _ => eased(s),
@@ -4717,6 +4744,36 @@ mod tests {
         assert!(!band.contains(Point::new(10.0, -2.05)));
         assert!(band.contains(Point::new(30.0, -3.95)));
         assert!(!band.contains(Point::new(30.0, -4.05)));
+    }
+
+    /// #5065: width nodes partway along the sides of a rectangle, the
+    /// stretches between them running past a corner (one across the
+    /// shape's closing point): the reach changes evenly along the sides,
+    /// so the band's edges are straight there too, not bowed.
+    #[test]
+    fn a_variable_band_runs_straight_between_nodes_along_the_sides() {
+        use crate::style::WidthNode;
+        let mut r = BezPath::new();
+        r.move_to((0.0, 0.0));
+        r.line_to((40.0, 0.0));
+        r.line_to((40.0, 20.0));
+        r.line_to((0.0, 20.0));
+        r.close_path();
+        let nodes = [
+            WidthNode::symmetric(20.0 / 120.0, 2.0),
+            WidthNode::symmetric(50.0 / 120.0, 10.0),
+            WidthNode::symmetric(80.0 / 120.0, 2.0),
+            WidthNode::symmetric(110.0 / 120.0, 10.0),
+        ];
+        let band = variable_band(&r, 2.0, &nodes);
+        // 10 of the 30 from the node at 20 to the one at 50: a reach of
+        // 1 + 4 / 3; eased it was about 2.04.
+        assert!(band.contains(Point::new(30.0, -2.28)));
+        assert!(!band.contains(Point::new(30.0, -2.39)));
+        // Across the closing point, 20 of the 30 from the node at 110 to
+        // the one at 20: 5 - 8 / 3.
+        assert!(band.contains(Point::new(10.0, -2.28)));
+        assert!(!band.contains(Point::new(10.0, -2.39)));
     }
 
     #[test]
