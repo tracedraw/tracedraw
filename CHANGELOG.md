@@ -6,6 +6,8 @@ full, row-by-row status.
 
 ## Unreleased
 
+## 0.58.0 (2026-12-04)
+
 - Windows 32-bit: when the system cannot start another helper thread (a large drawing using up the address space), drawing and reading go on with fewer threads instead of the program stopping with "failed to spawn thread", as it did while typing text (#5081).
 - Print: "Crop marks between pages" also draws marks in gaps narrower than a whole mark, cut short before the next page, so pages repeated a few millimetres apart get their marks (#5082).
 - Linux: `.tdraw` files show as TraceDraw drawings in file managers that look at a file's first bytes, rather than as gzip archives (#5043).
@@ -61,7 +63,7 @@ full, row-by-row status.
 - Export: when a picture is too large for JPEG, GIF or WebP, the Export dialog says so before exporting, with the highest resolution the format holds; PNG and TIFF export it at any resolution (#3039, #3803).
 - Objects panel: while objects dragged from the drawing are over the panel, the drawing no longer scrolls away at the window edge, and the layer row under the mouse is framed to show where they will go when let go (#4838).
 - Options > Display: "Resize arrows on crop handles" shows the resize arrows when the Crop tool's pointer is over a handle of the crop area. Off by default (#4918).
-- Options > Display: "Minus sign on the Shape Builder pointer" shows a minus in place of the plus while a drag would take parts away (Alt held, or the Delete mode). Off by default (#4934).
+- Options > Display: "Minus sign on the pointer" when merging overlapping parts with a drag shows a minus in place of the plus while a drag would take parts away (Alt held, or the Delete mode). Off by default (#4934).
 - Options > Display: "One Transparency tool for both ways": a click on an object without transparency makes it evenly transparent by the bar's amount and a drag lays a gradient, in either way of the tool. Off by default (#4809).
 - Toolbars: the Align Centers Vertically and Horizontally buttons added to a toolbar showed each other's picture; they now show what they do, as in the Align panel (D#4816).
 - Pick: a click in a hole of a filled curve (a ring, a shape with cut-outs) picks the object that shows through the hole, as the curve is drawn, with "Treat all objects as filled" on too (#4956).
@@ -120,7 +122,7 @@ full, row-by-row status.
 - Shortcuts: Zoom to Selected, Zoom to Page, Zoom to Page Width and Zoom to Page Height, and the AI Generate button, take a key in Options > Customization > Commands (#4727).
 - Shape tool: a dragged node snaps onto the line of its own straight side, past the side's end, so the side gets longer or shorter in line (#4851).
 - Dialogs: a dialog whose height changes with its options (Export) keeps its title bar in place and grows or shrinks at the bottom, instead of jumping as it was centred again (#4879).
-- Shape Builder with an angled grid (isometric and the like): a cell's subdivisions cut the objects only while the window shows them; hidden, they made parts along lines that were not there (#4853, #4855).
+- Merging overlapping parts with a drag, with an angled grid (isometric and the like): a cell's subdivisions cut the objects only while the window shows them; hidden, they made parts along lines that were not there (#4853, #4855).
 - Colour Eyedropper: Shift pressed and let go on its own switches between Select and Apply; Shift held while clicking still puts the colour on the outline (#4723).
 - File > Open: several PDF files picked together all open, each waiting until the question how to read the one before's text is answered; the second question took the first one's place, so only one PDF opened (#4954).
 - Tables: the table property bar has top, center and bottom alignment for the selected cells, beside left, center and right (#4915).
