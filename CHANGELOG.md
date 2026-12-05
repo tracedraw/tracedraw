@@ -6,6 +6,13 @@ full, row-by-row status.
 
 ## Unreleased
 
+- Text: a mark whose advance an older font stores as a small negative number (65531 for -5) no longer pushes the letters after it far away; it takes no room, as in Raj 71's "s" (#5240).
+- Glyphs panel: a glyph drawn left of its origin or high above the letters shows whole in its cell instead of cut off or missing (#5241).
+- Ctrl+wheel over a number field on a bar steps only that field; the bars' buttons no longer change size with it (#5253).
+- The size shown while drawing is white on a dark rounded backing, readable over the page, the dark area around it and coloured objects alike (#5256).
+- A contour round a picture with transparency follows a smooth outline of what shows, with no pixel steps on curves and diagonals (#5254).
+- Bitmap effect Plastic shows on ordinary pictures and on flat-colour shapes (text made a picture): glossy highlights on the slopes facing the light, shade on the others (#5244).
+- Printing on Windows sends the sheets at most at 600 dpi and as lighter picture files, several times faster for printers that report 1200 dpi (#5243).
 - Options > Appearance: Effect rows alike gives the effect rows of the Properties panel one look: buttons at the right, clear of the scroll bar, an eye and a remove button for the layer effects applied and an add button for the others; off by default (#5223).
 - TraceCut: Cut Queue lines jobs up from the selection, each with its material and copies, and sends them one at a time or all together, with smoother curves, arcs round sharp corners and a slower speed round corners (#5236).
 - Pattern Along Path: brush settings (Options > Edit, off by default) keep the ends from stretching, scatter the copies with random size, turn, spacing, offset and hue from a seed, and fit each side from corner to corner (#5233).

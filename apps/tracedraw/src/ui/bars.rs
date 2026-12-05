@@ -2216,7 +2216,10 @@ pub fn ctrl_wheel_steps(ui: &Ui, rect: Rect, id: egui::Id) -> Option<i32> {
             )
         })
     });
-    if !with_ctrl {
+    // A number field (or a list) on the bar under the pointer stepped
+    // with this turn already: the turn is its alone, and the bars'
+    // buttons keep their size (#5253).
+    if !with_ctrl || crate::ui::field::wheel_taken(ui.ctx()) {
         return None;
     }
     crate::ui::field::wheel_steps(ui, id)
@@ -2978,6 +2981,58 @@ mod tests {
         let names: std::collections::HashSet<String> =
             bars.iter().map(|(k, _)| crate::i18n::tr(k)).collect();
         assert_eq!(names.len(), 5);
+    }
+
+    /// Ctrl+wheel over a number field on a bar steps the field alone: the
+    /// bars' buttons keep their size, while Ctrl+wheel over the bar away
+    /// from the field still steps it (#5253).
+    #[test]
+    fn ctrl_wheel_over_a_bar_field_leaves_the_button_size() {
+        let _sizes = crate::theme::button_sizes_lock();
+        use crate::settings::ButtonSize;
+        let ctx = crate::theme::ui_context();
+        let mut app = App::headless();
+        let mut value = 5.0f64;
+        let bar_rect = Rect::from_min_size(pos2(10.0, 10.0), vec2(400.0, 30.0));
+        let mut field_rect = Rect::NOTHING;
+        let mut run = |app: &mut App, value: &mut f64, events: Vec<egui::Event>, mods| {
+            let mut all = vec![egui::Event::ModifiersChanged(mods)];
+            all.extend(events);
+            let input = egui::RawInput {
+                screen_rect: Some(screen()),
+                events: all,
+                ..Default::default()
+            };
+            let mut out = ctx.run_ui(input, |ui| {
+                crate::ui::field::hold_taken_wheel(ui.ctx());
+                let mut child = ui.new_child(
+                    egui::UiBuilder::new()
+                        .max_rect(bar_rect)
+                        .layout(egui::Layout::left_to_right(egui::Align::Center)),
+                );
+                field_rect = child
+                    .add(crate::ui::field::NumField::new(value).width(60.0))
+                    .rect;
+                size_buttons_by_wheel(app, &child, bar_rect, Bar::Property);
+            });
+            out.textures_delta.clear();
+            field_rect
+        };
+        let at = run(&mut app, &mut value, Vec::new(), egui::Modifiers::NONE).center();
+        run(&mut app, &mut value, vec![egui::Event::PointerMoved(at)], egui::Modifiers::NONE);
+        assert_eq!(app.settings.button_size, ButtonSize::Small);
+        run(&mut app, &mut value, wheel(at, 1.0, egui::Modifiers::CTRL), egui::Modifiers::CTRL);
+        assert!(value > 5.0, "the field stepped: {value}");
+        assert_eq!(app.settings.button_size, ButtonSize::Small, "the bars kept their size");
+        for _ in 0..3 {
+            run(&mut app, &mut value, Vec::new(), egui::Modifiers::NONE);
+        }
+        // Over the bar beside the field, Ctrl+wheel still sizes the buttons.
+        let away = pos2(bar_rect.right() - 20.0, bar_rect.center().y);
+        run(&mut app, &mut value, vec![egui::Event::PointerMoved(away)], egui::Modifiers::NONE);
+        run(&mut app, &mut value, wheel(away, 1.0, egui::Modifiers::CTRL), egui::Modifiers::CTRL);
+        assert_eq!(app.settings.button_size, ButtonSize::Medium);
+        app.settings.button_size = ButtonSize::Small;
     }
 
     /// One frame of the whole window with `events`, the keys held first.

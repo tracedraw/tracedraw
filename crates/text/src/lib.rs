@@ -1416,6 +1416,21 @@ fn cp1252_remapped(face: &ttf_parser::Face, text: &str) -> Option<String> {
 /// the code's glyph in a symbol map too (older Tamil fonts set letters
 /// such as ஷ there, #1937), and so does U+F020 to U+F0FF, where text
 /// from other programs keeps a symbol font's codes.
+/// A glyph's advance (font units) as the shaper or the `hmtx` table gives
+/// it, read as the signed number it was meant to be when it is far past
+/// any real width: some older fonts store a small negative advance for a
+/// mark drawn to the left of its origin (-5 stored as 65531), which
+/// pushed every letter after it far away (#5240). An advance cannot be
+/// four em wide.
+pub(crate) fn signed_advance(face: &ttf_parser::Face, raw: i32) -> i32 {
+    let em = i32::from(face.units_per_em()).max(16);
+    if raw >= 0x8000 && raw > 4 * em {
+        raw - 0x1_0000
+    } else {
+        raw
+    }
+}
+
 pub(crate) fn face_glyph(face: &ttf_parser::Face, c: char) -> Option<ttf_parser::GlyphId> {
     if !has_outlines(face) {
         return None;
@@ -3930,10 +3945,13 @@ impl FontSystem {
                     .copied()
                     .filter(|v| v.is_finite())
                     .unwrap_or_else(|| {
-                        f64::from(
-                            face.glyph_hor_advance(ttf_parser::GlyphId(gid))
-                                .unwrap_or(0),
-                        ) * scale
+                        f64::from(signed_advance(
+                            &face,
+                            i32::from(
+                                face.glyph_hor_advance(ttf_parser::GlyphId(gid))
+                                    .unwrap_or(0),
+                            ),
+                        )) * scale
                     });
                 pen_x += adv;
             }
@@ -5071,8 +5089,11 @@ impl FontSystem {
                 .map(|(_, c)| *c)
                 .unwrap_or(' ');
             let mut adv = match stand_in {
-                Some(g) => face.glyph_hor_advance(g).unwrap_or(0) as f64 * scale,
-                None => pos.x_advance as f64 * scale,
+                Some(g) => {
+                    signed_advance(&face, i32::from(face.glyph_hor_advance(g).unwrap_or(0))) as f64
+                        * scale
+                }
+                None => signed_advance(&face, pos.x_advance) as f64 * scale,
             };
             adv *= width;
             if ch == ' ' {
@@ -12544,6 +12565,40 @@ mod tests {
             (a.x0 - b.x0).abs() < 1e-6 && (a.x1 - b.x1).abs() < 1e-6,
             "{a:?} {b:?}"
         );
+    }
+
+    /// A mark whose advance an older font stores as a small negative
+    /// number (-5 written as 65531, a mark drawn left of its origin) takes
+    /// no room: the letters after it follow on, not pushed far away
+    /// (#5240).
+    #[test]
+    fn a_mark_with_a_negative_advance_takes_no_room() {
+        const TEST_SYMBOL: &[u8] = include_bytes!("../testdata/TestSymbol.ttf");
+        let mut font = TEST_SYMBOL.to_vec();
+        let face = ttf_parser::Face::parse(TEST_SYMBOL, 0).expect("font");
+        let gid = face
+            .tables()
+            .cmap
+            .expect("cmap")
+            .subtables
+            .into_iter()
+            .find_map(|t| t.glyph_index(0xF042))
+            .expect("B")
+            .0 as usize;
+        // The hmtx table's place, from the table directory.
+        let tables = u16::from_be_bytes([font[4], font[5]]) as usize;
+        let hmtx = (0..tables)
+            .map(|k| 12 + 16 * k)
+            .find(|&r| &font[r..r + 4] == b"hmtx")
+            .map(|r| u32::from_be_bytes(font[r + 8..r + 12].try_into().unwrap()) as usize)
+            .expect("hmtx");
+        font[hmtx + 4 * gid..hmtx + 4 * gid + 2].copy_from_slice(&65531u16.to_be_bytes());
+        let f = system_with(&[&font, QUICKSAND]);
+        let width = |t: &str| f.outline(&[TextSpan::new(t, "TestSymbol", 100.0)]).path.bounding_box();
+        let (with, without) = (width("ABC"), width("AC"));
+        // C sits about where it sits with no B between (B's own outline,
+        // drawn about A, may reach a little further).
+        assert!(with.x1 - without.x1 < 15.0, "{with:?} vs {without:?}");
     }
 
     /// A font made for the symbol encoding with a letter at code 0x84

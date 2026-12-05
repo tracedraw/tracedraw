@@ -417,14 +417,8 @@ pub fn draw_canvas(app: &App, painter: &Painter, rect: ERect) {
             if app.settings.live_draw_size {
                 let page_rect = App::box_rect(*start, *current, *from_center);
                 let r = view.rect_to_screen(page_rect);
-                let at = egui::pos2(r.center().x, r.bottom() + 18.0);
-                let text = live_size_text(app, page_rect);
-                let font = egui::FontId::proportional(11.0);
-                let w = painter
-                    .layout_no_wrap(text.clone(), font, Color32::BLACK)
-                    .size()
-                    .x;
-                haloed_text(painter, at - egui::vec2(w / 2.0, 0.0), text, Color32::BLACK, false);
+                let at = egui::pos2(r.center().x, r.bottom() + 6.0);
+                size_tag(painter, at, live_size_text(app, page_rect));
             }
         }
         Drag::Marquee { start, current, .. } => {
@@ -5438,6 +5432,26 @@ pub fn live_size_text(app: &App, r: Rect) -> String {
     )
 }
 
+/// The colour of the backing under the size shown while drawing.
+const SIZE_TAG_BACK: Color32 = Color32::from_rgba_premultiplied(30, 30, 34, 230);
+
+/// The size shown while drawing (#4701): white text on a dark rounded
+/// backing, centred under `top` (the middle of its top edge), so it
+/// reads the same over the white page, the dark area around it and
+/// coloured objects (#5256). Gives the backing's rectangle.
+fn size_tag(painter: &Painter, top: Pos2, text: String) -> ERect {
+    let font = egui::FontId::proportional(11.0);
+    let galley = painter.layout_no_wrap(text, font, Color32::WHITE);
+    let pad = egui::vec2(6.0, 3.0);
+    let back = ERect::from_min_size(
+        egui::pos2(top.x - galley.size().x / 2.0 - pad.x, top.y),
+        galley.size() + pad * 2.0,
+    );
+    painter.rect_filled(back, 4.0, SIZE_TAG_BACK);
+    painter.galley(back.min + pad, galley, Color32::WHITE);
+    back
+}
+
 /// Text haloed in white, so it reads on any drawing; `at` is its bottom
 /// left corner, or its bottom right with `right`.
 fn haloed_text(painter: &Painter, at: Pos2, text: String, color: Color32, right: bool) {
@@ -5899,6 +5913,37 @@ pub fn draw_effect_nodes(app: &App, painter: &Painter) {
 #[cfg(test)]
 mod node_look_tests {
     use super::*;
+
+    /// The size shown while drawing is white text on a dark rounded
+    /// backing under the box, the same over the page and the dark area
+    /// around it (#5256).
+    #[test]
+    fn the_size_while_drawing_sits_on_a_dark_backing() {
+        let ctx = crate::theme::ui_context();
+        let mut back = ERect::NOTHING;
+        let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
+            back = size_tag(ui.painter(), egui::pos2(200.0, 100.0), "40.00 \u{00D7} 25.50 mm".into());
+        });
+        assert!((back.center().x - 200.0).abs() < 0.5, "{back:?}");
+        assert_eq!(back.top(), 100.0);
+        let mut filled = None;
+        let mut ink = None;
+        for c in &out.shapes {
+            match &c.shape {
+                egui::epaint::Shape::Rect(r) => filled = Some((r.rect, r.fill)),
+                egui::epaint::Shape::Text(t) => ink = Some((t.pos, t.fallback_color)),
+                _ => {}
+            }
+        }
+        let (rect, fill) = filled.expect("a backing");
+        assert_eq!(rect, back);
+        let luma = |c: Color32| 0.3 * c.r() as f32 + 0.59 * c.g() as f32 + 0.11 * c.b() as f32;
+        assert!(luma(fill) < 60.0 && fill.a() > 200, "dark and nearly solid: {fill:?}");
+        let (pos, color) = ink.expect("the text");
+        assert_eq!(color, Color32::WHITE);
+        assert!(back.contains(pos));
+        out.textures_delta.clear();
+    }
 
     /// The size a shape being drawn shows, in the drawing units (#4701).
     #[test]

@@ -832,8 +832,9 @@ fn wheel_taken_id() -> egui::Id {
     egui::Id::new("field_wheel_taken")
 }
 
-/// Tests: whether a field took the wheel (see [`take_wheel`]).
-#[cfg(test)]
+/// Whether a field, list or tab strip took the wheel (see
+/// [`take_wheel`]): in the frame the wheel turned, one under the pointer
+/// stepped with that turn.
 pub fn wheel_taken(ctx: &egui::Context) -> bool {
     ctx.data(|d| d.get_temp::<bool>(wheel_taken_id()))
         .unwrap_or(false)
