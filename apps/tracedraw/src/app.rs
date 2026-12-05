@@ -2475,6 +2475,9 @@ pub struct App {
     /// is still shown). Kept from frame to frame, since a drop is handled
     /// while the rows are drawn, before later bars say where they are.
     pub palette_drop_rects: Vec<(usize, egui::Rect)>,
+    /// TraceCut > Cut Queue: the jobs lined up for the plotter (#5236),
+    /// kept while the program runs.
+    pub cut_queue: Vec<crate::tracecut_queue::QueueJob>,
     /// Where the default palette's swatches were drawn last, for a colour
     /// dropped among them (discussion #5217).
     pub main_palette_strip: Option<crate::ui::palette::StripGeom>,
@@ -4061,6 +4064,7 @@ impl App {
             objects_docker_rect: None,
             color_styles_sel: Vec::new(),
             palette_drop_rects: Vec::new(),
+            cut_queue: Vec::new(),
             main_palette_strip: None,
             parked_spots: Vec::new(),
             parked_spots_prev: Vec::new(),

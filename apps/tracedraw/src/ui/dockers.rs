@@ -8236,6 +8236,76 @@ pub(crate) mod tests {
         assert!(on.contains(&title) && on.contains(&blur), "{on:?}");
     }
 
+    /// #5223: with "Effect rows alike" (off at first) the picture
+    /// effects' buttons sit at the right edge as the stack's rows do, and
+    /// the stackable effects' list has an eye and a remove button for
+    /// those the object has and an add button for the others, instead of
+    /// check boxes.
+    #[test]
+    fn effect_rows_alike_line_their_buttons_up_at_the_right() {
+        assert!(!crate::settings::Settings::default().effect_rows_alike);
+        let ctx = crate::theme::ui_context();
+        let mut app = App::headless();
+        let id = app
+            .new_shape(ShapeKind::Rect {
+                rect: tracedraw_core::geometry::Rect::new(10.0, 10.0, 60.0, 40.0),
+                radius: 0.0,
+                corners: None,
+            })
+            .expect("rect");
+        app.select(vec![id]);
+        app.edit_bitmap_effects(id, "Add Effect", |l| l.push(crate::fx::new_effect("gaussian_blur")));
+        app.settings.props_layer_effects = true;
+        // Every text drawn, with where it starts.
+        let drawn = |app: &mut App, fx: bool| {
+            let input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(400.0, 2000.0),
+                )),
+                ..Default::default()
+            };
+            let mut out = ctx.run_ui(input, |ui| {
+                if fx {
+                    crate::ui::effect_dialog::fx_section(app, ui, id);
+                } else {
+                    props_layer_effects(app, ui);
+                }
+            });
+            out.textures_delta.clear();
+            fn walk(s: &egui::Shape, texts: &mut Vec<(String, f32)>) {
+                match s {
+                    egui::Shape::Text(t) => texts.push((t.galley.text().to_string(), t.pos.x)),
+                    egui::Shape::Vec(v) => v.iter().for_each(|s| walk(s, texts)),
+                    _ => {}
+                }
+            }
+            let mut texts = Vec::new();
+            out.shapes.iter().for_each(|c| walk(&c.shape, &mut texts));
+            texts
+        };
+        let remove_x = |texts: &[(String, f32)]| {
+            texts.iter().find(|(t, _)| t == "\u{00D7}").map(|(_, x)| *x).expect("remove button")
+        };
+        let before = remove_x(&drawn(&mut app, true));
+        app.settings.effect_rows_alike = true;
+        let after = remove_x(&drawn(&mut app, true));
+        assert!(after > 300.0 && after > before + 50.0, "{before} -> {after}");
+        // The stackable effects: an add button each, none applied yet.
+        let n = crate::ui::layer_effects::Kind::ALL.len();
+        let count = |texts: &[(String, f32)], s: &str| texts.iter().filter(|(t, _)| t == s).count();
+        let list = drawn(&mut app, false);
+        assert_eq!(count(&list, "+"), n, "{list:?}");
+        assert_eq!(count(&list, "\u{00D7}"), 0);
+        let kind = crate::ui::layer_effects::Kind::GaussianBlur;
+        let start = app.layer_fx_start(kind);
+        app.set_layer_effect_on(kind, true, &start);
+        let list = drawn(&mut app, false);
+        assert_eq!(count(&list, "+"), n - 1, "{list:?}");
+        assert_eq!(count(&list, "\u{00D7}"), 1);
+        assert!(remove_x(&list) > 300.0);
+    }
+
     /// The Properties sections come open; a button or a header closes and
     /// opens one (kept in the preferences), and a jump to the fill or the
     /// outline opens it again.

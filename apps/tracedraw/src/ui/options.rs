@@ -1850,6 +1850,15 @@ fn edit_page(app: &mut App, ui: &mut Ui) {
             "options.live_fills_as_objects_tip",
         ));
         ui.end_row();
+        // Pattern Along Path works as the stretched, scattered and tiled
+        // brushes too (#5233).
+        ui.label("");
+        ui.checkbox(&mut app.settings.pattern_brush, tr("options.pattern_brush"))
+            .rich_tip(crate::ui::tips::pair(
+                "options.pattern_brush",
+                "options.pattern_brush_tip",
+            ));
+        ui.end_row();
     });
     // Focus mode.
     crate::ui::chrome::section(ui, &tr("options.focus_inactive"));
@@ -3659,6 +3668,11 @@ fn appearance_page(app: &mut App, ui: &mut Ui) {
         .rich_tip(crate::ui::tips::pair(
             "options.sharp_ui",
             "options.sharp_ui_tip",
+        ));
+    ui.checkbox(&mut app.settings.effect_rows_alike, tr("options.effect_rows_alike"))
+        .rich_tip(crate::ui::tips::pair(
+            "options.effect_rows_alike",
+            "options.effect_rows_alike_tip",
         ));
     let sys = crate::system_prefs::get();
     // Greyed with the reason where the system's text size cannot be read

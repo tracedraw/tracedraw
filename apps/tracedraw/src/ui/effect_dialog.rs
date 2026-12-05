@@ -1383,6 +1383,20 @@ pub fn choose_effect(app: &mut App, id: &str) {
 
 /// The Properties docker's FX section for a bitmap: its effects with
 /// show/hide, edit, move up and down and delete, and Add effect.
+/// The buttons of a picture effect's row in the Effects section, in the
+/// order they read from the left.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum FxRowButton {
+    Edit,
+    Up,
+    Down,
+    Remove,
+}
+
+impl FxRowButton {
+    const ALL: [FxRowButton; 4] = [Self::Edit, Self::Up, Self::Down, Self::Remove];
+}
+
 pub fn fx_section(app: &mut App, ui: &mut Ui, id: ShapeId) {
     let effects = app.bitmap_effects(id);
     // Live effects listed above it count as effects too (#4231).
@@ -1398,6 +1412,7 @@ pub fn fx_section(app: &mut App, ui: &mut Ui, id: ShapeId) {
         );
     }
     let n = effects.len();
+    let alike = app.settings.effect_rows_alike;
     for (i, e) in effects.iter().enumerate() {
         ui.horizontal(|ui| {
             // An eye, as the stack's effects above and the objects in
@@ -1414,47 +1429,72 @@ pub fn fx_section(app: &mut App, ui: &mut Ui, id: ShapeId) {
                 });
             }
             ui.label(tr(&format!("fx.{}", e.id)));
-            if ui
-                .small_button("\u{270F}")
-                .rich_tip(tr("docker.edit_effect"))
-                .clicked()
-            {
-                app.dialog = crate::ui::dialogs::Dialog::Effect(EffectState {
-                    effect: e.clone(),
-                    edit: Some((id, i)),
-                    channel: 0,
-                    lab: Default::default(),
-                    pick: None,
-                    preview: PREVIEW_AT_START,
-                    all_pages: false,
-                    show_original: false,
-                    preset_name: String::new(),
-                });
-            }
-            if ui
-                .add_enabled(i > 0, egui::Button::new("\u{23F6}").small())
-                .rich_tip(tr("docker.move_up"))
-                .clicked()
-            {
-                app.edit_bitmap_effects(id, "Reorder Effects", move |l| l.swap(i, i - 1));
-            }
-            if ui
-                .add_enabled(i + 1 < n, egui::Button::new("\u{23F7}").small())
-                .rich_tip(tr("docker.move_down"))
-                .clicked()
-            {
-                app.edit_bitmap_effects(id, "Reorder Effects", move |l| l.swap(i, i + 1));
-            }
-            if ui
-                .small_button("\u{00D7}")
-                .rich_tip(tr("docker.delete_effect"))
-                .clicked()
-            {
-                app.edit_bitmap_effects(id, "Delete Effect", move |l| {
-                    if i < l.len() {
-                        l.remove(i);
+            // Edit, up, down and remove, after the name, or with "Effect
+            // rows alike" at the right edge as the stack's rows above,
+            // remove last, clear of the scroll bar (#5223).
+            let mut row = |ui: &mut Ui, b: FxRowButton| match b {
+                FxRowButton::Edit => {
+                    if ui
+                        .small_button("\u{270F}")
+                        .rich_tip(tr("docker.edit_effect"))
+                        .clicked()
+                    {
+                        app.dialog = crate::ui::dialogs::Dialog::Effect(EffectState {
+                            effect: e.clone(),
+                            edit: Some((id, i)),
+                            channel: 0,
+                            lab: Default::default(),
+                            pick: None,
+                            preview: PREVIEW_AT_START,
+                            all_pages: false,
+                            show_original: false,
+                            preset_name: String::new(),
+                        });
+                    }
+                }
+                FxRowButton::Up => {
+                    if ui
+                        .add_enabled(i > 0, egui::Button::new("\u{23F6}").small())
+                        .rich_tip(tr("docker.move_up"))
+                        .clicked()
+                    {
+                        app.edit_bitmap_effects(id, "Reorder Effects", move |l| l.swap(i, i - 1));
+                    }
+                }
+                FxRowButton::Down => {
+                    if ui
+                        .add_enabled(i + 1 < n, egui::Button::new("\u{23F7}").small())
+                        .rich_tip(tr("docker.move_down"))
+                        .clicked()
+                    {
+                        app.edit_bitmap_effects(id, "Reorder Effects", move |l| l.swap(i, i + 1));
+                    }
+                }
+                FxRowButton::Remove => {
+                    if ui
+                        .small_button("\u{00D7}")
+                        .rich_tip(tr("docker.delete_effect"))
+                        .clicked()
+                    {
+                        app.edit_bitmap_effects(id, "Delete Effect", move |l| {
+                            if i < l.len() {
+                                l.remove(i);
+                            }
+                        });
+                    }
+                }
+            };
+            if alike {
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    crate::ui::effects_docker::clear_of_scroll_bar(ui);
+                    for b in FxRowButton::ALL.into_iter().rev() {
+                        row(ui, b);
                     }
                 });
+            } else {
+                for b in FxRowButton::ALL {
+                    row(ui, b);
+                }
             }
         });
     }

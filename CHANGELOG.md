@@ -6,6 +6,9 @@ full, row-by-row status.
 
 ## Unreleased
 
+- Options > Appearance: Effect rows alike gives the effect rows of the Properties panel one look: buttons at the right, clear of the scroll bar, an eye and a remove button for the layer effects applied and an add button for the others; off by default (#5223).
+- TraceCut: Cut Queue lines jobs up from the selection, each with its material and copies, and sends them one at a time or all together, with smoother curves, arcs round sharp corners and a slower speed round corners (#5236).
+- Pattern Along Path: brush settings (Options > Edit, off by default) keep the ends from stretching, scatter the copies with random size, turn, spacing, offset and hue from a seed, and fit each side from corner to corner (#5233).
 - Import as Contact Sheet: All pages of the active document lays every page out as thumbnails on a new page at the end, each under its page name (#5234).
 - Import as Contact Sheet: File types limits a folder to the kinds listed, and Names with their folders puts each file's folders under its name (#5230).
 - Macros: Layer.Import reads drawings (SVG, PDF, DXF, EMF, EPS, .cdr and more) as well as pictures, so contact sheet macros work with every format the app imports (#5230).

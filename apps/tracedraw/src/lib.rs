@@ -372,6 +372,7 @@ mod tracecut;
 mod tracecut_cut;
 mod tracecut_make;
 mod tracecut_nest;
+mod tracecut_queue;
 mod tracecut_send;
 mod ui;
 mod updates;

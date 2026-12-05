@@ -560,6 +560,13 @@ pub struct Settings {
     /// rounded to whole screen pixels per point (D#5140), off at first.
     #[serde(default)]
     pub sharp_ui: bool,
+    /// Customization > Appearance > Effect rows alike: every effect an
+    /// object has, in the Properties and Effects panels, drawn as the
+    /// same kind of row (an eye, the name, then its buttons at the right
+    /// edge clear of the scroll bar), the stackable effects' list too
+    /// (#5223); off at first, which keeps the rows as they were.
+    #[serde(default)]
+    pub effect_rows_alike: bool,
     /// Options > General: show the splash screen while TraceDraw starts.
     #[serde(default = "default_true")]
     pub show_splash: bool,
@@ -933,6 +940,11 @@ pub struct Settings {
     /// default): live fills belong to the group of their lines.
     #[serde(default)]
     pub live_fills_as_objects: bool,
+    /// Options > Edit: the Pattern Along Path panel also shows the brush
+    /// settings (#5233): ends kept when stretched, scattered copies and
+    /// sides fitted from corner to corner. Off by default.
+    #[serde(default)]
+    pub pattern_brush: bool,
     /// Options > Display: the Crop tool's pointer over a handle of the
     /// crop area shows the resize arrows of the way it drags. Off by
     /// default (#4918).
@@ -3090,6 +3102,7 @@ impl Default for Settings {
             new_miter_limit: default_new_miter_limit(),
             trim_last_cuts: false,
             live_fills_as_objects: false,
+            pattern_brush: false,
             crop_handle_arrows: false,
             builder_minus_cursor: false,
             one_transparency_tool: false,
@@ -3137,6 +3150,7 @@ impl Default for Settings {
             toolbox_captions: Captions::ImageOnly,
             ui_size: 0.0,
             sharp_ui: false,
+            effect_rows_alike: false,
             show_splash: true,
             splash_seconds: 0.0,
             hardware_acceleration: true,

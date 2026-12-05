@@ -371,7 +371,8 @@ fn exact(key: &str) -> Option<Src> {
         "toolbar.mesh_shuffle" | "docker.scatter_shuffle" => Src::B(B::Shuffle),
         "toolbar.action_reseed" | "layer_fx.reseed" | "layer_fx.new_grain" | "shapegen.new_seed"
         | "impact.shuffle"
-        | "merge.random_draw" => {
+        | "merge.random_draw"
+        | "path_pattern.new_seed" => {
             Src::B(B::Dice)
         }
         "toolbar.builder_add" => Src::B(B::Plus),
@@ -572,6 +573,9 @@ fn exact(key: &str) -> Option<Src> {
         "tracecut.laser_frame" => Src::B(B::Border),
         "tracecut.laser_test" => Src::B(B::Cells),
         "tracecut.laser_dxf" => Src::Action(Action::Export),
+        "tracecut.queue_add" => Src::B(B::Plus),
+        "tracecut.queue_send_next" | "tracecut.queue_send_all" => Src::B(B::Play),
+        "tracecut.queue_clear_sent" => Src::B(B::Clear),
         "print.up_most" => Src::B(B::Cells),
         "border_grommet.banner" => Src::B(B::Wand),
         "menu.tools.tracecut" => Src::Glyph(Glyph::TraceCut),

@@ -17,12 +17,23 @@
 //! first and last cut meet. Each outline is cut `passes` times. With
 //! `weed_frame` a rectangle around everything, `weed_margin` away, is
 //! cut last.
+//!
+//! Two settings, off at first, are for the Cut Queue (#5236): with
+//! `smooth_curves` curves are flattened four times finer, so each step
+//! turns the knife by a sliver and the motors run on smoothly instead of
+//! in short jerks, and only real corners get compensation arcs; with
+//! `corner_velocity` (and a `velocity`) the speed drops to it (`VS`) for
+//! each compensated corner and comes back after it, so the blade turns
+//! slowly where the cut changes direction sharply.
 
 use super::{fin, finite, polys, Poly, FLATTEN_TOLERANCE};
 use tracedraw_core::geometry::{BezPath, Point, Rect, Vec2};
 
 /// Largest arc step at compensated corners, degrees.
 const ARC_STEP_DEG: f64 = 10.0;
+
+/// How finely curves are flattened with `smooth_curves` (mm).
+pub const SMOOTH_TOLERANCE: f64 = FLATTEN_TOLERANCE / 4.0;
 
 /// Points per pen-down command at most.
 const POINTS_PER_COMMAND: usize = 64;
@@ -78,6 +89,10 @@ pub struct Profile {
     pub weed_margin: f64,
     /// A line break after each command.
     pub line_breaks: bool,
+    /// Curves flattened finely for an even motion (#5236).
+    pub smooth_curves: bool,
+    /// Speed (`VS`) for compensated corners, 0: no change (#5236).
+    pub corner_velocity: f64,
 }
 
 impl Default for Profile {
@@ -100,6 +115,8 @@ impl Default for Profile {
             weed_frame: false,
             weed_margin: 5.0,
             line_breaks: false,
+            smooth_curves: false,
+            corner_velocity: 0.0,
         }
     }
 }
@@ -131,6 +148,22 @@ pub fn knife_path(
     corner_limit_deg: f64,
     overcut: f64,
 ) -> Vec<Point> {
+    knife_path_marked(pts, closed, offset, corner_limit_deg, overcut)
+        .into_iter()
+        .map(|(q, _)| q)
+        .collect()
+}
+
+/// [`knife_path`] with each point marked when it turns the blade at a
+/// compensated corner: the arc's points, which a slower corner speed
+/// covers.
+pub fn knife_path_marked(
+    pts: &[Point],
+    closed: bool,
+    offset: f64,
+    corner_limit_deg: f64,
+    overcut: f64,
+) -> Vec<(Point, bool)> {
     let mut p: Vec<Point> = Vec::with_capacity(pts.len() + 2);
     for q in pts.iter().copied().filter(|q| finite(*q)) {
         if p.last().is_none_or(|l| (*l - q).hypot() > 1e-9) {
@@ -145,7 +178,7 @@ pub fn knife_path(
         }
     }
     if p.len() < 2 {
-        return p;
+        return p.into_iter().map(|q| (q, false)).collect();
     }
     if closed {
         let n = p.len();
@@ -170,7 +203,7 @@ pub fn knife_path(
     }
     let d = fin(offset, 0.0);
     if d <= 0.0 {
-        return p;
+        return p.into_iter().map(|q| (q, false)).collect();
     }
     let dirs: Vec<Vec2> = p
         .windows(2)
@@ -182,10 +215,10 @@ pub fn knife_path(
     let limit = fin(corner_limit_deg, 0.0).max(0.0).to_radians();
     let step = ARC_STEP_DEG.to_radians();
     let mut out = Vec::with_capacity(p.len() * 2);
-    out.push(p[0] + dirs[0] * d);
+    out.push((p[0] + dirs[0] * d, false));
     for (i, u) in dirs.iter().enumerate() {
         let node = p[i + 1];
-        out.push(node + *u * d);
+        out.push((node + *u * d, false));
         if let Some(v) = dirs.get(i + 1) {
             let turn = u.cross(*v).atan2(u.dot(*v));
             if turn.abs() > limit {
@@ -194,7 +227,7 @@ pub fn knife_path(
                     let a = turn * k as f64 / steps as f64;
                     let (s, c) = a.sin_cos();
                     let w = Vec2::new(u.x * c - u.y * s, u.x * s + u.y * c);
-                    out.push(node + w * d);
+                    out.push((node + w * d, true));
                 }
             }
         }
@@ -262,9 +295,14 @@ impl Layout {
 /// as `profile`: flattened, turned by 90 degrees counter-clockwise with
 /// `rotate`, mirrored left to right with `mirror`, the weeding frame added.
 pub fn layout(cuts: &[BezPath], profile: &Profile) -> Layout {
+    let tolerance = if profile.smooth_curves {
+        SMOOTH_TOLERANCE
+    } else {
+        FLATTEN_TOLERANCE
+    };
     let mut list: Vec<JobCut> = cuts
         .iter()
-        .flat_map(|c| polys(c, FLATTEN_TOLERANCE))
+        .flat_map(|c| polys(c, tolerance))
         .map(|poly: Poly| {
             let pts = poly
                 .pts
@@ -352,9 +390,14 @@ pub fn plot_layout(job: &Layout, profile: &Profile) -> Plot {
     let mut text = String::new();
     text.push_str(&profile.init);
     text.push_str(nl);
-    if fin(profile.velocity, 0.0) > 0.0 {
-        text.push_str(&format!("VS{};{nl}", num(profile.velocity)));
+    let velocity = fin(profile.velocity, 0.0);
+    if velocity > 0.0 {
+        text.push_str(&format!("VS{};{nl}", num(velocity)));
     }
+    // Slower at compensated corners only where a speed is sent at all
+    // and the corner one is lower (#5236).
+    let corner_speed = fin(profile.corner_velocity, 0.0);
+    let slow_corners = velocity > 0.0 && corner_speed > 0.0 && corner_speed < velocity;
     if fin(profile.force, 0.0) > 0.0 {
         text.push_str(&format!("FS{};{nl}", num(profile.force)));
     }
@@ -373,32 +416,52 @@ pub fn plot_layout(job: &Layout, profile: &Profile) -> Plot {
     for _ in 0..passes {
         for poly in &job.cuts {
             let placed: Vec<Point> = poly.pts.iter().map(|q| place(*q)).collect();
-            let path = knife_path(
+            let path = knife_path_marked(
                 &placed,
                 poly.closed,
                 profile.knife_offset,
                 profile.corner_limit,
                 profile.overcut,
             );
-            let mut units: Vec<(i64, i64)> = Vec::with_capacity(path.len());
-            for q in &path {
+            let mut units: Vec<((i64, i64), bool)> = Vec::with_capacity(path.len());
+            for (q, corner) in &path {
                 let u = unit(*q);
-                if units.last() != Some(&u) {
-                    units.push(u);
+                match units.last_mut() {
+                    Some((last, c)) if *last == u => *c |= *corner,
+                    _ => units.push((u, *corner)),
                 }
             }
-            let Some(first) = path.first() else { continue };
-            let Some(&(x0, y0)) = units.first() else {
+            let Some((first, _)) = path.first() else { continue };
+            let Some(&((x0, y0), _)) = units.first() else {
                 continue;
             };
             plot.travel += (*first - at).hypot();
             plot.cut_length += poly_length(&placed, poly.closed);
             plot.outlines += 1;
-            at = path.last().copied().unwrap_or(*first);
+            at = path.last().map(|(q, _)| *q).unwrap_or(*first);
             text.push_str(&format!("{}{x0},{y0};{nl}", profile.pen_up));
-            for chunk in units[1..].chunks(POINTS_PER_COMMAND) {
-                let coords: Vec<String> = chunk.iter().map(|(x, y)| format!("{x},{y}")).collect();
-                text.push_str(&format!("{}{};{nl}", profile.pen_down, coords.join(",")));
+            // Runs of points at the same speed: the corners' arcs apart
+            // when they are cut slower.
+            let rest = &units[1..];
+            let mut i = 0;
+            while i < rest.len() {
+                let slow = slow_corners && rest[i].1;
+                let mut j = i + 1;
+                while j < rest.len() && (slow_corners && rest[j].1) == slow {
+                    j += 1;
+                }
+                if slow {
+                    text.push_str(&format!("VS{};{nl}", num(corner_speed)));
+                }
+                for chunk in rest[i..j].chunks(POINTS_PER_COMMAND) {
+                    let coords: Vec<String> =
+                        chunk.iter().map(|((x, y), _)| format!("{x},{y}")).collect();
+                    text.push_str(&format!("{}{};{nl}", profile.pen_down, coords.join(",")));
+                }
+                if slow {
+                    text.push_str(&format!("VS{};{nl}", num(velocity)));
+                }
+                i = j;
             }
         }
     }
@@ -487,6 +550,78 @@ mod tests {
     use super::*;
     use crate::cut::rect_path;
     use tracedraw_core::geometry::Shape as _;
+
+    /// #5236: with a corner speed the speed drops for each compensated
+    /// corner's arc and comes back after it; without one, or without a
+    /// speed to come back to, nothing changes.
+    #[test]
+    fn corners_are_cut_slower_when_asked() {
+        let square = vec![rect_path(Rect::new(0.0, 0.0, 10.0, 10.0))];
+        let base = Profile {
+            velocity: 40.0,
+            overcut: 0.0,
+            ..Default::default()
+        };
+        let plain = plot(&square, &base).text;
+        assert_eq!(plain.matches("VS").count(), 1, "{plain}");
+        let slow = plot(
+            &square,
+            &Profile {
+                corner_velocity: 10.0,
+                ..base.clone()
+            },
+        )
+        .text;
+        // Three turns of the closed square get arcs (the fourth corner is
+        // where the cut starts and ends without overcut).
+        assert_eq!(slow.matches("VS10;").count(), 3, "{slow}");
+        assert_eq!(slow.matches("VS40;").count(), 4, "{slow}");
+        // Each slow run is followed by the full speed again.
+        let mut rest = slow.as_str();
+        while let Some(i) = rest.find("VS10;") {
+            let after = &rest[i + 5..];
+            let back = after.find("VS40;").expect("speed back");
+            assert!(!after[..back].contains("PU"), "same outline");
+            rest = &after[back..];
+        }
+        // No speed sent: no corner speed either.
+        let none = plot(
+            &square,
+            &Profile {
+                velocity: 0.0,
+                corner_velocity: 10.0,
+                ..base
+            },
+        )
+        .text;
+        assert!(!none.contains("VS"), "{none}");
+    }
+
+    /// #5236: smooth curves flatten a circle more finely, so each step
+    /// turns less, and keep the same circle.
+    #[test]
+    fn smooth_curves_cut_curves_in_finer_steps() {
+        let circle = vec![tracedraw_core::geometry::Circle::new((50.0, 50.0), 20.0).to_path(0.001)];
+        let profile = Profile {
+            knife_offset: 0.0,
+            overcut: 0.0,
+            ..Default::default()
+        };
+        let coarse = layout(&circle, &profile);
+        let fine = layout(
+            &circle,
+            &Profile {
+                smooth_curves: true,
+                ..profile
+            },
+        );
+        let n = |l: &Layout| l.cuts.iter().map(|c| c.pts.len()).sum::<usize>();
+        assert!(n(&fine) > n(&coarse) * 3 / 2, "{} vs {}", n(&fine), n(&coarse));
+        for q in fine.cuts.iter().flat_map(|c| c.pts.iter()) {
+            assert!(((*q - Point::new(50.0, 50.0)).hypot() - 20.0).abs() < 0.01);
+        }
+        assert_eq!(fine.bbox.map(|b| b.width().round()), Some(40.0));
+    }
 
     #[test]
     fn machines_set_the_commands_and_keep_the_knife() {

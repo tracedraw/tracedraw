@@ -187,6 +187,9 @@ fn tool_pane(app: &mut App, ui: &mut Ui, st: &mut TraceCutState, width: f32) -> 
             let take =
                 crate::ui::tracecut_make::settings(ui, app.units, st, !app.selection.is_empty());
             settings(ui, app.units, st);
+            if st.tool == ToolId::CutQueue {
+                crate::ui::tracecut_cut::queue_panel(app, ui, st);
+            }
             (a, take)
         })
         .inner;

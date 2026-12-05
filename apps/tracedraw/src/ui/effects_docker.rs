@@ -257,7 +257,7 @@ fn effect_stack(app: &mut App, ui: &mut Ui) {
 }
 
 /// The side of an eye button.
-const EYE: f32 = 18.0;
+pub(crate) const EYE: f32 = 18.0;
 
 /// An eye that shows whether something is drawn, open when `on`; a
 /// click on it is the response's click.
@@ -440,7 +440,7 @@ pub fn shadow_row(app: &mut App, ui: &mut Ui, shape: &Shape) {
 
 /// Room at the right of a row for a panel's floating scroll bar, which
 /// is drawn over the content: the remove button sat under it (#5223).
-fn clear_of_scroll_bar(ui: &mut Ui) {
+pub(crate) fn clear_of_scroll_bar(ui: &mut Ui) {
     let sc = ui.spacing().scroll;
     if sc.floating {
         ui.add_space((sc.bar_width + sc.bar_inner_margin - sc.floating_allocated_width).max(0.0));

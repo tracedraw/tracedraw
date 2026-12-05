@@ -965,3 +965,117 @@ fn machine_key(m: Machine) -> &'static str {
         Machine::HpglLines => "tracecut.machine_hpgl_lines",
     }
 }
+
+/// TraceCut > Cut Queue (#5236): how the knife moves, where the jobs go,
+/// the buttons that add the selection and send the queue, and the list
+/// of jobs with their material, copies and place.
+pub fn queue_panel(app: &mut crate::app::App, ui: &mut Ui, st: &mut TraceCutState) {
+    use crate::tracecut_queue::MAX_COPIES;
+    let q = &mut st.settings.queue;
+    row(ui, "", |ui| check(ui, &mut q.smooth_curves, "tracecut.queue_smooth"));
+    row(ui, &tr("tracecut.queue_corner_limit"), |ui| {
+        number(ui, &mut q.corner_limit, (0.0, 180.0), 0, "tracecut.queue_corner_limit")
+    });
+    row(ui, &tr("tracecut.queue_corner_speed"), |ui| {
+        number(ui, &mut q.corner_velocity, (0.0, 2000.0), 1, "tracecut.queue_corner_speed")
+    });
+    row(ui, "", |ui| check(ui, &mut q.pause_between, "tracecut.queue_pause"));
+    let q = q.clone();
+    let plotter = st.plotter_settings();
+    let dest = plotter.destination.usable();
+    let to = match dest {
+        Destination::File => tr(dest.key()),
+        _ => format!("{} {}", tr(dest.key()), plotter.target()),
+    };
+    row(ui, &tr("tracecut.destination"), |ui| {
+        ui.label(to);
+    });
+    ui.horizontal_wrapped(|ui| {
+        if ui
+            .add_enabled(!app.selection.is_empty(), crate::ui::btn_icons::Ib::new("tracecut.queue_add"))
+            .rich_tip(crate::ui::tips::keyed("tracecut.queue_add"))
+            .clicked()
+        {
+            app.tracecut_queue_add(&plotter, &q);
+        }
+        let send = if q.pause_between {
+            "tracecut.queue_send_next"
+        } else {
+            "tracecut.queue_send_all"
+        };
+        if ui
+            .add_enabled(
+                !app.tracecut_queue_pending().is_empty(),
+                crate::ui::btn_icons::Ib::new(send),
+            )
+            .rich_tip(crate::ui::tips::keyed(send))
+            .clicked()
+        {
+            app.tracecut_queue_send(&plotter, &q, Some(ui.ctx().clone()));
+        }
+        if ui
+            .add_enabled(
+                app.cut_queue.iter().any(|j| j.sent),
+                crate::ui::btn_icons::Ib::new("tracecut.queue_clear_sent"),
+            )
+            .rich_tip(crate::ui::tips::keyed("tracecut.queue_clear_sent"))
+            .clicked()
+        {
+            app.cut_queue.retain(|j| !j.sent);
+        }
+    });
+    let n = app.cut_queue.len();
+    // (job, -1 up, 1 down, 0 remove)
+    let mut change: Option<(usize, i8)> = None;
+    egui::Grid::new("tracecut_cut_queue")
+        .num_columns(5)
+        .striped(true)
+        .show(ui, |ui| {
+            for i in 0..n {
+                let Some(j) = app.cut_queue.get_mut(i) else {
+                    break;
+                };
+                ui.label(if j.sent { "\u{2714}" } else { " " })
+                    .rich_tip(tr("tracecut.queue_sent"));
+                ui.label(j.name.as_str());
+                ui.add(
+                    egui::TextEdit::singleline(&mut j.material)
+                        .desired_width(90.0)
+                        .hint_text(tr("tracecut.queue_material")),
+                )
+                .rich_tip(crate::ui::tips::keyed("tracecut.queue_material"));
+                count(ui, &mut j.copies, (1, MAX_COPIES), "tracecut.queue_copies");
+                ui.horizontal(|ui| {
+                    if ui
+                        .add_enabled(i > 0, egui::Button::new("\u{23F6}").small())
+                        .rich_tip(tr("docker.move_up"))
+                        .clicked()
+                    {
+                        change = Some((i, -1));
+                    }
+                    if ui
+                        .add_enabled(i + 1 < n, egui::Button::new("\u{23F7}").small())
+                        .rich_tip(tr("docker.move_down"))
+                        .clicked()
+                    {
+                        change = Some((i, 1));
+                    }
+                    if ui
+                        .small_button("\u{00D7}")
+                        .rich_tip(tr("effects.remove"))
+                        .clicked()
+                    {
+                        change = Some((i, 0));
+                    }
+                });
+                ui.end_row();
+            }
+        });
+    match change {
+        Some((i, 0)) if i < app.cut_queue.len() => {
+            app.cut_queue.remove(i);
+        }
+        Some((i, d)) => app.tracecut_queue_move(i, d < 0),
+        None => {}
+    }
+}

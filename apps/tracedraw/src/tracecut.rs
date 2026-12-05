@@ -65,6 +65,7 @@ impl Group {
 pub enum ToolId {
     #[default]
     PlotterOutput,
+    CutQueue,
     CncToolpath,
     LaserOutput,
     Weeding,
@@ -86,8 +87,9 @@ pub enum ToolId {
 }
 
 impl ToolId {
-    pub const ALL: [ToolId; 19] = [
+    pub const ALL: [ToolId; 20] = [
         ToolId::PlotterOutput,
+        ToolId::CutQueue,
         ToolId::CncToolpath,
         ToolId::LaserOutput,
         ToolId::Weeding,
@@ -123,6 +125,7 @@ impl ToolId {
     pub fn id(self) -> &'static str {
         match self {
             ToolId::PlotterOutput => "plotter_output",
+            ToolId::CutQueue => "cut_queue",
             ToolId::CncToolpath => "cnc_toolpath",
             ToolId::LaserOutput => "laser_output",
             ToolId::Weeding => "weeding",
@@ -149,7 +152,7 @@ impl ToolId {
     pub fn needs_selection(self) -> bool {
         !matches!(
             self,
-            ToolId::BoxMaker | ToolId::FoldedTray | ToolId::CuttingGrid
+            ToolId::BoxMaker | ToolId::FoldedTray | ToolId::CuttingGrid | ToolId::CutQueue
         )
     }
 
@@ -159,7 +162,7 @@ impl ToolId {
         self.group() == Group::Measure
             || matches!(
                 self,
-                ToolId::FoldedTray | ToolId::Eyelets | ToolId::CuttingGrid
+                ToolId::FoldedTray | ToolId::Eyelets | ToolId::CuttingGrid | ToolId::CutQueue
             )
     }
 
@@ -167,6 +170,7 @@ impl ToolId {
     pub fn key(self) -> &'static str {
         match self {
             ToolId::PlotterOutput => "tracecut.plotter_output",
+            ToolId::CutQueue => "tracecut.cut_queue",
             ToolId::CncToolpath => "tracecut.cnc_toolpath",
             ToolId::LaserOutput => "tracecut.laser_output",
             ToolId::Weeding => "tracecut.weeding",
@@ -266,6 +270,7 @@ pub const TOLERANCE_RANGE: (f64, f64) = (0.001, 10.0);
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct ToolSettings {
     pub plotter: PlotterSettings,
+    pub queue: crate::tracecut_queue::QueueSettings,
     pub cnc: CncSpec,
     pub laser: LaserSettings,
     pub weeding: WeedSpec,
@@ -296,6 +301,10 @@ macro_rules! with_settings {
         match $tool {
             ToolId::PlotterOutput => {
                 let $v = &mut $s.plotter;
+                $body
+            }
+            ToolId::CutQueue => {
+                let $v = &mut $s.queue;
                 $body
             }
             ToolId::CncToolpath => {
@@ -641,6 +650,18 @@ impl TraceCutState {
         }
     }
 
+    /// The Plotter Output's settings for the Cut Queue: those of the
+    /// window when they were changed here, else its current preset's.
+    pub fn plotter_settings(&mut self) -> PlotterSettings {
+        if self.settings.plotter == PlotterSettings::default() {
+            let p = self.presets.tool(ToolId::PlotterOutput);
+            if let Some(v) = p.current.as_ref().and_then(|n| p.items.get(n)).cloned() {
+                self.settings.load_json(ToolId::PlotterOutput, &v);
+            }
+        }
+        self.settings.plotter.clone()
+    }
+
     /// Load the preset the preset list shows for the current tool (the
     /// one chosen last), so the settings are the preset's: the list named
     /// it but the settings stayed the defaults or the last tool's
@@ -783,6 +804,7 @@ impl App {
             ToolId::FoldedTray => Outcome::Changes(Box::new(self.tracecut_tray(&settings.tray))),
             ToolId::CuttingGrid => Outcome::Changes(Box::new(self.tracecut_grid(&settings.grid))),
             ToolId::Measure => Outcome::Report(Box::new(self.tracecut_measure())),
+            ToolId::CutQueue => Outcome::Report(Box::new(self.tracecut_queue_report())),
             ToolId::CuttingTime => Outcome::Report(Box::new(self.tracecut_time(&settings.time).0)),
             ToolId::Cost => {
                 Outcome::Report(Box::new(self.tracecut_cost(&settings.cost, &settings.time)))
