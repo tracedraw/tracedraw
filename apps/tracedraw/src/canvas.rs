@@ -654,8 +654,40 @@ pub fn draw_canvas(app: &App, painter: &Painter, rect: ERect) {
                     EStroke::NONE,
                 ));
             }
+            draw_misspelled(painter, view, &app.misspelled_marks());
             draw_text_caret(painter, view.to_screen(top), view.to_screen(bottom));
             ime_at_caret(app, painter, view.to_screen(top), view.to_screen(bottom));
+        }
+    }
+}
+
+/// The red wavy underline under the words the dictionaries do not know,
+/// in the text being typed (Options > Text > Spelling > Underline
+/// misspelled words, #4539): plain line segments, a zigzag whose step
+/// follows the line's height on screen.
+fn draw_misspelled(painter: &Painter, view: &View, marks: &[(Point, Point, f64)]) {
+    const RED: Color32 = Color32::from_rgb(220, 30, 30);
+    for (from, to, height) in marks {
+        let a = view.to_screen(*from);
+        let b = view.to_screen(*to);
+        let d = b - a;
+        let len = d.length();
+        if len < 1.0 {
+            continue;
+        }
+        let dir = d / len;
+        let n = egui::vec2(-dir.y, dir.x);
+        let h = (*height as f32 * view.zoom).max(4.0);
+        let amp = (h * 0.04).clamp(1.0, 2.5);
+        let step = amp * 2.0;
+        let count = ((len / step).ceil() as usize).clamp(1, 2000);
+        let at = |i: usize| {
+            let t = (i as f32 * step).min(len);
+            let side = if i % 2 == 0 { -amp } else { amp };
+            a + dir * t + n * side
+        };
+        for i in 0..count {
+            painter.line_segment([at(i), at(i + 1)], EStroke::new(1.0, RED));
         }
     }
 }

@@ -2683,6 +2683,10 @@ pub struct App {
     /// What the Transparency part showed before that preview: the bars
     /// keep showing it while it lasts (#5181).
     pub live_merge_was: Option<crate::ui::toolbar::TransparencyState>,
+    /// An arrowhead shown on the selection while the Properties list of
+    /// arrowheads points at it (#5097): the end (true: the line's end),
+    /// the head, and the frame that last asked for it.
+    pub live_arrow: Option<(bool, tracedraw_core::Arrowhead, u64)>,
     /// A variable font axis slider is being dragged: the text shows its
     /// value as a preview the history does not keep (#870).
     pub live_axis: bool,
@@ -4290,6 +4294,7 @@ impl App {
             live_font: None,
             live_merge: None,
             live_merge_was: None,
+            live_arrow: None,
             live_axis: false,
             blend_accel_objects: 0.0,
             blend_accel_colors: 0.0,

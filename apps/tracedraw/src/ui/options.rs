@@ -1487,6 +1487,14 @@ fn display_page(app: &mut App, ui: &mut Ui) {
             "options.hover_opens_lists_tip",
         ));
         ui.checkbox(
+            &mut app.settings.arrowhead_list_preview,
+            tr("options.arrowhead_list_preview"),
+        )
+        .rich_tip(crate::ui::tips::pair(
+            "options.arrowhead_list_preview",
+            "options.arrowhead_list_preview_tip",
+        ));
+        ui.checkbox(
             &mut app.settings.hide_bbox_curve_tools,
             tr("options.hide_bbox_curve_tools"),
         )
@@ -3094,6 +3102,14 @@ fn spelling_tab(app: &mut App, ui: &mut Ui) {
             "options.add_to_autocorrect",
             "options.add_to_autocorrect_tip",
         ));
+    ui.checkbox(
+        &mut p.underline_misspelled,
+        tr("options.underline_misspelled"),
+    )
+    .rich_tip(crate::ui::tips::pair(
+        "options.underline_misspelled",
+        "options.underline_misspelled_tip",
+    ));
     ui.add_space(4.0);
     ui.label(egui::RichText::new(tr("options.spelling_note")).color(Tokens::text_dim()));
     chrome::section(ui, &tr("options.dictionaries"));

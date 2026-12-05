@@ -356,6 +356,31 @@ pub fn page_navigator(app: &mut App, ui: &mut Ui) {
         if counter.double_clicked() && n > 1 {
             app.dialog = crate::ui::dialogs::Dialog::GoToPage { page: idx + 1 };
         }
+        // A click on it lists every page by name, to go to one in a long
+        // document (#5132).
+        if n > 1 {
+            let counter = counter.rich_tip(tr("status.page_list_tip"));
+            let names: Vec<String> = app.doc().pages.iter().map(|p| p.name.clone()).collect();
+            let mut go = None;
+            egui::Popup::menu(&counter).show(|ui| {
+                egui::ScrollArea::vertical().max_height(420.0).show(ui, |ui| {
+                    for (i, name) in names.iter().enumerate() {
+                        let label = if name.is_empty() {
+                            trf("status.page_n", &[("n", &(i + 1).to_string())])
+                        } else {
+                            format!("{}. {name}", i + 1)
+                        };
+                        if ui.add(egui::Button::selectable(i == idx, label)).clicked() {
+                            go = Some(i);
+                            ui.close();
+                        }
+                    }
+                });
+            });
+            if let Some(i) = go {
+                app.goto_page(i);
+            }
+        }
         if nav_button(ui, Glyph::Next, &tr("status.next_page")) {
             app.goto_page(idx + 1);
         }

@@ -2468,7 +2468,17 @@ fn properties(app: &mut App, ui: &mut Ui) {
                 } else {
                     outline_editor_mixed(ui, &mut stroke, &custom, &mix, &mut touched, true)
                 };
+                let pointed = arrow_list_pointed(ui);
                 if edited {
+                    // An arrowhead shown from its list goes first, so the
+                    // change applies to the outline as it was (#5097).
+                    let old = if app.live_arrow.is_some() {
+                        app.end_arrow_preview();
+                        app.first_paint_target()
+                            .map_or(first.stroke.clone(), |b| b.stroke.clone())
+                    } else {
+                        old.clone()
+                    };
                     // Dragging in the picker (or a slider): one step, and
                     // a new colour joins the document palette on release.
                     let live = app.live_stroke.is_some() || ui.input(|i| i.pointer.any_down());
@@ -2476,6 +2486,21 @@ fn properties(app: &mut App, ui: &mut Ui) {
                         app.patch_selection_stroke_live(&old, &stroke, &touched);
                     } else {
                         app.patch_selection_stroke(&old, &stroke, &touched);
+                    }
+                } else if app.settings.arrowhead_list_preview {
+                    // The head the open list points at, shown on the
+                    // selection while it does (#5097).
+                    let frame = ui.ctx().cumulative_pass_nr();
+                    let open = pointed.is_some();
+                    let want = pointed.and_then(|(end, h)| h.map(|h| (end, h)));
+                    match (&want, open) {
+                        (Some(_), _) => app.preview_arrowhead(want, frame),
+                        (None, true) => {
+                            if let Some(l) = app.live_arrow.as_mut() {
+                                l.2 = frame;
+                            }
+                        }
+                        (None, false) => app.end_arrow_preview(),
                     }
                 }
                 let has = stroke.is_some() || mix.presence;
@@ -4193,9 +4218,18 @@ fn fountain_editor(ui: &mut Ui, f: &mut Fountain) -> bool {
     let mut remove = None;
     let mut insert = None;
     let n = f.stops.len();
+    // The colour chosen on the drawing has its row marked (#5128).
+    let chosen = ui
+        .data(|d| d.get_temp::<Option<usize>>(egui::Id::new(crate::color_points::CHOSEN_STOP)))
+        .flatten();
     for i in 0..n {
         let stop = &mut f.stops[i];
-        ui.horizontal(|ui| {
+        let fill = if chosen == Some(i) {
+            crate::theme::Tokens::tool_active()
+        } else {
+            egui::Color32::TRANSPARENT
+        };
+        egui::Frame::new().fill(fill).corner_radius(2.0).show(ui, |ui| ui.horizontal(|ui| {
             if crate::ui::color_picker::color_button(ui, &mut stop.color) {
                 changed = true;
             }
@@ -4243,7 +4277,7 @@ fn fountain_editor(ui: &mut Ui, f: &mut Fountain) -> bool {
             {
                 remove = Some(i);
             }
-        });
+        }));
     }
     // A `.ggr` gradient file replaces the stops (of this editor: the fill
     // and the outline each have one).
@@ -5062,6 +5096,66 @@ pub(crate) fn arrowhead_name(a: &Arrowhead) -> String {
     tr(key)
 }
 
+/// The size of one end's arrowhead (a percentage of the preset head),
+/// beside its list in Properties: typed, dragged, or stepped with the
+/// mouse wheel over the box (#5097). Greyed with no head at that end.
+/// True when it changed.
+fn arrow_size_field(ui: &mut Ui, s: &mut Stroke, end: bool, mix: &StrokeMix) -> bool {
+    let field = if end {
+        StrokeField::EndHead
+    } else {
+        StrokeField::StartHead
+    };
+    let has_head = if end {
+        s.end_arrow != Arrowhead::None
+    } else {
+        s.start_arrow != Arrowhead::None
+    };
+    let mut size = if end { s.end_head.size } else { s.start_head.size };
+    let r = ui
+        .add_enabled(
+            has_head,
+            crate::ui::field::NumField::new(&mut size)
+                .range(tracedraw_core::ArrowheadPlacement::SIZE_RANGE)
+                .suffix("%")
+                .speed(1.0)
+                .max_decimals(0)
+                .width(52.0)
+                .mixed(mix.has(field)),
+        )
+        .rich_tip(tr("docker.arrow_size_tip"));
+    if !r.changed() {
+        return false;
+    }
+    if end {
+        s.end_head.size = size;
+    } else {
+        s.start_head.size = size;
+        if s.share_arrowheads {
+            s.share_start_head();
+        }
+    }
+    true
+}
+
+/// Where an open arrowhead list `id` leaves the head under the pointer
+/// for the frame (#5097).
+fn arrow_hover_id(id: &str) -> egui::Id {
+    egui::Id::new(("arrow_hover", id))
+}
+
+/// The arrowhead the Properties docker's open list points at this frame:
+/// its end (true: the line's end) and the head, `Some((end, None))` with
+/// the list open and no head under the pointer; `None` with no list open.
+fn arrow_list_pointed(ui: &Ui) -> Option<(bool, Option<Arrowhead>)> {
+    ["Start", "End", "ClassicStart", "ClassicEnd"]
+        .iter()
+        .find_map(|id| {
+            ui.data_mut(|d| d.remove_temp::<Option<Arrowhead>>(arrow_hover_id(id)))
+                .map(|h| (id.ends_with("End"), h))
+        })
+}
+
 pub(crate) fn arrow_combo(
     ui: &mut Ui,
     id: &str,
@@ -5084,11 +5178,17 @@ pub(crate) fn arrow_combo(
     } else {
         "toolbar.start_arrow"
     };
+    let mut pointed: Option<Option<Arrowhead>> = None;
     crate::ui::keynav::ComboBox::from_id_salt(id)
         .selected_text(shown)
         .show_ui(ui, |ui| {
+            let mut hovered = None;
             for k in Arrowhead::ALL {
-                if ui.selectable_label(!mixed && *a == k, arrowhead_name(&k)).clicked() {
+                let r = ui.selectable_label(!mixed && *a == k, arrowhead_name(&k));
+                if r.hovered() {
+                    hovered = Some(k.clone());
+                }
+                if r.clicked() {
                     *a = k;
                     changed = true;
                 }
@@ -5099,14 +5199,24 @@ pub(crate) fn arrow_combo(
                 } else {
                     k.name().to_string()
                 };
-                if ui.selectable_label(!mixed && a == k, name).clicked() {
+                let r = ui.selectable_label(!mixed && a == k, name);
+                if r.hovered() {
+                    hovered = Some(k.clone());
+                }
+                if r.clicked() {
                     *a = k.clone();
                     changed = true;
                 }
             }
+            pointed = Some(hovered);
         })
         .response
         .rich_tip(crate::ui::tips::keyed(tip));
+    // While the list is open, the head under the pointer, for the
+    // Properties docker to show it on the selection (#5097).
+    if let Some(h) = pointed {
+        ui.data_mut(|d| d.insert_temp(arrow_hover_id(id), h));
+    }
     changed
 }
 
@@ -5393,6 +5503,34 @@ fn outline_editor_mixed(
                 }
                 touched.push(StrokeField::ShareArrowheads);
                 changed = true;
+            }
+        });
+        // Each head's size under its list, the mouse wheel over a box
+        // steps it (#5097); on a row of their own so the lists keep the
+        // panel's width.
+        ui.horizontal_wrapped(|ui| {
+            for end in [false, true] {
+                ui.add_enabled_ui(!end || !s.share_arrowheads, |ui| {
+                    prop_label(
+                        ui,
+                        if end {
+                            "docker.arrow_end"
+                        } else {
+                            "docker.arrow_start"
+                        },
+                    );
+                    if arrow_size_field(ui, s, end, mix) {
+                        touched.push(if end {
+                            StrokeField::EndHead
+                        } else {
+                            StrokeField::StartHead
+                        });
+                        if !end && s.share_arrowheads {
+                            touched.push(StrokeField::EndHead);
+                        }
+                        changed = true;
+                    }
+                });
             }
         });
         group_heading(ui, "docker.group_line_style");

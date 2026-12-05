@@ -529,6 +529,60 @@ impl App {
         self.live_merge_was = Some(was);
     }
 
+    /// Show the arrowhead `want` (end, head) on the selected outlines while
+    /// the Properties list of arrowheads points at it, as a preview the
+    /// history does not keep (#5097); `None` shows them as they are.
+    /// `frame` is the frame asking, so a preview nobody asks for any more
+    /// (the docker closed) ends (`end_stale_arrow_preview`).
+    pub fn preview_arrowhead(&mut self, want: Option<(bool, tracedraw_core::Arrowhead)>, frame: u64) {
+        let shown = self.live_arrow.as_ref().map(|(e, a, _)| (*e, a.clone()));
+        if shown == want {
+            if let Some(l) = self.live_arrow.as_mut() {
+                l.2 = frame;
+            }
+            return;
+        }
+        self.end_arrow_preview();
+        let Some((end, head)) = want else {
+            return;
+        };
+        let base = self.first_paint_target().and_then(|s| s.stroke);
+        let Some(mut stroke) = base.clone() else {
+            return;
+        };
+        let field = if end {
+            stroke.end_arrow = head.clone();
+            tracedraw_core::patch::StrokeField::EndArrow
+        } else {
+            stroke.start_arrow = head.clone();
+            tracedraw_core::patch::StrokeField::StartArrow
+        };
+        self.engine.begin_preview();
+        self.palette_hold = true;
+        let _ = self.patch_selection_stroke_as(&base, &Some(stroke), &[field]);
+        self.palette_hold = false;
+        self.live_arrow = Some((end, head, frame));
+    }
+
+    /// End an arrowhead preview: the selection as it was, the history
+    /// untouched.
+    pub fn end_arrow_preview(&mut self) {
+        if self.live_arrow.take().is_some() {
+            self.engine.withdraw_preview();
+        }
+    }
+
+    /// End an arrowhead preview no list asked for in the last frames.
+    pub fn end_stale_arrow_preview(&mut self, frame: u64) {
+        if self
+            .live_arrow
+            .as_ref()
+            .is_some_and(|(_, _, at)| frame > at + 1)
+        {
+            self.end_arrow_preview();
+        }
+    }
+
     /// End a merge mode preview: the selection as it was, the history
     /// untouched.
     pub fn end_merge_preview(&mut self) {
