@@ -7768,6 +7768,10 @@ fn booklet_fields(ui: &mut Ui, st: &mut PrintState) {
         .num_columns(2)
         .spacing([8.0, 6.0])
         .show(ui, |ui| booklet_rows(ui, st));
+    // The fold arrows here too, beside the signature settings, not only
+    // on the Prepress tab (#5232).
+    ui.checkbox(&mut st.fold_arrows, tr("print.fold_arrows"))
+        .rich_tip(crate::ui::tips::pair("print.fold_arrows", "print.fold_arrows_tip"));
 }
 
 fn booklet_rows(ui: &mut Ui, st: &mut PrintState) {
@@ -12311,6 +12315,8 @@ mod booklet_fields_tests {
         let has = |texts: &[(String, egui::Rect)], t: &str| texts.iter().any(|(x, _)| x == t);
         assert!(has(&texts, &tr("print.creep")), "saddle stitch: creep");
         assert!(!has(&texts, &tr("print.signature_sheets")));
+        // The fold arrows beside the signature settings (#5232).
+        assert!(has(&texts, &tr("print.fold_arrows")), "fold arrows");
         let summary = booklet_summary(6, &st.booklet());
         assert!(has(&texts, &summary), "{summary}");
         assert!(summary.contains('6') && summary.contains('2'), "{summary}");

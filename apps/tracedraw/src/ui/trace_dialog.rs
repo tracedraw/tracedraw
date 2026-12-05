@@ -982,8 +982,13 @@ fn colors_tab(app: &mut App, ui: &mut Ui, st: &mut TraceState) {
                         "dialog.trace_colors_desc",
                     ),
                     |ui| {
+                        // The wheel steps it only once it is clicked: the
+                        // dialog scrolled over it changed the count and
+                        // traced again (#5221).
                         let r = ui.add(
-                            crate::ui::field::NumField::new(&mut st.settings.colors).range(2..=256),
+                            crate::ui::field::NumField::new(&mut st.settings.colors)
+                                .range(2..=256)
+                                .wheel_on_hover(false),
                         );
                         mark(ui, "number_of_colors", r.rect);
                     },

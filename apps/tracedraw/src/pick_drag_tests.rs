@@ -29840,6 +29840,52 @@ fn an_object_dropped_on_another_page_of_the_multipage_view_becomes_that_page_s()
 }
 
 #[test]
+fn dimensions_go_with_a_single_object_dropped_on_another_page() {
+    // #5235: Add Dimensions on one object, then the object alone dragged
+    // onto another page of the Multipage View: the dimensions stayed on
+    // the first page.
+    let (ctx, mut app, id) = setup();
+    app.add_dimensions(true);
+    let dims: Vec<ShapeId> = app.selection.clone();
+    assert_eq!(dims.len(), 2, "{dims:?}");
+    app.add_page();
+    let first = app.doc().pages[0].id;
+    let second = app.doc().pages[1].id;
+    app.page = first;
+    app.select(vec![id]);
+    app.set_multipage(true);
+    for _ in 0..3 {
+        frame(&ctx, &mut app, Vec::new(), Modifiers::NONE);
+    }
+    let r2 = app.multipage_layout()[1].1;
+    let page_of = |app: &App, id: ShapeId| {
+        app.doc()
+            .pages
+            .iter()
+            .find(|p| p.layers.iter().any(|l| l.shapes.iter().any(|s| s.id == id)))
+            .map(|p| p.id)
+    };
+    let from = app.view.to_screen(Point::new(35.0, 25.0));
+    let to = app.view.to_screen(Point::new(r2.x0 + 35.0, r2.y0 + 25.0));
+    drag(&ctx, &mut app, from, to, Modifiers::NONE, Vec::new());
+    frame(&ctx, &mut app, Vec::new(), Modifiers::NONE);
+    assert_eq!(page_of(&app, id), Some(second));
+    assert_eq!(app.selection, vec![id]);
+    let b = bounds(&app, id);
+    for d in &dims {
+        assert_eq!(page_of(&app, *d), Some(second), "dimension {d:?}");
+        // Still beside the object, in the new page's coordinates.
+        let db = bounds(&app, *d);
+        assert!(db.inflate(30.0, 30.0).contains(b.center()), "{db:?} {b:?}");
+    }
+    app.undo();
+    assert_eq!(page_of(&app, id), Some(first));
+    for d in &dims {
+        assert_eq!(page_of(&app, *d), Some(first));
+    }
+}
+
+#[test]
 fn with_facing_pages_an_object_dropped_on_another_page_becomes_that_page_s() {
     // #3847: with facing pages the Multipage View kept an object on its
     // page wherever it was let go, on the facing page of its spread or
@@ -34122,4 +34168,42 @@ fn a_corner_of_text_from_curves_scales_with_the_pointer() {
     let moved = app.view.to_page(to) - app.view.to_page(ne);
     assert!((after.x0 - before.x0).abs() < 0.2, "{before:?} {after:?}");
     assert!((after.x1 - (before.x1 + moved.x)).abs() < 0.15 * before.width(), "{before:?} {after:?} {moved:?}");
+}
+
+/// #5221: a number of colours typed in the Colors tab is the one traced,
+/// and the mouse wheel passing over the box does not change it.
+#[test]
+fn a_number_of_colours_typed_is_kept() {
+    let img = image::RgbaImage::from_fn(160, 160, |x, y| {
+        image::Rgba([(x * 255 / 160) as u8, (y * 255 / 160) as u8, 128, 255])
+    });
+    let (ctx, mut app, _) = trace_setup(img);
+    trace_wait(&ctx, &mut app);
+    click_at(&ctx, &mut app, trace_rect(&ctx, "tab_colors").center(), Modifiers::NONE);
+    frame(&ctx, &mut app, Vec::new(), Modifiers::NONE);
+    click_at(&ctx, &mut app, trace_rect(&ctx, "number_of_colors").center(), Modifiers::NONE);
+    frame(&ctx, &mut app, vec![egui::Event::Text("5".into())], Modifiers::NONE);
+    click_at(&ctx, &mut app, trace_rect(&ctx, "tab_colors").center(), Modifiers::NONE);
+    for _ in 0..3 {
+        frame(&ctx, &mut app, Vec::new(), Modifiers::NONE);
+    }
+    trace_wait(&ctx, &mut app);
+    for _ in 0..3 {
+        frame(&ctx, &mut app, Vec::new(), Modifiers::NONE);
+    }
+    let shown = app.trace_live.shown.as_ref().map(|s| s.colors.len());
+    assert_eq!(trace_state(&app).settings.colors, 5);
+    assert!(shown.is_some_and(|n| n <= 5), "{shown:?}");
+    let at = trace_rect(&ctx, "number_of_colors").center();
+    frame(&ctx, &mut app, vec![egui::Event::PointerMoved(at)], Modifiers::NONE);
+    let wheel = egui::Event::MouseWheel {
+        unit: egui::MouseWheelUnit::Line,
+        delta: egui::vec2(0.0, -3.0),
+        phase: egui::TouchPhase::Move,
+        modifiers: Modifiers::NONE,
+    };
+    for _ in 0..3 {
+        frame(&ctx, &mut app, vec![wheel.clone()], Modifiers::NONE);
+    }
+    assert_eq!(trace_state(&app).settings.colors, 5, "the wheel scrolls past it");
 }

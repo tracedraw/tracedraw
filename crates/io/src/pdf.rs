@@ -1141,6 +1141,9 @@ impl PageWriter<'_> {
                     self.shape(&part, parent);
                 }
             }
+            // The inner shadow over the object, cut to its shape (#5226:
+            // it was left out of the file).
+            self.inner_shadow(&ev.main, &shape.effects, parent);
             for a in &ev.above {
                 let mut a = a.clone();
                 a.effects.clear();
@@ -1617,6 +1620,76 @@ impl PageWriter<'_> {
         pic.fill = Fill::None;
         pic.stroke = None;
         let blend = pdf_blend_mode(sh.merge);
+        if blend != "Normal" {
+            let name = format!("GS{}", self.gstates.len());
+            let id = self
+                .pdf
+                .add_str(format!("<< /Type /ExtGState /BM /{blend} >>"));
+            self.gstates.push((name.clone(), id));
+            let _ = writeln!(self.content, "q\n/{name} gs");
+            self.shape(&pic, Affine::IDENTITY);
+            self.content.push_str("Q\n");
+        } else {
+            self.shape(&pic, Affine::IDENTITY);
+        }
+    }
+
+    /// The inner shadow of `main` (the first `Effect::InnerShadow` of
+    /// `effects`, `main` placed by `parent`) as the drawing window draws
+    /// it over the object: a picture with a soft mask at [`SHADOW_DPI`],
+    /// cut to the object's shape, merged by the shadow's merge mode
+    /// (#5226). Without transparency in the file the page flattening has
+    /// drawn it already.
+    fn inner_shadow(
+        &mut self,
+        main: &Shape,
+        effects: &[tracedraw_core::live::Effect],
+        parent: Affine,
+    ) {
+        let Some(e) = effects
+            .iter()
+            .find(|e| matches!(e, tracedraw_core::live::Effect::InnerShadow { .. }))
+        else {
+            return;
+        };
+        let tracedraw_core::live::Effect::InnerShadow { merge, .. } = e else {
+            return;
+        };
+        if !self.pdf.allow_alpha || main.opacity <= 0.0 {
+            return;
+        }
+        let mut placed = main.clone();
+        placed.transform = parent * main.transform;
+        placed.effects = vec![e.clone()];
+        use tracedraw_core::geometry::Shape as _;
+        let area = placed.page_path().bounding_box();
+        if misses(area, self.media) {
+            return;
+        }
+        let area_in2 = (area.width() / 25.4) * (area.height() / 25.4);
+        let dpi = SHADOW_DPI
+            .min((40.0e6 / area_in2.max(1e-9)).sqrt())
+            .max(1.0);
+        let Some((rect, pm)) = tracedraw_render::render_inner_shadow_image(&placed, dpi) else {
+            return;
+        };
+        let Ok(png) = pm.encode_png() else {
+            return;
+        };
+        let mut pic = Shape::new(
+            main.id,
+            ShapeKind::Bitmap {
+                rect,
+                width_px: pm.width(),
+                height_px: pm.height(),
+                png: png.into(),
+                fx: None,
+            },
+        );
+        pic.fill = Fill::None;
+        pic.stroke = None;
+        pic.opacity = main.opacity;
+        let blend = pdf_blend_mode(*merge);
         if blend != "Normal" {
             let name = format!("GS{}", self.gstates.len());
             let id = self
@@ -4563,6 +4636,44 @@ mod tests {
             rest = data;
         }
         out
+    }
+
+    #[test]
+    fn an_inner_shadow_goes_in_over_its_object() {
+        // #5226: an object's inner shadow was left out of the PDF.
+        let mut doc = Document::default();
+        let layer = doc.pages[0].layers[0].id;
+        let id = doc.ids_mut().shape();
+        let mut s = Shape::new(
+            id,
+            ShapeKind::Rect {
+                rect: Rect::new(20.0, 20.0, 60.0, 40.0),
+                radius: 0.0,
+                corners: None,
+            },
+        );
+        s.fill = Fill::Solid(Color::rgb8(255, 0, 0));
+        s.stroke = None;
+        s.effects = vec![tracedraw_core::live::Effect::InnerShadow {
+            offset: tracedraw_core::geometry::Vec2::new(2.0, -2.0),
+            color: Color::rgb8(0, 0, 255),
+            opacity: 0.8,
+            blur: 1.0,
+            merge: tracedraw_core::live::MergeMode::Normal,
+            spread: 0.0,
+        }];
+        doc.layer_mut(layer).unwrap().shapes.push(s);
+        let bytes = document_to_pdf(&doc);
+        let content = page_content(&bytes);
+        let fill = content.find("1 0 0 rg").expect("the object's fill");
+        let draw = content.find(" cm /Im0 Do").expect("the inner shadow's picture");
+        assert!(fill < draw, "the shadow over the object");
+        let images = image_streams(&bytes);
+        let mask = images
+            .iter()
+            .find(|(d, _)| d.contains("/DeviceGray"))
+            .expect("a soft mask");
+        assert!(mask.1.iter().any(|a| *a > 100), "the shadow shows");
     }
 
     /// A drop shadow reaches the PDF: a blurred picture in the shadow's

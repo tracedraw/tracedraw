@@ -2009,6 +2009,46 @@ impl App {
             .collect()
     }
 
+    /// The dimensions (not among `ids`) on the current page's own layers
+    /// whose every held point is on one of the objects `ids` or inside
+    /// them: those go with the objects to another page (#5235). A
+    /// dimension also held to an object that stays is left.
+    pub(crate) fn dimensions_measuring_on_page(&self, ids: &[ShapeId]) -> Vec<ShapeId> {
+        fn inside(s: &Shape, out: &mut Vec<ShapeId>) {
+            out.push(s.id);
+            match &s.kind {
+                ShapeKind::Group { children } => children.iter().for_each(|c| inside(c, out)),
+                ShapeKind::ClipFrame { frame, contents } => {
+                    inside(frame, out);
+                    contents.iter().for_each(|c| inside(c, out));
+                }
+                _ => {}
+            }
+        }
+        let doc = self.doc();
+        let Ok(page) = doc.page(self.page) else {
+            return Vec::new();
+        };
+        let mut going = Vec::new();
+        for id in ids {
+            if let Some(s) = doc.find_shape(*id) {
+                inside(s, &mut going);
+            }
+        }
+        page.layers
+            .iter()
+            .filter(|l| !l.locked)
+            .flat_map(|l| &l.shapes)
+            .filter(|s| !ids.contains(&s.id))
+            .filter(|s| {
+                Dimension::of(s).is_some_and(|d| {
+                    !d.anchors.is_empty() && d.anchors.iter().all(|a| going.contains(&a.shape))
+                })
+            })
+            .map(|s| s.id)
+            .collect()
+    }
+
     /// Dynamic dimensioning: dimensions moved, scaled, turned or skewed
     /// since the last look are drawn again with the transform in their
     /// points, and those whose label was edited in place with the edit

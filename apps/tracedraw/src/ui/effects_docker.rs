@@ -407,6 +407,7 @@ pub fn shadow_row(app: &mut App, ui: &mut Ui, shape: &Shape) {
             label.on_hover_text(crate::ui::dockers::shadow_summary(sh));
         }
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            clear_of_scroll_bar(ui);
             if ui
                 .small_button("\u{00D7}")
                 .rich_tip(tr("effects.remove"))
@@ -434,6 +435,15 @@ pub fn shadow_row(app: &mut App, ui: &mut Ui, shape: &Shape) {
     } else if edit {
         app.select(vec![shape.id]);
         app.edit_shadow();
+    }
+}
+
+/// Room at the right of a row for a panel's floating scroll bar, which
+/// is drawn over the content: the remove button sat under it (#5223).
+fn clear_of_scroll_bar(ui: &mut Ui) {
+    let sc = ui.spacing().scroll;
+    if sc.floating {
+        ui.add_space((sc.bar_width + sc.bar_inner_margin - sc.floating_allocated_width).max(0.0));
     }
 }
 
@@ -489,6 +499,7 @@ pub fn stack_rows(app: &mut App, ui: &mut Ui, shape: &Shape) {
                 }
             }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                clear_of_scroll_bar(ui);
                 if ui
                     .small_button("\u{00D7}")
                     .rich_tip(tr("effects.remove"))

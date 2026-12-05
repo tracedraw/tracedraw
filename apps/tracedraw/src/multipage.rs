@@ -655,9 +655,28 @@ impl App {
             self.status = crate::i18n::tr("shelf.no_layer");
             return false;
         };
+        // The dimensions measuring what goes (Add Dimensions) go along
+        // to the page with it (#5235), after following the move.
+        self.bake_dimensions();
+        let picked = self.selection.clone();
+        let measuring = self.dimensions_measuring_on_page(&picked);
+        if !measuring.is_empty() {
+            let mut sel = picked.clone();
+            sel.extend(measuring.iter().copied());
+            self.select(sel);
+        }
         self.transform_selection(tracedraw_core::geometry::Affine::translate((-r.x0, -r.y0)));
         let ids = self.selection.clone();
         crate::ui::objects_docker::move_to_layer(self, &ids, layer);
+        if !measuring.is_empty() {
+            let keep: Vec<ShapeId> = self
+                .selection
+                .iter()
+                .copied()
+                .filter(|id| !measuring.contains(id))
+                .collect();
+            self.select(keep);
+        }
         true
     }
 
@@ -851,6 +870,7 @@ impl App {
         let doc = self.doc();
         let mut batch = Vec::new();
         let mut back = Vec::new();
+        let mut waiting = Vec::new();
         for a in gone {
             // Still where it was brought (an undo may have taken it home).
             let Ok(host) = doc.page(a.host) else { continue };
@@ -882,8 +902,17 @@ impl App {
                 tracedraw_core::geometry::Affine::translate((-a.offset.x, -a.offset.y)) * moved.transform;
             back.push(a.shape);
             batch.push((layer, moved));
+            waiting.push(a);
         }
         if back.is_empty() {
+            return;
+        }
+        // Right after an Undo or Redo the way back waits for the next
+        // step: a step of its own now would throw away what Redo can
+        // still bring back, so Redo worked once after an undo that
+        // changed the selection (#5227).
+        if self.engine.redo_label().is_some() {
+            self.spread_adopted.extend(waiting);
             return;
         }
         let mut cmds = vec![tracedraw_core::Command::DeleteShapes { shapes: back.clone() }];
@@ -2128,6 +2157,35 @@ mod tests {
         assert_eq!(page_of(&app, b), Some(p3));
         app.select(Vec::new());
         app.return_spread_adopted();
+        assert_eq!(page_of(&app, b), Some(p3));
+        assert!(app.spread_adopted.is_empty());
+        // #5227: steps undone while an object of the facing page is
+        // selected, the selection changing: every Redo still works, and
+        // the object goes home once nothing is left to redo.
+        app.select(vec![a]);
+        assert!(app.spread_shift_press(on_b));
+        app.select(vec![b]);
+        for dx in [5.0, 6.0, 7.0] {
+            app.run(tracedraw_core::Command::TransformShapes {
+                shapes: vec![a],
+                transform: tracedraw_core::geometry::Affine::translate((dx, 0.0)),
+            });
+        }
+        for _ in 0..3 {
+            app.undo();
+            app.select(Vec::new());
+            app.return_spread_adopted();
+            assert_eq!(page_of(&app, b), Some(p2), "waits while Redo has steps");
+        }
+        for _ in 0..3 {
+            assert!(app.engine.redo_label().is_some());
+            app.redo();
+            app.select(Vec::new());
+            app.return_spread_adopted();
+        }
+        let ab = app.doc().find_shape(a).expect("a").bounds();
+        assert!((ab.x0 - (w - 20.0 + 18.0)).abs() < 1e-6, "{ab:?}");
+        // Nothing left to redo: home it goes.
         assert_eq!(page_of(&app, b), Some(p3));
         assert!(app.spread_adopted.is_empty());
     }

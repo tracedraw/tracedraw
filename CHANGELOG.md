@@ -6,6 +6,12 @@ full, row-by-row status.
 
 ## Unreleased
 
+- Multipage View: dimensions added to an object go with it when the object alone is dragged onto another page (#5235).
+- Print Preview: Fold arrows is also in the booklet settings, beside the signature choices (#5232).
+- Undo: with an object of the facing page selected, undoing steps no longer threw away what Redo could bring back; the object goes back to its page once nothing is left to redo (#5227).
+- PDF export: inner shadows go in the file, over their object (#5226).
+- Trace: the mouse wheel changes the number of colours only once its box is clicked; scrolling the dialog over it changed the count and traced again (#5221).
+- Effects rows in the Properties and Effects panels leave room for the scroll bar, which covered their remove button (#5223).
 - PNG import: 16-bit and very large PNGs are read row by row, interlaced ones too, with alpha and orientation kept, and 16-bit samples dithered to the screen's 8 bits on a pattern fixed to the pixels (#5010).
 - .cdr import: picture masks are read from their rows in the file instead of a full copy, and decoded streams no kept record uses are let go after reading (#5003).
 - Undo: the open drawings share one memory budget; past it the drawings in the background give up their oldest steps first and the drawing in front keeps its newest step (#5006).
