@@ -263,18 +263,18 @@ pub fn render_text(
     let layout = fonts.outline(std::slice::from_ref(&span));
     let line = layout.lines.first()?;
     let scale = f64::from(em_px) / 25.4;
-    let ascent = line.ascent.abs().max(layout.bounds.y1.max(0.0));
-    let descent = line.descent.abs().max((-layout.bounds.y0).max(0.0));
-    let advance = line
-        .edges
-        .last()
-        .copied()
-        .unwrap_or(0.0)
-        .max(layout.bounds.x1);
+    // The ink's own box: the layout's bounds are the logical ones (they
+    // start at the pen, x = 0, and stop at the line's ascent), so a mark
+    // drawn left of its origin or far above the letters was cut off
+    // (#5241).
+    let ink = kurbo::Shape::bounding_box(&layout.path).union(layout.bounds);
+    let ascent = line.ascent.abs().max(ink.y1.max(0.0));
+    let descent = line.descent.abs().max((-ink.y0).max(0.0));
+    let advance = line.edges.last().copied().unwrap_or(0.0).max(ink.x1);
     // Ink left of the pen's start (a vowel sign drawn before the letter
     // it follows in a legacy font, #3906) widens the picture to the left
     // instead of being cut off.
-    let left = (-layout.bounds.x0).max(0.0);
+    let left = (-ink.x0).max(0.0);
     let pad = 1.0;
     let w = (((advance.max(0.0) + left) * scale).ceil() + 2.0 * pad).clamp(1.0, 2048.0) as u32;
     let h = (((ascent + descent) * scale).ceil() + 2.0 * pad).clamp(1.0, 1024.0) as u32;
@@ -1924,6 +1924,28 @@ mod tests {
         // be a lie), and so does no text.
         assert!(render_text("No Such Family 12345", "Abc", (false, false), 24.0).is_none());
         assert!(render_text(&family, "", (false, false), 24.0).is_none());
+    }
+
+    /// A glyph drawn left of its origin (a mark with no advance, as legacy
+    /// script fonts have) or far above the letters shows whole in its
+    /// picture, as much ink as the same glyph drawn where it belongs
+    /// (#5241). The two test fonts are the same but for that: in
+    /// TestLeftMark "B" sits left of its origin and "C" high above.
+    #[test]
+    fn a_glyph_beside_or_above_its_origin_is_drawn_whole() {
+        let _ = tracedraw_text::fonts().add_fonts(vec![
+            include_bytes!("../../../../crates/text/testdata/TestSymbol.ttf").to_vec(),
+            include_bytes!("../../../../crates/text/testdata/TestLeftMark.ttf").to_vec(),
+        ]);
+        let ink = |family: &str, t: &str| -> f32 {
+            let (image, _) = render_text(family, t, (false, false), 40.0).expect("drawn");
+            image.pixels.iter().map(|p| f32::from(p.a())).sum::<f32>()
+        };
+        for t in ["B", "C"] {
+            let (moved, home) = (ink("TestLeftMark", t), ink("TestSymbol", t));
+            assert!(home > 1000.0, "{t}: {home}");
+            assert!((moved - home).abs() / home < 0.05, "{t}: {moved} vs {home}");
+        }
     }
 
     /// The names in the list are drawn in the theme's text colour, light

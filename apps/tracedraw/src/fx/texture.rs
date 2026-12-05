@@ -529,25 +529,61 @@ pub fn relief_sculpture(img: &RgbaImage, p: &P) -> RgbaImage {
     )
 }
 
+/// The picture wrapped in shiny plastic (#5244): its lights and darks
+/// (and the edges of what shows of it) read as a surface, smoothed by Smoothness, raised by Depth and lit from
+/// Light direction; the slopes facing the light get a glossy highlight of
+/// Light color (as strong as Highlight), those facing away a shade, and
+/// flat parts keep their colours. (It used to tilt the surface by the
+/// change between neighbouring pixels of a blurred picture, which is
+/// tiny, so most pictures came out only blurred.)
 pub fn plastic(img: &RgbaImage, p: &P) -> RgbaImage {
     let (w, h) = img.dimensions();
+    if w == 0 || h == 0 {
+        return img.clone();
+    }
     let smooth = p.f32("smoothness") / 100.0;
     let base = gaussian(img, 0.5 + smooth * 3.0);
-    let hm = heights(&base);
-    let lit = shade(
-        &hm,
-        w,
-        h,
-        p.f32("light_direction"),
-        p.f32("depth") / 100.0 * 10.0,
-    );
+    // The surface rises with the lights of the picture and with what
+    // shows of it: a shape of one flat colour on see-through pixels (text
+    // made a picture) is a raised plate whose edges catch the light.
+    let hm: Vec<f32> = base
+        .pixels()
+        .map(|q| f32::from(q[3]) / 255.0 * (0.35 + 0.65 * luma(q) / 255.0))
+        .collect();
+    // The slopes are read across `reach` pixels each way.
+    let reach = (1.0 + smooth * 3.0).round() as i64;
+    let lift = 2.0 + p.f32("depth") / 100.0 * 60.0;
     let hl = p.f32("highlight") / 100.0;
     let lc = p.rgb("light_color").map(|v| v as f32);
+    let a = p.f32("light_direction").to_radians();
+    // The light 45 degrees up, from its direction (y down).
+    let light = {
+        let (x, y, z) = (a.cos(), -a.sin(), 1.0f32);
+        let n = (x * x + y * y + z * z).sqrt();
+        [x / n, y / n, z / n]
+    };
+    let half = {
+        let (x, y, z) = (light[0], light[1], light[2] + 1.0);
+        let n = (x * x + y * y + z * z).sqrt();
+        [x / n, y / n, z / n]
+    };
+    let shine = 12.0 + smooth * 36.0;
+    let flat_spec = half[2].powf(shine);
+    let at = |x: i64, y: i64| -> f32 {
+        let x = x.clamp(0, w as i64 - 1) as u32;
+        let y = y.clamp(0, h as i64 - 1) as u32;
+        hm[(y * w + x) as usize]
+    };
     map_px(&base, |x, y, q| {
-        let l = lit[(y * w + x) as usize];
-        // A specular sheen on the lit slopes.
-        let spec = ((l - 0.5).max(0.0) * 2.0).powf(3.0) * hl;
-        let k = 0.6 + l * 0.8;
+        let (xi, yi) = (x as i64, y as i64);
+        let gx = (at(xi + reach, yi) - at(xi - reach, yi)) / (2 * reach) as f32 * lift;
+        let gy = (at(xi, yi + reach) - at(xi, yi - reach)) / (2 * reach) as f32 * lift;
+        let len = (gx * gx + gy * gy + 1.0).sqrt();
+        let n = [-gx / len, -gy / len, 1.0 / len];
+        let dot = |v: [f32; 3]| (n[0] * v[0] + n[1] * v[1] + n[2] * v[2]).max(0.0);
+        // Flat parts keep their colours (k = 1).
+        let k = 0.35 + 0.65 * dot(light) / light[2];
+        let spec = ((dot(half).powf(shine) - flat_spec).max(0.0) / (1.0 - flat_spec)) * hl * 1.6;
         Rgba([
             clamp8(q[0] as f32 * k + lc[0] * spec),
             clamp8(q[1] as f32 * k + lc[1] * spec),
@@ -577,4 +613,58 @@ pub fn stone(img: &RgbaImage, p: &P) -> RgbaImage {
             q[3],
         ])
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn run(id: &str, img: &RgbaImage) -> RgbaImage {
+        apply_effect(img, &new_effect(id))
+    }
+
+    /// Plastic at its defaults shows on an ordinary picture (#5244): a
+    /// soft light spot on grey gets a glossy highlight on the side facing
+    /// the light and a shade on the other, while the flat grey around it
+    /// keeps its colour.
+    #[test]
+    fn plastic_shows_a_highlight_and_a_shade() {
+        let (w, h) = (80u32, 80u32);
+        let img = RgbaImage::from_fn(w, h, |x, y| {
+            let d = ((x as f32 - 40.0).powi(2) + (y as f32 - 40.0).powi(2)).sqrt();
+            let v = 90.0 + 120.0 * (-(d / 14.0).powi(2)).exp();
+            Rgba([v as u8, v as u8, v as u8, 255])
+        });
+        let out = run("plastic", &img);
+        let diff = |x: u32, y: u32| out.get_pixel(x, y)[0] as i32 - img.get_pixel(x, y)[0] as i32;
+        // The light comes from the top left (135 degrees): the spot's top
+        // left slope shines, its bottom right slope is shaded.
+        let lit = (0..20).map(|k| diff(40 - 12 + k / 4, 40 - 12 + k % 4)).max().unwrap();
+        let dark = (0..20).map(|k| diff(40 + 12 - k / 4, 40 + 12 - k % 4)).min().unwrap();
+        assert!(lit > 40, "highlight {lit}");
+        assert!(dark < -20, "shade {dark}");
+        // Far from the spot, flat grey stays as it was.
+        assert!(diff(3, 3).abs() <= 3, "{}", diff(3, 3));
+        assert_eq!(out.get_pixel(5, 70)[3], 255);
+    }
+
+    /// A shape of one flat colour on see-through pixels (text made a
+    /// picture, as in #5244) shines along its edges facing the light.
+    #[test]
+    fn plastic_shows_on_a_flat_colour_shape() {
+        let img = RgbaImage::from_fn(80, 80, |x, y| {
+            let inside = (15..65).contains(&x) && (15..65).contains(&y);
+            Rgba([0, 130, 70, if inside { 255 } else { 0 }])
+        });
+        let out = run("plastic", &img);
+        // Just inside the top left edges (towards the light).
+        let lit = (16..22)
+            .flat_map(|x| (16..22).map(move |y| (x, y)))
+            .map(|(x, y)| out.get_pixel(x, y)[1] as i32 - 130)
+            .max()
+            .unwrap();
+        assert!(lit > 40, "highlight {lit}");
+        // The middle of the plate keeps its colour.
+        assert!((out.get_pixel(40, 40)[1] as i32 - 130).abs() <= 3);
+    }
 }

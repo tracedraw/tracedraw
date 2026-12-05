@@ -2651,14 +2651,40 @@ fn draw_sheets_to(
 }
 
 /// The resolution sheets are drawn at for a Windows printer that says
-/// `reported` dots per inch: its own, kept between 300 and 1200 (a
-/// higher one would only make the job larger), 600 when it does not say.
+/// `reported` dots per inch: its own, kept between 300 and 600, 600 when
+/// it does not say. A printer that says 1200 got four times the pixels of
+/// 600 for no difference that shows on paper, and an A4 page took about a
+/// minute to reach it (#5243); Print as bitmap still sends a resolution
+/// chosen there.
 #[cfg_attr(not(target_os = "windows"), allow(dead_code))]
 fn windows_print_dpi(reported: Option<f64>) -> f64 {
     match reported {
-        Some(d) if d.is_finite() && d > 0.0 => d.clamp(300.0, 1200.0),
+        Some(d) if d.is_finite() && d > 0.0 => d.clamp(300.0, 600.0),
         _ => 600.0,
     }
+}
+
+/// A printed strip as a PNG made quickly: its pixels without alpha (a
+/// sheet is drawn on white, so every pixel is opaque) and light
+/// compression, a fraction of the time and size of the default one, as
+/// the files are read once and removed (#5243).
+#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
+fn print_tile_png(pm: &tiny_skia::Pixmap) -> Option<Vec<u8>> {
+    let rgb: Vec<u8> = pm
+        .data()
+        .chunks_exact(4)
+        .flat_map(|p| [p[0], p[1], p[2]])
+        .collect();
+    let mut out = Vec::new();
+    {
+        let mut e = png::Encoder::new(&mut out, pm.width(), pm.height());
+        e.set_color(png::ColorType::Rgb);
+        e.set_depth(png::BitDepth::Eight);
+        e.set_compression(png::Compression::Fast);
+        let mut w = e.write_header().ok()?;
+        w.write_image_data(&rgb).ok()?;
+    }
+    Some(out)
 }
 
 /// The most pixels drawn at once for a printed sheet (64 MB of RGBA).
@@ -2713,7 +2739,7 @@ fn sheet_tiles(
             let part =
                 strip.clone_rect(tiny_skia::IntRect::from_xywh(x as i32, y as i32, cw, ch)?)?;
             tiles.push(crate::printers::Tile {
-                png: part.encode_png().ok()?,
+                png: print_tile_png(&part)?,
                 x: x as f64 / zoom,
                 y: (y0 + y) as f64 / zoom,
                 width: cw as f64 / zoom,
@@ -5689,8 +5715,11 @@ mod tests {
     #[test]
     fn windows_prints_at_the_printers_resolution() {
         assert_eq!(windows_print_dpi(Some(600.0)), 600.0);
-        assert_eq!(windows_print_dpi(Some(1200.0)), 1200.0);
-        assert_eq!(windows_print_dpi(Some(2400.0)), 1200.0);
+        // At most 600: twice that is four times the pixels to send
+        // (#5243).
+        assert_eq!(windows_print_dpi(Some(1200.0)), 600.0);
+        assert_eq!(windows_print_dpi(Some(2400.0)), 600.0);
+        assert_eq!(windows_print_dpi(Some(360.0)), 360.0);
         assert_eq!(windows_print_dpi(Some(150.0)), 300.0);
         assert_eq!(windows_print_dpi(None), 600.0);
         assert_eq!(windows_print_dpi(Some(f64::NAN)), 600.0);
