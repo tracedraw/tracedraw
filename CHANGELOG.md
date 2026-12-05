@@ -6,6 +6,13 @@ full, row-by-row status.
 
 ## Unreleased
 
+- Text: a mark whose advance an older font stores as a small negative number (65531 for -5) no longer pushes the letters after it far away; it takes no room, as in Raj 71's "s" (#5240).
+- Glyphs panel: a glyph drawn left of its origin or high above the letters shows whole in its cell instead of cut off or missing (#5241).
+- Ctrl+wheel over a number field on a bar steps only that field; the bars' buttons no longer change size with it (#5253).
+- The size shown while drawing is white on a dark rounded backing, readable over the page, the dark area around it and coloured objects alike (#5256).
+- A contour round a picture with transparency follows a smooth outline of what shows, with no pixel steps on curves and diagonals (#5254).
+- Bitmap effect Plastic shows on flat-colour shapes (text made a picture) as well as photos: glossy highlights on the slopes facing the light, shade on the others (#5244).
+- Printing on Windows sends the sheets at most at 600 dpi and as lighter picture files, several times faster for printers that report 1200 dpi (#5243).
 - Colour Management: grey colours can show, and print through the screen colours, with the dot gain of the drawing's grayscale profile; Dot Gain 10%, 25% and 30% join the list (off by default, #4561).
 - Fit Text to Path: Options > Edit can group the text with its path (off by default), and the path bar of a fitted text works when the text is inside a group (#4826).
 - Text: an OpenType button under the characters selected while editing lists the font's features and stylistic sets and applies them with a click (Options > Edit, off by default, #5127).
