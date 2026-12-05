@@ -7,6 +7,7 @@ full, row-by-row status.
 ## Unreleased
 
 - Effects > Texture: Plastic and Etching show on photos and soft pictures. Their relief was measured on a fixed scale, so a picture's gentle slopes stayed under one shade of difference and the effects seemed to do nothing; the relief is now measured against the picture's own slopes, and Etching cuts the picture's dark parts into the plate (discussion #4341).
+- Text: a number, quote mark or bracket set in another font or colour between Persian or Arabic words sits where it belongs, as when the text is one style; the direction comes from the whole paragraph (#5249).
 - Options > Appearance: Effect rows alike gives the effect rows of the Properties panel one look: buttons at the right, clear of the scroll bar, an eye and a remove button for the layer effects applied and an add button for the others; off by default (#5223).
 - TraceCut: Cut Queue lines jobs up from the selection, each with its material and copies, and sends them one at a time or all together, with smoother curves, arcs round sharp corners and a slower speed round corners (#5236).
 - Pattern Along Path: brush settings (Options > Edit, off by default) keep the ends from stretching, scatter the copies with random size, turn, spacing, offset and hue from a seed, and fit each side from corner to corner (#5233).

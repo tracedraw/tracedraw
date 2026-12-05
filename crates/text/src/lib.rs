@@ -1637,6 +1637,47 @@ fn bidi_runs(text: &str, rtl: bool) -> Option<Vec<(Range<usize>, u8)>> {
     Some(out)
 }
 
+/// The bidirectional level of every character of `spans`' text taken
+/// together (counted as [`FontSystem::shape_paragraphs`] counts them,
+/// newlines included), each paragraph on its own with its direction
+/// (`rtl_of`), or `None` when no paragraph has right-to-left letters or
+/// runs right to left. A paragraph with neither gets [`NO_LEVEL`]. The
+/// levels come from the whole paragraph, not one span at a time: a
+/// bracket, quote mark or number in its own span (another font or
+/// colour) between Persian or Arabic words took the direction of its
+/// span alone and was put on the wrong side (#5249).
+fn paragraph_levels(spans: &[TextSpan], rtl_of: &dyn Fn(usize) -> bool) -> Option<Vec<u8>> {
+    let all: String = spans.iter().map(|s| s.text.as_str()).collect();
+    let pieces: Vec<&str> = all.split('\n').collect();
+    if !pieces
+        .iter()
+        .enumerate()
+        .any(|(i, p)| rtl_of(i) || p.chars().any(right_to_left))
+    {
+        return None;
+    }
+    let mut out: Vec<u8> = Vec::with_capacity(all.len());
+    for (i, piece) in pieces.iter().enumerate() {
+        if i > 0 {
+            out.push(NO_LEVEL);
+        }
+        match bidi_runs(piece, rtl_of(i)) {
+            Some(runs) => {
+                for (r, l) in runs {
+                    out.extend(std::iter::repeat_n(l, piece[r].chars().count()));
+                }
+            }
+            None => out.extend(std::iter::repeat_n(NO_LEVEL, piece.chars().count())),
+        }
+    }
+    Some(out)
+}
+
+/// See [`paragraph_levels`]: a character of a paragraph with no
+/// right-to-left letter, whose direction the shaper takes from its
+/// script.
+const NO_LEVEL: u8 = u8::MAX;
+
 /// The order glyphs on a line are seen in, from their bidirectional
 /// levels (in text order): from the highest level down to the lowest odd
 /// one, every stretch at that level or above turns round. Spaces at the
@@ -4442,6 +4483,7 @@ impl FontSystem {
         char_base: usize,
         para: &ParagraphStyle,
         breaks: &[usize],
+        levels: Option<&[u8]>,
     ) -> Vec<Glyph> {
         let mut out = Vec::new();
         if text.is_empty() {
@@ -4483,10 +4525,28 @@ impl FontSystem {
         // The runs of each direction, in text order, each with its level
         // (#628); text with no right-to-left letter is one run whose
         // direction harfbuzz takes from its script.
-        let runs = bidi_runs(text, para.direction.is_right_to_left());
-        let runs: Vec<(Range<usize>, Option<u8>)> = match runs {
-            Some(r) => r.into_iter().map(|(r, l)| (r, Some(l))).collect(),
-            None => vec![(0..text.len(), None)],
+        // The levels of the whole paragraph where they were worked out
+        // (#5249), one per character of this run.
+        let given = levels
+            .and_then(|l| l.get(char_base..char_base + text.chars().count()))
+            .map(|l| {
+                let mut runs: Vec<(Range<usize>, Option<u8>)> = Vec::new();
+                for ((i, c), &lv) in text.char_indices().zip(l) {
+                    let lv = (lv != NO_LEVEL).then_some(lv);
+                    let end = i + c.len_utf8();
+                    match runs.last_mut() {
+                        Some((r, l)) if *l == lv => r.end = end,
+                        _ => runs.push((i..end, lv)),
+                    }
+                }
+                runs
+            });
+        let runs: Vec<(Range<usize>, Option<u8>)> = match given {
+            Some(r) => r,
+            None => match bidi_runs(text, para.direction.is_right_to_left()) {
+                Some(r) => r.into_iter().map(|(r, l)| (r, Some(l))).collect(),
+                None => vec![(0..text.len(), None)],
+            },
         };
         for (run, level) in runs {
             let rtl = level.is_some_and(|l| l % 2 == 1);
@@ -5193,7 +5253,7 @@ impl FontSystem {
         ps: &ParagraphStyle,
     ) -> Option<Glyph> {
         let span = spans.get(si)?;
-        self.shape_run(span, si, "\u{0640}", size_scale, 0, ps, &[])
+        self.shape_run(span, si, "\u{0640}", size_scale, 0, ps, &[], None)
             .into_iter()
             .next()
             .filter(|t| t.advance > 1e-6 && t.src.as_ref().is_some_and(|s| s.gid != 0))
@@ -5715,6 +5775,7 @@ impl FontSystem {
         // of span `j` went with the spans before it. Spans of plain ASCII
         // text take nothing.
         let mut taken: Vec<usize> = Vec::new();
+        let levels = paragraph_levels(spans, &|i| style_of(i).1.direction.is_right_to_left());
         for (si, span) in spans.iter().enumerate() {
             let mut first = true;
             let skip = taken.get(si).copied().unwrap_or(0);
@@ -5825,6 +5886,7 @@ impl FontSystem {
                         char_idx,
                         &style_of(pi).1,
                         &breaks,
+                        levels.as_deref(),
                     );
                     if !joined.is_empty() {
                         for g in &mut run {
@@ -6070,7 +6132,7 @@ impl FontSystem {
                             .bullet
                             .label(&ps.bullet_char, bullet_nums.get(pi).copied().unwrap_or(1));
                         let w: f64 = self
-                            .shape_run(&bspan, 0, &label, size_scale, 0, ps, &[])
+                            .shape_run(&bspan, 0, &label, size_scale, 0, ps, &[], None)
                             .iter()
                             .map(|g| g.advance)
                             .sum();
@@ -6558,7 +6620,7 @@ impl FontSystem {
                         bullet_nums.get(line.para).copied().unwrap_or(1),
                     );
                     let bspan = bullet_span(span, ps);
-                    let b = self.shape_run(&bspan, 0, &label, size_scale, 0, ps, &[]);
+                    let b = self.shape_run(&bspan, 0, &label, size_scale, 0, ps, &[], None);
                     let mut bpen = bx;
                     for g in &b {
                         let a = orient(
@@ -6775,6 +6837,7 @@ impl FontSystem {
                             0,
                             ps,
                             &[],
+                            None,
                         );
                         let w: f64 = mark.iter().map(|d| d.advance).sum();
                         if w > 1e-3 {
@@ -8790,6 +8853,59 @@ mod tests {
         assert!(line.edges[0] > line.edges[5], "{:?}", line.edges);
         assert!(line.edges[6].abs() < 1e-6, "{:?}", line.edges);
         assert!(line.starts[5] >= line.ends[10] - 1e-6, "{:?}", line);
+    }
+
+    /// A number, quote mark or bracket in a span of its own (another font
+    /// or colour) between Arabic-script words sits where it sits when the
+    /// text is one span: the direction comes from the whole paragraph, not
+    /// from the span alone, which put "1802" and "«" on the wrong side of
+    /// the words (#5249).
+    #[test]
+    fn a_number_or_quote_in_its_own_span_keeps_its_place_among_rtl_words() {
+        if !has_fonts() {
+            return;
+        }
+        let ar = "\u{645}\u{631}\u{62D}\u{628}\u{627}";
+        for mid in ["1802", "\u{ab}", "(12)"] {
+            // The middle span in another size, so it is shaped on its own.
+            let spans = [
+                span(&format!("{ar} ")),
+                TextSpan {
+                    size_pt: span("").size_pt * 1.5,
+                    ..span(mid)
+                },
+                span(&format!(" {ar}")),
+            ];
+            let out = fonts().layout(&TextRequest {
+                spans: &spans,
+                frame: None,
+                align: TextAlign::Left,
+                para: &ParagraphStyle::default(),
+                on_path: None,
+            });
+            if out.glyphs == 0 {
+                return;
+            }
+            let line = &out.lines[0];
+            let n = mid.chars().count();
+            let span_of = |r: std::ops::Range<usize>| {
+                let xs = &line.starts[r];
+                (
+                    xs.iter().copied().fold(f64::MAX, f64::min),
+                    xs.iter().copied().fold(f64::MIN, f64::max),
+                )
+            };
+            // Read from the right: the first word, then the middle, then
+            // the second word at the left.
+            let first = span_of(0..5);
+            let middle = span_of(6..6 + n);
+            let second = span_of(7 + n..12 + n);
+            assert!(
+                first.0 > middle.1 && middle.0 > second.1,
+                "{mid}: {first:?} {middle:?} {second:?} {:?}",
+                line.starts
+            );
+        }
     }
 
     /// #4907: an empty line takes the size of its own newline's span,
