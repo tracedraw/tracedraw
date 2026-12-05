@@ -1075,6 +1075,45 @@ mod tests {
         }
     }
 
+    /// D#4341: Plastic and Etching visibly change a soft photo-like
+    /// picture at their first settings, and more depth shows more relief.
+    #[test]
+    fn plastic_and_etching_show_on_a_soft_picture() {
+        // A soft round shape over a gentle shading, as photos have.
+        let soft: RgbaImage = ImageBuffer::from_fn(64, 64, |x, y| {
+            let d = ((x as f32 - 32.0).powi(2) + (y as f32 - 32.0).powi(2)).sqrt();
+            let blob = (1.0 - (d / 20.0).min(1.0)).powf(0.7) * 90.0;
+            let v = (80.0 + x as f32 * 0.6 + blob) as u8;
+            Rgba([v, v.saturating_sub(10), v.saturating_sub(25), 255])
+        });
+        // Pixels changed by more than a few shades.
+        let changed = |a: &RgbaImage| {
+            a.pixels()
+                .zip(soft.pixels())
+                .filter(|(p, q)| (0..3).any(|c| p[c].abs_diff(q[c]) > 12))
+                .count()
+        };
+        let plastic = run(&soft, "plastic", &[]);
+        assert!(changed(&plastic) > 64 * 64 / 10, "{}", changed(&plastic));
+        let flat = run(&soft, "plastic", &[("depth", 1.0), ("highlight", 1.0)]);
+        let deep = run(&soft, "plastic", &[("depth", 100.0)]);
+        assert!(changed(&deep) > changed(&flat));
+        // Etching: lit and shadowed sides of the shape differ clearly.
+        let etched = run(&soft, "etching", &[]);
+        let (l, r) = (etched.get_pixel(16, 32), etched.get_pixel(48, 32));
+        assert!((util::luma(l) - util::luma(r)).abs() > 5.0);
+        let spread = |i: &RgbaImage| {
+            let v: Vec<f32> = i.pixels().map(util::luma).collect();
+            v.iter().cloned().fold(0.0f32, f32::max) - v.iter().cloned().fold(255.0f32, f32::min)
+        };
+        assert!(spread(&etched) > 40.0, "{}", spread(&etched));
+        // A flat picture stays even (no relief to show), with no stray
+        // marks.
+        let even: RgbaImage = ImageBuffer::from_pixel(16, 16, Rgba([120, 120, 120, 255]));
+        let p = run(&even, "plastic", &[]);
+        assert!(p.pixels().all(|q| q == p.get_pixel(0, 0)));
+    }
+
     #[test]
     fn effects_do_what_their_names_say() {
         let src = img();

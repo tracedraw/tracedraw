@@ -505,16 +505,30 @@ fn metal_relief(
     })
 }
 
+/// The picture as lines cut in a metal plate (D#4341): the plate's colour
+/// lit from the light's side, the picture's edges cut into it, darker
+/// with depth, and its dark parts etched deeper than its light ones.
 pub fn etching(img: &RgbaImage, p: &P) -> RgbaImage {
-    metal_relief(
-        img,
-        p.f32("detail") / 100.0,
-        p.f32("depth") / 100.0,
-        0.0,
-        p.f32("light_direction"),
-        p.rgb("metal_color"),
-        (p.f32("brightness") - 50.0) * 1.5,
-    )
+    let (w, h) = img.dimensions();
+    let detail = p.f32("detail") / 100.0;
+    let depth = p.f32("depth") / 100.0;
+    let metal = p.rgb("metal_color");
+    let bright = (p.f32("brightness") - 50.0) * 1.5;
+    let base = gaussian(img, 0.4 + (1.0 - detail) * 2.5);
+    let hm = heights(&base);
+    let lit = shade_relative(&hm, w, h, p.f32("light_direction"), depth);
+    map_px(img, |x, y, q| {
+        let i = (y * w + x) as usize;
+        // Dark parts of the picture are the bitten lines of the plate.
+        let bite = 1.0 - depth * 0.55 * (1.0 - hm[i]);
+        let k = (0.35 + lit[i] * 1.3) * bite;
+        Rgba([
+            clamp8(metal[0] as f32 * k + bright),
+            clamp8(metal[1] as f32 * k + bright),
+            clamp8(metal[2] as f32 * k + bright),
+            q[3],
+        ])
+    })
 }
 
 pub fn relief_sculpture(img: &RgbaImage, p: &P) -> RgbaImage {
@@ -534,20 +548,22 @@ pub fn plastic(img: &RgbaImage, p: &P) -> RgbaImage {
     let smooth = p.f32("smoothness") / 100.0;
     let base = gaussian(img, 0.5 + smooth * 3.0);
     let hm = heights(&base);
-    let lit = shade(
+    // Measured against the picture's own slopes (D#4341): with a fixed
+    // scale a photo's relief stayed under one shade of difference.
+    let lit = shade_relative(
         &hm,
         w,
         h,
         p.f32("light_direction"),
-        p.f32("depth") / 100.0 * 10.0,
+        (p.f32("depth") / 100.0 * 2.5).min(1.5),
     );
     let hl = p.f32("highlight") / 100.0;
     let lc = p.rgb("light_color").map(|v| v as f32);
     map_px(&base, |x, y, q| {
         let l = lit[(y * w + x) as usize];
-        // A specular sheen on the lit slopes.
-        let spec = ((l - 0.5).max(0.0) * 2.0).powf(3.0) * hl;
-        let k = 0.6 + l * 0.8;
+        // A specular sheen on the lit slopes, like light on a wrap.
+        let spec = ((l - 0.5).max(0.0) * 2.0).powf(1.6) * hl * 1.2;
+        let k = 0.55 + l * 0.9;
         Rgba([
             clamp8(q[0] as f32 * k + lc[0] * spec),
             clamp8(q[1] as f32 * k + lc[1] * spec),

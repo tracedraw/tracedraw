@@ -584,6 +584,38 @@ pub fn shade(h: &[f32], w: u32, hgt: u32, angle: f32, depth: f32) -> Vec<f32> {
     out
 }
 
+/// Shade a height field as [`shade`] does, with the slopes measured
+/// against the picture's own: at `depth` 1 the steepest tenth of its
+/// slopes are fully lit or fully shadowed, whatever the picture's size,
+/// blur or contrast (D#4341: a photo's slopes span a few hundredths per
+/// pixel, so a fixed scale left the relief all but invisible). A flat
+/// picture stays flat (0.5).
+pub fn shade_relative(h: &[f32], w: u32, hgt: u32, angle: f32, depth: f32) -> Vec<f32> {
+    let at = |x: i64, y: i64| -> f32 {
+        let x = x.clamp(0, w as i64 - 1) as u32;
+        let y = y.clamp(0, hgt as i64 - 1) as u32;
+        h[(y * w + x) as usize]
+    };
+    let mut slopes: Vec<f32> = Vec::with_capacity(h.len());
+    for y in 0..hgt as i64 {
+        for x in 0..w as i64 {
+            let dx = at(x + 1, y) - at(x - 1, y);
+            let dy = at(x, y + 1) - at(x, y - 1);
+            let m = dx.hypot(dy);
+            if m > 1e-4 {
+                slopes.push(m);
+            }
+        }
+    }
+    if slopes.is_empty() {
+        return vec![0.5; h.len()];
+    }
+    let k = (slopes.len() * 9 / 10).min(slopes.len() - 1);
+    let (_, steep, _) = slopes.select_nth_unstable_by(k, f32::total_cmp);
+    let scale = 0.5 / steep.max(1e-4);
+    shade(h, w, hgt, angle, depth * scale)
+}
+
 pub fn rgb_to_hsl(r: f32, g: f32, b: f32) -> (f32, f32, f32) {
     let max = r.max(g).max(b);
     let min = r.min(g).min(b);
