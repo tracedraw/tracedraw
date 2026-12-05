@@ -2073,6 +2073,14 @@ pub struct ParagraphStyle {
     pub leading_pct: f64,
     /// What `leading_pct` measures.
     pub leading_unit: LeadingUnit,
+    /// In percent of the character height, the character height is 1.2
+    /// times the font size, as the Text panel converts between units,
+    /// and not the font's own line height (discussion #1918: a font with
+    /// a tall line height spread lines far apart, and switching to points
+    /// pulled them back). Set on texts made from 0.59.0 on; older texts
+    /// and files keep their spacing.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub leading_from_size: bool,
     /// Space added after every character, as a percentage of the width
     /// of a space (-100 to 2000).
     pub char_spacing_pct: f64,
@@ -2389,6 +2397,9 @@ impl ParagraphStyle {
     /// of `size_mm`.
     pub fn line_step(&self, line_height_mm: f64, size_mm: f64) -> f64 {
         match self.leading_unit {
+            LeadingUnit::PercentCharHeight if self.leading_from_size => {
+                size_mm * 1.2 * self.leading_pct / 100.0
+            }
             LeadingUnit::PercentCharHeight => line_height_mm * self.leading_pct / 100.0,
             LeadingUnit::Points => self.leading_pct * 25.4 / 72.0,
             LeadingUnit::PercentPointSize => size_mm * self.leading_pct / 100.0,
@@ -2528,6 +2539,7 @@ impl Default for ParagraphStyle {
         ParagraphStyle {
             leading_pct: 100.0,
             leading_unit: LeadingUnit::PercentCharHeight,
+            leading_from_size: false,
             char_spacing_pct: 0.0,
             word_spacing_pct: 100.0,
             space_before: 0.0,
@@ -3701,10 +3713,17 @@ pub enum QrKind {
     /// A Wi-Fi network (#4987): its name, password and security (WPA,
     /// WEP or none), written as the network code phones join from.
     Wifi,
+    /// A WhatsApp chat (D#4425): the phone number with its country code
+    /// and an optional first message, written as the `wa.me` link the
+    /// phone opens the chat from.
+    WhatsApp,
+    /// A Telegram chat (D#4425): a user name (with or without `@`) or a
+    /// phone number, written as the `t.me` link.
+    Telegram,
 }
 
 impl QrKind {
-    pub const ALL: [QrKind; 9] = [
+    pub const ALL: [QrKind; 11] = [
         QrKind::Url,
         QrKind::Email,
         QrKind::Phone,
@@ -3714,6 +3733,8 @@ impl QrKind {
         QrKind::Location,
         QrKind::Pix,
         QrKind::Wifi,
+        QrKind::WhatsApp,
+        QrKind::Telegram,
     ];
 
     /// The names of the kind's fields (keys of the interface's strings),
@@ -3748,6 +3769,8 @@ impl QrKind {
                 "qr.field_password",
                 "qr.field_wifi_security",
             ],
+            QrKind::WhatsApp => &["qr.field_phone", "qr.field_message"],
+            QrKind::Telegram => &["qr.field_telegram_user"],
         }
     }
 
@@ -4027,8 +4050,76 @@ impl QrCode {
             QrKind::Location => format!("geo:{},{}", f(0), f(1)),
             QrKind::Pix => pix_payload(f(0), f(1), f(2), f(3), f(4), f(5)),
             QrKind::Wifi => wifi_payload(f(0), f(1), f(2)),
+            QrKind::WhatsApp => whatsapp_payload(f(0), f(1)),
+            QrKind::Telegram => telegram_payload(f(0)),
         }
     }
+}
+
+/// A WhatsApp chat link (D#4425): `https://wa.me/<digits>` with the
+/// number's digits only (country code first, no `+`, spaces or dashes)
+/// and `?text=` with the message encoded for a web address. Empty while
+/// the number has no digit.
+pub fn whatsapp_payload(phone: &str, message: &str) -> String {
+    let digits: String = phone.chars().filter(|c| c.is_ascii_digit()).collect();
+    if digits.is_empty() {
+        return String::new();
+    }
+    let message = message.trim();
+    if message.is_empty() {
+        format!("https://wa.me/{digits}")
+    } else {
+        format!("https://wa.me/{digits}?text={}", url_encode(message))
+    }
+}
+
+/// A Telegram chat link (D#4425): `https://t.me/<name>` for a user name
+/// (the `@` and a pasted `t.me/` dropped) or `https://t.me/+<digits>` for
+/// a phone number. Empty when nothing usable is filled in.
+pub fn telegram_payload(user: &str) -> String {
+    let u = user.trim();
+    let u = u
+        .strip_prefix("https://")
+        .or_else(|| u.strip_prefix("http://"))
+        .unwrap_or(u);
+    let u = u.strip_prefix("t.me/").unwrap_or(u);
+    let u = u.trim_start_matches('@').trim_end_matches('/');
+    if u.is_empty() {
+        return String::new();
+    }
+    let phone_like = u
+        .chars()
+        .all(|c| c.is_ascii_digit() || matches!(c, '+' | ' ' | '-' | '(' | ')'));
+    if phone_like {
+        let digits: String = u.chars().filter(|c| c.is_ascii_digit()).collect();
+        if digits.is_empty() {
+            return String::new();
+        }
+        return format!("https://t.me/+{digits}");
+    }
+    let name: String = u
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric() || *c == '_')
+        .collect();
+    if name.is_empty() {
+        String::new()
+    } else {
+        format!("https://t.me/{name}")
+    }
+}
+
+/// Percent-encodes text for a web address query: letters, digits and
+/// `-_.~` stay, every other byte of the UTF-8 text becomes `%XX`.
+fn url_encode(text: &str) -> String {
+    let mut out = String::with_capacity(text.len() * 3);
+    for b in text.bytes() {
+        if b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b'~') {
+            out.push(b as char);
+        } else {
+            out.push_str(&format!("%{b:02X}"));
+        }
+    }
+    out
 }
 
 /// A Wi-Fi network code (#4987): `WIFI:T:<security>;S:<name>;P:<password>;;`
@@ -9659,6 +9750,23 @@ mod index_keys {
 
 #[cfg(test)]
 mod tests {
+
+    /// Discussion #1918: new texts count % of the character height from
+    /// 1.2 times the size; older texts (and files without the flag) from
+    /// the font's line height, as before.
+    #[test]
+    fn new_text_leading_counts_from_the_size() {
+        let mut p = ParagraphStyle::default();
+        p.leading_pct = 100.0;
+        // A font whose line height is 1.5 times its size of 10 mm.
+        assert!((p.line_step(15.0, 10.0) - 15.0).abs() < 1e-9);
+        p.leading_from_size = true;
+        assert!((p.line_step(15.0, 10.0) - 12.0).abs() < 1e-9);
+        let old: ParagraphStyle = serde_json::from_str("{\"leading_pct\":100.0}").unwrap();
+        assert!(!old.leading_from_size);
+        let back: ParagraphStyle = serde_json::from_str(&serde_json::to_string(&p).unwrap()).unwrap();
+        assert!(back.leading_from_size);
+    }
     #[test]
     fn pix_codes_are_written_as_banks_read_them() {
         use super::{crc16_ccitt, pix_payload, QrCode, QrKind};

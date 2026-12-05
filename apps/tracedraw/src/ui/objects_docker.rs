@@ -2936,6 +2936,10 @@ fn bottom_bar(app: &mut App, ui: &mut Ui) {
     paint_bin(p, icon(delete_r), can_delete);
     let mut scoped = None;
     let mut new_range = false;
+    let mut new_desktop = false;
+    // A drawing made before the desktop layer existed, or opened from
+    // another format, can get one (D#4399).
+    let lacks_desktop = !app.doc().master.iter().any(|l| l.desktop);
     crate::ui::context_menus::filter_popup(
         egui::Popup::context_menu(&master),
         &app.settings.context_menus,
@@ -2974,6 +2978,10 @@ fn bottom_bar(app: &mut App, ui: &mut Ui) {
                     new_range = true;
                     ui.close();
                 }
+                if lacks_desktop && ui.ibutton("docker.new_desktop_layer").clicked() {
+                    new_desktop = true;
+                    ui.close();
+                }
             } else {
                 // Which kinds of master layer are drawn over the page's own
                 // layers: the ones the drawing has and the new ones (#1132).
@@ -3006,6 +3014,9 @@ fn bottom_bar(app: &mut App, ui: &mut Ui) {
     }
     if let Some(scope) = scoped {
         new_master_layer(app, scope);
+    }
+    if new_desktop {
+        new_desktop_layer(app);
     }
     if new_range {
         open_new_range_layer(app);
@@ -3094,6 +3105,20 @@ pub fn new_layer(app: &mut App) {
         .map(|l| l.id);
     app.selected_layers = app.picked_layer.into_iter().collect();
     app.objects_closed_pages.remove(&page);
+}
+
+/// Give the drawing the master page's desktop layer when it has none
+/// (D#4399), one undo step, and pick it in the docker.
+pub fn new_desktop_layer(app: &mut App) {
+    if app.doc().master.iter().any(|l| l.desktop) {
+        return;
+    }
+    app.run(Command::AddDesktopLayer {
+        name: tr("docker.desktop_layer"),
+    });
+    app.picked_layer = app.doc().master.iter().find(|l| l.desktop).map(|l| l.id);
+    app.selected_layers = app.picked_layer.into_iter().collect();
+    app.objects_master_closed = false;
 }
 
 /// Add a master layer showing on the pages `scope` names and make it
@@ -6848,6 +6873,30 @@ pub(crate) mod tests {
     /// and an object moved onto the desktop shows and is picked from
     /// every page, beside the page or on it. It is not one of the
     /// numbered master layers, and the in-front choice leaves it behind.
+    #[test]
+    fn a_drawing_without_a_desktop_layer_can_get_one() {
+        // D#4399: drawings made before the desktop layer, or opened from
+        // another format, have none; one step gives it, once.
+        crate::i18n::set_language("en");
+        let mut app = without_desktop();
+        assert!(!app.doc().master.iter().any(|l| l.desktop));
+        let masters = app.doc().master.len();
+        new_desktop_layer(&mut app);
+        let desktop: Vec<&tracedraw_core::Layer> =
+            app.doc().master.iter().filter(|l| l.desktop).collect();
+        assert_eq!(desktop.len(), 1);
+        assert_eq!(desktop[0].name, "Desktop");
+        assert_eq!(desktop[0].scope, MasterScope::All);
+        assert_eq!(app.picked_layer, Some(desktop[0].id));
+        // A second time adds nothing.
+        new_desktop_layer(&mut app);
+        assert_eq!(app.doc().master.len(), masters + 1);
+        // Objects put beside the page go to it, as in a new drawing.
+        assert!(app.desktop_layer().is_some());
+        app.undo();
+        assert!(!app.doc().master.iter().any(|l| l.desktop));
+    }
+
     #[test]
     fn a_new_drawing_has_a_desktop_shared_by_every_page() {
         let mut app = App::headless();

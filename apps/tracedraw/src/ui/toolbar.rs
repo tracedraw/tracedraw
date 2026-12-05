@@ -1419,6 +1419,13 @@ fn action_lines_bar(app: &mut App, ui: &mut Ui) {
                 })
         });
     }
+    // Even lines and wide lines kept apart (D#5195), both off at first.
+    ui.checkbox(&mut a.even, tr("toolbar.action_even"))
+        .rich_tip(crate::ui::tips::keyed("toolbar.action_even"));
+    if a.width > 0.0 {
+        ui.checkbox(&mut a.keep_apart, tr("toolbar.action_keep_apart"))
+            .rich_tip(crate::ui::tips::keyed("toolbar.action_keep_apart"));
+    }
     if ui
         .ibutton("toolbar.action_reseed")
         .rich_tip(crate::ui::tips::keyed("toolbar.action_reseed"))
@@ -2632,7 +2639,7 @@ pub const TEXT_SIZES: [f64; 22] = [
 ];
 
 /// The alignments of the alignment list, with their pictures and names.
-const TEXT_ALIGNS: [(tracedraw_core::TextAlign, crate::ui::propbar::Pic, &str); 4] = [
+const TEXT_ALIGNS: [(tracedraw_core::TextAlign, crate::ui::propbar::Pic, &str); 5] = [
     (
         tracedraw_core::TextAlign::Left,
         crate::ui::propbar::Pic::TextLeft,
@@ -2652,6 +2659,12 @@ const TEXT_ALIGNS: [(tracedraw_core::TextAlign, crate::ui::propbar::Pic, &str); 
         tracedraw_core::TextAlign::Justify,
         crate::ui::propbar::Pic::TextJustify,
         "toolbar.full_justify",
+    ),
+    // Force Justify, as in the Text panel's alignment row (D#5118).
+    (
+        tracedraw_core::TextAlign::ForceJustify,
+        crate::ui::propbar::Pic::TextForceJustify,
+        "docker.align_force_justify",
     ),
 ];
 

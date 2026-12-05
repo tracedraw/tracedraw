@@ -160,6 +160,13 @@ pub fn object_info(app: &App) -> String {
             if dpi > 0.0 {
                 kind = format!("{kind}, {} dpi", dpi.round());
             }
+            // A curve says its length in the drawing units (D#4312).
+            if let ShapeKind::Path { path, .. } = &s.kind {
+                kind = trf(
+                    "status.curve_length",
+                    &[("k", &kind), ("v", &length_text(app, s.transform * path.clone()))],
+                );
+            }
             if app.is_effect_clone(s.id) {
                 kind = format!("{kind} ({})", tr("status.effect_clone"));
             }
@@ -218,6 +225,15 @@ pub fn object_info(app: &App) -> String {
             }
         }
     }
+}
+
+/// A curve's length on the page in the drawing units, with the units'
+/// name ("123.45 mm").
+fn length_text(app: &App, path: tracedraw_core::geometry::BezPath) -> String {
+    let mm = tracedraw_core::shaping::path_length(&path);
+    let u = app.units;
+    let d = app.settings.precision.min(10) as usize;
+    format!("{:.*} {}", d, u.world_from_mm(mm), u.label())
 }
 
 /// The selection's size and centre in the drawing units.
@@ -1230,7 +1246,12 @@ mod tests {
             })
             .expect("layer");
         app.select(vec![b]);
-        assert_eq!(object_info(&app), "Curve on Layer 1");
+        // A curve says its length (D#4312): 7.07 + 5.66 mm.
+        let len = format!("{:.*}", app.settings.precision.min(10) as usize, app.units.world_from_mm(50f64.sqrt() + 32f64.sqrt()));
+        assert_eq!(
+            object_info(&app),
+            format!("Curve, length {len} {} on Layer 1", app.units.label())
+        );
         app.tool = Tool::Shape;
         assert_eq!(object_info(&app), "Curve: 3 Nodes");
         app.tool = Tool::Pick;

@@ -72,6 +72,13 @@ pub enum Command {
         name: String,
         scope: MasterScope,
     },
+    /// The master page's desktop layer (D#4399), for a drawing that lacks
+    /// one (made before it existed, or opened from another format):
+    /// objects on it show and can be picked from every page. Does nothing
+    /// when the drawing has one already.
+    AddDesktopLayer {
+        name: String,
+    },
     /// A master layer constrained to document page positions.
     AddRangeLayer {
         name: String,
@@ -772,6 +779,7 @@ impl Command {
             Command::AddLayer { .. } => "New Layer",
             Command::AddMasterLayer { .. } => "New Master Layer",
             Command::AddRangeLayer { .. } => "New Range Layer",
+            Command::AddDesktopLayer { .. } => "New Desktop Layer",
             Command::SetLayerPageRange { .. } => "Layer Page Range",
             Command::AddMasterPage { .. } => "New Master Page",
             Command::DeleteMasterPage { .. } => "Delete Master Page",
@@ -982,6 +990,14 @@ impl Command {
             Command::AddMasterLayer { name, scope } => {
                 let id = doc.ids_mut().layer();
                 doc.master.push(Layer::master(id, name.clone(), *scope));
+            }
+            Command::AddDesktopLayer { name } => {
+                if !doc.master.iter().any(|l| l.desktop) {
+                    let id = doc.ids_mut().layer();
+                    let mut layer = Layer::master(id, name.clone(), MasterScope::All);
+                    layer.desktop = true;
+                    doc.master.push(layer);
+                }
             }
             Command::AddRangeLayer { name, page_range } => {
                 if page_range.is_empty() {

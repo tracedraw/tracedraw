@@ -40,7 +40,35 @@ pub struct Calendar {
     pub saturdays: bool,
     /// Lines round the cells.
     pub lines: bool,
+    /// Where the calendar goes and how big it is (D#5171).
+    pub fit: CalendarFit,
 }
+
+/// Where a new calendar goes (D#5171): at the size its cells give in the
+/// middle of the page, made as large as fits inside the page's margins,
+/// or inside the objects selected when it is made.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum CalendarFit {
+    #[default]
+    CellSize,
+    Page,
+    Selection,
+}
+
+impl CalendarFit {
+    pub const ALL: [CalendarFit; 3] = [CalendarFit::CellSize, CalendarFit::Page, CalendarFit::Selection];
+
+    pub fn key(self) -> &'static str {
+        match self {
+            CalendarFit::CellSize => "calendar.fit_cell",
+            CalendarFit::Page => "calendar.fit_page",
+            CalendarFit::Selection => "calendar.fit_selection",
+        }
+    }
+}
+
+/// The margin kept round a calendar fitted to the page, mm.
+const PAGE_MARGIN_MM: f64 = 10.0;
 
 impl Default for Calendar {
     fn default() -> Self {
@@ -56,6 +84,7 @@ impl Default for Calendar {
             holiday: Color::rgb8(200, 30, 30),
             saturdays: false,
             lines: false,
+            fit: CalendarFit::CellSize,
         }
     }
 }
@@ -258,6 +287,33 @@ impl App {
     pub fn insert_calendar(&mut self, c: &Calendar) -> Option<ShapeId> {
         let layer = self.active_layer()?;
         self.last_calendar = c.clone();
+        // The box a fitted calendar fills (D#5171): the page inside its
+        // margins, or the selected objects.
+        let target = match c.fit {
+            CalendarFit::CellSize => None,
+            CalendarFit::Page => {
+                let p = self.page_rect();
+                let m = PAGE_MARGIN_MM.min(p.width().min(p.height()) / 4.0);
+                Some(p.inset(-m))
+            }
+            CalendarFit::Selection => self.selection_bounds(),
+        };
+        let fitted;
+        let c = match target {
+            Some(t) if t.width() > 1e-6 && t.height() > 1e-6 => {
+                // Every size of the calendar grows with its cell, so one
+                // scale of the cell and the text makes it fill the box.
+                let (bw, bh) = block_size(c)?;
+                let k = (t.width() / bw).min(t.height() / bh);
+                fitted = Calendar {
+                    cell_mm: c.cell_mm.clamp(2.0, 200.0) * k,
+                    size_pt: c.size_pt.clamp(2.0, 400.0) * k,
+                    ..c.clone()
+                };
+                &fitted
+            }
+            _ => c,
+        };
         let (title, tables) = months(c, Point::ZERO);
         // The whole block's box, to centre it on the page.
         let mut bounds: Option<Rect> = None;
@@ -266,7 +322,10 @@ impl App {
         }
         let b = bounds?;
         let top = if title.is_some() { 2.0 * c.cell_mm.clamp(2.0, 200.0) } else { 0.0 };
-        let centre = self.page_rect().center();
+        let centre = match target {
+            Some(t) => t.center(),
+            None => self.page_rect().center(),
+        };
         let dx = centre.x - (b.x0 + b.x1) / 2.0;
         let dy = centre.y - (b.y0 + b.y1 + top) / 2.0;
         let mut kids = Vec::new();
@@ -308,6 +367,17 @@ impl App {
         self.select(vec![id]);
         Some(id)
     }
+}
+
+/// The width and height of the calendar `c` makes, with the year's title.
+fn block_size(c: &Calendar) -> Option<(f64, f64)> {
+    let (title, tables) = months(c, Point::ZERO);
+    let b = tables
+        .iter()
+        .map(|t| t.rect)
+        .reduce(|a, b| a.union(b))?;
+    let top = if title.is_some() { 2.0 * c.cell_mm.clamp(2.0, 200.0) } else { 0.0 };
+    Some((b.width(), b.height() + top))
 }
 
 pub fn dialog(app: &mut App, ctx: &Context, st: &mut Calendar, close: &mut bool) {
@@ -412,6 +482,27 @@ pub fn dialog(app: &mut App, ctx: &Context, st: &mut Calendar, close: &mut bool)
             crate::ui::color_picker::color_button(ui, &mut st.holiday);
             ui.end_row();
         });
+        // Where it goes: the cells' size, fitted to the page or to the
+        // selected objects (D#5171).
+        let has_selection = !app.selection.is_empty();
+        if st.fit == CalendarFit::Selection && !has_selection {
+            st.fit = CalendarFit::CellSize;
+        }
+        ui.horizontal(|ui| {
+            ui.label(tr("calendar.fit"));
+            crate::ui::keynav::ComboBox::from_id_salt("calendar_fit")
+                .selected_text(tr(st.fit.key()))
+                .show_ui(ui, |ui| {
+                    for f in CalendarFit::ALL {
+                        let enabled = f != CalendarFit::Selection || has_selection;
+                        ui.add_enabled_ui(enabled, |ui| {
+                            ui.selectable_value(&mut st.fit, f, tr(f.key()));
+                        });
+                    }
+                })
+                .response
+                .rich_tip(crate::ui::tips::keyed("calendar.fit"));
+        });
         ui.checkbox(&mut st.saturdays, tr("calendar.saturdays"))
             .rich_tip(crate::ui::tips::keyed("calendar.saturdays"));
         ui.checkbox(&mut st.lines, tr("calendar.lines"))
@@ -512,5 +603,57 @@ mod tests {
         app.undo();
         let after = app.doc().all_layers().map(|l| l.shapes.len()).sum::<usize>();
         assert_eq!(after, before, "one undo step");
+    }
+
+    /// Fitted to the page, a calendar fills the page inside its margins
+    /// on one side and is centred; fitted to a selected object, it fills
+    /// that object's box (D#5171).
+    #[test]
+    fn a_calendar_fits_the_page_or_the_selected_object() {
+        crate::i18n::set_language("en");
+        let mut app = App::headless();
+        let page = app.page_rect();
+        let inside = page.inset(-PAGE_MARGIN_MM);
+        let c = Calendar {
+            year: 2027,
+            month: 3,
+            fit: CalendarFit::Page,
+            ..Default::default()
+        };
+        let id = app.insert_calendar(&c).expect("calendar");
+        let b = app.doc().find_shape(id).expect("group").bounds();
+        let fills_w = (b.width() - inside.width()).abs() < 0.5;
+        let fills_h = (b.height() - inside.height()).abs() < 0.5;
+        assert!(fills_w || fills_h, "{b:?} {inside:?}");
+        assert!(b.width() <= inside.width() + 0.5 && b.height() <= inside.height() + 0.5);
+        assert!((b.center() - inside.center()).hypot() < 0.5, "{b:?}");
+        // Much larger than at the cells' own size.
+        assert!(b.width() > 7.0 * 8.0 * 2.0);
+        // The settings stay as typed for the next calendar.
+        assert_eq!(app.last_calendar.cell_mm, 8.0);
+        // Inside a selected box.
+        let frame = app
+            .new_shape(ShapeKind::Rect {
+                rect: Rect::new(20.0, 30.0, 120.0, 90.0),
+                radius: 0.0,
+                corners: None,
+            })
+            .expect("rect");
+        app.select(vec![frame]);
+        let box_ = app.selection_bounds().expect("bounds");
+        let id = app
+            .insert_calendar(&Calendar {
+                columns: 4,
+                fit: CalendarFit::Selection,
+                ..c
+            })
+            .expect("calendar");
+        let b = app.doc().find_shape(id).expect("group").bounds();
+        assert!(b.width() <= box_.width() + 0.5 && b.height() <= box_.height() + 0.5, "{b:?} {box_:?}");
+        assert!(
+            (b.width() - box_.width()).abs() < 0.5 || (b.height() - box_.height()).abs() < 0.5,
+            "{b:?} {box_:?}"
+        );
+        assert!((b.center() - box_.center()).hypot() < 0.5);
     }
 }

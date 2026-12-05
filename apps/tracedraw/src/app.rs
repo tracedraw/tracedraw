@@ -8535,6 +8535,9 @@ impl App {
         };
         let mut para = tracedraw_core::ParagraphStyle::default();
         para.hyphenate = self.text_hyphenation;
+        // New text: % of the character height counts from the font size
+        // (discussion #1918).
+        para.leading_from_size = true;
         para.inside = inside;
         let clean_rev = self.engine.revision();
         let before = self.engine.last_step_id();

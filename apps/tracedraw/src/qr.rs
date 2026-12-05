@@ -920,6 +920,20 @@ mod tests {
             "WIFI:T:WEP;S:Old;P:k;;"
         );
         assert_eq!(qr(QrKind::Wifi, &["", "k", ""]).payload(), "");
+        // WhatsApp and Telegram chats (D#4425): the links the phones open.
+        assert_eq!(
+            qr(QrKind::WhatsApp, &["+55 (11) 98765-4321", "Olá, quero um orçamento"]).payload(),
+            "https://wa.me/5511987654321?text=Ol%C3%A1%2C%20quero%20um%20or%C3%A7amento"
+        );
+        assert_eq!(
+            qr(QrKind::WhatsApp, &["351 912 345 678", ""]).payload(),
+            "https://wa.me/351912345678"
+        );
+        assert_eq!(qr(QrKind::WhatsApp, &["abc", "hi"]).payload(), "");
+        assert_eq!(qr(QrKind::Telegram, &["@my_shop"]).payload(), "https://t.me/my_shop");
+        assert_eq!(qr(QrKind::Telegram, &["https://t.me/my_shop/"]).payload(), "https://t.me/my_shop");
+        assert_eq!(qr(QrKind::Telegram, &["+351 912 345 678"]).payload(), "https://t.me/+351912345678");
+        assert_eq!(qr(QrKind::Telegram, &["@"]).payload(), "");
         // Fields shared by name carry over to another kind.
         assert_eq!(
             QrKind::Sms.carry(QrKind::Phone, &["123".into()]),

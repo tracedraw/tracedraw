@@ -6,6 +6,13 @@ full, row-by-row status.
 
 ## Unreleased
 
+- Property bar: the text alignment list has Force Justify, as the Text panel does (discussion #5118).
+- QR Code: WhatsApp (number and message) and Telegram (user name or number) kinds (discussion #4425).
+- Tools > Calendar: Fit chooses the cell size as set, the page (inside a 10 mm margin) or the selected object, and scales the calendar to fill it (discussion #5171).
+- Action Lines: Even spacing makes every line the same length, width and gap, and Keep apart caps the width so wide lines never cross; both off by default (discussion #5195).
+- Objects panel: New Desktop Layer adds the Desktop master layer to drawings that lack one (discussion #4399).
+- Status bar: a selected curve shows its length (discussion #4312).
+- Text: in new texts, line spacing in % of the character height counts from 1.2 times the font size, as the Text panel converts between units, so fonts with a tall line height no longer spread lines apart; older texts keep their spacing (discussion #1918).
 - Text: a mark whose advance an older font stores as a small negative number (65531 for -5) no longer pushes the letters after it far away; it takes no room, as in Raj 71's "s" (#5240).
 - Glyphs panel: a glyph drawn left of its origin or high above the letters shows whole in its cell instead of cut off or missing (#5241).
 - Ctrl+wheel over a number field on a bar steps only that field; the bars' buttons no longer change size with it (#5253).

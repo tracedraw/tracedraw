@@ -3355,6 +3355,8 @@ fn qr_kind_key(k: tracedraw_core::QrKind) -> &'static str {
         QrKind::Location => "qr.kind_location",
         QrKind::Pix => "qr.kind_pix",
         QrKind::Wifi => "qr.kind_wifi",
+        QrKind::WhatsApp => "qr.kind_whatsapp",
+        QrKind::Telegram => "qr.kind_telegram",
     }
 }
 
