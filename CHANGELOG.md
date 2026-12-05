@@ -6,6 +6,12 @@ full, row-by-row status.
 
 ## Unreleased
 
+- Shape Builder: a place outside every object that the objects' edges close in, alone or with selected lines (the hole in the middle of a ring of overlapping circles), is a part too: it can be merged with the objects round it or made an object of its own, which takes the look of the front object round it (#5296).
+- Texture fills: a texture's cached picture is told apart by the object's exact size and place, so two objects that fill the same screen area at different zooms no longer share one picture (#5283).
+- Canvas: page renders reuse each curve's geometry instead of copying it for every band, and measure nested groups once (#5284).
+- Pictures: ordinary PNGs are decoded row by row straight into the picture drawn, without a second full-size copy (#5285).
+- Canvas: when the system refuses a new background thread or memory for a preview, the current picture stays and the work waits, instead of the program stopping (#5286, #5287).
+- Mesh fills: large mesh fills sort their triangles into the row bands once before drawing them in parallel (#5288).
 - Property bar: the text alignment list has Force Justify, as the Text panel does (discussion #5118).
 - QR Code: WhatsApp (number and message) and Telegram (user name or number) kinds (discussion #4425).
 - Tools > Calendar: Fit chooses the cell size as set, the page (inside a 10 mm margin) or the selected object, and scales the calendar to fill it (discussion #5171).

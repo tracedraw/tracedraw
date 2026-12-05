@@ -270,26 +270,42 @@ fn grown(part: &BezPath, d: f64) -> BezPath {
     overlay(part, &rim, Op::Weld)
 }
 
-/// The room around `p` that the open curves `open` close in on every side
-/// (a cell of a grid of lines, #3814), with the guidelines `lines` as
-/// walls too (#4681: a curve crossed by guidelines); None when `p` is not
-/// closed in.
+/// The room around `p` that the open curves `open` and the edges of the
+/// objects `areas` close in on every side (a cell of a grid of lines,
+/// #3814; the hole in the middle of a ring of overlapping circles, or a
+/// place shut in by objects and lines together, #5296), with the
+/// guidelines `lines` as walls too (#4681: a curve crossed by
+/// guidelines); None when `p` is not closed in. `p` must lie outside
+/// every area.
 fn closed_in(
+    areas: &[BezPath],
     open: &[BezPath],
     lines: &[tracedraw_core::document::GuideLine],
     p: Point,
 ) -> Option<BezPath> {
     let b = open
         .iter()
+        .chain(areas)
         .map(|o| o.bounding_box())
         .reduce(|a, b| a.union(b))?
         .inflate(1.0, 1.0);
-    let start = if lines.is_empty() {
+    if !b.contains(p) {
+        return None;
+    }
+    let mut piece = if lines.is_empty() {
         b.to_path(1e-3)
     } else {
         cell_at(b, lines, p)?
     };
-    let piece = cut_by_open(start, open, p)?;
+    for a in areas {
+        if a.bounding_box().intersect(piece.bounding_box()).area() <= 0.0 {
+            continue;
+        }
+        piece = overlay_parts(&piece, a, Op::Trim)
+            .into_iter()
+            .find(|q| inside(q, p))?;
+    }
+    let piece = cut_by_open(piece, open, p)?;
     let pb = piece.bounding_box();
     let touches = pb.x0 <= b.x0 + 1e-6
         || pb.y0 <= b.y0 + 1e-6
@@ -329,8 +345,10 @@ pub fn part_at_cut(
     let part = match part_at(areas, p) {
         Some(part) if !open.is_empty() => cut_by_open(part, open, p)?,
         Some(part) => part,
-        None if !open.is_empty() => closed_in(open, lines, p)?,
-        None => return None,
+        // Outside every object: a place the objects and the open curves
+        // close in together is a part too (#5296).
+        None if areas.iter().any(|a| inside(a, p)) => return None,
+        None => closed_in(areas, open, lines, p)?,
     };
     if lines.is_empty() {
         return Some(part);
@@ -1046,18 +1064,33 @@ impl App {
         if area.elements().is_empty() {
             return;
         }
-        // The new object looks like the front object over the first part.
-        let probe = parts[0]
-            .segments()
-            .next()
-            .map(|_| interior_point(&parts[0]))
-            .unwrap_or_default();
-        let look = pieces
+        // The new object looks like the front object over the first part
+        // that lies inside an object; parts made only of holes between
+        // objects (#5296) look like the front object around them.
+        let lookable: Vec<&Piece> = pieces
             .iter()
             .rev()
             .filter(|q| !self.doc().find_shape(q.id).is_some_and(is_clip_frame))
-            .find(|q| inside(&q.area, probe))
-            .map(|q| q.id);
+            .collect();
+        let look = parts
+            .iter()
+            .filter(|q| q.segments().next().is_some())
+            .find_map(|q| {
+                let probe = interior_point(q);
+                lookable.iter().find(|o| inside(&o.area, probe)).map(|o| o.id)
+            })
+            .or_else(|| {
+                let rim = grown(&parts[0], 1e-3);
+                lookable
+                    .iter()
+                    .find(|o| {
+                        o.area.bounding_box().intersect(rim.bounding_box()).area() > 0.0
+                            && overlay_parts(&rim, &polygon(&o.area), Op::Intersect)
+                                .iter()
+                                .any(|x| tracedraw_core::shaping::filled_area(x, Default::default()) > 1e-9)
+                    })
+                    .map(|o| o.id)
+            });
         let mut cmds = Vec::new();
         let mut gone = Vec::new();
         let mut kept = Vec::new();
@@ -1984,6 +2017,68 @@ mod tests {
         app.engine.undo().unwrap();
         assert!(app.doc().find_shape(a).is_some());
         assert!(app.doc().find_shape(made).is_none());
+    }
+
+    /// #5296: the hole that a ring of overlapping objects closes in is a
+    /// part of its own; merged alone it becomes an object that looks like
+    /// the objects round it, and merged with the ring it fills it in.
+    #[test]
+    fn the_hole_in_a_ring_of_objects_is_a_part() {
+        let mut app = App::headless();
+        let ring = [
+            square(&mut app, 0.0, 0.0, 30.0, 10.0),
+            square(&mut app, 0.0, 20.0, 30.0, 30.0),
+            square(&mut app, 0.0, 0.0, 10.0, 30.0),
+            square(&mut app, 20.0, 0.0, 30.0, 30.0),
+        ];
+        app.select(ring.to_vec());
+        app.tool = Tool::ShapeBuilder;
+        let hole = app.builder_part_at(Point::new(15.0, 15.0)).expect("the hole is a part");
+        assert!((area(&hole) - 100.0).abs() < 1e-6, "{}", area(&hole));
+        // Outside the ring nothing is closed in.
+        assert!(app.builder_part_at(Point::new(40.0, 15.0)).is_none());
+        app.builder_take(Point::new(15.0, 15.0));
+        app.builder_finish(false);
+        let made = *app.selection.iter().find(|id| !ring.contains(id)).expect("made");
+        assert!((page_area(&app, made) - 100.0).abs() < 1e-6);
+        assert!(matches!(
+            app.doc().find_shape(made).unwrap().fill,
+            tracedraw_core::Fill::Solid(c) if c == tracedraw_core::Color::BLACK
+        ));
+        app.engine.undo().unwrap();
+        app.select(ring.to_vec());
+        for (x, y) in [5.0, 15.0, 25.0].into_iter().flat_map(|x| [5.0, 15.0, 25.0].map(|y| (x, y))) {
+            app.builder_take(Point::new(x, y));
+        }
+        assert_eq!(app.builder.parts.len(), 9);
+        app.builder_finish(false);
+        let made = *app.selection.iter().find(|id| !ring.contains(id)).expect("made");
+        assert!((page_area(&app, made) - 900.0).abs() < 1e-6, "{}", page_area(&app, made));
+        assert!(ring.iter().all(|id| app.doc().find_shape(*id).is_none()), "used up");
+    }
+
+    /// #5296: a place closed in by an object's edge and an open line
+    /// together, outside the object, is a part.
+    #[test]
+    fn an_object_and_a_line_close_in_a_part() {
+        let mut app = App::headless();
+        let a = square(&mut app, 0.0, 0.0, 20.0, 20.0);
+        let id = app.engine.new_shape_id();
+        let layer = app.active_layer().unwrap();
+        let mut path = BezPath::new();
+        path.move_to(Point::new(5.0, 10.0));
+        path.line_to(Point::new(5.0, 30.0));
+        path.line_to(Point::new(15.0, 30.0));
+        path.line_to(Point::new(15.0, 10.0));
+        app.run(Command::AddShape {
+            layer,
+            shape: Shape::new(id, ShapeKind::Path { path, closed: false }),
+        });
+        app.select(vec![a, id]);
+        app.tool = Tool::ShapeBuilder;
+        let part = app.builder_part_at(Point::new(10.0, 25.0)).expect("closed in");
+        assert!((area(&part) - 100.0).abs() < 0.1, "{}", area(&part));
+        assert!(app.builder_part_at(Point::new(25.0, 25.0)).is_none());
     }
 
     /// #4558: a clip frame's outline makes parts with the other objects;
