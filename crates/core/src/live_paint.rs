@@ -20,10 +20,15 @@ pub const MAX_FILLS: usize = 500;
 /// inside groups too, each as a wall only (fills hide nothing). With
 /// `edges`, each outline's band too, as an opaque object over its middle
 /// line, so the areas stop at the band's inner edge (#4298); the bands
-/// are kept in `bands`.
+/// are kept in `bands`. `group_scale` is the scale of the group's own
+/// transform: a band is as wide in the group's space as the outline is
+/// drawn on the page once the group is scaled (#5238: scaling a group up
+/// widened the bands with it while its outlines kept their width, so a
+/// gap opened between the fills and the lines).
 fn walls(
     children: &[Shape],
     parent: Affine,
+    group_scale: f64,
     edges: bool,
     out: &mut Vec<(BezPath, bool)>,
     bands: &mut Vec<BezPath>,
@@ -31,7 +36,7 @@ fn walls(
     for c in children {
         let t = parent * c.transform;
         match &c.kind {
-            ShapeKind::Group { children } => walls(children, t, edges, out, bands),
+            ShapeKind::Group { children } => walls(children, t, group_scale, edges, out, bands),
             ShapeKind::Bitmap { .. } => {}
             _ => {
                 let path = t * c.local_path();
@@ -39,7 +44,15 @@ fn walls(
                     .stroke
                     .as_ref()
                     .filter(|st| edges && st.width > crate::style::Stroke::HAIRLINE + 1e-9)
-                    .map(|st| crate::shaping::stroke_area(&path, st))
+                    .map(|st| {
+                        let mut st = st.clone();
+                        st.width = if st.scale_with_object {
+                            st.width * scale_of(t)
+                        } else {
+                            st.width / group_scale
+                        };
+                        crate::shaping::stroke_area(&path, &st)
+                    })
                     .filter(|b| !b.elements().is_empty());
                 out.push((path, false));
                 if let Some(b) = band {
@@ -107,8 +120,16 @@ fn walls_of(group: &Shape, edges: bool) -> Option<Walls> {
         return None;
     };
     let (mut parts, mut bands) = (Vec::new(), Vec::new());
-    walls(children, Affine::IDENTITY, edges, &mut parts, &mut bands);
+    let group_scale = scale_of(group.transform);
+    walls(children, Affine::IDENTITY, group_scale, edges, &mut parts, &mut bands);
     Some((parts, bands))
+}
+
+/// How much `t` scales lengths (the square root of its area scale), as
+/// the outlines' widths are scaled when drawn.
+fn scale_of(t: Affine) -> f64 {
+    let c = t.as_coeffs();
+    (c[0] * c[3] - c[1] * c[2]).abs().sqrt().max(1e-6)
 }
 
 /// The area the lines of `group` close around `p` (both in the group's
@@ -437,6 +458,39 @@ mod tests {
         assert_eq!(fill_at(&square(1.0), &fills, Point::new(40.0, 3.0), true), None);
         // A point the widened line now covers draws nothing.
         assert!(region_at_with(&square(4.0), Point::new(1.0, 15.0), true).is_none());
+    }
+
+    /// #5238: a group scaled up keeps its outlines as wide on the page
+    /// (unless they scale with the object), so the bands in its own
+    /// space get narrower and the fills still meet the lines.
+    #[test]
+    fn a_scaled_group_keeps_the_fills_against_its_lines() {
+        let square = |w: f64, scales: bool, k: f64| {
+            let mut kids = vec![
+                line((0.0, 0.0), (30.0, 0.0)),
+                line((30.0, 0.0), (30.0, 30.0)),
+                line((30.0, 30.0), (0.0, 30.0)),
+                line((0.0, 30.0), (0.0, 0.0)),
+            ];
+            for c in &mut kids {
+                let mut st = Stroke::new(Color::BLACK, w);
+                st.scale_with_object = scales;
+                c.stroke = Some(st);
+            }
+            let mut g = Shape::new(crate::ShapeId(9), ShapeKind::Group { children: kids });
+            g.transform = Affine::scale(k);
+            g
+        };
+        let fills = vec![(15.0, 15.0, Color::rgb8(255, 0, 0))];
+        let width = |g: &Shape| {
+            let s = paint_shapes_with(g, &fills, None, true);
+            kurbo::Shape::bounding_box(&s[0].local_path()).width()
+        };
+        // 4 wide on the page is 2 in the space of a group scaled by 2.
+        assert!((width(&square(4.0, false, 2.0)) - 28.0).abs() < 0.05);
+        // An outline that scales with the object stays 4 in its space.
+        assert!((width(&square(4.0, true, 2.0)) - 26.0).abs() < 0.05);
+        assert!((width(&square(4.0, false, 1.0)) - 26.0).abs() < 0.05);
     }
 
     /// #5165: a wide line moved over the point a fill was clicked at

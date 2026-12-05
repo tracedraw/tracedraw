@@ -24263,6 +24263,51 @@ fn second_live_area_fill_takes_in_the_lines_beside_the_group() {
     assert_eq!(live_fills(&app, group), 1);
 }
 
+/// #5238: a group with a live fill scaled up keeps its fill against its
+/// wide lines (they stay as wide on the page), with no gap between.
+#[test]
+fn a_scaled_live_fill_group_keeps_the_fill_against_its_lines() {
+    let (ctx, mut app, _) = setup();
+    let ids = live_square_lines(&mut app);
+    app.run(tracedraw_core::Command::TransformShapes {
+        shapes: vec![ids[4]],
+        transform: tracedraw_core::geometry::Affine::translate((300.0, 0.0)),
+    });
+    for id in &ids[..4] {
+        app.select(vec![*id]);
+        app.apply_outline_width(4.0);
+    }
+    app.select(ids[..4].to_vec());
+    app.group_selection();
+    let [group] = app.selection[..] else {
+        panic!("one group: {:?}", app.selection);
+    };
+    app.set_tool(Tool::AreaFill);
+    app.area_fill_live = true;
+    app.area_fill_outline_edges = true;
+    app.area_fill_mode = 1;
+    click_page(&ctx, &mut app, Point::new(115.0, 115.0));
+    assert_eq!(live_fills(&app, group), 1);
+    let area = |app: &App| {
+        let g = app.doc().find_shape(group).expect("group").clone();
+        let cells = tracedraw_core::live::evaluate(&g).below;
+        tracedraw_core::geometry::Shape::bounding_box(&cells[0].page_path())
+    };
+    let b = area(&app);
+    assert!((b.x0 - 102.0).abs() < 0.1 && (b.x1 - 128.0).abs() < 0.1, "{b:?}");
+    // Twice as big about the top left corner: the square runs 100 to
+    // 160 and its lines stay 4 wide, so the fill runs 102 to 158.
+    let k = tracedraw_core::geometry::Affine::translate((100.0, 100.0))
+        * tracedraw_core::geometry::Affine::scale(2.0)
+        * tracedraw_core::geometry::Affine::translate((-100.0, -100.0));
+    app.run(tracedraw_core::Command::TransformShapes {
+        shapes: vec![group],
+        transform: k,
+    });
+    let b = area(&app);
+    assert!((b.x0 - 102.0).abs() < 0.1 && (b.x1 - 158.0).abs() < 0.1, "{b:?}");
+}
+
 /// #5165: a wide line of a live fill's group moved past the point the
 /// area was clicked at: the fill stays in what is left of its area while
 /// the lines still close it, and one undo brings the line and the fill
