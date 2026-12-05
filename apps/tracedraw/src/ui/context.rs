@@ -304,9 +304,44 @@ fn guide_menu(app: &mut App, ui: &mut Ui, close: &mut bool) {
     }
 }
 
+/// A misspelled word under the right click of a text being typed, with
+/// Underline misspelled words on (#4539): the dictionaries' suggestions,
+/// each replacing the word, then Add to Dictionary.
+fn spelling_items(app: &mut App, ui: &mut Ui, close: &mut bool) {
+    let p = app.context_menu.map(|(_, p)| p);
+    let Some((a, b, word)) = app.misspelled_word_under(p) else {
+        return;
+    };
+    let suggestions = crate::spell::suggest(&word);
+    if suggestions.is_empty() {
+        ui.add_enabled(
+            false,
+            egui::Button::new(crate::i18n::tr("writing.no_suggestions")).frame(false),
+        );
+    }
+    for s in suggestions.iter().take(6) {
+        if ui
+            .add(egui::Button::new(egui::RichText::new(s).strong()).frame(false))
+            .clicked()
+        {
+            app.replace_typed_word(a, b, s);
+            *close = true;
+        }
+    }
+    if ui
+        .add(egui::Button::new(crate::i18n::tr("dialog.add_to_dictionary")).frame(false))
+        .clicked()
+    {
+        crate::spell::add_user_word(&word);
+        *close = true;
+    }
+    sep(ui);
+}
+
 /// Right-click while a text is being edited: the editing commands act on
 /// its characters (#1377), and the Properties docker.
 pub(crate) fn text_edit_menu(app: &mut App, ui: &mut Ui, close: &mut bool) {
+    spelling_items(app, ui, close);
     let picked = app.text_selection_active();
     crate::ui::context_menu_filter::ordered_menu! { ui;
         "menu.edit.undo" => {

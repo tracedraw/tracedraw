@@ -841,6 +841,12 @@ fn font_list_with(
     (pick, live)
 }
 
+/// Who owns a font preview: the list `id_salt` in this place of the
+/// window, so two bars showing the same list never end each other's.
+fn list_owner(ui: &Ui, id_salt: &str) -> String {
+    format!("{id_salt}#{:?}", ui.make_persistent_id(("font_list", id_salt)))
+}
+
 /// A font list for the text settings (`app.text_font`, bold and
 /// italic); true when they changed. While it is open, the selected text
 /// shows the family under the pointer (#370).
@@ -851,8 +857,11 @@ pub fn text_font_list(app: &mut App, ui: &mut Ui, id_salt: &str, width: f32) -> 
     let wheel = app.has_text_target() || id_salt == "options_default_font";
     let (pick, live) = font_list_with(app, ui, id_salt, &current, width, wheel);
     // Only the lists that set the text's font preview it; the one that
-    // owns the preview ends it when it closes.
-    let owner = id_salt.to_string();
+    // owns the preview ends it when it closes. The owner is this list
+    // where it stands: the property bar and the Text toolbar both show
+    // "propbar_font", and the closed one ended the open one's preview at
+    // every frame, so the text flickered between the two fonts (#5166).
+    let owner = list_owner(ui, id_salt);
     // The default font in Options is a setting, not the selection's.
     let live = live.filter(|_| id_salt != "options_default_font");
     if pick.is_some() {
@@ -2835,5 +2844,61 @@ mod live_tests {
         app.preview_text("propbar_font", Some(LiveText::Font(pick)));
         assert!(app.live_font.is_none());
         assert_eq!(text_of(&app, id).0, font);
+    }
+
+    /// The property bar and the Text toolbar both show the font list: the
+    /// closed one leaves the preview of the open one alone, where it ended
+    /// it at every frame and the text flickered between the fonts (#5166).
+    #[test]
+    fn a_closed_font_list_leaves_the_open_ones_preview() {
+        let mut app = App::headless();
+        app.start_text(Point::new(20.0, 50.0), None);
+        app.text_insert("Preview");
+        app.finish_text();
+        let id = *app.selection.first().expect("text");
+        app.select(vec![id]);
+        let ctx = crate::theme::ui_context();
+        let mut owners = Vec::new();
+        let mut frame = |app: &mut App, bars: &[(&str, f32)], owners: &mut Vec<String>| {
+            let mut out = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(800.0, 600.0),
+                    )),
+                    ..Default::default()
+                },
+                |ui| {
+                    for (bar, y) in bars {
+                        egui::Area::new(egui::Id::new(bar))
+                            .fixed_pos(egui::pos2(10.0, *y))
+                            .show(ui.ctx(), |ui| {
+                                owners.push(list_owner(ui, "propbar_font"));
+                                text_font_list(app, ui, "propbar_font", 180.0);
+                            });
+                    }
+                },
+            );
+            out.textures_delta.clear();
+        };
+        let both = [("property_bar", 10.0), ("text_toolbar", 60.0)];
+        frame(&mut app, &both, &mut owners);
+        assert_eq!(owners.len(), 2);
+        assert_ne!(owners[0], owners[1], "each bar's list owns its preview");
+        // The property bar's list points at a family.
+        let pick = FontPick {
+            family: "Preview Family".into(),
+            style: None,
+        };
+        app.preview_text(&owners[0], Some(LiveText::Font(pick)));
+        assert_eq!(text_of(&app, id).0, "Preview Family");
+        // A frame of the Text toolbar, whose list stays closed: the
+        // preview is still there.
+        let mut ignored = Vec::new();
+        frame(&mut app, &both[1..], &mut ignored);
+        assert_eq!(text_of(&app, id).0, "Preview Family");
+        // The property bar's own list, closed, ends it.
+        frame(&mut app, &both[..1], &mut ignored);
+        assert!(app.live_font.is_none());
     }
 }

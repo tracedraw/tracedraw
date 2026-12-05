@@ -6,6 +6,13 @@ full, row-by-row status.
 
 ## Unreleased
 
+- Spelling: Options > Spelling > Underline misspelled words while typing (off by default) puts a red wavy line under unknown words while a text is edited; right-click one for suggestions or Add to Dictionary. The dictionary download lists Spanish for Mexico, Argentina, Colombia, Chile, Peru, Venezuela, Ecuador, Uruguay and the United States (#4539).
+- Tabs: when the drawing tabs are longer than the window, a button at their right lists every open drawing to switch to; the page counter in the status bar lists the pages to go to with a click (#5132).
+- Mesh and colour points: the chosen point shows a colour button beside it on the drawing, and the chosen stop of the fountain fill editor is highlighted; the colours picked in one drag are one undo step (#5128).
+- Outline: an arrowhead size box beside each arrowhead list, and Options > Display > Preview arrowheads under the pointer (off by default) shows the pointed arrowhead on the selected line while the list is open (#5097).
+- Shape builder: Fill and Outline swatches on its bar give the shapes it builds their own colours (#4981).
+- Linux AppImage: the TraceDraw file type is registered for the desktop, as in the other packages (#5161).
+- Text: the font preview of the property bar no longer flickers when the Text toolbar is open too; each list ended the other's preview at every frame (#5166).
 - Effects > Texture: Plastic and Etching show on photos and soft pictures. Their relief was measured on a fixed scale, so a picture's gentle slopes stayed under one shade of difference and the effects seemed to do nothing; the relief is now measured against the picture's own slopes, and Etching cuts the picture's dark parts into the plate (discussion #4341).
 - Text: a number, quote mark or bracket set in another font or colour between Persian or Arabic words sits where it belongs, as when the text is one style; the direction comes from the whole paragraph (#5249).
 - Options > Appearance: Effect rows alike gives the effect rows of the Properties panel one look: buttons at the right, clear of the scroll bar, an eye and a remove button for the layer effects applied and an add button for the others; off by default (#5223).
