@@ -1022,6 +1022,21 @@ impl App {
         true
     }
 
+    /// Document Setup > Delete All (D#3916): every guideline shown (the
+    /// page's own, or the master page's when those are edited) goes, but
+    /// the locked ones; one undo step.
+    pub fn delete_all_page_guides(&mut self) {
+        let all = self.page_guides();
+        let kept: Vec<Guide> = all.iter().filter(|g| g.locked).cloned().collect();
+        if kept.len() != all.len() {
+            self.set_guides(kept, "Delete All Guidelines");
+            self.selected_guides.clear();
+            self.guide_rotate = None;
+        } else if !all.is_empty() {
+            self.status = crate::i18n::tr("status.guideline_locked");
+        }
+    }
+
     /// Delete every guideline of one kind on the page (the Guidelines
     /// docker's Clear): horizontal, vertical or angled. Locked ones stay
     /// (#1385); with only locked ones of the kind the status bar says so.

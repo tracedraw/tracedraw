@@ -1522,6 +1522,8 @@ pub struct App {
     pub last_collage: crate::ui::collage::Collage,
     /// The Serial Numbers settings used last.
     pub last_serials: crate::ui::serials::Serials,
+    /// Text > Number in Sequence's last settings (D#4344).
+    pub last_number_texts: crate::number_texts::NumberTexts,
     /// The settings of the chart inserted last.
     pub last_chart: Option<crate::chart::ChartSpec>,
     pub blend_steps: u32,
@@ -3814,6 +3816,7 @@ impl App {
             last_contact_sheet: Default::default(),
             last_collage: Default::default(),
             last_serials: Default::default(),
+            last_number_texts: Default::default(),
             last_chart: None,
             blend_steps: 20,
             blend_options: Default::default(),
@@ -8511,6 +8514,13 @@ impl App {
     }
 
     pub fn start_text(&mut self, at: Point, frame: Option<Size>) {
+        self.start_text_in(at, frame, None);
+    }
+
+    /// [`App::start_text`]; with `inside`, the new paragraph frame's lines
+    /// keep inside that closed shape's outline (Put Text Inside Shape,
+    /// D#3238).
+    pub fn start_text_in(&mut self, at: Point, frame: Option<Size>, inside: Option<ShapeId>) {
         self.finish_text();
         self.bar_to_new_text_style();
         let span = TextSpan {
@@ -8520,6 +8530,7 @@ impl App {
         };
         let mut para = tracedraw_core::ParagraphStyle::default();
         para.hyphenate = self.text_hyphenation;
+        para.inside = inside;
         let clean_rev = self.engine.revision();
         let before = self.engine.last_step_id();
         if let Some(id) = self.new_shape(ShapeKind::Text {

@@ -4798,6 +4798,96 @@ impl App {
         near.then_some(s.id)
     }
 
+    /// With Options > Text > "A Text tool click inside a closed shape
+    /// types inside it" on (D#3238), the closed shape whose inside is at
+    /// `p`, away from its outline (there the text goes along the path):
+    /// the topmost such object on the page, filled or not, that is not a
+    /// text, a picture, a group or a clip frame.
+    pub fn text_tool_inside_at(&self, p: Point) -> Option<ShapeId> {
+        use tracedraw_core::geometry::Shape as _;
+        if !self.settings.text_click_inside_shape || self.text_tool_path_at(p).is_some() {
+            return None;
+        }
+        // Over a text a click edits that text.
+        if self.hit_test(p).is_some_and(|h| {
+            matches!(self.doc().find_shape(h).map(|s| &s.kind), Some(ShapeKind::Text { .. }))
+        }) {
+            return None;
+        }
+        for layer in self.page_layers().iter().rev() {
+            if !layer.visible || layer.locked {
+                continue;
+            }
+            for s in layer.shapes.iter().rev() {
+                if !s.visible
+                    || s.locked
+                    || matches!(
+                        s.kind,
+                        ShapeKind::Text { .. }
+                            | ShapeKind::Bitmap { .. }
+                            | ShapeKind::Group { .. }
+                            | ShapeKind::ClipFrame { .. }
+                            | ShapeKind::Table(_)
+                    )
+                {
+                    continue;
+                }
+                if !s.bounds().contains(p) {
+                    continue;
+                }
+                let path = s.page_path();
+                let closed = path
+                    .elements()
+                    .iter()
+                    .any(|e| matches!(e, tracedraw_core::geometry::PathEl::ClosePath));
+                if closed && path.winding(p) != 0 {
+                    return Some(s.id);
+                }
+            }
+        }
+        None
+    }
+
+    /// The Text tool clicked inside a closed shape (D#3238, with the
+    /// option on): typing goes on in the text already put inside it, or
+    /// in a new paragraph frame the size of the shape whose lines keep
+    /// inside its outline, as Put Text Inside Shape makes it. True when
+    /// it did.
+    pub fn start_text_inside_shape_at(&mut self, p: Point) -> bool {
+        let Some(id) = self.text_tool_inside_at(p) else {
+            return false;
+        };
+        let held = self.page_layers().iter().flat_map(|l| l.shapes.iter()).find_map(|s| {
+            matches!(&s.kind, ShapeKind::Text { frame: Some(_), para, .. } if para.inside == Some(id))
+                .then_some(s.id)
+        });
+        if let Some(text) = held {
+            if self.text_edit.as_ref().is_some_and(|t| t.shape == text) {
+                return true;
+            }
+            if self.text_edit.is_some() {
+                self.finish_text();
+            }
+            self.begin_text_edit(text);
+            return true;
+        }
+        let Some(room) = self.doc().shape_on_page(id).map(|s| {
+            use tracedraw_core::geometry::Shape as _;
+            s.page_path().bounding_box()
+        }) else {
+            return false;
+        };
+        if !(room.width() > 0.0 && room.height() > 0.0) {
+            return false;
+        }
+        self.start_text_in(
+            Point::new(room.x0, room.y0),
+            Some(tracedraw_core::geometry::Size::new(room.width(), room.height())),
+            Some(id),
+        );
+        true
+    }
+
     /// The Text tool clicked on the outline of a path (not a text): a new
     /// text starts on that path. True when it did.
     pub fn start_text_on_path_at(&mut self, p: Point) -> bool {
@@ -9519,6 +9609,50 @@ mod tests {
         assert!((b.x0 - 10.0).abs() < 1.5, "{b:?}");
         assert!(b.y0 > 49.0 && b.y0 < 51.0, "{b:?}");
         assert!(b.height() < 8.0 && b.width() > b.height(), "{b:?}");
+    }
+
+    /// D#3238: with the option on, a Text tool click inside a closed shape
+    /// (unfilled too) starts a paragraph text inside it; a click on its
+    /// outline still types along it, and with the option off the click
+    /// inside starts a plain text as before.
+    #[test]
+    fn a_text_tool_click_inside_a_closed_shape_types_inside_it() {
+        let mut app = App::headless();
+        let e = app
+            .new_shape(ShapeKind::Ellipse {
+                rect: tracedraw_core::geometry::Rect::new(40.0, 100.0, 140.0, 160.0),
+                arc: None,
+            })
+            .expect("ellipse");
+        app.apply_fill(Fill::None);
+        app.selection.clear();
+        app.set_tool(crate::tools::Tool::Text);
+        let inside = Point::new(90.0, 130.0);
+        assert_eq!(app.text_tool_inside_at(inside), None, "off by default");
+        app.settings.text_click_inside_shape = true;
+        assert_eq!(app.text_tool_inside_at(inside), Some(e));
+        assert_eq!(app.text_tool_inside_at(Point::new(90.0, 160.0)), None, "the outline");
+        assert_eq!(app.text_tool_inside_at(Point::new(41.0, 101.0)), None, "the box's corner");
+        assert!(app.start_text_inside_shape_at(inside));
+        let t = app.text_edit.as_ref().map(|te| te.shape).expect("editing");
+        let Some(ShapeKind::Text { frame, para, .. }) = app.doc().find_shape(t).map(|s| s.kind.clone())
+        else {
+            panic!("a text");
+        };
+        assert_eq!(para.inside, Some(e));
+        let f = frame.expect("a paragraph frame");
+        assert!((f.width - 100.0).abs() < 1e-6 && (f.height - 60.0).abs() < 1e-6, "{f:?}");
+        // Typed into, then clicked inside again: the same text goes on.
+        app.text_insert("Hello");
+        app.finish_text();
+        assert!(app.doc().find_shape(t).is_some(), "the typed text stays");
+        // A click on its letters edits it, a click elsewhere inside the
+        // shape goes into it too.
+        for at in [inside, Point::new(90.0, 104.0), Point::new(90.0, 156.0)] {
+            app.finish_text();
+            assert!(app.begin_text_edit_at(at) || app.start_text_inside_shape_at(at), "{at:?}");
+            assert_eq!(app.text_edit.as_ref().map(|te| te.shape), Some(t), "{at:?}");
+        }
     }
 
     /// #3864: the Text tool over the outline of a path inside a group

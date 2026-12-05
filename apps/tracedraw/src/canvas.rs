@@ -2957,6 +2957,7 @@ fn draw_along_path(app: &App, painter: &Painter, start: Point, current: Point) {
 /// drag colour, with a word by the pointer saying what a click does.
 fn draw_text_tool_path_hover(app: &App, painter: &Painter, p: Point) {
     let Some(id) = app.text_tool_path_at(p) else {
+        draw_text_tool_inside_hover(app, painter, p);
         return;
     };
     let Some(s) = app.doc().find_shape(id) else {
@@ -2972,6 +2973,30 @@ fn draw_text_tool_path_hover(app: &App, painter: &Painter, p: Point) {
         app.view.to_screen(p) + egui::vec2(12.0, 14.0),
         egui::Align2::LEFT_TOP,
         crate::i18n::tr("canvas.type_along_path"),
+        egui::FontId::proportional(11.0),
+        Tokens::DRAG_OUTLINE,
+    );
+}
+
+/// The closed shape a Text tool click would type inside (D#3238, with
+/// the option on), outlined in the drag colour, with a word by the
+/// pointer saying so.
+fn draw_text_tool_inside_hover(app: &App, painter: &Painter, p: Point) {
+    let Some(id) = app.text_tool_inside_at(p) else {
+        return;
+    };
+    let Some(s) = app.doc().find_shape(id) else {
+        return;
+    };
+    for (pts, closed) in flatten(&s.page_path(), &app.view) {
+        if pts.len() > 1 {
+            haloed_polyline(painter, &pts, closed, Tokens::DRAG_OUTLINE);
+        }
+    }
+    painter.text(
+        app.view.to_screen(p) + egui::vec2(12.0, 14.0),
+        egui::Align2::LEFT_TOP,
+        crate::i18n::tr("canvas.type_inside_shape"),
         egui::FontId::proportional(11.0),
         Tokens::DRAG_OUTLINE,
     );

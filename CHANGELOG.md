@@ -118,6 +118,12 @@ full, row-by-row status.
 - Blend along a path: New path takes the start and end objects onto the curve, one at each end, and groups the blend with the curve, so they move as one and the group stays selected and editable from the Blend bar and panel; the blend follows the curve when its nodes are edited; a double click on a blend's steps or on that group brings back the Blend tool's object and colour acceleration guide (#5039).
 - Blend: a fountain fill blended into a flat colour, or into a fountain of another kind or number of colours, gives steps shaded by fountains part way between the two ends instead of flat colours (#5039).
 - Palettes: Window > Color Palettes > Import Palette Library (also under New Palette in the Palette Manager) adds palette files one already owns, several at once, and keeps a copy in TraceDraw's palettes folder so they stay listed after a restart; color books (.acb) and .cpl palettes now open too, their spot colors named with the book's prefix and suffix and kept as spot inks; .ase files are saved with their CMYK, gray and spot colors (Palette Editor > Save As); a .acb, .cpl, .aco or .xml palette is never written over when its colors are edited (#4803).
+- Scripts and the MCP server: objects go into a clip frame and come out again from a script (PlaceInsideFrame, ExtractFromFrame, FitToFrame, Layer.CreateClipFrame), a frame's contents are read with FrameContents and Children, IsInsideFrame and FrameShape say where an object sits, and document_info lists each clip frame's contents (D#5190).
+- Options > Customization > Commands: Space can be a shortcut lets Space and Shift+Space run a command of your choice instead of switching to the Pick tool; off by default (D#5056).
+- Document Setup > Guidelines: Delete, Delete All, the Delete key, Ctrl+A and an Undo and Redo of the guideline changes made in the dialog, under the list of the page's guidelines (D#3916).
+- Interactive Fill: the color picker of a gradient node's swatch has the node's transparency at its bottom, so color and transparency are set in one panel (D#4098).
+- Text > Number in Sequence numbers the selected texts in a run, along the rows or down the columns, replacing the last digits of each text (D#4344).
+- Options > Text > Paragraph Text: a Text tool click inside a closed shape types inside it, the lines kept inside the outline; the shape lights up under the pointer first. Off by default (D#3238).
 
 ## 0.58.0 (2026-12-04)
 

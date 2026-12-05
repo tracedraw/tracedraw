@@ -505,6 +505,39 @@ pub fn color_button(ui: &mut Ui, c: &mut Color) -> bool {
     picker_popup(ui, id, swatch, c, resp.clicked())
 }
 
+/// [`color_button`] whose picker also holds a transparency slider at its
+/// bottom (0 % opaque, 100 % clear), so a gradient node's colour and
+/// transparency are set in one panel (D#4098). Returns whether the
+/// colour changed and whether the transparency did.
+pub fn color_button_with_transparency(
+    ui: &mut Ui,
+    c: &mut Color,
+    transparency: &mut f64,
+) -> (bool, bool) {
+    let (swatch, resp) = ui.allocate_exact_size(Vec2::new(40.0, 18.0), Sense::click());
+    let resp = resp.rich_tip(crate::ui::tips::keyed("color_picker.button"));
+    let id = resp.id.with("color_picker");
+    let [r, g, b] = c.to_rgb8();
+    ui.painter()
+        .rect_filled(swatch.shrink(1.0), 2.0, Color32::from_rgb(r, g, b));
+    ui.painter().rect_stroke(
+        swatch,
+        2.0,
+        Stroke::new(1.0, Tokens::control_border()),
+        egui::StrokeKind::Inside,
+    );
+    let mut alpha_changed = false;
+    let changed = picker_popup_with(
+        ui,
+        id,
+        swatch,
+        c,
+        resp.clicked(),
+        Some((transparency, &mut alpha_changed)),
+    );
+    (changed, alpha_changed)
+}
+
 /// Open picker `id` for `c` (it shows where [`picker_beside`] draws it).
 pub fn open_picker(ctx: &egui::Context, id: Id, c: Color) {
     ctx.data_mut(|d| {
@@ -536,6 +569,19 @@ pub fn picker_beside(ui: &mut Ui, id: Id, anchor: Rect, c: &mut Color) -> bool {
 
 /// The popup of picker `id` beside `swatch`; `clicked` opens or closes it.
 fn picker_popup(ui: &mut Ui, id: Id, swatch: Rect, c: &mut Color, clicked: bool) -> bool {
+    picker_popup_with(ui, id, swatch, c, clicked, None)
+}
+
+/// [`picker_popup`], with a transparency slider under the colour when
+/// `alpha` holds one (its value and whether it changed).
+fn picker_popup_with(
+    ui: &mut Ui,
+    id: Id,
+    swatch: Rect,
+    c: &mut Color,
+    clicked: bool,
+    mut alpha: Option<(&mut f64, &mut bool)>,
+) -> bool {
     let mut open = ui.data(|d| d.get_temp::<Open>(id));
     // A colour its eyedropper asked for, picked from the drawing.
     let mut changed = false;
@@ -613,6 +659,30 @@ fn picker_popup(ui: &mut Ui, id: Id, swatch: Rect, c: &mut Color, clicked: bool)
                     if harmony_row(ui, id, c, &mut st.harmony) {
                         st.hue = viewer_point(*c).0;
                         changed = true;
+                    }
+                    if let Some((t, t_changed)) = alpha.as_mut() {
+                        ui.add_space(4.0);
+                        ui.horizontal(|ui| {
+                            ui.label(
+                                egui::RichText::new(tr("toolbar.node_transparency"))
+                                    .color(Tokens::text_dim())
+                                    .size(11.0),
+                            );
+                            if ui
+                                .add(
+                                    crate::ui::Slider::new(&mut **t, 0.0..=100.0)
+                                        .suffix(" %")
+                                        .fixed_decimals(0),
+                                )
+                                .rich_tip(crate::ui::tips::pair(
+                                    "toolbar.node_transparency",
+                                    "toolbar.node_transparency_desc",
+                                ))
+                                .changed()
+                            {
+                                **t_changed = true;
+                            }
+                        });
                     }
                 });
             });

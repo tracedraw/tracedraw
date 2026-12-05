@@ -1546,6 +1546,8 @@ pub enum Dialog {
     /// Text > Text Height (#4094): the height of the text's capitals, in
     /// the drawing's units.
     TextHeight { height: f64 },
+    /// Text > Number in Sequence (D#4344).
+    NumberTexts(crate::number_texts::NumberTexts),
     /// Object > Outline Offset (#2622): the distance, in the drawing's
     /// units, and whether the new outline goes outside or inside.
     /// Bitmaps > Scale to Known Size (#4215).
@@ -3367,6 +3369,7 @@ pub fn show(app: &mut App, ctx: &Context) {
         }
         Dialog::EditFill(st) => crate::ui::edit_fill::dialog(app, ctx, st, &mut close),
         Dialog::TextHeight { height } => crate::text_height::dialog(app, ctx, height, &mut close),
+        Dialog::NumberTexts(st) => crate::number_texts::dialog(app, ctx, st, &mut close),
         Dialog::PdfText(st) => crate::ui::pdf_import_dialog::dialog(app, ctx, st, &mut close),
         Dialog::PdfPages(st) => crate::ui::pdf_pages::dialog(app, ctx, st, &mut close),
         Dialog::OldCdrVersion { version } => {
@@ -11250,6 +11253,7 @@ pub(crate) mod tests {
             Dialog::ContactSheet(Default::default()),
             Dialog::Collage(Default::default()),
             Dialog::Serials(Default::default()),
+            Dialog::NumberTexts(Default::default()),
             Dialog::Chart(Default::default()),
             Dialog::Pins(Default::default()),
             Dialog::ConvertToBitmap(crate::bitmap_modes::ConvertOptions {

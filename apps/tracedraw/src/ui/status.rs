@@ -60,6 +60,14 @@ pub fn tool_hint(app: &App) -> String {
     {
         return tr("status_hint.text_on_path");
     }
+    // Inside a closed shape, with the option on, it types inside (D#3238).
+    if app.tool == Tool::Text
+        && app
+            .pointer_page
+            .is_some_and(|p| app.text_tool_inside_at(p).is_some())
+    {
+        return tr("status_hint.text_inside_shape");
+    }
     let hint = tool_hint_for(app.tool, app.selection.is_empty());
     if !app.tool.is_shaping_brush() {
         return hint;

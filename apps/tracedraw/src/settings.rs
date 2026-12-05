@@ -830,6 +830,12 @@ pub struct Settings {
     /// and gaps can be clicked (#4956). Off by default.
     #[serde(default)]
     pub text_on_letters: bool,
+    /// Options > Text > Paragraph Text: a Text tool click inside a closed
+    /// shape (away from its outline) starts a paragraph text inside the
+    /// shape, its lines kept inside the outline, as Put Text Inside Shape
+    /// makes it (D#3238). Off by default: the click starts a text there.
+    #[serde(default)]
+    pub text_click_inside_shape: bool,
     /// Options > TraceDraw > Edit: how visible the objects outside the
     /// one in focus stay, in percent.
     #[serde(default = "default_focus_visibility")]
@@ -1011,6 +1017,13 @@ pub struct Settings {
     /// to notch, a little longer (off by default, #5178).
     #[serde(default)]
     pub eased_zoom: bool,
+    /// Options > Customization > Commands > Space can be a shortcut: plain
+    /// Space (and Shift+Space) can be given to a command; given to one,
+    /// it runs that command instead of switching to the Pick tool (off by
+    /// default, D#5056). It still finishes a curve being drawn and drops
+    /// a copy during a move.
+    #[serde(default)]
+    pub space_shortcut: bool,
     /// Options > Zoom, Pan: going to another page shows the same part of
     /// it, at the same zoom, as the page left (the top right corner of
     /// page 1 gives the top right corner of page 2); off (the default),
@@ -3094,6 +3107,7 @@ impl Default for Settings {
             default_tab_mm: default_tab_spacing(),
             treat_all_filled: true,
             text_on_letters: false,
+            text_click_inside_shape: false,
             focus_visibility: default_focus_visibility(),
             focus_double_click: true,
             comment_author: String::new(),
@@ -3134,6 +3148,7 @@ impl Default for Settings {
             ctrl_wheel_zooms: false,
             smooth_zoom: true,
             eased_zoom: false,
+            space_shortcut: false,
             // Going to another page keeps the view (#4878, #4538).
             same_view_on_every_page: true,
             light_zoom: false,

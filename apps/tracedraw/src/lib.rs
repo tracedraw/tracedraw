@@ -192,6 +192,7 @@ mod media;
 mod mesh_tool;
 mod color_points;
 mod text_curve;
+mod number_texts;
 mod text_height;
 mod blur_bar;
 mod trace_sketch;

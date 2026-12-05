@@ -2887,6 +2887,16 @@ fn paragraph_text_tab(app: &mut App, ui: &mut Ui) {
             "menu.text.use_hyphenation",
             "menu.text.use_hyphenation_tip",
         ));
+    // A Text tool click inside a closed shape types inside it (D#3238,
+    // off at first).
+    ui.checkbox(
+        &mut app.settings.text_click_inside_shape,
+        tr("options.text_click_inside_shape"),
+    )
+    .rich_tip(crate::ui::tips::pair(
+        "options.text_click_inside_shape",
+        "options.text_click_inside_shape_tip",
+    ));
     // Where a tab goes in a paragraph with no stops of its own (#1852).
     grid("default_tab_spacing").show(ui, |ui| {
         row_label(ui, &tr("options.default_tab_spacing"));
@@ -4816,6 +4826,13 @@ fn current_keys(app: &App, c: &CommandItem) -> Vec<String> {
 /// Shortcut Keys: the key waiting for a press, the current keys with
 /// Delete, and Reset All.
 fn command_keys(app: &mut App, ui: &mut Ui, c: &CommandItem) {
+    // Plain Space as a shortcut (D#5056, off at first): it then runs
+    // its command instead of switching to the Pick tool.
+    ui.checkbox(&mut app.settings.space_shortcut, tr("options.space_shortcut"))
+        .rich_tip(crate::ui::tips::pair(
+            "options.space_shortcut",
+            "options.space_shortcut_tip",
+        ));
     ui.label(tr("options.new_shortcut"));
     let capturing = app.shortcut_editor.capture.as_deref() == Some(c.id.as_str());
     let text = if capturing {
@@ -5053,7 +5070,7 @@ fn capture_keys(app: &mut App, ui: &mut Ui) {
         app.shortcut_editor.capture = None;
         return;
     }
-    if crate::shortcuts::allowed(mods, key) {
+    if crate::shortcuts::allowed_with(mods, key, app.settings.space_shortcut) {
         let text = crate::shortcuts::format(mods, key);
         // Keys another command has: which one is said, and they are
         // given only on Assign Anyway (#4974).

@@ -1538,6 +1538,15 @@ stand-in next to each missing family: "Arial (Liberation Sans)".
   a number after the others, blank lines last, the sort stable. Lines
   are split at `\n`; each keeps its spans, so its formatting and its
   paragraph format go with it. No undo step when no line moves.
+- Text > Number in Sequence... (D#4344, `number_texts.rs`): the selected
+  texts, and the texts inside selected groups, numbered start, start +
+  step, ... in reading order: rows from the top (two texts share a row
+  when the second's middle is above the first one's bottom), each left
+  to right, or columns from the left, each top to bottom. In each text
+  the last run of ASCII digits is replaced by the number, padded with
+  zeros to the digits asked for, in the style of the run's first digit;
+  a text without digits gets the number at the end of its last span.
+  One undo step for all of them.
 
 ## Checks
 

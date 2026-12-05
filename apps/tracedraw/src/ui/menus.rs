@@ -415,6 +415,7 @@ pub const NEW_IN_THIS_VERSION: &[&str] = &[
     "menu.text.sort_z_a",
     "menu.text.sort_numbers_up",
     "menu.text.sort_numbers_down",
+    "menu.text.number_texts",
     // Table: Edit in a spreadsheet program.
     "menu.table",
     "menu.table.edit_in_spreadsheet",
@@ -6134,6 +6135,10 @@ fn text_menu(app: &mut App, ui: &mut Ui) {
     // The size as the height of the capitals (#4094).
     if item(ui, "menu.text.text_height", "", is_text) {
         app.open_text_height();
+    }
+    // The selected texts numbered in a run, as they lie (D#4344).
+    if item(ui, "menu.text.number_texts", "", !app.selection.is_empty()) {
+        app.open_number_texts();
     }
     // The lines of the text in order, each command with a key of its own
     // (#4078).

@@ -275,6 +275,15 @@ class Shape {
   get LabelSize() { const s = __call('dimension_style', {id:this.id}); return s ? s.text_size : null; }
   set LabelSize(v) { this.SetDimensionStyle({text_size:Number(v)}); }
   get Children() { return __call('shape_children', {id:this.id}).children.map(c => Object.assign(new Shape(c.id), {IsText:c.is_text, ChildType:c.type, Box:c.bbox})); }
+  // Clip frames (Object > Clip to Frame): put this object into a frame,
+  // take it out again, read what a frame holds and where an object sits.
+  PlaceInsideFrame(frame, centered) { __call('place_inside_frame', {ids:[this.id], frame:frame.id, centered:!!centered}); return new Shape(frame.id); }
+  ExtractFromFrame() { return __call('extract_from_frame', {id:this.id}).ids.map(i => new Shape(i)); }
+  get IsClipFrame() { return __call('frame_info', {id:this.id}).is_frame; }
+  get FrameContents() { return __call('frame_info', {id:this.id}).contents.map(i => new Shape(i)); }
+  get IsInsideFrame() { return __call('frame_info', {id:this.id}).parent !== null; }
+  get FrameShape() { const p = __call('frame_info', {id:this.id}).parent; return p === null ? null : new Shape(p); }
+  FitToFrame(mode) { __call('fit_to_frame', {id:this.id, mode:mode||'proportional'}); }
   CreateSymbol(name) { return __call('create_symbol', {ids:[this.id], name:name||''}); }
   // Every group that draws the same as this one (text aside) becomes an
   // instance of one symbol; groups with text keep it editable.
@@ -356,6 +365,7 @@ class ShapeRange {
   DistributeSpacingHorizontally() { this.Distribute('spacing_h'); }
   DistributeSpacingVertically() { this.Distribute('spacing_v'); }
   CreateSelection() { __call('select', {ids:this.ids, add:false}); }
+  PlaceInsideFrame(frame, centered) { __call('place_inside_frame', {ids:this.ids, frame:frame.id, centered:!!centered}); return new Shape(frame.id); }
   // The dimensions among these objects take the style's settings (#4026).
   SetDimensionStyle(style) { return __call('set_dimension_style', {ids:this.ids, style:style}).count; }
   set LabelSize(v) { this.SetDimensionStyle({text_size:Number(v)}); }
@@ -396,6 +406,7 @@ class Layer {
   CreateCurveSegment(points) { return this.CreateCurve(points, false); }
   CreatePath(d) { return new Shape(__call('create_path', {layer:this.id, d:d}).id); }
   ImportBitmap(path) { return new Shape(__call('import_bitmap', {layer:this.id, path:path}).id); }
+  CreateClipFrame(x, y, w, h) { return new Shape(__call('create_clip_frame', {layer:this.id, x:x, y:y, w:w, h:h}).id); }
   CreateLinearDimension(kind, x1, y1, x2, y2, tx, ty) { return new Shape(__call('create_dimension', {layer:this.id, kind:kind, x1:x1, y1:y1, x2:x2, y2:y2, tx:tx, ty:ty}).id); }
   CreateParallelDimension(x1, y1, x2, y2, tx, ty) { return this.CreateLinearDimension('parallel', x1, y1, x2, y2, tx, ty); }
   CreateHorizontalDimension(x1, y1, x2, y2, tx, ty) { return this.CreateLinearDimension('horizontal', x1, y1, x2, y2, tx, ty); }

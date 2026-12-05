@@ -3795,8 +3795,9 @@ impl App {
             if self.begin_text_edit_at(p) {
                 return;
             }
-            // On a path's outline the text starts on the path.
-            if !self.start_text_on_path_at(p) {
+            // On a path's outline the text starts on the path; inside a
+            // closed shape, with the option on, inside it (D#3238).
+            if !self.start_text_on_path_at(p) && !self.start_text_inside_shape_at(p) {
                 let p = self.snap_point(p);
                 self.start_text(p, None);
             }
@@ -3806,7 +3807,7 @@ impl App {
     /// With the Text tool, editing begins in the text at `p` (an
     /// artistic text or a paragraph frame, also inside a group, #2169),
     /// the caret where `p` is. False when no text lies there.
-    fn begin_text_edit_at(&mut self, p: Point) -> bool {
+    pub(crate) fn begin_text_edit_at(&mut self, p: Point) -> bool {
         let hit = self.hit_test(p);
         // A text inside a group or a grouped blend, warped by an
         // envelope or a perspective on the group or not (#2169).
@@ -5960,6 +5961,14 @@ impl App {
         // Customization > Commands) come first: they may take a built-in
         // shortcut over (#1595).
         for (key, mods) in &presses {
+            // Space given to a command (D#5056) still finishes the curve
+            // being drawn and drops a copy during a move.
+            if *key == Key::Space
+                && !(mods.command || mods.ctrl || mods.alt)
+                && (pointer_busy || self.curve.is_some())
+            {
+                continue;
+            }
             let text = crate::shortcuts::format(*mods, *key);
             let Some(id) = self.own_shortcut(&text) else {
                 continue;
@@ -7107,6 +7116,27 @@ mod paste_shortcut_tests {
             }],
             ..Default::default()
         }
+    }
+
+    /// D#5056: Space given to a command runs it, and the tool stays.
+    #[test]
+    fn space_given_to_a_command_runs_it() {
+        let ctx = egui::Context::default();
+        let mut app = App::headless();
+        app.canvas_rect = egui::Rect::from_min_max(egui::pos2(50.0, 50.0), egui::pos2(850.0, 650.0));
+        app.settings.space_shortcut = true;
+        app.settings.shortcuts = vec![("menu.view.zoom_selected".into(), "Space".into())];
+        app.set_tool(Tool::Rectangle);
+        frame(
+            &ctx,
+            &mut app,
+            vec![
+                key_event(Key::Space, true, Modifiers::NONE),
+                key_event(Key::Space, false, Modifiers::NONE),
+            ],
+        );
+        assert_eq!(app.pending_command.as_deref(), Some("menu.view.zoom_selected"));
+        assert_eq!(app.tool, Tool::Rectangle, "Space did not pick the Pick tool");
     }
 
     #[test]

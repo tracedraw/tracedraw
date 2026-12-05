@@ -933,14 +933,22 @@ pub fn node_bar(app: &mut App, ui: &mut egui::Ui) {
                 .show(ui, |ui| {
                     ui.horizontal(|ui| {
                         offset += crate::ui::color_picker::drag_strip(ui, egui::vec2(8.0, 18.0));
+                        // The picker holds the node's transparency too,
+                        // under the colour (D#4098).
                         if !mask {
-                            changed_color = crate::ui::color_picker::color_button(ui, &mut color);
+                            let (c, t) = crate::ui::color_picker::color_button_with_transparency(
+                                ui,
+                                &mut color,
+                                &mut transparency,
+                            );
+                            changed_color = c;
+                            changed_opacity |= t;
                         }
                         ui.label(
                             egui::RichText::new(crate::i18n::tr("toolbar.node_transparency"))
                                 .size(11.0),
                         );
-                        changed_opacity = ui
+                        changed_opacity |= ui
                             .add(
                                 crate::ui::Slider::new(&mut transparency, 0.0..=100.0)
                                     .suffix(" %")
