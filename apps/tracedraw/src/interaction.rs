@@ -3160,6 +3160,17 @@ impl App {
             // Alt+click on a clip frame: the object of its contents under
             // the pointer, without editing the frame (#4470); Alt+click
             // again digs on as below.
+            // Alt+click on one of several selected objects marks it as
+            // the key object, which stays put when aligning and spacing
+            // (#5033); a second Alt+click on it clears the mark.
+            if mods.alt && !mods.ctrl && !mods.shift && self.selection.len() >= 2 {
+                let top = self.pick_at(p);
+                if let Some(id) = top.filter(|id| self.selection.contains(id)) {
+                    if self.toggle_key_object(id) {
+                        return;
+                    }
+                }
+            }
             if mods.alt && !mods.ctrl && !mods.shift {
                 if let Some(id) = self.clip_content_at(p) {
                     self.select(vec![id]);
@@ -5146,6 +5157,14 @@ impl App {
                         .map(|(pen, st)| pen.freehand_widths(st.width))
                         .unwrap_or_default();
                     let joined = self.join_candidate().map(|c| c.id);
+                    // From the selected curve back to it: the stroke
+                    // changes it (#4852).
+                    if self.tool == Tool::Freehand
+                        && joined.is_none()
+                        && self.reshape_selected_with(&path)
+                    {
+                        return;
+                    }
                     if let Some(id) = self.add_drawn_line_with_widths(path, widths) {
                         if joined != Some(id) {
                             self.add_parallel_lines(id);
@@ -5489,6 +5508,10 @@ impl App {
             if let Some(id) = self.own_shortcut(&text) {
                 if id.starts_with("menu.") && id != crate::ui::NAVIGATOR_KEY {
                     self.pending_command = Some(id);
+                    return true;
+                }
+                if id.starts_with(crate::ui::propbar::BAR_COMMAND) {
+                    crate::ui::propbar::fire_bar_command(&id);
                     return true;
                 }
                 if let Some(t) = Tool::ALL.iter().find(|t| t.id() == id) {
@@ -5938,6 +5961,11 @@ impl App {
                 self.pending_command = Some(id);
                 return;
             }
+            // A property bar button (#5040).
+            if id.starts_with(crate::ui::propbar::BAR_COMMAND) {
+                crate::ui::propbar::fire_bar_command(&id);
+                return;
+            }
             if let Some(t) = Tool::ALL.iter().find(|t| t.id() == id) {
                 // A key held picks its tool once (#1502); W and K during a
                 // move say what a drop on a clip frame does and pick none.
@@ -6080,7 +6108,15 @@ impl App {
             self.export();
         }
         // File > Export with Options: the options whatever the setting.
-        if pressed(Key::E, cmd | Modifiers::SHIFT) {
+        // Unless the user gave the key to something else, such as the
+        // Color Eyedropper for quick colour capture (#5049).
+        if pressed(Key::E, cmd | Modifiers::SHIFT)
+            && !crate::shortcuts::taken_by_other(
+                &self.settings.shortcuts,
+                "Ctrl+Shift+E",
+                "menu.file.export_with_options",
+            )
+        {
             self.export_with_options();
         }
         if pressed(Key::I, cmd) {

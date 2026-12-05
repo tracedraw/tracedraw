@@ -1816,9 +1816,18 @@ fn toolbar_body(app: &mut App, ui: &mut Ui, bar: Bar) -> f32 {
 pub fn property_bar_body(app: &mut App, ui: &mut Ui) {
     let icons = app.settings.bars.property_icons;
     crate::ui::propbar::begin_bar_hint();
+    crate::ui::propbar::arm_bar_command();
     crate::ui::btn_icons::with_icons_only(icons, || {
         crate::ui::toolbar::property_bar(app, ui)
     });
+    // A shortcut of the user's for a bar button the bar does not show
+    // now, or that cannot run (#5040).
+    if let Some(id) = crate::ui::propbar::disarm_bar_command() {
+        app.status = crate::i18n::trf(
+            "status.command_unavailable",
+            &[("name", &crate::ui::propbar::bar_command_name(&id))],
+        );
+    }
     crate::ui::propbar::end_bar_hint();
 }
 

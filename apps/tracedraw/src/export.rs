@@ -721,15 +721,43 @@ fn page_file(
                         .ok_or("render failed")?;
                     let bytes = if ext == "jpg" {
                         tracedraw_io::cmyk_bitmap::cmyk_jpeg(w, h, &ink, st.quality, st.dpi, icc)
-                    } else if st.tiff_compression != 0 {
-                        // Compressed (#4802).
-                        encode_tiff((w, h), &ink, TiffPixels::Cmyk, st.dpi, st.tiff_compression, icc).ok()
                     } else {
-                        tracedraw_io::cmyk_bitmap::cmyk_tiff(w, h, &ink, st.dpi, icc)
+                        // One TIFF writer for every mode, compressed or
+                        // not, a BigTIFF past 4 GB (#4802, #5011).
+                        encode_tiff((w, h), &ink, TiffPixels::Cmyk, st.dpi, st.tiff_compression, icc).ok()
                     };
                     return bytes.ok_or_else(|| "CMYK encoding failed".to_string());
                 }
-                ExportColorMode::Gray if ext != "png" => {
+                // A large grey TIFF is drawn a strip at a time below
+                // (#5011).
+                ExportColorMode::Gray
+                    if ext != "png"
+                        && !(ext == "tif" && page_pixels(doc, pid, st.render_dpi()) > STREAMED_PIXELS) =>
+                {
+                    // A see-through grey TIFF keeps its alpha (#5011):
+                    // drawn on nothing, not on white.
+                    if ext == "tif" && st.transparent {
+                        let p = doc.page(pid).map_err(|e| e.to_string())?;
+                        let (w, h, view) = tracedraw_render::ViewTransform::whole_page(
+                            p.size.width,
+                            p.size.height,
+                            st.render_dpi() / 25.4,
+                        );
+                        let clear = tracedraw_render::render_page(
+                            doc,
+                            pid,
+                            &tracedraw_render::RenderOptions {
+                                width: w,
+                                height: h,
+                                view,
+                                anti_alias: st.anti_alias,
+                                ..tracedraw_render::RenderOptions::default()
+                            },
+                        )
+                        .ok_or("render failed")?;
+                        let bytes = encode_gray_alpha(&clear, st.tiff())?;
+                        return Ok(record_dpi(bytes, ext, st.dpi));
+                    }
                     let pm = tracedraw_render::render_page_export_image_aa(
                         doc,
                         pid,
@@ -835,6 +863,15 @@ fn encode_png_in_mode(pm: &tiny_skia::Pixmap, mode: ExportColorMode) -> Option<V
         ExportColorMode::BlackWhite => crate::bitmap_fx::encode_bw(&img),
         _ => None,
     }
+}
+
+/// The pixels page `pid` takes at `dpi`.
+fn page_pixels(doc: &Document, pid: tracedraw_core::PageId, dpi: f64) -> u64 {
+    doc.page(pid).map_or(0, |p| {
+        let (w, h, _) =
+            tracedraw_render::ViewTransform::whole_page(p.size.width, p.size.height, dpi / 25.4);
+        u64::from(w) * u64::from(h)
+    })
 }
 
 /// Pages of more pixels than this are exported as PNG or TIFF a strip at
@@ -1110,59 +1147,112 @@ fn streamed_picture(
         stream.finish().map_err(|e| e.to_string())?;
         writer.finish().map_err(|e| e.to_string())?;
     } else {
-        use tiff::encoder::{colortype, Rational, TiffEncoder, TiffKind};
+        use tiff::encoder::{colortype, TiffEncoder, TiffKind};
+        // Each strip compressed here and written with its offset: the
+        // writer's own strip call wrote the pixels as they came while the
+        // file said they were compressed, so a large LZW or ZIP TIFF did
+        // not open (#5011).
         fn write<K: TiffKind, C: colortype::ColorType<Inner = u8>>(
-            enc: TiffEncoder<&mut std::io::Cursor<Vec<u8>>, K>,
+            mut enc: TiffEncoder<&mut std::io::Cursor<Vec<u8>>, K>,
             (w, h, rows, dpi): (u32, u32, u32, f64),
-            compression: tiff::encoder::Compression,
+            compression: usize,
             strip: &dyn Fn(u32) -> Result<Vec<u8>, String>,
         ) -> Result<(), String> {
-            let mut enc = enc.with_compression(compression);
-            let mut image = enc.new_image::<C>(w, h).map_err(|e| e.to_string())?;
-            image.resolution(
-                tiff::tags::ResolutionUnit::Inch,
-                Rational {
-                    n: (dpi * 100.0).round() as u32,
-                    d: 100,
-                },
-            );
-            image.rows_per_strip(rows).map_err(|e| e.to_string())?;
+            use tiff::encoder::compression::{
+                CompressionAlgorithm, Compressor, Deflate, DeflateLevel, Lzw, Uncompressed,
+            };
+            use tiff::tags::Tag;
+            let e = |e: tiff::TiffError| e.to_string();
+            let (method, mut algo) = match compression {
+                1 => (5u16, Compressor::Lzw(Lzw)),
+                2 => (8, Compressor::Deflate(Deflate::with_level(DeflateLevel::Balanced))),
+                _ => (1, Compressor::Uncompressed(Uncompressed)),
+            };
+            let mut dir = enc.image_directory().map_err(e)?;
+            let (mut offsets, mut counts) = (Vec::new(), Vec::new());
             let mut y0 = 0;
             while y0 < h {
-                image.write_strip(&strip(y0)?).map_err(|e| e.to_string())?;
+                let px = strip(y0)?;
+                let mut packed = Vec::with_capacity(px.len() / 2);
+                algo.write_to(&mut packed, &px).map_err(|e| e.to_string())?;
+                let at = dir.write_data(&packed[..]).map_err(e)?;
+                offsets.push(K::convert_offset(at).map_err(e)?);
+                counts.push(K::convert_offset(packed.len() as u64).map_err(e)?);
                 y0 += rows;
             }
-            image.finish().map_err(|e| e.to_string())
+            let samples = C::BITS_PER_SAMPLE.len() as u16;
+            let res = tiff_resolution(dpi);
+            dir.write_tag(Tag::ImageWidth, w).map_err(e)?;
+            dir.write_tag(Tag::ImageLength, h).map_err(e)?;
+            dir.write_tag(Tag::BitsPerSample, C::BITS_PER_SAMPLE).map_err(e)?;
+            dir.write_tag(Tag::Compression, method).map_err(e)?;
+            dir.write_tag(Tag::PhotometricInterpretation, C::TIFF_VALUE.to_u16())
+                .map_err(e)?;
+            dir.write_tag(Tag::StripOffsets, K::convert_slice(&offsets)).map_err(e)?;
+            dir.write_tag(Tag::SamplesPerPixel, samples).map_err(e)?;
+            dir.write_tag(Tag::RowsPerStrip, rows).map_err(e)?;
+            dir.write_tag(Tag::StripByteCounts, K::convert_slice(&counts)).map_err(e)?;
+            dir.write_tag(Tag::XResolution, res.clone()).map_err(e)?;
+            dir.write_tag(Tag::YResolution, res).map_err(e)?;
+            dir.write_tag(Tag::PlanarConfiguration, 1u16).map_err(e)?;
+            dir.write_tag(Tag::ResolutionUnit, 2u16).map_err(e)?;
+            // Grey and alpha, or RGB and alpha: unassociated.
+            if samples == 2 || samples == 4 {
+                dir.write_tag(Tag::ExtraSamples, &[2u16][..]).map_err(e)?;
+            }
+            dir.finish().map_err(e)
         }
         let dims = (w, h, rows, dpi);
-        let c = tiff_compression(compression);
+        let c = compression;
+        // Grey is written grey, with its alpha when see-through (#5011).
+        let gray = mode == ExportColorMode::Gray;
+        let grey_strip = |y0: u32| -> Result<Vec<u8>, String> {
+            let px = strip(y0)?;
+            if !gray {
+                return Ok(px);
+            }
+            let luma = |p: &[u8]| -> u8 {
+                ((299 * u32::from(p[0]) + 587 * u32::from(p[1]) + 114 * u32::from(p[2]) + 500)
+                    / 1000) as u8
+            };
+            Ok(if transparent {
+                px.chunks_exact(4).flat_map(|p| [luma(p), p[3]]).collect()
+            } else {
+                px.chunks_exact(3).map(luma).collect()
+            })
+        };
+        let samples = match (gray, transparent) {
+            (true, false) => 1,
+            (true, true) => 2,
+            (false, false) => 3,
+            (false, true) => 4,
+        };
         // Classic TIFF counts its bytes in 32 bits.
-        let big = u64::from(w) * u64::from(h) * channels as u64 > u64::from(u32::MAX) - (1 << 20);
-        match (big, transparent) {
-            (true, false) => write::<_, colortype::RGB8>(
-                TiffEncoder::new_big(&mut file).map_err(|e| e.to_string())?,
-                dims,
-                c,
-                &strip,
-            )?,
-            (true, true) => write::<_, colortype::RGBA8>(
-                TiffEncoder::new_big(&mut file).map_err(|e| e.to_string())?,
-                dims,
-                c,
-                &strip,
-            )?,
-            (false, false) => write::<_, colortype::RGB8>(
-                TiffEncoder::new(&mut file).map_err(|e| e.to_string())?,
-                dims,
-                c,
-                &strip,
-            )?,
-            (false, true) => write::<_, colortype::RGBA8>(
-                TiffEncoder::new(&mut file).map_err(|e| e.to_string())?,
-                dims,
-                c,
-                &strip,
-            )?,
+        let big = needs_big_tiff(u64::from(w) * u64::from(h) * samples);
+        macro_rules! go {
+            ($c:ty) => {
+                if big {
+                    write::<_, $c>(
+                        TiffEncoder::new_big(&mut file).map_err(|e| e.to_string())?,
+                        dims,
+                        c,
+                        &grey_strip,
+                    )?
+                } else {
+                    write::<_, $c>(
+                        TiffEncoder::new(&mut file).map_err(|e| e.to_string())?,
+                        dims,
+                        c,
+                        &grey_strip,
+                    )?
+                }
+            };
+        }
+        match (gray, transparent) {
+            (true, false) => go!(colortype::Gray8),
+            (true, true) => go!(GrayA8),
+            (false, false) => go!(colortype::RGB8),
+            (false, true) => go!(colortype::RGBA8),
         }
     }
     Ok(file.into_inner())
@@ -1321,6 +1411,24 @@ fn gray_pixels(pm: &tiny_skia::Pixmap) -> Vec<u8> {
         .collect()
 }
 
+/// A rendered page as a grey TIFF with its alpha (#5011): each pixel's
+/// grey of its own colour, not of the colour over white.
+fn encode_gray_alpha(pm: &tiny_skia::Pixmap, tiff: (usize, f64)) -> Result<Vec<u8>, String> {
+    let (w, h) = (pm.width(), pm.height());
+    let mut flat = tiny_skia::Pixmap::new(w, h).ok_or("image buffer")?;
+    for (o, p) in flat.pixels_mut().iter_mut().zip(pm.pixels()) {
+        let d = p.demultiply();
+        *o = tiny_skia::ColorU8::from_rgba(d.red(), d.green(), d.blue(), 255).premultiply();
+    }
+    let grey = gray_pixels(&flat);
+    let data: Vec<u8> = grey
+        .iter()
+        .zip(pm.pixels())
+        .flat_map(|(g, p)| [*g, p.alpha()])
+        .collect();
+    encode_tiff((w, h), &data, TiffPixels::GrayA, tiff.1, tiff.0, None)
+}
+
 /// An opaque rendered page as a one-channel JPEG (at `quality`) or TIFF.
 fn encode_gray(
     pm: &tiny_skia::Pixmap,
@@ -1474,15 +1582,63 @@ fn tiff_compression(i: usize) -> tiff::encoder::Compression {
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum TiffPixels {
     Gray,
+    /// Grey with its alpha (#5011).
+    GrayA,
     Rgb,
     Rgba,
     /// Ink coverages, 0 = no ink.
     Cmyk,
 }
 
+impl TiffPixels {
+    fn samples(self) -> u64 {
+        match self {
+            TiffPixels::Gray => 1,
+            TiffPixels::GrayA => 2,
+            TiffPixels::Rgb => 3,
+            TiffPixels::Rgba | TiffPixels::Cmyk => 4,
+        }
+    }
+}
+
+/// Grey and alpha, 8 bits each: the TIFF writer has no such colour type
+/// of its own (#5011). The alpha is marked unassociated where it is
+/// written.
+struct GrayA8;
+
+impl tiff::encoder::colortype::ColorType for GrayA8 {
+    type Inner = u8;
+    const TIFF_VALUE: tiff::tags::PhotometricInterpretation =
+        tiff::tags::PhotometricInterpretation::BlackIsZero;
+    const BITS_PER_SAMPLE: &'static [u16] = &[8, 8];
+    const SAMPLE_FORMAT: &'static [tiff::tags::SampleFormat] = &[tiff::tags::SampleFormat::Uint; 2];
+
+    fn horizontal_predict(row: &[u8], result: &mut Vec<u8>) {
+        let (start, rest) = row.split_at(row.len().min(2));
+        result.extend_from_slice(start);
+        result.extend(row.iter().zip(rest).map(|(prev, cur)| cur.wrapping_sub(*prev)));
+    }
+}
+
+/// Whether `bytes` of pixels need a BigTIFF: a classic TIFF counts its
+/// offsets in 32 bits, so a file of 4 GB or more cannot be one (#5011).
+fn needs_big_tiff(bytes: u64) -> bool {
+    bytes > u64::from(u32::MAX) - (16 << 20)
+}
+
+/// The resolution as the TIFF writer takes it, dots per inch.
+fn tiff_resolution(dpi: f64) -> tiff::encoder::Rational {
+    let dpi = if dpi.is_finite() && dpi >= 1.0 { dpi } else { 96.0 };
+    tiff::encoder::Rational {
+        n: (dpi * 100.0).round().min(f64::from(u32::MAX)) as u32,
+        d: 100,
+    }
+}
+
 /// `w` x `h` pixels of `kind` as a TIFF compressed with `compression`
 /// (an index, see [`TIFF_COMPRESSIONS`]), recording `dpi` and, for CMYK,
-/// carrying `icc` (#4802).
+/// carrying `icc` (#4802). Every colour mode goes through here, in strips
+/// the writer bounds, and pixels of 4 GB or more make a BigTIFF (#5011).
 fn encode_tiff(
     (w, h): (u32, u32),
     data: &[u8],
@@ -1491,43 +1647,74 @@ fn encode_tiff(
     compression: usize,
     icc: Option<&[u8]>,
 ) -> Result<Vec<u8>, String> {
-    use tiff::encoder::{colortype, Rational, TiffEncoder};
-    let mut file = std::io::Cursor::new(Vec::new());
-    let dpi = if dpi.is_finite() && dpi >= 1.0 { dpi } else { 96.0 };
-    let res = Rational {
-        n: (dpi * 100.0).round().min(f64::from(u32::MAX)) as u32,
-        d: 100,
-    };
-    let enc = TiffEncoder::new(&mut file)
-        .map_err(|e| e.to_string())?
-        .with_compression(tiff_compression(compression));
-    macro_rules! write {
-        ($c:ty) => {{
-            let mut enc = enc;
-            let mut image = enc.new_image::<$c>(w, h).map_err(|e| e.to_string())?;
-            image.resolution(tiff::tags::ResolutionUnit::Inch, res);
-            if kind == TiffPixels::Cmyk {
-                // InkSet 1: cyan, magenta, yellow and black.
-                image
-                    .encoder()
-                    .write_tag(tiff::tags::Tag::Unknown(332), 1u16)
-                    .map_err(|e| e.to_string())?;
-                if let Some(icc) = icc {
-                    image
-                        .encoder()
-                        .write_tag(tiff::tags::Tag::IccProfile, icc)
-                        .map_err(|e| e.to_string())?;
-                }
+    use tiff::encoder::{colortype, TiffEncoder, TiffKind};
+    fn write<K: TiffKind, C: colortype::ColorType<Inner = u8>>(
+        enc: TiffEncoder<&mut std::io::Cursor<Vec<u8>>, K>,
+        (w, h): (u32, u32),
+        data: &[u8],
+        kind: TiffPixels,
+        (dpi, compression, icc): (f64, usize, Option<&[u8]>),
+    ) -> Result<(), String> {
+        let mut enc = enc.with_compression(tiff_compression(compression));
+        let mut image = enc.new_image::<C>(w, h).map_err(|e| e.to_string())?;
+        image.resolution(tiff::tags::ResolutionUnit::Inch, tiff_resolution(dpi));
+        let tag = |image: &mut tiff::encoder::ImageEncoder<_, C, K>,
+                   t: tiff::tags::Tag,
+                   v: &[u16]|
+         -> Result<(), String> {
+            image.encoder().write_tag(t, v).map_err(|e| e.to_string())
+        };
+        match kind {
+            // Unassociated alpha: the colours are each pixel's own.
+            TiffPixels::GrayA | TiffPixels::Rgba => {
+                tag(&mut image, tiff::tags::Tag::ExtraSamples, &[2])?
             }
-            image.write_data(data).map_err(|e| e.to_string())?;
-        }};
+            // InkSet 1: cyan, magenta, yellow and black.
+            TiffPixels::Cmyk => tag(&mut image, tiff::tags::Tag::Unknown(332), &[1])?,
+            _ => {}
+        }
+        if let (TiffPixels::Cmyk, Some(icc)) = (kind, icc.filter(|i| !i.is_empty())) {
+            image
+                .encoder()
+                .write_tag(tiff::tags::Tag::IccProfile, icc)
+                .map_err(|e| e.to_string())?;
+        }
+        image.write_data(data).map_err(|e| e.to_string())
+    }
+    let need = u64::from(w) * u64::from(h) * kind.samples();
+    if (data.len() as u64) < need {
+        return Err("TIFF pixels short".to_string());
+    }
+    let mut file = std::io::Cursor::new(Vec::new());
+    let o = (dpi, compression, icc);
+    macro_rules! go {
+        ($c:ty) => {
+            if needs_big_tiff(need) {
+                write::<_, $c>(
+                    TiffEncoder::new_big(&mut file).map_err(|e| e.to_string())?,
+                    (w, h),
+                    data,
+                    kind,
+                    o,
+                )
+            } else {
+                write::<_, $c>(
+                    TiffEncoder::new(&mut file).map_err(|e| e.to_string())?,
+                    (w, h),
+                    data,
+                    kind,
+                    o,
+                )
+            }
+        };
     }
     match kind {
-        TiffPixels::Gray => write!(colortype::Gray8),
-        TiffPixels::Rgb => write!(colortype::RGB8),
-        TiffPixels::Rgba => write!(colortype::RGBA8),
-        TiffPixels::Cmyk => write!(colortype::CMYK8),
-    }
+        TiffPixels::Gray => go!(colortype::Gray8),
+        TiffPixels::GrayA => go!(GrayA8),
+        TiffPixels::Rgb => go!(colortype::RGB8),
+        TiffPixels::Rgba => go!(colortype::RGBA8),
+        TiffPixels::Cmyk => go!(colortype::CMYK8),
+    }?;
     Ok(file.into_inner())
 }
 
@@ -3557,6 +3744,7 @@ pub fn print_layout(app: &App, st: &PrintState, doc: &Document) -> crate::imposi
             densitometer: st.densitometer,
             page_info: st.page_info,
             page_numbers: st.page_numbers,
+            fold_arrows: st.fold_arrows,
         },
         crop: crate::imposition::CropStyle {
             length: st.crop_length,
@@ -8947,5 +9135,93 @@ mod scratch_191 {
             let (m, color, _, (w, h), _) = read(&super::page_file(&doc, 0, "tif", &st, None).expect("tif"));
             assert_eq!((m, color, w, h), (8, want, 10, 10), "mode {mode}");
         }
+        // #5011: uncompressed CMYK goes through the same writer, with its
+        // resolution; grey with transparency keeps its alpha.
+        let st = super::ExportState {
+            dpi: 25.4,
+            transparent: false,
+            tiff_compression: 0,
+            color_mode: 1,
+            ..Default::default()
+        };
+        let (m, color, res, _, _) = read(&super::page_file(&doc, 0, "tif", &st, None).expect("tif"));
+        assert_eq!((m, color), (1, tiff::ColorType::CMYK(8)));
+        assert!((res - 25.4).abs() < 0.01);
+        let st = super::ExportState {
+            dpi: 25.4,
+            transparent: true,
+            tiff_compression: 1,
+            color_mode: 2,
+            ..Default::default()
+        };
+        let grey_tif = super::page_file(&doc, 0, "tif", &st, None).expect("tif");
+        let (_, color, _, _, px) = read(&grey_tif);
+        // Grey and an alpha marked unassociated.
+        assert_eq!(color, tiff::ColorType::Multiband { bit_depth: 8, num_samples: 2 });
+        // TraceDraw reads it back see-through.
+        let back = crate::bitmap_file::read(&grey_tif).expect("read back");
+        assert_eq!(back.rgba.get_pixel(8, 1).0[3], 0);
+        assert_eq!(back.rgba.get_pixel(2, 7).0[3], 255);
+        assert_eq!(px[(10 + 8) * 2 + 1], 0, "paper is clear");
+        assert_eq!(px[(7 * 10 + 2) * 2 + 1], 255, "the square is opaque");
+        // Red's own grey, not red over white.
+        assert!(px[(7 * 10 + 2) * 2] < 200, "{}", px[(7 * 10 + 2) * 2]);
+    }
+
+    /// #5011: the strips of a large grey page come out grey, with alpha
+    /// when see-through, and 4 GB of pixels or more make a BigTIFF.
+    #[test]
+    fn large_grey_tiffs_are_streamed_grey_and_huge_ones_are_big_tiffs() {
+        use tracedraw_core::{Color, Document, Fill, Rect, Shape, ShapeKind, Size};
+        let mut doc = Document::new("Tiff", Size::new(40.0, 40.0));
+        let mut shape = Shape::new(
+            doc.ids_mut().shape(),
+            ShapeKind::Rect {
+                rect: Rect::new(0.0, 0.0, 20.0, 20.0),
+                radius: 0.0,
+                corners: None,
+            },
+        );
+        shape.fill = Fill::Solid(Color::rgb8(0, 0, 0));
+        shape.stroke = None;
+        doc.pages[0].layers[0].shapes.push(shape);
+        let pid = doc.pages[0].id;
+        let fit = tracedraw_render::ViewTransform::whole_page(40.0, 40.0, 1.0);
+        for (mode, transparent, want) in [
+            (super::ExportColorMode::Rgb, false, tiff::ColorType::RGB(8)),
+            (super::ExportColorMode::Gray, false, tiff::ColorType::Gray(8)),
+            (super::ExportColorMode::Gray, true, tiff::ColorType::Multiband { bit_depth: 8, num_samples: 2 }),
+        ] {
+            let tif = super::streamed_picture(
+                &doc,
+                pid,
+                fit,
+                ("tif", mode),
+                transparent,
+                (25.4, true, 2),
+                40 * 16,
+            )
+            .expect("streamed");
+            let mut dec = tiff::decoder::Decoder::new(std::io::Cursor::new(tif)).expect("tiff");
+            assert_eq!(dec.colortype().expect("type"), want);
+            let tiff::decoder::DecodingResult::U8(px) = dec.read_image().expect("px") else {
+                panic!("8 bits");
+            };
+            let per = match want {
+                tiff::ColorType::RGB(_) => 3,
+                _ if transparent => 2,
+                _ => 1,
+            };
+            // Bottom left black, top right paper.
+            assert_eq!(px[(39 * 40 + 1) * per], 0);
+            if transparent {
+                assert_eq!(px[(40 + 38) * 2 + 1], 0);
+            } else {
+                assert_eq!(px[(40 + 38) * per], 255);
+            }
+        }
+        assert!(!super::needs_big_tiff(1 << 31));
+        assert!(super::needs_big_tiff(u64::from(u32::MAX)));
+        assert!(super::needs_big_tiff(5 << 30));
     }
 }

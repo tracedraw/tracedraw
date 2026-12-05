@@ -172,6 +172,7 @@ mod instance;
 mod interaction;
 mod interaction2;
 mod join_tool;
+mod freehand_reshape;
 mod kind_nodes;
 mod knife;
 mod lens;

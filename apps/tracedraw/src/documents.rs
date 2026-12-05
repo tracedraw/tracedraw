@@ -937,6 +937,53 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// #5006: one Undo budget for all the open drawings; the drawing in
+    /// the background gives up its oldest steps first, keeps its newest,
+    /// and the drawing in front keeps every step and the room left.
+    #[test]
+    fn open_drawings_share_one_undo_budget_background_first() {
+        let mut app = App::headless();
+        app.open_document(Document::default(), None);
+        let first = app.active_doc;
+        let drawing = app.docs[first].drawing;
+        for _ in 0..30 {
+            add_rect(&mut app);
+        }
+        app.open_document(Document::default(), None);
+        for _ in 0..30 {
+            add_rect(&mut app);
+        }
+        let back = |app: &App| {
+            app.docs
+                .iter()
+                .find(|d| d.holds && d.drawing == drawing)
+                .map(|d| (d.engine.history_bytes(), d.engine.undo_len()))
+                .expect("a drawing in the background")
+        };
+        let (a, a_steps) = back(&app);
+        let b = app.engine.history_bytes();
+        let b_steps = app.engine.undo_len();
+        assert!(a > 0 && b > 0 && a_steps >= 30 && b_steps >= 30, "{a} {b}");
+        let budget = a / 2 + b;
+        app.share_undo_budget_of(budget);
+        let (a2, a2_steps) = back(&app);
+        assert!(a2 <= a - a / 2 && a2_steps >= 1 && a2_steps < a_steps, "{a2} of {a}");
+        assert_eq!(app.engine.undo_len(), b_steps, "the front keeps all");
+        assert_eq!(app.engine.max_history_bytes(), budget - a2);
+        // Less than the newest steps: each keeps its newest, Undo works.
+        app.share_undo_budget_of(1);
+        assert_eq!(back(&app).1, 1);
+        assert_eq!(app.engine.undo_len(), 1);
+        let shapes = app.doc().pages[0].layers[0].shapes.len();
+        app.undo();
+        assert_eq!(app.doc().pages[0].layers[0].shapes.len(), shapes - 1);
+        app.redo();
+        assert_eq!(app.doc().pages[0].layers[0].shapes.len(), shapes);
+        app.switch_document(first);
+        app.share_undo_budget_of(usize::MAX / 2);
+        assert_eq!(app.engine.undo_len(), 1, "steps given up stay gone");
+    }
+
     /// Open drawings keep their files (#2130): the file of every open
     /// drawing, in the front tab or another, is held from the frame after
     /// it is opened or saved until the drawing is closed or saved under

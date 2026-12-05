@@ -6951,12 +6951,17 @@ impl FontSystem {
                 .chain(strike_runs.into_iter().map(|(si, a, b)| (si, a, b, false)));
             for (si, a, b, under) in lines {
                 let sm = metrics[si];
+                // An underline moved and resized by hand (#4674).
+                let adjust = spans[si].underline_adjust.filter(|_| under).unwrap_or_default();
                 let (style, anchor) = if under {
-                    (spans[si].underline, y + sm.underline_pos)
+                    (
+                        spans[si].underline,
+                        y + sm.underline_pos - adjust.offset_share() * sm.size,
+                    )
                 } else {
                     (spans[si].strikethrough, y + sm.strike_pos)
                 };
-                for r in decoration_rects(style, a, b, anchor, sm.size, under) {
+                for r in decoration_rects(style, a, b, anchor, sm.size, under, adjust.thickness_scale()) {
                     let rp = wound_like(orient_rest(r.to_path(0.01)), glyph_area);
                     line_path.extend(rp.elements().iter().copied());
                     if collect {
@@ -8098,9 +8103,10 @@ fn decoration_rects(
     anchor: f64,
     size: f64,
     under: bool,
+    scale: f64,
 ) -> Vec<Rect> {
-    let thin = size / 14.0;
-    let thick = style.thickness_share() * size;
+    let thin = size / 14.0 * scale;
+    let thick = style.thickness_share() * size * scale;
     if !style.is_on() {
         return Vec::new();
     }
@@ -8857,6 +8863,7 @@ mod tests {
             width_pct: 100.0,
             angle_deg: 0.0,
             underline: LineStyle::None,
+            underline_adjust: None,
             strikethrough: LineStyle::None,
             all_caps: false,
             enclosed: false,
@@ -11680,6 +11687,31 @@ mod tests {
     /// lines, rings), as the glyph layout gives them.
     fn marks(f: &FontSystem, spans: &[TextSpan]) -> BezPath {
         marks_layout(f, spans).rest
+    }
+
+    /// #4674: an underline moved down by a share of the size and made
+    /// thicker by hand; the strike line is not touched.
+    #[test]
+    fn an_underline_moves_and_thickens_as_set() {
+        let f = system_with(&[SELAWIK]);
+        let plain = TextSpan::new("II", "Selawik", 70.0);
+        let m = f.metrics(&plain);
+        let size = 70.0 * PT_MM;
+        let thin = size / 14.0;
+        let close = |a: f64, b: f64| (a - b).abs() < 1e-6;
+        let mut moved = plain.clone();
+        moved.underline = LineStyle::SingleThin;
+        moved.underline_adjust = Some(tracedraw_core::UnderlineAdjust {
+            offset_pct: 10.0,
+            thickness_pct: 200.0,
+        });
+        moved.strikethrough = LineStyle::SingleThin;
+        let mut lines = subpath_boxes(&marks(&f, &[moved]));
+        lines.sort_by(|a, b| a.y1.total_cmp(&b.y1));
+        assert_eq!(lines.len(), 2, "{lines:?}");
+        assert!(close(lines[0].y1, m.underline_pos - 0.1 * size), "{lines:?} {m:?}");
+        assert!(close(lines[0].height(), 2.0 * thin), "{lines:?}");
+        assert!(close(lines[1].height(), thin), "the strike line keeps its width");
     }
 
     /// Underline styles (#1209): a thin line is a fourteenth of the size

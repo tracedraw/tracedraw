@@ -4413,6 +4413,57 @@ mod tests {
         assert_eq!(short, vec![ids[2], ids[30]]);
     }
 
+    /// #5007: a long list of objects nested in groups (turned and moved)
+    /// is found in one walk, the same as one by one, in its order with
+    /// repeated and missing ones, also after a reorder and a delete.
+    #[test]
+    fn many_nested_objects_are_found_as_one_by_one() {
+        let mut doc = Document::default();
+        let layer = doc.pages[0].layers[0].id;
+        let mut ids = Vec::new();
+        for k in 0..500 {
+            let s = rect(&mut doc, (k % 50) as f64 * 20.0);
+            ids.push(s.id);
+            Command::AddShape { layer, shape: s }.apply(&mut doc).unwrap();
+        }
+        let turn = Affine::rotate(0.3).then_translate(kurbo::Vec2::new(5.0, -7.0));
+        let mut groups = Vec::new();
+        for chunk in ids[..400].chunks(10) {
+            Command::Group { shapes: chunk.to_vec() }.apply(&mut doc).unwrap();
+            let g = doc.ancestors(chunk[0])[0];
+            Command::TransformShapes { shapes: vec![g], transform: turn }
+                .apply(&mut doc)
+                .unwrap();
+            groups.push(g);
+        }
+        for pair in groups.chunks(2) {
+            Command::Group { shapes: pair.to_vec() }.apply(&mut doc).unwrap();
+        }
+        let check = |doc: &Document, wanted: &[ShapeId]| {
+            let one: Vec<Option<Shape>> = wanted.iter().map(|id| doc.shape_on_page(*id)).collect();
+            let all = doc.shapes_on_page(wanted);
+            assert_eq!(all.len(), wanted.len());
+            for (a, b) in all.iter().zip(&one) {
+                assert_eq!(a.as_ref().map(|s| (s.id, s.transform)), b.as_ref().map(|s| (s.id, s.transform)));
+            }
+            all
+        };
+        let gone = doc.ids_mut().shape();
+        let mut wanted: Vec<ShapeId> = ids.iter().rev().copied().collect();
+        wanted.insert(3, gone);
+        wanted.push(ids[7]);
+        wanted.push(groups[1]);
+        let all = check(&doc, &wanted);
+        assert!(all[3].is_none(), "missing");
+        assert_eq!(all[wanted.len() - 2].as_ref().map(|s| s.id), Some(ids[7]), "repeated");
+        assert!(all.iter().filter(|s| s.is_some()).count() == wanted.len() - 1);
+        let top = doc.ancestors(ids[0])[0];
+        Command::Reorder { shape: top, layer, index: 0 }.apply(&mut doc).unwrap();
+        Command::DeleteShapes { shapes: vec![ids[11], ids[450]] }.apply(&mut doc).unwrap();
+        let all = check(&doc, &wanted);
+        assert_eq!(all.iter().filter(|s| s.is_none()).count(), 3);
+    }
+
     /// Objects inside a group take page-space transforms, fills and
     /// outlines, and can be deleted; a group left empty goes too.
     #[test]

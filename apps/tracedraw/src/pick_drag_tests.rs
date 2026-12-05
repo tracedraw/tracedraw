@@ -9733,6 +9733,77 @@ fn bspline_control_points_are_chosen_and_deleted_alone() {
 /// its objects (not the group, not a copy) and the mode stays; a drag on a
 /// mirror line moves the centre; a click on a line shows handles that turn
 /// the lines; a marquee takes members; a new object joins.
+/// #5049: Shift+I takes the Color Eyedropper; Ctrl+Shift+E given to it
+/// in Options takes it too, and Export with Options leaves the key alone.
+#[test]
+fn quick_colour_capture_keys_take_the_color_eyedropper() {
+    let (ctx, mut app, _) = setup();
+    app.set_tool(Tool::Pick);
+    app.select(vec![]);
+    frame(&ctx, &mut app, Vec::new(), Modifiers::NONE);
+    let shift = Modifiers::SHIFT;
+    frame(&ctx, &mut app, vec![key(egui::Key::I, shift)], shift);
+    assert_eq!(app.tool, Tool::ColorEyedropper);
+    app.set_tool(Tool::Pick);
+    app.settings
+        .shortcuts
+        .push(("color_eyedropper".into(), "Ctrl+Shift+E".into()));
+    let cs = Modifiers::COMMAND | Modifiers::SHIFT;
+    frame(&ctx, &mut app, Vec::new(), Modifiers::NONE);
+    frame(&ctx, &mut app, vec![key(egui::Key::E, cs)], cs);
+    assert_eq!(app.tool, Tool::ColorEyedropper);
+    assert!(
+        !matches!(app.dialog, crate::ui::dialogs::Dialog::Export(_)),
+        "no export dialog"
+    );
+}
+
+/// #5033: Alt+click on one of several selected objects marks it as the
+/// key object and keeps the selection; again clears the mark.
+#[test]
+fn alt_click_marks_the_key_object() {
+    let (ctx, mut app, a) = setup();
+    let b = app
+        .new_shape(ShapeKind::Rect {
+            rect: Rect::new(100.0, 10.0, 130.0, 40.0),
+            radius: 0.0,
+            corners: None,
+        })
+        .expect("rect");
+    app.set_tool(Tool::Pick);
+    app.select(vec![a, b]);
+    frame(&ctx, &mut app, Vec::new(), Modifiers::NONE);
+    let at = app.view.to_screen(Point::new(115.0, 25.0));
+    click_at(&ctx, &mut app, at, Modifiers::ALT);
+    assert_eq!(app.selection, vec![a, b]);
+    assert_eq!(app.key_object_in_selection(), Some(b));
+    click_at(&ctx, &mut app, at, Modifiers::ALT);
+    assert_eq!(app.selection, vec![a, b]);
+    assert_eq!(app.key_object_in_selection(), None);
+}
+
+/// #5092: while a symmetry is edited with its lines shown, a pointer
+/// near a mirror line snaps onto it as onto a guideline; with the lines
+/// hidden, or after Finish, it does not.
+#[test]
+fn symmetry_lines_snap_like_guidelines() {
+    let (ctx, mut app, a) = setup();
+    app.select(vec![a]);
+    app.create_symmetry();
+    frame(&ctx, &mut app, Vec::new(), Modifiers::NONE);
+    let (_, c, _, _) = app.edited_symmetry().expect("symmetry");
+    app.snap.guides = true;
+    app.settings.symmetry_show_lines = true;
+    assert!(!app.symmetry_snap_lines().is_empty());
+    let near = Point::new(c.x + 0.3, c.y + 20.0);
+    let p = app.snap_point(near);
+    assert!((p.x - c.x).abs() < 1e-6, "snapped onto the line: {p:?} (line at x = {})", c.x);
+    app.settings.symmetry_show_lines = false;
+    assert!(app.symmetry_snap_lines().is_empty());
+    let p = app.snap_point(near);
+    assert!((p.x - near.x).abs() < 1e-6, "no line to snap to: {p:?}");
+}
+
 #[test]
 fn symmetry_editing_picks_members_and_drags_lines() {
     use tracedraw_core::live::Effect;

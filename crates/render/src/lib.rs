@@ -11,7 +11,7 @@ mod drag_dest;
 mod image_cache;
 mod text_strips;
 pub use text_strips::{set_tiny_text_strips, tiny_text_strips, with_tiny_text_strips_here};
-pub use image_cache::{set_sharpen_reduced, sharpen_reduced};
+pub use image_cache::{set_sharpen_reduced, set_smooth_bitmaps, sharpen_reduced, smooth_bitmaps};
 
 use tiny_skia::{
     Color as SkColor, FillRule, GradientStop, LineCap, LineJoin, LinearGradient, Paint,
@@ -343,6 +343,10 @@ pub struct RenderOptions {
     /// red square set to Screen stayed red over the white page instead
     /// of white (#4787). Off for pictures with a clear background.
     pub paper: bool,
+    /// Pictures drawn larger than their pixels are smoothed (on in
+    /// exports; the drawing window follows Options > Display > Smooth
+    /// pictures, #4989). Off keeps each pixel a hard-edged square.
+    pub smooth_bitmaps: bool,
 }
 
 /// The whole pixels of the white paper for a page at `at` (pixels): a
@@ -381,6 +385,7 @@ impl Default for RenderOptions {
             draft: false,
             focus: None,
             paper: false,
+            smooth_bitmaps: true,
         }
     }
 }
@@ -403,6 +408,8 @@ struct Flags {
     /// darkens the object's edge pixels as fully as their insides, so the
     /// edge shows no light rim once the layer is screened.
     atop: bool,
+    /// Enlarged pictures smoothed ([`RenderOptions::smooth_bitmaps`]).
+    smooth_bitmaps: bool,
 }
 
 impl Flags {
@@ -416,6 +423,7 @@ impl Flags {
             draft: opts.draft,
             text_outline: false,
             atop: false,
+            smooth_bitmaps: opts.smooth_bitmaps,
         }
     }
 }
@@ -431,6 +439,7 @@ impl Default for Flags {
             draft: false,
             text_outline: false,
             atop: false,
+            smooth_bitmaps: true,
         }
     }
 }
@@ -2784,9 +2793,12 @@ impl Renderer<'_> {
                     // A black and white (1-bit) picture blown up keeps
                     // its pixels' hard edges, black or white, as it
                     // prints; smoothed, its dots grew grey rims (#2922).
+                    // Smooth pictures off in Options (#4989): on screen a
+                    // picture shown larger than its pixels keeps them square.
+                    let enlarged = m[0].hypot(m[1]).min(m[2].hypot(m[3])) > 1.0;
                     let quality = if level == 0
-                        && png_is_black_white(png)
-                        && m[0].hypot(m[1]).min(m[2].hypot(m[3])) > 1.0
+                        && enlarged
+                        && (png_is_black_white(png) || !self.flags.smooth_bitmaps)
                     {
                         tiny_skia::FilterQuality::Nearest
                     } else {
@@ -8012,6 +8024,7 @@ fn page_image_in(
             draft: false,
             focus: None,
             paper: true,
+            smooth_bitmaps: opts.smooth_bitmaps,
         },
     )?;
     let mut out = Pixmap::new(w, h)?;
@@ -8276,6 +8289,46 @@ mod tests {
         marked.extend_from_slice(&[0, 0, 0, 0]);
         assert!(super::png_is_black_white(&marked));
         assert!(!super::png_is_black_white(b"not a png"));
+    }
+    /// #4989: with smoothing off a picture drawn larger than its pixels
+    /// keeps each pixel a hard-edged square; on (the default, and every
+    /// export) neighbouring pixels blend.
+    #[test]
+    fn enlarged_pictures_keep_square_pixels_when_smoothing_is_off() {
+        let mut img = Pixmap::new(2, 1).expect("pixmap");
+        img.pixels_mut()[0] = tiny_skia::ColorU8::from_rgba(255, 0, 0, 255).premultiply();
+        img.pixels_mut()[1] = tiny_skia::ColorU8::from_rgba(0, 0, 255, 255).premultiply();
+        let mut pic = Shape::new(
+            tracedraw_core::ShapeId(1),
+            ShapeKind::Bitmap {
+                rect: Rect::new(0.0, 0.0, 20.0, 10.0),
+                width_px: 2,
+                height_px: 1,
+                png: img.encode_png().expect("png").into(),
+                fx: None,
+            },
+        );
+        pic.fill = Fill::None;
+        pic.stroke = None;
+        let (doc, page) = doc_with(vec![pic]);
+        let mut opts = RenderOptions {
+            width: 80,
+            height: 40,
+            view: ViewTransform {
+                zoom: 4.0,
+                origin_x: 0.0,
+                origin_y: 40.0,
+                stretch_y: 1.0,
+            },
+            ..Default::default()
+        };
+        let smooth = render_page(&doc, page, &opts).expect("render");
+        let (r, _, b) = px(&smooth, 36, 20);
+        assert!(r > 0 && b > 0, "smoothed pixels blend: {r} {b}");
+        opts.smooth_bitmaps = false;
+        let sharp = render_page(&doc, page, &opts).expect("render");
+        assert_eq!(px(&sharp, 36, 20), (255, 0, 0));
+        assert_eq!(px(&sharp, 44, 20), (0, 0, 255));
     }
     /// A text and the warped outline of one fill with the nonzero rule,
     /// so letters an envelope pushes together stay filled where they

@@ -537,6 +537,16 @@ fn root_frame(app: &mut App, ui: &mut Ui) {
     // The menu bar and an open menu or list take their keys first, so
     // that the arrows never nudge the drawing then (#1839).
     // The preview owns its keys until it returns to the drawing.
+    // One Undo memory budget for all the open drawings (#5006).
+    app.share_undo_budget();
+    // A bar button's shortcut no property bar ran (#5040): the bar is
+    // hidden.
+    if let Some(id) = crate::ui::propbar::age_bar_command() {
+        app.status = crate::i18n::trf(
+            "status.command_unavailable",
+            &[("name", &crate::ui::propbar::bar_command_name(&id))],
+        );
+    }
     if !app.fullscreen_preview {
         keynav::frame(&ctx, app.shortcut_editor.capture.is_some());
         app.keyboard(&ctx);

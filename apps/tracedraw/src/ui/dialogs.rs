@@ -807,6 +807,9 @@ pub struct PrintState {
     /// The page information's text; empty = the drawing's name.
     pub info_text: String,
     pub page_numbers: bool,
+    /// Booklets: an arrow and the fold's number at each fold of the
+    /// sheet, outside the pages (#5052).
+    pub fold_arrows: bool,
     /// PostScript language level of a PostScript file (2 or 3).
     pub ps_level: u8,
     /// Printing on a PostScript printer (Windows) sends it PostScript,
@@ -1165,6 +1168,7 @@ impl Default for PrintState {
             bleed_limit: 4.0,
             info_text: String::new(),
             page_numbers: false,
+            fold_arrows: false,
             ps_level: 2,
             ps_to_printer: false,
             screens: false,
@@ -8600,6 +8604,9 @@ fn print_tab_prepress(app: &App, ui: &mut Ui, st: &mut PrintState) {
             print_group(ui, &tr("print.finishing"), |ui| {
                 ui.checkbox(&mut st.crop_marks, tr("print.crop_fold_marks"));
                 crop_mark_fields(ui, st);
+                // Which way and in what order a booklet's sheet folds (#5052).
+                ui.checkbox(&mut st.fold_arrows, tr("print.fold_arrows"))
+                    .rich_tip(crate::ui::tips::pair("print.fold_arrows", "print.fold_arrows_tip"));
             });
         });
         ui.vertical(|ui| {

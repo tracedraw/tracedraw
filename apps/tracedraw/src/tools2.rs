@@ -567,7 +567,9 @@ impl App {
                 // near the press goes as a click would take it.
                 let zoom = self.view.zoom.max(1e-6) as f64;
                 let small = rect.width() * zoom < 8.0 && rect.height() * zoom < 8.0;
-                if !self.delete_virtual_segments_in(rect) && small {
+                if std::mem::take(&mut self.segment_join_box) {
+                    self.join_ends_in(rect);
+                } else if !self.delete_virtual_segments_in(rect) && small {
                     self.delete_virtual_segment_at(start);
                 }
                 true

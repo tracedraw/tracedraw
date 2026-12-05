@@ -2918,6 +2918,62 @@ mod tests {
         assert!((coeffs(&app)[0] - c0[0]).abs() < 1e-9);
     }
 
+    /// The property bar's buttons take shortcuts too (#5040): a key of
+    /// the user's for Delete Node runs the Shape tool's button as a click
+    /// would, the button is listed with its name, and a key for a button
+    /// the bar does not show says the command cannot run now.
+    #[test]
+    fn property_bar_buttons_take_a_shortcut() {
+        use egui::{Key, Modifiers};
+        let ctx = crate::theme::ui_context();
+        let mut app = App::headless();
+        app.show_welcome = false;
+        let id = app
+            .new_shape(ShapeKind::Path {
+                path: tracedraw_core::geometry::BezPath::from_vec(vec![
+                    tracedraw_core::geometry::PathEl::MoveTo((0.0, 0.0).into()),
+                    tracedraw_core::geometry::PathEl::LineTo((50.0, 0.0).into()),
+                    tracedraw_core::geometry::PathEl::LineTo((50.0, 50.0).into()),
+                    tracedraw_core::geometry::PathEl::LineTo((0.0, 50.0).into()),
+                ]),
+                closed: false,
+            })
+            .expect("path");
+        app.select(vec![id]);
+        app.tool = crate::tools::Tool::Shape;
+        let nodes = |app: &App| match &app.doc().shape_on_page(id).expect("path").kind {
+            ShapeKind::Path { path, .. } => path.elements().len(),
+            _ => 0,
+        };
+        let before = nodes(&app);
+        root_frame(&ctx, &mut app, vec![]);
+        let delete = crate::ui::propbar::pic_command(crate::ui::propbar::Pic::DeleteNode);
+        assert!(
+            crate::ui::propbar::seen_bar_commands()
+                .iter()
+                .any(|(k, name)| *k == delete && !name.is_empty()),
+            "the bar's buttons are known by their names"
+        );
+        app.settings.shortcuts.push((delete.clone(), "Alt+Shift+D".into()));
+        app.node_selection = vec![(id, 1)];
+        root_frame(&ctx, &mut app, vec![key(Key::D, Modifiers::ALT | Modifiers::SHIFT)]);
+        root_frame(&ctx, &mut app, vec![]);
+        assert_eq!(nodes(&app), before - 1, "{}", app.status);
+        // A button of another tool's bar: nothing runs, and the status
+        // says so.
+        let fit = crate::ui::propbar::pic_command(crate::ui::propbar::Pic::FitPage);
+        app.settings.shortcuts.push((fit, "Alt+Shift+F".into()));
+        app.status.clear();
+        root_frame(&ctx, &mut app, vec![key(Key::F, Modifiers::ALT | Modifiers::SHIFT)]);
+        for _ in 0..3 {
+            root_frame(&ctx, &mut app, vec![]);
+        }
+        assert!(!app.status.is_empty());
+        assert_eq!(nodes(&app), before - 1);
+        assert!(!crate::ui::propbar::bar_command_name("bar.FitPage").is_empty());
+        assert_eq!(crate::ui::propbar::bar_command_name("bar.SomeNewThing"), "Some New Thing");
+    }
+
     /// A plugin's commands are commands like the menus' own: listed for
     /// Options > Customization under their names, and run by a shortcut
     /// of the user's (#3519).

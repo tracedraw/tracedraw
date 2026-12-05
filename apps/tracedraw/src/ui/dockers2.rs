@@ -3666,6 +3666,12 @@ fn symbols(app: &mut App, ui: &mut Ui) {
             app.revert_symbol_instances();
         }
     });
+    // A double-click on an instance edits it where it stands (#5088).
+    ui.checkbox(&mut app.settings.symbols_in_place, tr("docker.symbols_in_place"))
+        .rich_tip(crate::ui::tips::pair(
+            "docker.symbols_in_place",
+            "docker.symbols_in_place_desc",
+        ));
     let syms: Vec<(usize, String)> = app
         .doc()
         .symbols

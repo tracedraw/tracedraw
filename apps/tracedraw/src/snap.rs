@@ -408,7 +408,7 @@ impl App {
         }
         if !clean_sheet && s.guides && guides {
             // The page's own guidelines and the master page's (#1928).
-            if let Ok(guides) = self.doc().guides_on_page(self.page) {
+            if let Ok(guides) = self.snap_guides_on_page() {
                 for g in &guides {
                     match g.line {
                         GuideLine::Horizontal { y } => ys.push(y),
@@ -566,7 +566,7 @@ impl App {
             }
             _ => Vec::new(),
         };
-        let Ok(guides) = self.doc().guides_on_page(self.page) else {
+        let Ok(guides) = self.snap_guides_on_page() else {
             return Vec::new();
         };
         guides
@@ -1102,7 +1102,7 @@ impl App {
         if !self.snap.guides {
             return None;
         }
-        let guides = self.doc().guides_on_page(self.page).ok()?;
+        let guides = self.snap_guides_on_page().ok()?;
         let mut best: Option<(f64, Point)> = None;
         for g in &guides {
             let (o, dir) = g.line.point_and_direction();
@@ -1196,7 +1196,7 @@ impl App {
         }
         // Angled guides: project onto the nearest one within tolerance.
         let tol = self.snap_tolerance();
-        if let Ok(guides) = self.doc().guides_on_page(self.page) {
+        if let Ok(guides) = self.snap_guides_on_page() {
             let mut best: Option<(f64, Point)> = None;
             for g in &guides {
                 if let GuideLine::Angled { .. } = g.line {
@@ -1249,7 +1249,7 @@ impl App {
         if !self.snap.guides {
             return None;
         }
-        let guides = self.doc().guides_on_page(self.page).ok()?;
+        let guides = self.snap_guides_on_page().ok()?;
         let tol = self.snap_tolerance();
         let lines: Vec<(bool, Point, tracedraw_core::geometry::Vec2)> = guides
             .iter()
@@ -1300,7 +1300,7 @@ impl App {
         let moved_x = (q.x - p.x).abs() > 1e-12;
         let moved_y = (q.y - p.y).abs() > 1e-12;
         let on_guide = self.snap.guides
-            && self.doc().guides_on_page(self.page).is_ok_and(|guides| {
+            && self.snap_guides_on_page().is_ok_and(|guides| {
                 guides.iter().any(|g| match g.line {
                     GuideLine::Horizontal { y } => moved_y && (y - q.y).abs() < 1e-9,
                     GuideLine::Vertical { x } => moved_x && (x - q.x).abs() < 1e-9,
@@ -2053,7 +2053,7 @@ impl App {
         if !self.snap.guides || self.symbol_edit_index().is_some() {
             return None;
         }
-        let guides = self.doc().guides_on_page(self.page).ok()?;
+        let guides = self.snap_guides_on_page().ok()?;
         if !guides.iter().any(|g| matches!(g.line, GuideLine::Angled { .. }) && !g.hidden) {
             return None;
         }
@@ -2117,7 +2117,7 @@ impl App {
             }
             _ => return Vec::new(),
         };
-        let Ok(guides) = self.doc().guides_on_page(self.page) else {
+        let Ok(guides) = self.snap_guides_on_page() else {
             return Vec::new();
         };
         let on = |v: f64, edges: [f64; 3]| edges.iter().any(|e| (e - v).abs() < 1e-6);

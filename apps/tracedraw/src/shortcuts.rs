@@ -104,6 +104,14 @@ pub fn same(a: &str, b: &str) -> bool {
     }
 }
 
+/// Whether the user gave `label` (such as "Ctrl+Shift+E") to a command
+/// or tool other than `own` (#5049): a built-in key the user has handed
+/// to something else then leaves its built-in command alone.
+pub fn taken_by_other(user: &[(String, String)], label: &str, own: &str) -> bool {
+    user.iter()
+        .any(|(k, v)| k != own && !v.is_empty() && same(v, label))
+}
+
 /// The keys that run `id` (a menu command's key or a tool's id): the
 /// user's keys for it when there are any (a command may have several,
 /// #822), else its `built_in` keys. An empty entry of the user's means

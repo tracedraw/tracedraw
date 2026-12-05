@@ -7335,22 +7335,19 @@ fn decode_bitmap(
             fill_band(0, &mut rgba, None);
         }
     }
-    if full {
-        if let Some(alpha) = bitmap_mask(d, width, height) {
-            for (px, a) in rgba.chunks_exact_mut(4).zip(alpha) {
-                px[3] = a;
+    if let Some(alpha) = bitmap_mask(d, width, height) {
+        let row_bytes = out_w as usize * 4;
+        for (oy, out) in rgba.chunks_exact_mut(row_bytes).enumerate() {
+            if full {
+                for (px, a) in out.chunks_exact_mut(4).zip(alpha.row(oy)) {
+                    px[3] = *a;
+                }
+                continue;
             }
-        }
-    } else if let Some(alpha) = bitmap_mask(d, width, height) {
-        for oy in 0..out_h as usize {
-            let sy = (oy as f64 * step_y) as usize;
-            for ox in 0..out_w as usize {
-                let x = (ox as f64 * step_x) as usize;
-                let at = (oy * out_w as usize + ox) * 4 + 3;
-                if let Some(a) = alpha.get(sy * width as usize + x) {
-                    if let Some(slot) = rgba.get_mut(at) {
-                        *slot = *a;
-                    }
+            let src = alpha.row((oy as f64 * step_y) as usize);
+            for (ox, px) in out.chunks_exact_mut(4).enumerate() {
+                if let Some(a) = src.get((ox as f64 * step_x) as usize) {
+                    px[3] = *a;
                 }
             }
         }
@@ -7569,7 +7566,11 @@ fn unscaled_frame(transform: Affine, origin: Point, size: Size) -> Option<(Affin
 /// per pixel in rows padded to 4 bytes, bottom row first (seen in version
 /// 21 and 22 files: cut-out photos whose exports show the page through the
 /// zero values).
-fn bitmap_mask(d: &[u8], width: u32, height: u32) -> Option<Vec<u8>> {
+///
+/// The rows are read where they lie in the chunk, not copied into a
+/// plane of their own first: a poster's photos sampled down as they were
+/// read still copied their full masks, hundreds of megabytes (#5003).
+fn bitmap_mask(d: &[u8], width: u32, height: u32) -> Option<MaskRows<'_>> {
     let u32_at = |at: usize| -> Option<u32> {
         d.get(at..at.checked_add(4)?)
             .map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]))
@@ -7594,12 +7595,28 @@ fn bitmap_mask(d: &[u8], width: u32, height: u32) -> Option<Vec<u8>> {
     if pixels.len() < stride.checked_mul(h)? {
         return None;
     }
-    let mut out = Vec::with_capacity(w * h);
-    for row in 0..h {
-        let src = pixels.get((h - 1 - row) * stride..)?.get(..w)?;
-        out.extend_from_slice(src);
+    Some(MaskRows { pixels, stride, w, h })
+}
+
+/// The transparency rows of a `bmp ` chunk, where they lie in it
+/// ([`bitmap_mask`]).
+struct MaskRows<'a> {
+    pixels: &'a [u8],
+    stride: usize,
+    w: usize,
+    h: usize,
+}
+
+impl MaskRows<'_> {
+    /// Row `y` counted from the top (the chunk keeps the bottom row
+    /// first); empty past the last.
+    fn row(&self, y: usize) -> &[u8] {
+        if y >= self.h {
+            return &[];
+        }
+        let at = (self.h - 1 - y) * self.stride;
+        self.pixels.get(at..at + self.w).unwrap_or(&[])
     }
-    Some(out)
 }
 
 /// The bitmap colour model of CMYK images.
@@ -12702,6 +12719,13 @@ pub(crate) mod tests {
             [raw[4], raw[8], raw[13], raw[17]]
         };
         assert_eq!(alpha(&bmp), [0, 128, 255, 0]);
+        // Sampled down as it is read, the mask is read from its rows in
+        // the chunk (#5003): every other pixel of every other row.
+        let Some(Ok((_, small))) = decode_bitmap(&bmp, 13, None, 0.5) else {
+            panic!("a smaller bitmap");
+        };
+        assert_eq!((small.width_px, small.height_px), (1, 1));
+        assert_eq!(raw_rows(&small.png)[4], 0, "the top left pixel's alpha");
         // A mask that does not match the image is ignored.
         let mut odd = bmp.clone();
         odd[mask_at + 22] = 3; // width 3

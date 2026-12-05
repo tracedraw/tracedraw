@@ -101,3 +101,15 @@ Checks: `ui::align_docker::tests::space_by_rows_and_columns_keeps_the_grid`,
 - `ui::align_docker::tests::use_outline_aligns_the_outer_edges_of_the_outlines`
 - `ui::align_docker::tests::distribute_spreads_edges_centres_and_gaps`
 - `ui::align_docker::tests::the_docker_draws_with_and_without_a_selection`
+
+## Key object (#5033)
+
+With two or more objects selected, Alt+click with the Pick tool on one of
+them marks it as the key object (a second, heavier box shows just
+outside it); Alt+click on it again clears the mark, and a selection that
+leaves it out has none. Align to the active object lines the others up
+with the key object instead of the last selected one, and Distribute with
+a set spacing keeps the key object where it is and lines the others up
+either side of it at the set distance. Alt+click with one object
+selected, or on an object that is not selected, still digs to the object
+beneath (tests `a_key_object_stays_put`, `alt_click_marks_the_key_object`).

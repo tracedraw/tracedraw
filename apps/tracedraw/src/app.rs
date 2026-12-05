@@ -1884,6 +1884,9 @@ pub struct App {
     /// preview off), kept for the revision it was made at.
     pub symmetry_doc:
         std::cell::RefCell<Option<(u64, ShapeId, std::rc::Rc<tracedraw_core::Document>)>>,
+    /// The drawing with the symbol edited in place as its objects stand,
+    /// kept for the revision it was made at (#5088).
+    pub symbol_live_doc: std::cell::RefCell<Option<(u64, std::rc::Rc<tracedraw_core::Document>)>>,
     /// Bitmaps > Edit Inside: the picture whose pixels are being edited
     /// in place (see pixel_edit_app.rs).
     pub pixel_edit: Option<Box<crate::pixel_edit_app::PixelEdit>>,
@@ -2155,6 +2158,10 @@ pub struct App {
     pub import_grid: (u32, u32),
     /// The grid cells the files still to come in go to, in order.
     pub import_cells: std::collections::VecDeque<tracedraw_core::geometry::Rect>,
+    /// Beside each of `import_cells`: its page and Rasterize (#5063).
+    pub import_cell_jobs: std::collections::VecDeque<crate::import_place::CellJob>,
+    /// The Rasterize of the cell being placed (#5063).
+    pub import_rasterize: Option<crate::bitmap_modes::ConvertOptions>,
     /// Weld, Trim or Intersect waiting for a click on the target, with
     /// what it leaves of the source and the target (#562).
     pub pending_shaping: Option<(crate::ops::Shaping, bool, bool)>,
@@ -2355,6 +2362,10 @@ pub struct App {
     pub distribute_to: crate::ops::DistributeTo,
     /// Distribute with a set spacing: the distance, mm (#2005).
     pub distribute_gap: f64,
+    /// The key object of the selection (Alt+click on a selected object
+    /// with several selected, #5033): it stays put when the selection is
+    /// aligned to the active object or distributed a set distance apart.
+    pub key_object: Option<ShapeId>,
     /// Space by rows and columns: the gap between columns and between
     /// rows, mm, edge to edge (#5180).
     pub rows_columns_gap: [f64; 2],
@@ -2667,6 +2678,9 @@ pub struct App {
     /// Segment Delete drags a freehand stroke rather than a box (its
     /// bar; Alt at the press takes the other, #1150).
     pub segment_freehand: bool,
+    /// The Segment Delete box drag started with Shift held: on release it
+    /// joins the end nodes inside the box instead of deleting (#5029).
+    pub segment_join_box: bool,
     /// Properties docker section to expand: 0 fill, 1 outline.
     /// A section of the Properties docker to expand on the next frame
     /// (0 fill, 1 outline), set by F11 and F12.
@@ -3930,6 +3944,7 @@ impl App {
             grid_cell: Default::default(),
             symmetry_turning: false,
             symmetry_doc: Default::default(),
+            symbol_live_doc: Default::default(),
             pixel_edit: None,
             pixel_opts: Default::default(),
             pixel_kept: Default::default(),
@@ -4049,6 +4064,8 @@ impl App {
             import_batch: None,
             import_grid: (1, 1),
             import_cells: Default::default(),
+            import_cell_jobs: Default::default(),
+            import_rasterize: None,
             autofit_preview: None,
             last_export: None,
             last_bg_remove: None,
@@ -4145,6 +4162,7 @@ impl App {
             align_use_outline: false,
             distribute_to: Default::default(),
             distribute_gap: 1.0,
+            key_object: None,
             rows_columns_gap: [5.0, 5.0],
             distribute_last: None,
             gap_live: None,
@@ -4256,6 +4274,7 @@ impl App {
             blend_accel_colors: 0.0,
             knife: Default::default(),
             segment_freehand: false,
+            segment_join_box: false,
             properties_open: None,
             area_fill_color: Color::cmyk_pct(0.0, 0.0, 100.0, 0.0),
             area_fill_mode: 0,
@@ -4469,6 +4488,47 @@ impl App {
         for slot in &mut self.docs {
             slot.engine.set_max_history(levels);
             slot.engine.set_max_history_bytes(bytes);
+        }
+    }
+
+    /// Shares one Undo memory budget ([`undo_memory`]) between all the
+    /// open drawings (#5006): before, each had the whole of it, so a few
+    /// large drawings open at once could each hold a third of the
+    /// machine. Past the budget, the drawings in the background lose
+    /// their oldest steps first (each keeps its newest), and the drawing
+    /// in front has the room they leave; its own newest step always
+    /// stays. Run once a frame: it only adds up the steps' sizes.
+    pub fn share_undo_budget(&mut self) {
+        self.share_undo_budget_of(undo_memory());
+    }
+
+    /// [`Self::share_undo_budget`] with `budget` bytes for all.
+    pub(crate) fn share_undo_budget_of(&mut self, budget: usize) {
+        let active = self.docs.get(self.active_doc).map(|d| d.drawing);
+        let mut back: Vec<(usize, usize)> = self
+            .docs
+            .iter()
+            .enumerate()
+            .filter(|(_, d)| d.holds && Some(d.drawing) != active)
+            .map(|(i, d)| (i, d.engine.history_bytes()))
+            .collect();
+        let front = self.engine.history_bytes();
+        let mut excess = (front + back.iter().map(|b| b.1).sum::<usize>()).saturating_sub(budget);
+        // The largest background histories give up their room first.
+        back.sort_by_key(|b| std::cmp::Reverse(b.1));
+        for (i, bytes) in &mut back {
+            if excess == 0 {
+                break;
+            }
+            let engine = &mut self.docs[*i].engine;
+            engine.set_max_history_bytes(bytes.saturating_sub(excess));
+            let now = engine.history_bytes();
+            excess = excess.saturating_sub(*bytes - now.min(*bytes));
+            *bytes = now;
+        }
+        let room = budget.saturating_sub(back.iter().map(|b| b.1).sum::<usize>());
+        if self.engine.max_history_bytes() != room {
+            self.engine.set_max_history_bytes(room);
         }
     }
 
@@ -6936,25 +6996,14 @@ impl App {
                 .filter_map(|id| doc.shape_on_page(*id))
                 .collect();
         }
-        // Many objects (Select All): one pass over the layers finds the
-        // ones lying on a layer, instead of a search of the whole drawing
-        // for each, which made a frame take a fifth of a second with a
-        // few thousand objects selected (#367). Objects inside groups are
-        // found as before.
-        let wanted: std::collections::HashSet<ShapeId> = self.selection.iter().copied().collect();
-        let mut found: std::collections::HashMap<ShapeId, &Shape> =
-            std::collections::HashMap::with_capacity(wanted.len());
-        for s in doc.all_layers().flat_map(|l| &l.shapes) {
-            if wanted.contains(&s.id) {
-                found.entry(s.id).or_insert(s);
-            }
-        }
-        self.selection
-            .iter()
-            .filter_map(|id| match found.get(id) {
-                Some(s) => Some((*s).clone()),
-                None => doc.shape_on_page(*id),
-            })
+        // Many objects (Select All): one pass over the drawing finds them
+        // all, those inside groups and clip frames with their groups'
+        // transforms, instead of a search of the whole drawing for each,
+        // which made a frame take a fifth of a second with a few thousand
+        // objects selected (#367, #5007).
+        doc.shapes_on_page(&self.selection)
+            .into_iter()
+            .flatten()
             .collect()
     }
 

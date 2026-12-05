@@ -776,11 +776,14 @@ pub enum FolderUse {
     SaveDrawing,
     /// The bitmap pattern picker's folder of pictures (#3323).
     PatternFolder,
+    /// File > Import as Contact Sheet, From a folder: its pictures and
+    /// drawings are read (#5063).
+    ContactSheet,
 }
 
 impl FolderUse {
     #[cfg(test)]
-    pub const ALL: [FolderUse; 10] = [
+    pub const ALL: [FolderUse; 11] = [
         FolderUse::ExportAssets,
         FolderUse::Package,
         FolderUse::FontFolder,
@@ -791,6 +794,7 @@ impl FolderUse {
         FolderUse::AutoBackupFolder,
         FolderUse::SaveDrawing,
         FolderUse::PatternFolder,
+        FolderUse::ContactSheet,
     ];
 
     /// What the folder button does in this build.
@@ -840,7 +844,9 @@ pub fn folder_action(place: FolderUse, platform: Platform) -> FolderAction {
         // File > Package is greyed in a browser (#1416).
         (Platform::Web, Package) => Unavailable("package.desktop_only"),
         (_, ExportAssets | Package) => SaveZip,
-        (_, FontFolder | MergePictures | MosaicLibrary | DictionaryFolder) => OpenFiles,
+        (_, FontFolder | MergePictures | MosaicLibrary | DictionaryFolder | ContactSheet) => {
+            OpenFiles
+        }
         (Platform::Web, BackupFolder | AutoBackupFolder) => Unavailable("folder.backup_web"),
         (Platform::Android, BackupFolder | AutoBackupFolder) => {
             Unavailable("folder.backup_android")
@@ -1772,7 +1778,7 @@ pub fn picture_header(bytes: &[u8]) -> Option<(image::metadata::Orientation, u32
     Some((decoder.orientation().ok()?, w, h))
 }
 
-fn picture_orientation(bytes: &[u8]) -> Option<image::metadata::Orientation> {
+pub(crate) fn picture_orientation(bytes: &[u8]) -> Option<image::metadata::Orientation> {
     picture_header(bytes).map(|(o, _, _)| o)
 }
 
@@ -3219,6 +3225,7 @@ mod tests {
                 Unavailable("folder.backup_web"),
                 Unavailable("folder.save_desktop"),
                 Unavailable("folder.pattern_desktop"),
+                OpenFiles,
             ]
         );
         assert_eq!(
@@ -3234,6 +3241,7 @@ mod tests {
                 Unavailable("folder.backup_android"),
                 Unavailable("folder.save_desktop"),
                 Unavailable("folder.pattern_desktop"),
+                OpenFiles,
             ]
         );
         assert_eq!(

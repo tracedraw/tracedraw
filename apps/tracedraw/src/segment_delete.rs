@@ -1495,6 +1495,28 @@ mod tests {
         assert!(app.doc().find_shape(e).is_none());
     }
 
+    /// #5029: Shift+drag of a box joins the end nodes inside it that lie
+    /// near each other; separate curves become one, ends far apart and
+    /// ends outside the box stay as they were; one undo step.
+    #[test]
+    fn a_shift_box_joins_the_near_end_nodes_inside_it() {
+        let mut app = App::headless();
+        let a = line(&mut app, (0.0, 0.0), (10.0, 0.0));
+        let b = line(&mut app, (10.05, 0.0), (20.0, 5.0));
+        let far = line(&mut app, (40.0, 0.0), (50.0, 0.0));
+        let steps = app.engine.history_labels().0.len();
+        let joined = app.join_ends_in(Rect::new(5.0, -3.0, 15.0, 3.0));
+        assert_eq!(joined, 1);
+        assert_eq!(app.engine.history_labels().0.len(), steps + 1);
+        assert!(app.doc().find_shape(a).is_some());
+        assert!(app.doc().find_shape(b).is_none(), "joined into the first curve");
+        let ends = super::super::join_tool::open_ends(&path_of(&app, a));
+        assert_eq!(ends.len(), 2, "one open curve with two ends: {ends:?}");
+        assert!(app.doc().find_shape(far).is_some());
+        // Nothing near anything inside the box: nothing happens.
+        assert_eq!(app.join_ends_in(Rect::new(35.0, -3.0, 55.0, 3.0)), 0);
+    }
+
     fn closed(app: &mut App, pts: &[(f64, f64)]) -> ShapeId {
         let mut p = BezPath::new();
         p.move_to(pts[0]);

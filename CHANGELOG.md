@@ -6,6 +6,27 @@ full, row-by-row status.
 
 ## Unreleased
 
+- PNG import: 16-bit and very large PNGs are read row by row, interlaced ones too, with alpha and orientation kept, and 16-bit samples dithered to the screen's 8 bits on a pattern fixed to the pixels (#5010).
+- .cdr import: picture masks are read from their rows in the file instead of a full copy, and decoded streams no kept record uses are let go after reading (#5003).
+- Undo: the open drawings share one memory budget; past it the drawings in the background give up their oldest steps first and the drawing in front keeps its newest step (#5006).
+- Selections: a large selection of objects inside groups and clip frames is gathered in one walk of the drawing, with their groups' transforms (#5007).
+- Pictures: zooming in from a far reduced level keeps the two finer levels it goes to next while their memory is not needed, instead of decoding the whole PNG again (#5129).
+- TIFF export: every colour mode goes through one writer with its compression and resolution, uncompressed CMYK included; grey keeps its alpha when see-through; large compressed TIFFs written a strip at a time open again (their strips were written uncompressed); 4 GB of pixels or more make a BigTIFF (#5011).
+- TIFF import: BigTIFF files bring their resolution in either byte order, indexed TIFFs are read one strip or tile at a time, and 8-bit planar CMYK keeps its inks and alpha (#5013).
+- Symbols: Edit in place in the Symbols panel edits an instance where it stands, the drawing around it shown, a box around it, and the other instances following each change (#5088).
+- Freehand: Change selected curve on the property bar; a stroke from one point of the selected curve to another replaces the curve between them, cutting into a closed shape when drawn inside and adding to it when drawn outside (#4852).
+- Shortcuts: the property bar's buttons can be given keyboard shortcuts in Options > Customization > Commands, under Property bar buttons (#5040).
+- Import as Contact Sheet: a folder's files, its subfolders too, set rows and picture size with new pages for the rest, left/right and top/bottom margins, frames with a fill, name font, colour and distance, and bitmaps of a chosen resolution and colour mode (#5063).
+- Text: an underlined selection shows Underline position and Thickness under the underline style in the text properties: the line moves down or up by a share of the font size and gets thinner or thicker, kept in .tdraw files (#4674).
+- Color Eyedropper: Shift+I takes it, for quick colour capture; a key a user gives it in Options > Customization (Ctrl+Shift+E among them) works, and Export with Options then leaves Ctrl+Shift+E to it (#5049).
+- TIFF files of several pictures: opened, each picture becomes a page of its own the size of the picture at the resolution it records, with no blank page left; imported, the first goes on the page in use and the others on new pages after it, in the same undo step (#5012).
+- Print: Fold arrows (booklets) under Finishing puts, outside the pages on the front of each booklet sheet, a dashed tick at every fold with an arrow across it showing which way the sheet folds there and the fold's number in the order the folds are made, for sheets of 2 to 64 pages a side (#5052).
+- QR code: a Wi-Fi network kind takes the network's name, password and security and makes the code phones join the network from (#4987).
+- Variable Outline: the property bar has Min left and Min right, the least reach of each side: a drag toward the outline stops there, and new nodes and typed widths start at it at least, so a side can start at a set width instead of closing to nothing (#4858).
+- Segment Delete: a box dragged with Shift held joins the end nodes inside it that lie near each other, curves of separate objects becoming one curve, without going to the Join tool or docker (#5029).
+- Align and Distribute: with several objects selected, Alt+click on one of them marks it as the key object (a heavier box shows round it): aligning to the active object lines the others up with it, and spacing a set distance apart keeps it in place with the others either side of it; Alt+click on it again clears the mark (#5033).
+- Symmetry: while a symmetry is edited with its lines shown, the mirror lines snap like guidelines (with Snap to Guidelines on), so nodes, drawing tools and moved objects land exactly on them (#5092).
+- Options > Display: Smooth enlarged pictures (on at first). Off, a picture drawn larger than its pixels shows each pixel as a sharp square in the drawing window, so low-resolution artwork can be traced by hand exactly; exports and prints stay smoothed (#4989).
 - Fonts: text in a family that is not installed, with none of its usual stand-ins installed either, is drawn with a font that has letters (a sans-serif when there is one); it took the first font loaded, which on a computer with many fonts could be a colour emoji or symbol font, so every letter was looked up in the other fonts and Arial was said to be drawn with the emoji font (#4636).
 - Gradient fill: Sharp in the blend settings draws the colours with no blends, each node's colour up to a hard edge half way to the next node; the midpoints and the acceleration move the edges, and SVG, PDF and the other exports keep them hard (#5192).
 - Kashida justification: a word alone on its line (such as beside a wrapped object) no longer has one join drawn out into a long bar; its joins stretch no more than the setting's most and the word stays at the edge its paragraph starts from (#5212).

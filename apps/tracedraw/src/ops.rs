@@ -282,7 +282,7 @@ fn fin_pos(v: f64) -> f64 {
 impl App {
     /// The box Align and Distribute use for `s`: its bounds, grown by
     /// half its outline width with Use Outline.
-    fn align_box(&self, s: &Shape) -> Rect {
+    pub(crate) fn align_box(&self, s: &Shape) -> Rect {
         let b = self.visual_bounds(s);
         match (&s.stroke, self.align_use_outline) {
             (Some(st), true) if st.width.is_finite() && st.width > 0.0 => {
@@ -336,7 +336,15 @@ impl App {
         let target: Rect = match to {
             _ if how == Align::CenterPage => page,
             AlignTo::ActiveObject if shapes.len() > 1 => {
-                shapes.last().map(|s| self.align_box(s)).unwrap_or(page)
+                // The key object when one is marked (#5033), else the
+                // last selected.
+                let key = self.key_object_in_selection();
+                shapes
+                    .iter()
+                    .find(|s| Some(s.id) == key)
+                    .or(shapes.last())
+                    .map(|s| self.align_box(s))
+                    .unwrap_or(page)
             }
             AlignTo::ActiveObject | AlignTo::PageEdge | AlignTo::Grid => page,
             AlignTo::PageCenter => Rect::new(c.x, c.y, c.x, c.y),
@@ -457,6 +465,29 @@ impl App {
         }
     }
 
+    /// The key object (#5033) while it is one of two or more selected
+    /// objects; a selection without it has none.
+    pub fn key_object_in_selection(&self) -> Option<ShapeId> {
+        let k = self.key_object?;
+        (self.selection.len() >= 2 && self.selection.contains(&k)).then_some(k)
+    }
+
+    /// Alt+click on `id` among two or more selected objects (#5033): it
+    /// becomes the key object, or stops being it when it was already.
+    /// Returns false (nothing done) when `id` is not selected or fewer
+    /// than two objects are.
+    pub fn toggle_key_object(&mut self, id: ShapeId) -> bool {
+        if self.selection.len() < 2 || !self.selection.contains(&id) {
+            return false;
+        }
+        self.key_object = if self.key_object_in_selection() == Some(id) {
+            None
+        } else {
+            Some(id)
+        };
+        true
+    }
+
     /// Distribute between the outermost selected objects (the menu).
     pub fn distribute(&mut self, how: Distribute) {
         self.distribute_with(how, DistributeTo::Selection);
@@ -547,20 +578,8 @@ impl App {
         let (first, last) = (boxes[0].1, boxes[n - 1].1);
         let page = self.page_rect();
         let (e0, e1) = (lo(&page), hi(&page));
-        let mut cmds = Vec::new();
-        let mut shift = |s: &Shape, d: f64| {
-            if d.abs() > 1e-9 {
-                let v = if horizontal {
-                    Vec2::new(d, 0.0)
-                } else {
-                    Vec2::new(0.0, d)
-                };
-                cmds.push(Command::TransformShapes {
-                    shapes: vec![s.id],
-                    transform: Affine::translate(v),
-                });
-            }
-        };
+        let mut moves: Vec<(ShapeId, f64)> = Vec::new();
+        let mut shift = |s: &Shape, d: f64| moves.push((s.id, d));
         if kind == 3 {
             let total: f64 = boxes.iter().map(|(_, b)| hi(b) - lo(b)).sum();
             let (start, end) = match to {
@@ -596,6 +615,32 @@ impl App {
                 shift(s, k0 + step * i as f64 - key(b));
             }
         }
+        // A set distance apart with a key object (#5033): the key stays
+        // where it is and the others line up either side of it.
+        if to == DistributeTo::Spacing {
+            if let Some(k) = self.key_object_in_selection() {
+                if let Some(&(_, dk)) = moves.iter().find(|(id, _)| *id == k) {
+                    for m in &mut moves {
+                        m.1 -= dk;
+                    }
+                }
+            }
+        }
+        let cmds: Vec<Command> = moves
+            .into_iter()
+            .filter(|(_, d)| d.abs() > 1e-9 && d.is_finite())
+            .map(|(id, d)| {
+                let v = if horizontal {
+                    Vec2::new(d, 0.0)
+                } else {
+                    Vec2::new(0.0, d)
+                };
+                Command::TransformShapes {
+                    shapes: vec![id],
+                    transform: Affine::translate(v),
+                }
+            })
+            .collect();
         if !cmds.is_empty() {
             let _ = self.run_batch_keeping_lines("Distribute", &cmds);
         }
@@ -1768,6 +1813,7 @@ impl App {
             .and_then(|n| n.to_str())
             .map(String::from)
             .filter(|_| !dropped);
+        let frame_name = name.clone();
         // At the resolution the file records, else 96 dpi; a picture its
         // orientation stands upright has its across and down swapped.
         let dpi = crate::image_dpi::resolution(&bytes).map(|(x, y)| {
@@ -1830,7 +1876,84 @@ impl App {
                 data: vec![("bitmap.link".into(), path.display().to_string())],
             });
         }
+        // A TIFF of several pictures (#5012): the first one is placed, the
+        // others each on a page of its own after the page in use, each
+        // page the size of its picture, with the same undo step.
+        self.add_tiff_frame_pages(&bytes, frame_name.as_deref());
         self.select(vec![id]);
+    }
+
+    /// The pictures after the first of a multi-picture TIFF `bytes`, each
+    /// on a new page of its size (its pixels at the resolution it
+    /// records, else 96 dpi) put after the page in use, in their order;
+    /// joined to the undo step just made. Returns the pages added.
+    pub fn add_tiff_frame_pages(&mut self, bytes: &[u8], name: Option<&str>) -> usize {
+        let frames = crate::bitmap_file::tiff_frame_count(bytes);
+        if frames < 2 {
+            return 0;
+        }
+        let at = self
+            .doc()
+            .pages
+            .iter()
+            .position(|p| p.id == self.page)
+            .map_or(self.doc().pages.len(), |i| i + 1);
+        let mut cmds = Vec::new();
+        let mut unread = 0;
+        for frame in 1..frames {
+            let Some((pic, dpi)) = crate::bitmap_file::read_tiff_frame(bytes, frame) else {
+                unread += 1;
+                continue;
+            };
+            let (w, h) = pic.rgba.dimensions();
+            let mode = pic.mode;
+            let png = if mode != crate::bitmap_file::FileMode::Rgb {
+                crate::bitmap_file::encode_as(&pic.rgba, mode)
+            } else {
+                crate::bitmap_fx::encode(&pic.rgba)
+            };
+            let Some(png) = png else {
+                unread += 1;
+                continue;
+            };
+            let (dx, dy) =
+                dpi.unwrap_or((crate::image_dpi::DEFAULT_DPI, crate::image_dpi::DEFAULT_DPI));
+            let (mm_w, mm_h) = (w as f64 * 25.4 / dx, h as f64 * 25.4 / dy);
+            if !(mm_w > 0.0 && mm_h > 0.0 && mm_w.is_finite() && mm_h.is_finite()) {
+                unread += 1;
+                continue;
+            }
+            let mut shape = Shape::new(
+                self.engine.new_shape_id(),
+                ShapeKind::Bitmap {
+                    rect: Rect::new(0.0, 0.0, mm_w, mm_h),
+                    width_px: w,
+                    height_px: h,
+                    png: png.into(),
+                    fx: None,
+                },
+            );
+            shape.stroke = None;
+            shape.name = name.map(|n| format!("{n} ({})", frame + 1));
+            cmds.push(Command::InsertPage {
+                at: at + cmds.len(),
+                name: None,
+                size: tracedraw_core::Size::new(mm_w, mm_h),
+                layer: None,
+                shapes: vec![shape],
+            });
+        }
+        let added = cmds.len();
+        if added > 0 {
+            if let Err(e) = self.engine.amend_batch("Import", &cmds) {
+                self.status = e.to_string();
+                return 0;
+            }
+        }
+        if unread > 0 {
+            self.status = crate::i18n::trf("status.tiff_frames_unread", &[("n", &unread.to_string())]);
+        }
+        added
     }
 
     /// Double-clicking the Rectangle tool: a rectangle exactly the size of

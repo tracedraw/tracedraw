@@ -868,6 +868,16 @@ impl Engine {
         self.trim_history();
     }
 
+    /// The memory limit of the undo steps ([`Self::set_max_history_bytes`]).
+    pub fn max_history_bytes(&self) -> usize {
+        self.max_history_bytes
+    }
+
+    /// How many steps Undo can take back now.
+    pub fn undo_len(&self) -> usize {
+        self.undo.len()
+    }
+
     /// About how much memory the undo and redo steps hold. Only the undo
     /// steps count against the limit: the redo ones are steps taken back
     /// from them.

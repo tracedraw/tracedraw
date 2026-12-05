@@ -3991,6 +3991,7 @@ impl App {
             draft: true,
             focus: (!interim).then(|| (vec![shape], 0.0)),
             paper: false,
+            smooth_bitmaps: tracedraw_render::smooth_bitmaps(),
         };
         let Some(pixmap) = tracedraw_render::render_page(self.doc(), self.page, &opts) else {
             return;

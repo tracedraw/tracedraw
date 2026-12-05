@@ -1469,6 +1469,52 @@ impl TextPosition {
     }
 }
 
+/// An underline's place and width set by hand (#4674): `offset_pct`
+/// moves it down (up when negative) by that share of the font size from
+/// the face's underline position, and `thickness_pct` scales the width
+/// its style gives (100 as the style draws it).
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct UnderlineAdjust {
+    pub offset_pct: f64,
+    pub thickness_pct: f64,
+}
+
+impl Default for UnderlineAdjust {
+    fn default() -> Self {
+        UnderlineAdjust {
+            offset_pct: 0.0,
+            thickness_pct: 100.0,
+        }
+    }
+}
+
+impl UnderlineAdjust {
+    /// The move down, as a share of the size, kept within a size either
+    /// way.
+    pub fn offset_share(self) -> f64 {
+        if self.offset_pct.is_finite() {
+            (self.offset_pct / 100.0).clamp(-1.0, 1.0)
+        } else {
+            0.0
+        }
+    }
+
+    /// The width scale, 0.1 to 10.
+    pub fn thickness_scale(self) -> f64 {
+        if self.thickness_pct.is_finite() {
+            (self.thickness_pct / 100.0).clamp(0.1, 10.0)
+        } else {
+            1.0
+        }
+    }
+
+    /// `None` for the values that change nothing.
+    pub fn or_none(self) -> Option<Self> {
+        (self.offset_pct.abs() > 1e-9 || (self.thickness_pct - 100.0).abs() > 1e-9).then_some(self)
+    }
+}
+
 /// The look of an underline or a strike line (#1209). A thin line is a
 /// fourteenth of the font size thick, a thick one a seventh; a double
 /// line is two thin lines a thin line apart; a word-only line skips the
@@ -1647,6 +1693,10 @@ pub struct TextSpan {
     /// underline position down.
     #[serde(default, with = "line_style_serde")]
     pub underline: LineStyle,
+    /// The underline moved up or down and made thinner or thicker
+    /// (#4674); `None` keeps the face's position and the style's width.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub underline_adjust: Option<UnderlineAdjust>,
     /// The strike line (#1209), centred on the face's strikeout position.
     #[serde(default, with = "line_style_serde")]
     pub strikethrough: LineStyle,
@@ -1751,6 +1801,7 @@ impl TextSpan {
             width_pct: 100.0,
             angle_deg: 0.0,
             underline: LineStyle::None,
+            underline_adjust: None,
             strikethrough: LineStyle::None,
             all_caps: false,
             enclosed: false,
@@ -3647,10 +3698,13 @@ pub enum QrKind {
     /// city, and an optional amount, reference and message, written as
     /// the payment code banks' apps read (see [`pix_payload`]).
     Pix,
+    /// A Wi-Fi network (#4987): its name, password and security (WPA,
+    /// WEP or none), written as the network code phones join from.
+    Wifi,
 }
 
 impl QrKind {
-    pub const ALL: [QrKind; 8] = [
+    pub const ALL: [QrKind; 9] = [
         QrKind::Url,
         QrKind::Email,
         QrKind::Phone,
@@ -3659,6 +3713,7 @@ impl QrKind {
         QrKind::Text,
         QrKind::Location,
         QrKind::Pix,
+        QrKind::Wifi,
     ];
 
     /// The names of the kind's fields (keys of the interface's strings),
@@ -3687,6 +3742,11 @@ impl QrKind {
                 "qr.field_amount",
                 "qr.field_reference",
                 "qr.field_message",
+            ],
+            QrKind::Wifi => &[
+                "qr.field_wifi_name",
+                "qr.field_password",
+                "qr.field_wifi_security",
             ],
         }
     }
@@ -3966,7 +4026,42 @@ impl QrCode {
             QrKind::Location if f(0).is_empty() || f(1).is_empty() => String::new(),
             QrKind::Location => format!("geo:{},{}", f(0), f(1)),
             QrKind::Pix => pix_payload(f(0), f(1), f(2), f(3), f(4), f(5)),
+            QrKind::Wifi => wifi_payload(f(0), f(1), f(2)),
         }
+    }
+}
+
+/// A Wi-Fi network code (#4987): `WIFI:T:<security>;S:<name>;P:<password>;;`
+/// with `\`, `;`, `,`, `:` and `"` escaped by a backslash. The security
+/// is WPA (also for WPA2/WPA3, the form phones read), WEP, or none
+/// (written `nopass`, with no password); left empty it is WPA with a
+/// password and none without. Empty while the network name is missing.
+pub fn wifi_payload(name: &str, password: &str, security: &str) -> String {
+    if name.is_empty() {
+        return String::new();
+    }
+    let esc = |v: &str| {
+        let mut out = String::with_capacity(v.len());
+        for c in v.chars() {
+            if matches!(c, '\\' | ';' | ',' | ':' | '"') {
+                out.push('\\');
+            }
+            out.push(c);
+        }
+        out
+    };
+    let sec = security.trim().to_ascii_lowercase();
+    let kind = match sec.as_str() {
+        "" if password.is_empty() => "nopass",
+        "" => "WPA",
+        "wep" => "WEP",
+        "none" | "open" | "nopass" | "no" | "nenhuma" | "aberta" => "nopass",
+        _ => "WPA",
+    };
+    if kind == "nopass" {
+        format!("WIFI:T:nopass;S:{};;", esc(name))
+    } else {
+        format!("WIFI:T:{kind};S:{};P:{};;", esc(name), esc(password))
     }
 }
 
@@ -6040,6 +6135,7 @@ impl StyleText {
             s.tracking_pct = c.tracking_pct;
             s.width_pct = c.width_pct;
             s.underline = c.underline;
+            s.underline_adjust = c.underline_adjust;
             s.strikethrough = c.strikethrough;
             s.all_caps = c.all_caps;
             s.fill = c.fill.clone();
@@ -8668,6 +8764,70 @@ impl Document {
         // them here writes them back to the object.
         s.transform = parent * s.transform;
         Some(s)
+    }
+
+    /// [`Self::shape_on_page`] for each of `ids`, in their order, repeated
+    /// ones repeated and missing ones `None`. A long list is found in one
+    /// walk of the drawing that carries the transforms of the groups and
+    /// clip frames down with it: before, each nested object of a large
+    /// selection walked its group twice, once for its parent transform
+    /// and once for itself (#5007).
+    pub fn shapes_on_page(&self, ids: &[ShapeId]) -> Vec<Option<Shape>> {
+        if ids.len() <= 16 {
+            return ids.iter().map(|id| self.shape_on_page(*id)).collect();
+        }
+        use std::collections::{HashMap, HashSet};
+        let wanted: HashSet<ShapeId> = ids.iter().copied().collect();
+        let mut found: HashMap<ShapeId, (&Shape, Affine)> = HashMap::with_capacity(wanted.len());
+        // Objects on a layer first: one of them is found before a nested
+        // object of the same id, as `shape_on_page` finds it.
+        for s in self.all_layers().flat_map(|l| &l.shapes) {
+            if wanted.contains(&s.id) {
+                found.entry(s.id).or_insert((s, Affine::IDENTITY));
+            }
+        }
+        fn walk<'a>(
+            s: &'a Shape,
+            above: Affine,
+            wanted: &HashSet<ShapeId>,
+            found: &mut HashMap<ShapeId, (&'a Shape, Affine)>,
+            depth: usize,
+        ) {
+            if depth > 0 && wanted.contains(&s.id) {
+                found.entry(s.id).or_insert((s, above));
+            }
+            if depth > 512 {
+                return;
+            }
+            let inner = above * s.transform;
+            match &s.kind {
+                ShapeKind::Group { children } => {
+                    for c in children {
+                        walk(c, inner, wanted, found, depth + 1);
+                    }
+                }
+                ShapeKind::ClipFrame { frame, contents } => {
+                    walk(frame, inner, wanted, found, depth + 1);
+                    for c in contents {
+                        walk(c, inner, wanted, found, depth + 1);
+                    }
+                }
+                _ => {}
+            }
+        }
+        if found.len() < wanted.len() {
+            for s in self.all_layers().flat_map(|l| &l.shapes) {
+                walk(s, Affine::IDENTITY, &wanted, &mut found, 0);
+            }
+        }
+        ids.iter()
+            .map(|id| {
+                let (s, parent) = found.get(id)?;
+                let mut s = (*s).clone();
+                s.transform = *parent * s.transform;
+                Some(s)
+            })
+            .collect()
     }
 
     /// The groups and clip frames holding `id`, outermost first (empty for
@@ -12927,6 +13087,25 @@ mod tests {
         .expect("old");
         assert_eq!(old.position, TextPosition::Normal);
         assert!(old.feature_on("liga") && old.feature_on("smcp"));
+    }
+
+    /// #4674: an underline's own place and width are kept in the file
+    /// only when set, and read back; values that change nothing are none.
+    #[test]
+    fn underline_adjustments_round_trip_only_when_set() {
+        let mut s = TextSpan::new("a", "Arial", 12.0);
+        let plain = serde_json::to_string(&s).expect("json");
+        assert!(!plain.contains("underline_adjust"), "{plain}");
+        s.underline_adjust = UnderlineAdjust {
+            offset_pct: -5.0,
+            thickness_pct: 150.0,
+        }
+        .or_none();
+        let json = serde_json::to_string(&s).expect("json");
+        let back: TextSpan = serde_json::from_str(&json).expect("read");
+        assert_eq!(back.underline_adjust, s.underline_adjust);
+        assert_eq!(UnderlineAdjust::default().or_none(), None);
+        assert!((UnderlineAdjust { offset_pct: 500.0, thickness_pct: 0.0 }.offset_share() - 1.0).abs() < 1e-12);
     }
 
     /// Underline and strike line styles (#1209): `true` and `false` of

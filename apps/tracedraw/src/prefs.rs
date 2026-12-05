@@ -70,6 +70,8 @@ pub struct PrintPrefs {
     pub overprint_black: bool,
     pub bleed_limit: f64,
     pub page_numbers: bool,
+    /// Booklet fold arrows (#5052).
+    pub fold_arrows: bool,
     pub ps_level: u8,
     /// PostScript to a PostScript printer (#4052).
     pub ps_to_printer: bool,
@@ -121,6 +123,7 @@ impl Default for PrintPrefs {
             overprint_black: st.overprint_black,
             bleed_limit: st.bleed_limit,
             page_numbers: st.page_numbers,
+            fold_arrows: st.fold_arrows,
             ps_level: st.ps_level,
             ps_to_printer: st.ps_to_printer,
             keep_size: st.keep_size,
@@ -173,6 +176,7 @@ impl PrintPrefs {
                 PrintState::default().bleed_limit
             },
             page_numbers: self.page_numbers,
+            fold_arrows: self.fold_arrows,
             ps_level: self.ps_level.clamp(2, 3),
             ps_to_printer: self.ps_to_printer,
             keep_size: self.keep_size,
@@ -217,6 +221,7 @@ impl PrintPrefs {
         self.overprint_black = st.overprint_black;
         self.bleed_limit = st.bleed_limit;
         self.page_numbers = st.page_numbers;
+        self.fold_arrows = st.fold_arrows;
         self.ps_level = st.ps_level;
         self.ps_to_printer = st.ps_to_printer;
         self.keep_size = st.keep_size;
@@ -1307,6 +1312,11 @@ pub struct CurvePrefs {
     /// goes on until a double-click, Space or Enter (#2339).
     #[serde(default)]
     pub freehand_click_ends: bool,
+    /// Freehand: a stroke from a point of the one selected curve to
+    /// another point of it changes that curve between them instead of
+    /// drawing a new line (#4852). Off at first.
+    #[serde(default)]
+    pub freehand_edit_selected: bool,
     /// Parallel Lines on the curve tools' property bar (#3626): lines
     /// drawn alongside each new curve. Off at first.
     #[serde(default)]
@@ -1401,6 +1411,7 @@ impl Default for CurvePrefs {
             corner_threshold: 0,
             straight_threshold: 0,
             freehand_click_ends: false,
+            freehand_edit_selected: false,
             parallel: ParallelLines::default(),
         }
     }

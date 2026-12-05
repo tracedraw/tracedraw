@@ -942,6 +942,36 @@ mod tests {
         assert!(near(bounds(&app, c).x0, 30.0));
     }
 
+    /// #5033: Alt+click marks a key object among the selected ones; it
+    /// stays put when they are spread a set distance apart (the others
+    /// line up either side of it) and when they are aligned to the
+    /// active object.
+    #[test]
+    fn a_key_object_stays_put() {
+        let mut app = App::headless();
+        let a = rect(&mut app, 0.0, 0.0, 10.0, 10.0);
+        let b = rect(&mut app, 30.0, 0.0, 50.0, 10.0);
+        let c = rect(&mut app, 90.0, 0.0, 100.0, 10.0);
+        app.select(vec![a, b, c]);
+        assert!(app.toggle_key_object(b));
+        assert_eq!(app.key_object_in_selection(), Some(b));
+        app.distribute_gap = 5.0;
+        app.distribute_with(Distribute::SpacingH, DistributeTo::Spacing);
+        assert!(near(bounds(&app, b).x0, 30.0), "the key stays");
+        assert!(near(bounds(&app, a).x1, 25.0));
+        assert!(near(bounds(&app, c).x0, 55.0));
+        // Aligned to the active object: the key, not the last selected.
+        app.align_with(Align::Top, crate::ops2::AlignTo::ActiveObject);
+        assert!(near(bounds(&app, c).y1, bounds(&app, b).y1));
+        // A second Alt+click clears it; a selection without it has none.
+        assert!(app.toggle_key_object(b));
+        assert_eq!(app.key_object_in_selection(), None);
+        assert!(app.toggle_key_object(a));
+        app.select(vec![b, c]);
+        assert_eq!(app.key_object_in_selection(), None);
+        assert!(!app.toggle_key_object(a), "not selected");
+    }
+
     /// Live test: the set spacing had no live adjustment. The wheel over
     /// its box and the slider under it spread the selection again at
     /// each new value, as a preview: the whole adjustment is one undo

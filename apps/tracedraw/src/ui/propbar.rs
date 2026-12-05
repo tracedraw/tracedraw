@@ -1277,7 +1277,128 @@ pub fn pic_button(ui: &mut Ui, pic: Pic, tip: &str, enabled: bool, pressed: bool
         pic,
         icon_color(enabled),
     );
-    resp.rich_tip(tip)
+    let mut resp = resp.rich_tip(tip);
+    bar_command_hit(&pic_command(pic), tip, enabled, &mut resp);
+    resp
+}
+
+/// The command id of a bar button showing `pic`, for a shortcut of the
+/// user's (#5040).
+pub fn pic_command(pic: Pic) -> String {
+    format!("{BAR_COMMAND}{pic:?}")
+}
+
+/// The command id of a bar button picking `tool`.
+pub fn tool_command(tool: crate::tools::Tool) -> String {
+    format!("{BAR_COMMAND}tool.{}", tool.id())
+}
+
+/// What the ids of the property bar's buttons start with (#5040).
+pub const BAR_COMMAND: &str = "bar.";
+
+thread_local! {
+    /// The bar button a shortcut of the user's asked for, and how many
+    /// frames it has waited; the one the bar being drawn runs.
+    static BAR_FIRE: std::cell::RefCell<(Option<(String, u8)>, Option<String>)> =
+        const { std::cell::RefCell::new((None, None)) };
+    /// The property bar's buttons drawn this run, by id, with their
+    /// names: the Commands page lists them (#5040).
+    static BAR_SEEN: std::cell::RefCell<std::collections::BTreeMap<String, String>> =
+        const { std::cell::RefCell::new(std::collections::BTreeMap::new()) };
+}
+
+/// A shortcut of the user's for the bar button `id`: the property bar
+/// runs it as if clicked, when it shows that button and it can run.
+pub fn fire_bar_command(id: &str) {
+    BAR_FIRE.with(|f| f.borrow_mut().0 = Some((id.to_string(), 0)));
+}
+
+/// Each frame, before the keys are read: a button asked for that no bar
+/// ran within two frames is given up. Its id, to say so.
+pub fn age_bar_command() -> Option<String> {
+    BAR_FIRE.with(|f| {
+        let mut f = f.borrow_mut();
+        match f.0.as_mut() {
+            Some((_, age)) if *age >= 2 => f.0.take().map(|(id, _)| id),
+            Some((_, age)) => {
+                *age += 1;
+                None
+            }
+            None => None,
+        }
+    })
+}
+
+/// The property bar starts: the button asked for is the one it runs.
+pub fn arm_bar_command() {
+    BAR_FIRE.with(|f| {
+        let mut f = f.borrow_mut();
+        f.1 = f.0.take().map(|(id, _)| id);
+    });
+}
+
+/// The property bar ends: the button it was to run, when none ran.
+pub fn disarm_bar_command() -> Option<String> {
+    BAR_FIRE.with(|f| f.borrow_mut().1.take())
+}
+
+/// A bar button drawn: kept for the Commands page, and clicked when a
+/// shortcut asked for it and it can run.
+fn bar_command_hit(id: &str, tip: &str, enabled: bool, resp: &mut Response) {
+    if crate::ui::menus::invoke::active() {
+        return;
+    }
+    let name = tip.lines().next().unwrap_or("").trim().to_string();
+    if !name.is_empty() {
+        BAR_SEEN.with(|s| {
+            let mut s = s.borrow_mut();
+            if s.get(id) != Some(&name) {
+                s.insert(id.to_string(), name);
+            }
+        });
+    }
+    if !enabled {
+        return;
+    }
+    let fire = BAR_FIRE.with(|f| {
+        let mut f = f.borrow_mut();
+        if f.1.as_deref() == Some(id) {
+            f.1 = None;
+            true
+        } else {
+            false
+        }
+    });
+    if fire {
+        resp.flags.insert(egui::response::Flags::FAKE_PRIMARY_CLICKED);
+    }
+}
+
+/// The property bar's buttons seen this run: id and name, by id.
+pub fn seen_bar_commands() -> Vec<(String, String)> {
+    BAR_SEEN.with(|s| s.borrow().iter().map(|(k, v)| (k.clone(), v.clone())).collect())
+}
+
+/// The name of the bar button `id`: as its tip has it, else made from
+/// its id ("bar.AddNode" reads "Add Node").
+pub fn bar_command_name(id: &str) -> String {
+    if let Some(n) = BAR_SEEN.with(|s| s.borrow().get(id).cloned()) {
+        return n;
+    }
+    let raw = id.strip_prefix(BAR_COMMAND).unwrap_or(id);
+    if let Some(tool) = raw.strip_prefix("tool.") {
+        if let Some(t) = crate::tools::Tool::ALL.iter().find(|t| t.id() == tool) {
+            return t.name();
+        }
+    }
+    let mut out = String::new();
+    for (i, c) in raw.chars().enumerate() {
+        if i > 0 && c.is_uppercase() {
+            out.push(' ');
+        }
+        out.push(c);
+    }
+    out
 }
 
 /// The colour of a bar icon: the theme's icon colour, or its colour for
@@ -1322,7 +1443,9 @@ pub fn tool_button(
         tool,
         color,
     );
-    resp.rich_tip(tip)
+    let mut resp = resp.rich_tip(tip);
+    bar_command_hit(&tool_command(tool), tip, enabled, &mut resp);
+    resp
 }
 
 thread_local! {

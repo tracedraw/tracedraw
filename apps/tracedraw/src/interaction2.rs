@@ -190,6 +190,8 @@ impl App {
                 if response.drag_started_by(PointerButton::Primary) {
                     // Freehand from the bar, or the other way round with
                     // Alt held at the press (#1150).
+                    // Shift at the press: the box joins end nodes (#5029).
+                    self.segment_join_box = mods.shift && !mods.alt && !self.segment_freehand;
                     self.drag = if self.segment_freehand != mods.alt {
                         Drag::Freehand { points: vec![p] }
                     } else {

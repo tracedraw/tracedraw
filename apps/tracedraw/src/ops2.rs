@@ -42,6 +42,9 @@ pub struct SymbolEdit {
     pub return_zoom: f32,
     pub return_origin: egui::Pos2,
     pub return_selection: Vec<ShapeId>,
+    /// Edited where the instance stands, the drawing around it shown
+    /// (#5088), not on a clean sheet.
+    pub in_place: bool,
 }
 
 /// An undo step that began (`begins`) or finished editing the contents
@@ -2023,6 +2026,7 @@ impl App {
                 return_zoom: self.view.zoom,
                 return_origin: self.view.origin,
                 return_selection: vec![frame],
+                in_place: false,
             };
             self.finish_symbol_edit(frame, se, contents, outside);
             return;
@@ -2168,6 +2172,11 @@ impl App {
     /// other object, #981).
     pub fn render_focus(&self) -> Option<(Vec<ShapeId>, f32)> {
         if self.clip_frame_edit.is_some() {
+            // A symbol edited in place shows the drawing around it as it
+            // is (#5088).
+            if self.symbol_edit_in_place() {
+                return None;
+            }
             if self.symbol_edit_index().is_some() {
                 return Some((self.clip_edit_contents(), 0.0));
             }
@@ -6837,7 +6846,77 @@ impl App {
     pub fn symbol_edit_origin(&self) -> Option<Point> {
         self.symbol_edit
             .as_ref()
+            .filter(|se| !se.in_place)
             .map(|se| se.placement * Point::ZERO)
+    }
+
+    /// A symbol is edited where its instance stands, the drawing shown
+    /// around it (#5088).
+    pub fn symbol_edit_in_place(&self) -> bool {
+        self.symbol_edit_index().is_some()
+            && self.symbol_edit.as_ref().is_some_and(|se| se.in_place)
+    }
+
+    /// A symbol is edited on its clean sheet, the rest of the drawing
+    /// hidden.
+    pub fn symbol_clean_sheet(&self) -> bool {
+        self.symbol_edit_index().is_some() && !self.symbol_edit_in_place()
+    }
+
+    /// The objects of the symbol edited in place as they stand now, in
+    /// the symbol's own space: what its instances show while it is
+    /// edited (#5088).
+    pub fn symbol_live_definition(&self) -> Option<Shape> {
+        let se = self.symbol_edit.as_ref().filter(|se| se.in_place)?;
+        let inst = se.instance?;
+        let t = self.doc().shape_on_page(inst)?.transform;
+        if !invertible(t) {
+            return None;
+        }
+        let mut parts: Vec<Shape> = self
+            .clip_edit_contents()
+            .iter()
+            .filter_map(|id| self.doc().find_shape(*id).cloned())
+            .collect();
+        if parts.is_empty() {
+            return None;
+        }
+        let mut def = if parts.len() == 1 {
+            parts.remove(0)
+        } else {
+            let mut g = Shape::new(ShapeId(0), ShapeKind::Group { children: parts });
+            g.fill = Fill::None;
+            g
+        };
+        def.transform_by(t.inverse());
+        def.id = ShapeId(0);
+        Some(def)
+    }
+
+    /// The drawing as the canvas shows it while a symbol is edited in
+    /// place: every other instance with the symbol's objects as they
+    /// stand, the instance being edited left out (its objects show in
+    /// its place). Made once a change (#5088).
+    pub fn symbol_in_place_doc(&self) -> Option<std::rc::Rc<tracedraw_core::Document>> {
+        if !self.symbol_edit_in_place() {
+            return None;
+        }
+        let rev = self.engine.revision();
+        if let Some((r, doc)) = self.symbol_live_doc.borrow().as_ref() {
+            if *r == rev {
+                return Some(doc.clone());
+            }
+        }
+        let se = self.symbol_edit.as_ref()?;
+        let def = self.symbol_live_definition()?;
+        let mut doc = self.doc().clone();
+        doc.symbols.get_mut(se.index)?.shape = def;
+        if let Some(inst) = se.instance.and_then(|id| doc.find_shape_mut(id)) {
+            inst.visible = false;
+        }
+        let doc = std::rc::Rc::new(doc);
+        *self.symbol_live_doc.borrow_mut() = Some((rev, doc.clone()));
+        Some(doc)
     }
 
     fn fit_symbol_edit_view(&mut self) {
@@ -6855,8 +6934,11 @@ impl App {
     }
 
     fn restore_symbol_edit_view(&mut self, se: &SymbolEdit) {
-        self.view.zoom = se.return_zoom;
-        self.view.origin = se.return_origin;
+        // Edited in place, the view never left the drawing (#5088).
+        if !se.in_place {
+            self.view.zoom = se.return_zoom;
+            self.view.origin = se.return_origin;
+        }
         let sel: Vec<ShapeId> = match se.instance {
             Some(id) if self.doc().find_shape(id).is_some() => vec![id],
             _ => se
@@ -6934,6 +7016,7 @@ impl App {
             return_zoom,
             return_origin,
             return_selection,
+            in_place: false,
         };
         self.mark_symbol_edit_step(before, ShapeId(0), &outside, true, se.clone());
         self.clip_frame_edit = Some((ShapeId(0), outside));
@@ -6996,6 +7079,7 @@ impl App {
             self.status = e.to_string();
             return;
         }
+        let in_place = self.settings.symbols_in_place;
         let se = SymbolEdit {
             index,
             instance: Some(instance),
@@ -7003,12 +7087,16 @@ impl App {
             return_zoom,
             return_origin,
             return_selection: vec![instance],
+            in_place,
         };
         self.mark_symbol_edit_step(before, instance, &outside, true, se.clone());
         self.clip_frame_edit = Some((instance, outside));
         self.symbol_edit = Some(se);
         self.select(vec![first]);
-        self.fit_symbol_edit_view();
+        // In place the view stays where it is (#5088).
+        if !in_place {
+            self.fit_symbol_edit_view();
+        }
         self.status = tr("status.editing_symbol");
     }
 
@@ -7101,6 +7189,7 @@ impl App {
             } else {
                 Vec::new()
             },
+            in_place: false,
         });
         let before = self.engine.last_step_id();
         if !contents.is_empty() {
@@ -8002,6 +8091,53 @@ mod tests {
         app.finish_clip_frame_edit();
         assert_eq!(app.symbol_edit_index(), Some(0));
         assert_eq!(app.status, tr("status.symbol_holds_itself"));
+    }
+
+    /// #5088: with Edit in place on, an instance's objects are edited
+    /// where it stands: the view stays, the drawing around shows whole,
+    /// and the other instances show each change before Finish.
+    #[test]
+    fn a_symbol_edited_in_place_shows_each_change_on_its_other_instances() {
+        let mut app = App::headless();
+        app.settings.symbols_in_place = true;
+        let a = symbol_of(&mut app, kurbo::Rect::new(20.0, 30.0, 30.0, 40.0));
+        app.insert_symbol_instance(0);
+        let b = app.selection[0];
+        let view = (app.view.zoom, app.view.origin);
+        app.edit_symbol_instance(a);
+        assert!(app.symbol_edit_in_place());
+        assert!(!app.symbol_clean_sheet());
+        assert_eq!((app.view.zoom, app.view.origin), view, "the view stays");
+        assert!(app.render_focus().is_none(), "the drawing around shows");
+        let copy = app.selection[0];
+        app.run(Command::TransformShapes {
+            shapes: vec![copy],
+            transform: Affine::translate((20.0, 0.0))
+                * Affine::scale_non_uniform(2.0, 1.0)
+                * Affine::translate((-20.0, 0.0)),
+        });
+        let live = app.symbol_in_place_doc().expect("live drawing");
+        let width = |doc: &tracedraw_core::Document, id: ShapeId| {
+            let s = doc.find_shape(id).expect("instance");
+            s.expand(&doc.symbols)
+                .iter()
+                .map(|p| p.bounds().width())
+                .sum::<f64>()
+        };
+        assert!((width(&live, b) - 20.0).abs() < 1e-9, "the other instance follows");
+        assert!(!live.find_shape(a).expect("a").visible, "the edited one is left out");
+        assert!((width(app.doc(), b) - 10.0).abs() < 1e-9, "the drawing itself waits");
+        // Made once a change.
+        assert!(std::rc::Rc::ptr_eq(&live, &app.symbol_in_place_doc().expect("again")));
+        app.finish_clip_frame_edit();
+        assert!(app.symbol_in_place_doc().is_none());
+        assert!((width(app.doc(), b) - 20.0).abs() < 1e-9);
+        assert_eq!((app.view.zoom, app.view.origin), view);
+        // Off: the clean sheet as before.
+        app.settings.symbols_in_place = false;
+        app.edit_symbol_instance(a);
+        assert!(app.symbol_clean_sheet());
+        app.cancel_symbol_edit();
     }
 
     /// #3437: a selected instance is outlined by its symbol's objects,

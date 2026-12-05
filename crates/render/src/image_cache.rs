@@ -259,6 +259,17 @@ impl Cache {
         e.slot.clone()
     }
 
+    /// Counts the pictures of `keys` that the cache holds as used now,
+    /// in that order; keys it does not hold are left alone.
+    fn touch(&mut self, keys: &[u64]) {
+        for k in keys {
+            if let Some(e) = self.map.get_mut(k) {
+                self.tick += 1;
+                e.last_use = self.tick;
+            }
+        }
+    }
+
     /// Count the decoded picture of `slot` under `key`, dropping the least
     /// recently used pictures until the cache fits `budget`; a picture
     /// larger than the whole budget is not kept.
@@ -301,6 +312,11 @@ impl Cache {
             return false;
         }
         e.size = size;
+        // Just made, so the newest: it was asked for before the finer
+        // levels it is made from, and counted as older than them it
+        // was the first to go.
+        self.tick += 1;
+        e.last_use = self.tick;
         self.bytes += size;
         while self.bytes > budget {
             let oldest = self
@@ -459,6 +475,33 @@ pub(crate) fn decode_level(png: &[u8], level: u32) -> Option<Arc<Pixmap>> {
     decode_level_in(png, level, budget())
 }
 
+/// How many finer reduced levels stay in use while a level is drawn
+/// ([`nearby_finer`]).
+const NEARBY_LEVELS: u32 = 2;
+
+/// The cache key of `level` of the picture whose fingerprint is `fp`.
+fn level_key(fp: u64, level: u32) -> u64 {
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    (fp, level).hash(&mut h);
+    h.finish()
+}
+
+/// The keys of the reduced levels just finer than `level` (never the
+/// full picture), coarsest last. Each draw of a level counts them as
+/// used too, a little before the level itself, so the levels a zoom in
+/// goes to next stay while their memory is not needed: before, the
+/// finer levels made on the way down were never drawn, went first, and
+/// zooming in from level 4 to level 2 decoded the whole PNG again,
+/// two seconds on a picture of 17,000 by 12,000 pixels (#5129). They
+/// still go first when the budget needs their room. The two finer
+/// levels hold 20 times the pixels of the drawn one, a small part of
+/// the full picture, which is never kept this way.
+fn nearby_finer(fp: u64, level: u32) -> Vec<u64> {
+    (level.saturating_sub(NEARBY_LEVELS).max(1)..level)
+        .map(|l| level_key(fp, l))
+        .collect()
+}
+
 /// `decode_level` with the budget read once for the whole chain of
 /// levels, so one picture reads the machine one time, not one time
 /// per level.
@@ -467,9 +510,9 @@ fn decode_level_in(png: &[u8], level: u32, budget: usize) -> Option<Arc<Pixmap>>
     if level == 0 {
         return decode_in(png, budget);
     }
-    let mut h = std::collections::hash_map::DefaultHasher::new();
-    (fingerprint(png), level).hash(&mut h);
-    made_once(h.finish(), budget, || {
+    let fp = fingerprint(png);
+    cache().touch(&nearby_finer(fp, level));
+    made_once(level_key(fp, level), budget, || {
         let above = decode_level_in(png, level - 1, budget)?;
         if above.width() <= 1 && above.height() <= 1 {
             return Some(above);
@@ -491,6 +534,22 @@ pub fn set_sharpen_reduced(on: bool) {
 /// Whether reduced pictures are sharpened on screen.
 pub fn sharpen_reduced() -> bool {
     SHARPEN_REDUCED.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+/// Options > Display > Smooth pictures (#4989): on at first. Off, a
+/// picture drawn larger than its pixels on screen shows each pixel as a
+/// hard-edged square (no blending between neighbours), so the edges of
+/// low-resolution artwork can be traced exactly. Exports keep smoothing.
+static SMOOTH_BITMAPS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
+
+/// Turn the smoothing of enlarged pictures on screen on or off.
+pub fn set_smooth_bitmaps(on: bool) {
+    SMOOTH_BITMAPS.store(on, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// Whether pictures drawn larger than their pixels are smoothed on screen.
+pub fn smooth_bitmaps() -> bool {
+    SMOOTH_BITMAPS.load(std::sync::atomic::Ordering::Relaxed)
 }
 
 /// [`decode_level`] for the screen: a reduced level lightly sharpened
@@ -744,6 +803,40 @@ mod tests {
         let mut cut = a.clone();
         cut[8..12].copy_from_slice(&u32::MAX.to_be_bytes());
         let _ = fingerprint(&cut);
+    }
+
+    /// #5129: the finer levels a zoom in goes to stay while a coarser
+    /// level is drawn, and other pictures made meanwhile go first; the
+    /// full picture is never held this way.
+    #[test]
+    fn finer_levels_stay_while_a_coarser_one_is_drawn() {
+        let mut c = Cache::default();
+        let budget = 12_000;
+        let put = |c: &mut Cache, key: u64, side: u32| {
+            let slot = c.slot(key);
+            let _ = slot.set(Pixmap::new(side, side).map(Arc::new));
+            c.decoded(key, &slot, budget);
+        };
+        let fp = 0x5129;
+        assert!(nearby_finer(fp, 1).is_empty(), "never the full picture");
+        assert_eq!(nearby_finer(fp, 4), vec![level_key(fp, 2), level_key(fp, 3)]);
+        // Made on the way down to level 4: level 1 is larger than the budget.
+        for (level, side) in [(1, 64), (2, 32), (3, 16), (4, 8)] {
+            put(&mut c, level_key(fp, level), side);
+        }
+        assert!(!c.map.contains_key(&level_key(fp, 1)));
+        assert!(c.map.contains_key(&level_key(fp, 4)), "the drawn level stays");
+        put(&mut c, 1, 32);
+        for _ in 0..3 {
+            c.touch(&nearby_finer(fp, 4));
+            let _ = c.slot(level_key(fp, 4));
+        }
+        put(&mut c, 2, 32);
+        assert!(c.bytes <= budget);
+        assert!(!c.map.contains_key(&1), "the other picture went first");
+        for level in 2..=4 {
+            assert!(c.map.contains_key(&level_key(fp, level)), "level {level}");
+        }
     }
 
     /// Threads asking for one picture at once share a single decode.

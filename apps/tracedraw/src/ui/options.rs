@@ -1548,6 +1548,12 @@ fn display_page(app: &mut App, ui: &mut Ui) {
                 "options.transform_outline_over_objects_tip",
             ));
         });
+        // Enlarged pictures with square pixels for tracing (#4989).
+        ui.checkbox(&mut app.settings.smooth_bitmaps, tr("options.smooth_bitmaps"))
+            .rich_tip(crate::ui::tips::pair(
+                "options.smooth_bitmaps",
+                "options.smooth_bitmaps_tip",
+            ));
         ui.checkbox(
             &mut app.settings.clip_contents_outline,
             tr("options.clip_contents_outline"),
@@ -3992,6 +3998,9 @@ pub const MACROS: &str = "macros";
 /// (#836).
 pub const BUTTONS: &str = "toolbar_buttons";
 
+/// The commands category of the property bar's buttons (#5040).
+pub const PROPERTY_BAR: &str = "property_bar_buttons";
+
 /// The user's shortcut for `id` (a menu key or a tool id).
 fn user_shortcut(app: &App, id: &str) -> Option<String> {
     app.settings
@@ -4129,6 +4138,9 @@ fn command_label(e: &crate::ui::menus::invoke::Entry) -> String {
 }
 
 fn menu_or_tool_name(app: &App, id: &str) -> String {
+    if id.starts_with(crate::ui::propbar::BAR_COMMAND) {
+        return crate::ui::propbar::bar_command_name(id);
+    }
     if let Some(e) = app.shortcut_editor.entries.iter().find(|e| e.key == id) {
         return command_label(e);
     }
@@ -4153,7 +4165,7 @@ struct CommandItem {
 /// The rows of `category`, filtered by `filter` (lower case).
 fn command_items(app: &App, category: Option<&str>, filter: &str) -> Vec<CommandItem> {
     let mut out = Vec::new();
-    if category.is_none_or(|c| c != TOOLBOX && c != BUTTONS) {
+    if category.is_none_or(|c| c != TOOLBOX && c != BUTTONS && c != PROPERTY_BAR) {
         for e in &app.shortcut_editor.entries {
             let top = e.path.first().map(String::as_str);
             let is_macro = e.key.starts_with("menu.macro.");
@@ -4202,6 +4214,28 @@ fn command_items(app: &App, category: Option<&str>, filter: &str) -> Vec<Command
                 id: id.to_string(),
                 name: crate::ui::toolbar::item_name(id).unwrap_or_else(|| id.to_string()),
                 place: tr("options.toolbar_buttons"),
+                built_in: String::new(),
+                tool: None,
+            });
+        }
+    }
+    // The property bar's buttons (#5040): those it showed this run, and
+    // those given a shortcut before.
+    if category.is_none_or(|c| c == PROPERTY_BAR) {
+        let mut ids: Vec<String> = crate::ui::propbar::seen_bar_commands()
+            .into_iter()
+            .map(|(id, _)| id)
+            .collect();
+        for (id, _) in app.settings.shortcuts.iter().chain(&app.settings.node_shortcuts) {
+            if id.starts_with(crate::ui::propbar::BAR_COMMAND) && !ids.contains(id) {
+                ids.push(id.clone());
+            }
+        }
+        for id in ids {
+            out.push(CommandItem {
+                name: crate::ui::propbar::bar_command_name(&id),
+                id,
+                place: tr("options.property_bar_buttons"),
                 built_in: String::new(),
                 tool: None,
             });
@@ -4308,6 +4342,7 @@ fn commands_page_body(app: &mut App, ui: &mut Ui) {
         Some(TOOLBOX) => tr("menu.window.toolbar_toolbox"),
         Some(MACROS) => tr("options.macros_category"),
         Some(BUTTONS) => tr("options.toolbar_buttons"),
+        Some(PROPERTY_BAR) => tr("options.property_bar_buttons"),
         Some(k) => tr(k),
     };
     ui.horizontal(|ui| {
@@ -4335,6 +4370,11 @@ fn commands_page_body(app: &mut App, ui: &mut Ui) {
                     &mut pick,
                     Some(BUTTONS.to_string()),
                     category_name(Some(BUTTONS)),
+                );
+                ui.selectable_value(
+                    &mut pick,
+                    Some(PROPERTY_BAR.to_string()),
+                    category_name(Some(PROPERTY_BAR)),
                 );
                 app.shortcut_editor.category = pick;
             })

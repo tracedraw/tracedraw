@@ -908,6 +908,18 @@ mod tests {
         assert!(v.starts_with("BEGIN:VCARD\nVERSION:3.0\nN:Silva;Ana\nFN:Ana Silva\n"));
         assert!(v.contains("TEL:123\n") && v.ends_with("END:VCARD"));
         assert_eq!(qr(QrKind::Location, &["1", ""]).payload(), "");
+        // A Wi-Fi network (#4987): WPA by default with a password, open
+        // without one, special characters escaped.
+        assert_eq!(
+            qr(QrKind::Wifi, &["Home", "pa;ss", ""]).payload(),
+            "WIFI:T:WPA;S:Home;P:pa\\;ss;;"
+        );
+        assert_eq!(qr(QrKind::Wifi, &["Cafe", "", ""]).payload(), "WIFI:T:nopass;S:Cafe;;");
+        assert_eq!(
+            qr(QrKind::Wifi, &["Old", "k", "wep"]).payload(),
+            "WIFI:T:WEP;S:Old;P:k;;"
+        );
+        assert_eq!(qr(QrKind::Wifi, &["", "k", ""]).payload(), "");
         // Fields shared by name carry over to another kind.
         assert_eq!(
             QrKind::Sms.carry(QrKind::Phone, &["123".into()]),

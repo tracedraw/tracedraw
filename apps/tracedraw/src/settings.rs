@@ -714,6 +714,17 @@ pub struct Settings {
     /// of what it holds, past its edge too (#3804). Off hides them.
     #[serde(default = "default_true")]
     pub clip_contents_outline: bool,
+    /// Options > Display: pictures drawn larger than their pixels are
+    /// smoothed on screen (#4989). Off shows each pixel as a hard-edged
+    /// square, for tracing low-resolution artwork; exports keep smoothing.
+    #[serde(default = "default_true")]
+    pub smooth_bitmaps: bool,
+    /// Edit Symbol on a placed instance (a double-click on it) edits its
+    /// objects where it stands, the rest of the drawing shown and every
+    /// other instance following each change, with a box around the one
+    /// being edited (#5088). Off opens them on a clean sheet.
+    #[serde(default)]
+    pub symbols_in_place: bool,
     /// Options > Display: a selected clip frame shows its own shape as a
     /// solid line over what it holds, so the frame's edge can be seen
     /// over a picture inside it (#3804). Off by default.
@@ -3026,6 +3037,8 @@ impl Default for Settings {
             live_transform_preview: false,
             transform_outline_over_objects: true,
             clip_contents_outline: true,
+            smooth_bitmaps: true,
+            symbols_in_place: false,
             clip_frame_outline: false,
             auto_pan: true,
             touch_keys: true,

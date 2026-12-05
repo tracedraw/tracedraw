@@ -71,6 +71,16 @@ pub fn grid_cells(r: Rect, cols: u32, rows: u32) -> Vec<Rect> {
 pub struct WaitingPlacement {
     pub placement: Placement,
     pub before: Vec<ShapeId>,
+    /// The contact sheet's Rasterize, for what the file brings (#5063).
+    pub rasterize: Option<crate::bitmap_modes::ConvertOptions>,
+}
+
+/// What else a contact sheet's cell asks of the file placed in it
+/// (#5063): the page it is on, and whether what comes is made a bitmap.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct CellJob {
+    pub page: Option<tracedraw_core::PageId>,
+    pub rasterize: Option<crate::bitmap_modes::ConvertOptions>,
 }
 
 /// Several files coming in from one File > Import.
@@ -165,6 +175,7 @@ impl App {
             Some(next) => self.import_picked(&next),
             None => {
                 self.import_cells.clear();
+            self.import_cell_jobs.clear();
                 let Some(batch) = self.import_batch.take() else {
                     return;
                 };
@@ -185,6 +196,13 @@ impl App {
         // A file picked with others that a drag laid out in a grid goes
         // to its cell.
         if let Some(cell) = self.import_cells.pop_front() {
+            let job = self.import_cell_jobs.pop_front().unwrap_or_default();
+            if let Some(page) = job.page.filter(|p| *p != self.page) {
+                if let Some(i) = self.doc().pages.iter().position(|p| p.id == page) {
+                    self.goto_page(i);
+                }
+            }
+            self.import_rasterize = job.rasterize;
             self.import_placing = Some(ImportPlacing {
                 path: path.to_path_buf(),
                 drag_from: None,
@@ -257,6 +275,7 @@ impl App {
             // before stays, selected together.
             self.import_queue.clear();
             self.import_cells.clear();
+            self.import_cell_jobs.clear();
             self.status = tr("status.cancelled");
         }
     }
@@ -274,16 +293,24 @@ impl App {
     /// Import at a known place, retaining it if this file opens a dialog.
     pub(crate) fn import_at_placement(&mut self, path: &Path, placement: Placement) {
         let before = self.selection.clone();
+        let rasterize = self.import_rasterize.take();
         self.import_path_as_in_file(path);
         if self.selection != before && !self.selection.is_empty() {
             self.apply_import_placement(placement);
+            if let Some(o) = rasterize {
+                self.convert_to_bitmap_with(&o);
+            }
             // Another file dropped at the same time may be awaiting an answer.
             if let Some(waiting) = &mut self.import_place_waiting {
                 waiting.before.clone_from(&self.selection);
             }
         } else if self.import_question_path() == Some(path) {
             // The import comes once the question is answered.
-            self.import_place_waiting = Some(WaitingPlacement { placement, before });
+            self.import_place_waiting = Some(WaitingPlacement {
+                placement,
+                before,
+                rasterize,
+            });
         }
     }
 
@@ -325,6 +352,9 @@ impl App {
         };
         if w.before != self.selection && !self.selection.is_empty() {
             self.apply_import_placement(w.placement);
+            if let Some(o) = w.rasterize {
+                self.convert_to_bitmap_with(&o);
+            }
         }
     }
 

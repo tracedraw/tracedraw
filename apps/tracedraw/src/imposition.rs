@@ -538,6 +538,11 @@ pub struct Marks {
     pub page_info: bool,
     /// Each page's number under it.
     pub page_numbers: bool,
+    /// Booklets: at each fold of the sheet, outside the pages, a dashed
+    /// tick on the fold, an arrow across it showing which way the sheet
+    /// folds there and the fold's number in the order they are made
+    /// (#5052). See [`fold_arrows`].
+    pub fold_arrows: bool,
 }
 
 impl Marks {
@@ -549,6 +554,7 @@ impl Marks {
             || self.densitometer
             || self.page_info
             || self.page_numbers
+            || self.fold_arrows
     }
 }
 
@@ -1293,6 +1299,128 @@ fn target(p: &mut BezPath, c: Point, r: f64) {
     p.line_to((c.x, c.y + r * 1.6));
 }
 
+/// The folds of a booklet sheet with `cols` x `rows` places, in the
+/// order they are made: for each, whether it runs across the columns
+/// ('v', between columns `at - 1` and `at`) or across the rows ('h',
+/// between rows `at - 1` and `at`), and the rows (for 'v') or columns
+/// (for 'h') of the part of the sheet still face up. The left (top) half
+/// goes behind the right (bottom) one each time, so that part always
+/// keeps the last row and the last column.
+pub fn fold_steps(b: &Booklet) -> Vec<(u8, usize)> {
+    let (cols, rows) = b.grid();
+    let (cols, rows) = (cols as usize, rows as usize);
+    let folds: &[u8] = if b.pages_per_side() == 2 { b"v" } else { b.folds() };
+    let (mut c0, mut r0) = (0usize, 0usize);
+    let mut out = Vec::new();
+    for &f in folds {
+        if f == b'v' {
+            let mid = c0 + (cols - c0) / 2;
+            if mid == c0 || mid >= cols {
+                break;
+            }
+            out.push((f, mid));
+            c0 = mid;
+        } else {
+            let mid = r0 + (rows - r0) / 2;
+            if mid == r0 || mid >= rows {
+                break;
+            }
+            out.push((f, mid));
+            r0 = mid;
+        }
+    }
+    out
+}
+
+/// The fold instructions of a booklet sheet's front (#5052), in sheet
+/// coordinates: for each fold of [`fold_steps`] a dashed tick on the fold
+/// line just outside the pages (below the last row for a fold across the
+/// columns, right of the last column for one across the rows, where the
+/// part left face up meets the sheet's edge), an arrow across the tick
+/// pointing the way the other part folds over, and the fold's number.
+pub fn fold_arrows(sheet: &SheetPlan, b: &Booklet, bleed: f64) -> Vec<Shape> {
+    let (cols, rows) = b.grid();
+    let (cols, rows) = (cols as usize, rows as usize);
+    let cell = |r: usize, c: usize| sheet.cells.get(r * cols + c).map(|x| x.trim);
+    let (Some(a), Some(b2)) = (cell(0, 0), cell(0, 1)) else {
+        return Vec::new();
+    };
+    // The way the columns run on the sheet and the way the rows run (a
+    // booklet bound at the top is turned a quarter).
+    let right = b2.center() - a.center();
+    let len = right.hypot();
+    if !(len > 1e-9 && len.is_finite()) {
+        return Vec::new();
+    }
+    let right = right / len;
+    let down = tracedraw_core::geometry::Vec2::new(right.y, -right.x);
+    let reach = |r: Rect, along: tracedraw_core::geometry::Vec2| {
+        (along.x.abs() * r.width() + along.y.abs() * r.height()) / 2.0
+    };
+    let stroke = Some(Stroke::new(Color::Registration, 0.15));
+    let mut out = Vec::new();
+    for (k, (f, at)) in fold_steps(b).into_iter().enumerate() {
+        // The two places either side of the fold where it meets the
+        // sheet's edge, the outward way and the way the fold goes over.
+        let (p, q, out_dir, over) = if f == b'v' {
+            (cell(rows - 1, at - 1), cell(rows - 1, at), down, right)
+        } else {
+            (cell(at - 1, cols - 1), cell(at, cols - 1), right, down)
+        };
+        let (Some(p), Some(q)) = (p, q) else { continue };
+        let mid = p.center().midpoint(q.center());
+        let edge = mid + out_dir * (reach(p, out_dir) + bleed.max(0.0));
+        let mut tick = BezPath::new();
+        tick.move_to(edge + out_dir * 1.5);
+        tick.line_to(edge + out_dir * 7.5);
+        let mut t = mark_shape(
+            ShapeKind::Path {
+                path: tick,
+                closed: false,
+            },
+            Fill::None,
+            stroke.clone(),
+        );
+        if let Some(st) = &mut t.stroke {
+            st.dash = vec![1.0, 1.0];
+        }
+        out.push(t);
+        // The arrow across the tick, from the part that goes over toward
+        // the part that stays.
+        let c = edge + out_dir * 4.5;
+        let (from, to) = (c - over * 3.0, c + over * 3.0);
+        let side = tracedraw_core::geometry::Vec2::new(-over.y, over.x);
+        let mut arrow = BezPath::new();
+        arrow.move_to(from);
+        arrow.line_to(to);
+        arrow.move_to(to - over * 1.2 + side * 0.8);
+        arrow.line_to(to);
+        arrow.line_to(to - over * 1.2 - side * 0.8);
+        out.push(mark_shape(
+            ShapeKind::Path {
+                path: arrow,
+                closed: false,
+            },
+            Fill::None,
+            stroke.clone(),
+        ));
+        let n = edge + out_dir * 9.5;
+        out.push(mark_shape(
+            ShapeKind::Text {
+                spans: vec![TextSpan::new((k + 1).to_string(), "DejaVu Sans", 6.0)],
+                origin: Point::new(n.x, n.y - 1.0),
+                frame: None,
+                align: tracedraw_core::document::TextAlign::Center,
+                para: Default::default(),
+                on_path: None,
+            },
+            Fill::Solid(Color::Registration),
+            None,
+        ));
+    }
+    out
+}
+
 /// The marks of one sheet, as objects in sheet coordinates.
 pub fn marks(
     sheet: &SheetPlan,
@@ -1427,6 +1555,10 @@ pub fn marks(
             s.stroke = Some(Stroke::new(Color::cmyk_pct(0.0, 0.0, 0.0, 40.0), 0.05));
             out.push(s);
         }
+    }
+    // Fold instructions on the front of each booklet sheet (#5052).
+    if m.fold_arrows && o.layout == Layout::Booklet && sheet_no.is_multiple_of(2) {
+        out.extend(fold_arrows(sheet, &o.booklet, bleed));
     }
     if m.page_numbers {
         for c in &sheet.cells {
@@ -2774,6 +2906,7 @@ mod tests {
                 densitometer: true,
                 page_info: true,
                 page_numbers: true,
+                fold_arrows: false,
             },
             title: "t".into(),
             when: "now".into(),
@@ -3269,6 +3402,53 @@ mod tests {
     /// #4515: a booklet bound at the top puts a spread's pages one above
     /// the other, upright, on a portrait sheet: four landscape A5 pages
     /// on A4, the last page above the first on the outer side.
+    /// #5052: fold arrows: one fold for a booklet two pages a side, three
+    /// for eight a side, numbered in the order they are made, each a tick,
+    /// an arrow and a number outside the pages; on the front of a sheet
+    /// only, and only when asked for.
+    #[test]
+    fn booklet_sheets_carry_an_arrow_and_number_at_every_fold() {
+        let two = Booklet::default();
+        assert_eq!(fold_steps(&two), vec![(b'v', 1)]);
+        let eight = Booklet {
+            up: 8,
+            ..Default::default()
+        };
+        assert_eq!(fold_steps(&eight), vec![(b'v', 2), (b'h', 1), (b'v', 3)]);
+        let page = Size::new(148.5, 210.0);
+        let mut o = Options {
+            layout: Layout::Booklet,
+            sheet: Some(Size::new(420.0, 297.0)),
+            ..Default::default()
+        };
+        o.marks.fold_arrows = true;
+        let sheets = plan(&[page; 4], &o);
+        let front = marks(&sheets[0], &o, 0, sheets.len(), &[]);
+        assert_eq!(front.len(), 3, "a tick, an arrow and a number");
+        let content = sheets[0].cells.iter().map(|c| c.trim).reduce(|a, b| a.union(b)).unwrap();
+        use tracedraw_core::geometry::Shape as _;
+        for m in &front {
+            let y = match &m.kind {
+                ShapeKind::Text { origin, .. } => origin.y,
+                ShapeKind::Path { path, .. } => path.bounding_box().y1,
+                k => panic!("unexpected mark {k:?}"),
+            };
+            assert!(y <= content.y0 + 1e-6, "below the pages: {y} {content:?}");
+        }
+        let fold_x = (sheets[0].cells[0].trim.x1 + sheets[0].cells[1].trim.x0) / 2.0;
+        let ShapeKind::Path { path: tick, .. } = &front[0].kind else { panic!("tick") };
+        let tick = tick.bounding_box();
+        assert!((tick.center().x - fold_x).abs() < 1e-6, "on the fold");
+        assert!(marks(&sheets[0], &o, 1, sheets.len(), &[]).is_empty(), "not on the back");
+        o.marks.fold_arrows = false;
+        assert!(marks(&sheets[0], &o, 0, sheets.len(), &[]).is_empty());
+        // Eight a side: three folds, each with its three marks.
+        o.booklet = eight;
+        o.sheet = Some(Size::new(700.0, 500.0));
+        let sheets = plan(&[page; 16], &o);
+        assert_eq!(fold_arrows(&sheets[0], &o.booklet, 0.0).len(), 9);
+    }
+
     #[test]
     fn a_top_bound_booklet_stacks_its_pages() {
         let page = Size::new(210.0, 148.5);

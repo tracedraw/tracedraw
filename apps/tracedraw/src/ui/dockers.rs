@@ -3329,6 +3329,7 @@ fn qr_kind_key(k: tracedraw_core::QrKind) -> &'static str {
         QrKind::Text => "qr.kind_text",
         QrKind::Location => "qr.kind_location",
         QrKind::Pix => "qr.kind_pix",
+        QrKind::Wifi => "qr.kind_wifi",
     }
 }
 

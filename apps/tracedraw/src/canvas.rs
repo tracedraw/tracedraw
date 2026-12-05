@@ -934,7 +934,7 @@ fn paint_border_and_bleed(app: &App, painter: &Painter, paper: ERect, shown: Rec
 /// moves the selection while it is dragged).
 fn draw_page(app: &App, painter: &Painter, rect: ERect, preview: Option<Affine>) {
     let view = &app.view;
-    let clean_sheet = app.symbol_edit_index().is_some();
+    let clean_sheet = app.symbol_clean_sheet();
     painter.rect_filled(
         rect,
         0.0,
@@ -959,11 +959,15 @@ fn draw_page(app: &App, painter: &Painter, rect: ERect, preview: Option<Affine>)
     let without_picture = app.pixel_edit_doc();
     // View > Separations: the page as one ink prints it.
     let one_ink = app.separation_view_doc();
+    // A symbol edited in place: its other instances follow each change
+    // (#5088).
+    let symbol_live = app.symbol_in_place_doc();
     // Text being typed in place (#3904): the page beneath it stays at its
     // clean revision while the edited text shape draws as a small overlay.
     let text_bg = if without_picture.is_none()
         && without_copies.is_none()
         && one_ink.is_none()
+        && symbol_live.is_none()
         && preview.is_none()
         && app.node_drag_revision().is_none()
     {
@@ -978,6 +982,7 @@ fn draw_page(app: &App, painter: &Painter, rect: ERect, preview: Option<Affine>)
         .or(without_picture.as_deref())
         .or(without_copies.as_deref())
         .or(one_ink.as_deref())
+        .or(symbol_live.as_deref())
         .unwrap_or(app.doc());
     // Nodes being dragged: the drawing as it was before the drag, its
     // picture already made, until the button is released (#1259).
@@ -993,6 +998,11 @@ fn draw_page(app: &App, painter: &Painter, rect: ERect, preview: Option<Affine>)
         }
         ^ if without_picture.is_some() {
             1u64 << 61
+        } else {
+            0
+        }
+        ^ if symbol_live.is_some() {
+            1u64 << 59
         } else {
             0
         }
@@ -1045,6 +1055,11 @@ fn draw_page(app: &App, painter: &Painter, rect: ERect, preview: Option<Affine>)
     // page is drawn anew once when it changes.
     if tracedraw_render::sharpen_reduced() != app.settings.sharpen_reduced {
         tracedraw_render::set_sharpen_reduced(app.settings.sharpen_reduced);
+        app.raster.borrow_mut().invalidate();
+    }
+    // Enlarged pictures smoothed or with square pixels (#4989).
+    if tracedraw_render::smooth_bitmaps() != app.settings.smooth_bitmaps {
+        tracedraw_render::set_smooth_bitmaps(app.settings.smooth_bitmaps);
         app.raster.borrow_mut().invalidate();
     }
     // Tiny text drawn as lines while the view moves (#4949).
@@ -1257,6 +1272,7 @@ fn draw_page(app: &App, painter: &Painter, rect: ERect, preview: Option<Affine>)
     draw_pixel_grid(app, painter, rect);
     draw_empty_clip_frames(app, painter);
     draw_edited_clip_frame(app, painter);
+    draw_symbol_in_place_box(app, painter);
     crate::cut_tools::paint_grid_preview(app, painter);
     crate::dialog_preview::paint(app, painter);
 }
@@ -3087,6 +3103,18 @@ fn draw_selection(app: &App, painter: &Painter, preview: Option<Affine>) {
         draw_nodes(app, painter);
         return;
     }
+    // The key object (#5033): a second, heavier box just outside it.
+    if preview.is_none() && app.tool == Tool::Pick {
+        if let Some(s) = app.key_object_in_selection().and_then(|k| app.doc().find_shape(k)) {
+            let kr = view.rect_to_screen(app.align_box(s)).expand(3.0);
+            painter.rect_stroke(
+                kr,
+                0.0,
+                EStroke::new(2.0, Tokens::SELECTION),
+                egui::StrokeKind::Outside,
+            );
+        }
+    }
     // The Common Shapes tool shows the handles of the selected shapes it
     // drew, which it drags as the Shape tool does (#4045).
     if app.tool == Tool::CommonShapes && app.text_edit.is_none() {
@@ -3621,6 +3649,35 @@ fn draw_edited_clip_frame(app: &App, painter: &Painter) {
     }
 }
 
+/// A symbol edited in place: a box around its objects, so the one being
+/// edited reads apart from its other instances (#5088).
+fn draw_symbol_in_place_box(app: &App, painter: &Painter) {
+    if !app.symbol_edit_in_place() {
+        return;
+    }
+    let Some(b) = app
+        .clip_edit_contents()
+        .iter()
+        .filter_map(|id| app.doc().find_shape(*id).map(|s| s.bounds()))
+        .reduce(|a, b| a.union(b))
+    else {
+        return;
+    };
+    let pad = 6.0 / app.view.zoom.max(0.01) as f64;
+    let b = b.inflate(pad, pad);
+    let corners = [
+        Point::new(b.x0, b.y0),
+        Point::new(b.x1, b.y0),
+        Point::new(b.x1, b.y1),
+        Point::new(b.x0, b.y1),
+        Point::new(b.x0, b.y0),
+    ];
+    let pts: Vec<Pos2> = corners.iter().map(|p| app.view.to_screen(*p)).collect();
+    let orange = Color32::from_rgb(0xFF, 0x7A, 0x00);
+    painter.add(egui::Shape::line(pts.clone(), EStroke::new(3.0, Color32::WHITE)));
+    painter.extend(egui::Shape::dashed_line(&pts, EStroke::new(1.5, orange), 6.0, 4.0));
+}
+
 /// Positions in an immutable document revision, not copies of the shapes.
 #[derive(Default)]
 pub(crate) struct CanvasMarkers {
@@ -3670,7 +3727,7 @@ fn draw_empty_clip_frames(app: &App, painter: &Painter) {
         return;
     }
     let stroke = EStroke::new(1.0, Color32::from_gray(160));
-    let isolated = app.symbol_edit_index().is_some();
+    let isolated = app.symbol_clean_sheet();
     app.for_canvas_marker(false, |s| {
         if isolated && app.outside_clip_edit(s.id) {
             return;
@@ -5036,7 +5093,7 @@ fn draw_guide_line(
 /// selected ones red, one being dragged where it would go, the rotation
 /// handles of a guideline in rotate mode.
 pub fn draw_guides(app: &App, painter: &Painter, rect: ERect) {
-    if !app.show_guides || app.symbol_edit_index().is_some() {
+    if !app.show_guides || app.symbol_clean_sheet() {
         return;
     }
     if app.doc().page(app.page).is_err() {

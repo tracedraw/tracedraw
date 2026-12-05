@@ -2380,6 +2380,15 @@ fn curve_tool_properties(app: &mut App, ui: &mut Ui) {
         ui.add(crate::ui::Slider::new(&mut v, 0..=100).show_value(true))
             .rich_tip(tr("toolbar.freehand_smoothing"));
         app.settings.curves.smoothing = v;
+        // A stroke from the selected curve back to it changes it (#4852).
+        ui.itoggle(
+            &mut app.settings.curves.freehand_edit_selected,
+            "toolbar.freehand_edit_selected",
+        )
+        .rich_tip(crate::ui::tips::pair(
+            "toolbar.freehand_edit_selected",
+            "toolbar.freehand_edit_selected_desc",
+        ));
     }
     if app.tool == Tool::Pen {
         // Preview mode and automatic adding and deleting of nodes, also in

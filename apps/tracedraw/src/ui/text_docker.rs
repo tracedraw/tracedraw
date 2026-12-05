@@ -894,6 +894,28 @@ pub(crate) fn character_panel(
         }
         row_check_when(app, ui, "underline", show_checks);
     });
+    // The underline's place and width (#4674), under its style while the
+    // selected text is underlined.
+    if let Some(sp) = span.as_ref().filter(|s| s.underline.is_on()) {
+        let adjust = sp.underline_adjust.unwrap_or_default();
+        ui.horizontal(|ui| {
+            let (mut off, mut thick) = (adjust.offset_pct, adjust.thickness_pct);
+            ui.label(tr("docker.underline_offset"))
+                .rich_tip(tr("docker.underline_offset_tip"));
+            let oc = number(ui, &mut off, -100.0..=100.0, " %");
+            ui.label(tr("docker.underline_thickness"))
+                .rich_tip(tr("docker.underline_thickness_tip"));
+            let tc = number(ui, &mut thick, 10.0..=1000.0, " %");
+            if oc || tc {
+                let set = tracedraw_core::UnderlineAdjust {
+                    offset_pct: off,
+                    thickness_pct: thick,
+                }
+                .or_none();
+                edit_spans(app, move |sp| sp.underline_adjust = set);
+            }
+        });
+    }
     // Character width (#2190): the letters narrowed or widened, their
     // height kept.
     ui.horizontal(|ui| {
