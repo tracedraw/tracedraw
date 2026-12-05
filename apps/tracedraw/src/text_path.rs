@@ -249,7 +249,8 @@ impl App {
         let [id] = self.selection.as_slice() else {
             return None;
         };
-        let (_, s) = self.doc().shape(*id).ok()?;
+        // A text in a group too, reached with Ctrl+click (#4826).
+        let s = self.doc().find_shape(*id)?;
         match &s.kind {
             ShapeKind::Text {
                 on_path: Some(tp),
@@ -272,7 +273,7 @@ impl App {
         let Some(ft) = self.fitted_text() else {
             return;
         };
-        let Ok((_, s)) = self.doc().shape(ft.id) else {
+        let Some(s) = self.doc().find_shape(ft.id) else {
             return;
         };
         let ShapeKind::Text {
@@ -347,7 +348,7 @@ impl App {
         let mut cmds = Vec::new();
         let mut ids = Vec::new();
         for id in &self.selection {
-            let Ok((_, s)) = self.doc().shape(*id) else {
+            let Some(s) = self.doc().find_shape(*id) else {
                 continue;
             };
             let ShapeKind::Text {
@@ -501,7 +502,7 @@ impl App {
     /// line they stand on, both in page space.
     pub fn along_path_preview(&self, start: Point, current: Point) -> Option<(BezPath, BezPath)> {
         let ft = self.along_path_settings(start, current)?;
-        let (_, s) = self.doc().shape(ft.id).ok()?;
+        let s = self.doc().find_shape(ft.id)?;
         let ShapeKind::Text { spans, para, .. } = &s.kind else {
             return None;
         };

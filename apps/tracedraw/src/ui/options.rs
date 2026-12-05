@@ -1850,6 +1850,28 @@ fn edit_page(app: &mut App, ui: &mut Ui) {
             "options.live_fills_as_objects_tip",
         ));
         ui.end_row();
+        // Fit Text to Path groups the text with its path (#4826).
+        ui.label("");
+        ui.checkbox(
+            &mut app.settings.group_text_on_path,
+            tr("options.group_text_on_path"),
+        )
+        .rich_tip(crate::ui::tips::pair(
+            "options.group_text_on_path",
+            "options.group_text_on_path_tip",
+        ));
+        ui.end_row();
+        // The OpenType button beside selected characters (#5127).
+        ui.label("");
+        ui.checkbox(
+            &mut app.settings.opentype_near_selection,
+            tr("options.opentype_near_selection"),
+        )
+        .rich_tip(crate::ui::tips::pair(
+            "options.opentype_near_selection",
+            "options.opentype_near_selection_tip",
+        ));
+        ui.end_row();
         // Pattern Along Path works as the stretched, scattered and tiled
         // brushes too (#5233).
         ui.label("");

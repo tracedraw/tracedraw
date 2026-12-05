@@ -940,6 +940,17 @@ pub struct Settings {
     /// default): live fills belong to the group of their lines.
     #[serde(default)]
     pub live_fills_as_objects: bool,
+    /// Options > Edit: Text > Fit Text to Path groups the text with its
+    /// path, so they move, turn and scale together (#4826); Ctrl+click
+    /// still reaches the text, whose path bar works in the group. Off by
+    /// default: the two stay separate objects.
+    #[serde(default)]
+    pub group_text_on_path: bool,
+    /// Options > Edit: while characters of a text are selected, a small
+    /// button under them lists the OpenType features and stylistic sets
+    /// of the font, applied with a click (#5127). Off by default.
+    #[serde(default)]
+    pub opentype_near_selection: bool,
     /// Options > Edit: the Pattern Along Path panel also shows the brush
     /// settings (#5233): ends kept when stretched, scattered copies and
     /// sides fitted from corner to corner. Off by default.
@@ -2815,6 +2826,12 @@ pub struct ColorPrefs {
     /// How spot colours are defined: 0 Lab values, 1 CMYK values, 2 RGB
     /// values (their process stand-in on screen and in conversions).
     pub spot_definition: u8,
+    /// Grey colours show (and print through the screen colours) with the
+    /// midtone dot gain of the drawing's grayscale profile ("Dot Gain
+    /// 20%" darkens a 50 % grey to 70 %), as the press will print them
+    /// (#4561). Off by default: greys show at their own value.
+    #[serde(default)]
+    pub apply_gray_profile: bool,
 }
 
 /// A saved set of colour defaults.
@@ -2861,6 +2878,7 @@ impl Default for ColorPrefs {
             warn_import_mismatch: false,
             warn_import_missing: false,
             spot_definition: 0,
+            apply_gray_profile: false,
         }
     }
 }
@@ -3102,6 +3120,8 @@ impl Default for Settings {
             new_miter_limit: default_new_miter_limit(),
             trim_last_cuts: false,
             live_fills_as_objects: false,
+            group_text_on_path: false,
+            opentype_near_selection: false,
             pattern_brush: false,
             crop_handle_arrows: false,
             builder_minus_cursor: false,

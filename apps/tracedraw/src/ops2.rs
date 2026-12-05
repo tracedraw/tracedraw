@@ -4733,6 +4733,15 @@ impl App {
                 transform: transform * text.transform.inverse(),
             });
         }
+        // The text and its path as one group, when the options say so
+        // (#4826): both must lie on the same layer, outside any group.
+        let group = self.settings.group_text_on_path
+            && self.text_and_path_groupable(text_id, curve_id);
+        if group {
+            cmds.push(Command::Group {
+                shapes: vec![curve_id, text_id],
+            });
+        }
         if let Err(e) = self.engine.run_batch("Fit Text to Path", &cmds) {
             self.status = e.to_string();
         }
@@ -4740,7 +4749,20 @@ impl App {
         if self.engine.revision() != before {
             self.note_text_path_source(text_id, curve_id);
         }
-        self.selection = vec![text_id];
+        let grouped = group
+            .then(|| self.doc().top_level_of(text_id))
+            .flatten();
+        self.selection = vec![grouped.unwrap_or(text_id)];
+    }
+
+    /// The fitted text and its path lie on one layer, outside any group,
+    /// so Fit Text to Path can group them (#4826).
+    fn text_and_path_groupable(&self, text: ShapeId, curve: ShapeId) -> bool {
+        let doc = self.doc();
+        let (Ok((a, _)), Ok((b, _))) = (doc.shape(text), doc.shape(curve)) else {
+            return false;
+        };
+        a.id == b.id
     }
 
     /// The path whose outline is at `p` (within 4 screen pixels) that
@@ -9181,6 +9203,55 @@ mod tests {
                 && near(b.y0, rect.y1 - 100.0 * px),
             "{b:?} in {rect:?}"
         );
+    }
+
+    #[test]
+    fn fit_text_to_path_groups_text_and_path_when_asked() {
+        let make = |group: bool| {
+            let mut app = App::headless();
+            app.settings.group_text_on_path = group;
+            let mut line = tracedraw_core::geometry::BezPath::new();
+            line.move_to((10.0, 50.0));
+            line.line_to((90.0, 50.0));
+            let path = app
+                .new_shape(ShapeKind::Path {
+                    path: line,
+                    closed: false,
+                })
+                .expect("path");
+            app.selection.clear();
+            app.begin_fit_text_to_path();
+            app.fit_text_to_picked_path(path, None);
+            let text = app.selection[0];
+            app.insert_text("abc");
+            app.finish_text();
+            app.straighten_text();
+            app.selection = vec![text, path];
+            app.pending_text_path = false;
+            app.begin_fit_text_to_path();
+            (app, text, path)
+        };
+        // Off (the default): two objects, the text selected.
+        let (app, text, path) = make(false);
+        assert!(app.doc().shape(text).is_ok() && app.doc().shape(path).is_ok());
+        assert_eq!(app.selection, vec![text]);
+        // On: one group holds both, and it is selected.
+        let (mut app, text, path) = make(true);
+        assert!(app.doc().shape(text).is_err(), "the text is in a group");
+        let group = app.doc().top_level_of(text).expect("group");
+        assert_eq!(app.doc().top_level_of(path), Some(group));
+        assert_eq!(app.selection, vec![group]);
+        // The text reached inside the group keeps its path bar (#4826).
+        app.selection = vec![text];
+        let ft = app.fitted_text().expect("fitted text in the group");
+        app.edit_fitted_text(|t, _| t.offset = ft.on_path.offset + 5.0);
+        let ft2 = app.fitted_text().expect("fitted text in the group");
+        assert!((ft2.on_path.offset - ft.on_path.offset - 5.0).abs() < 1e-9);
+        // One undo takes the whole fit back, group and all.
+        app.selection.clear();
+        let _ = app.engine.undo();
+        let _ = app.engine.undo();
+        assert!(app.doc().shape(path).is_ok());
     }
 
     #[test]

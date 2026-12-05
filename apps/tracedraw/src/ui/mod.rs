@@ -153,6 +153,7 @@ pub mod text_bar;
 pub mod text_docker;
 pub mod text_field_menu;
 pub mod text_path_bar;
+pub mod opentype_popup;
 pub mod time_tracker;
 pub mod workflow;
 pub mod trace_dialog;
@@ -1508,6 +1509,7 @@ pub(crate) fn drawing_window(app: &mut App, ui: &mut Ui, full: egui::Rect) {
     extrude_bar::draw_handles(app, &painter);
     crop_bar::draw_area(app, &painter, canvas_rect);
     crop_bar::canvas_buttons(app, ui, canvas_rect);
+    opentype_popup::canvas_button(app, ui, canvas_rect);
     canvas::draw_docker_preview(app, &painter);
     crate::step_repeat::draw_preview(app, &painter);
     canvas::draw_live_guides(app, &painter, canvas_rect);

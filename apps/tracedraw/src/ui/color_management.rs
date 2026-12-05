@@ -198,6 +198,18 @@ fn profile_combo(
             {
                 *choice = Some(def);
             }
+            // The built-in grayscale profiles, whose dot gain greys can
+            // show with (#4561).
+            if space == Space::Gray {
+                for name in crate::new_document::GRAY_PROFILES {
+                    if name == default_name {
+                        continue;
+                    }
+                    if ui.selectable_label(shown == name, name).clicked() {
+                        *choice = Some(FoundOrName::Name(name.to_string()));
+                    }
+                }
+            }
             ui.label(RichText::new(tr("color_mgmt.other_profiles")).color(Tokens::ACCENT));
             if ui
                 .iselectable(false, "color_mgmt.load_profiles")
@@ -629,6 +641,8 @@ fn default_tab(ui: &mut Ui, st: &mut ColorManagementState, load: &mut Option<Spa
                     .rich_tip(crate::ui::tips::keyed("color_mgmt.preserve_black"));
                 ui.checkbox(&mut d.map_gray_to_black, tr("color_mgmt.map_gray"))
                     .rich_tip(crate::ui::tips::keyed("color_mgmt.map_gray"));
+                ui.checkbox(&mut d.apply_gray_profile, tr("color_mgmt.apply_gray_profile"))
+                    .rich_tip(crate::ui::tips::keyed("color_mgmt.apply_gray_profile"));
                 ui.checkbox(&mut d.black_point_compensation, tr("dialog.black_point"))
                     .rich_tip(crate::ui::tips::pair(
                         "dialog.black_point",
@@ -761,6 +775,31 @@ fn apply(app: &mut App, st: &ColorManagementState) {
 mod tests {
     use super::*;
     use crate::ui::dialogs::Dialog;
+
+    #[test]
+    fn the_grayscale_profiles_dot_gain_applies_when_asked() {
+        let mut app = App::headless();
+        let mut md = app.doc().metadata.clone();
+        md.gray_profile = "Dot Gain 25%".into();
+        app.run(tracedraw_core::Command::SetMetadata { metadata: md });
+        // Off by default: greys keep their value.
+        assert!(!ColorPrefs::default().apply_gray_profile);
+        assert_eq!(app.gray_dot_gain(), 0.0);
+        app.settings.color.apply_gray_profile = true;
+        assert_eq!(app.gray_dot_gain(), 25.0);
+        // A drawing naming no profile takes the default one.
+        let mut md = app.doc().metadata.clone();
+        md.gray_profile.clear();
+        app.run(tracedraw_core::Command::SetMetadata { metadata: md });
+        app.settings.color.gray_profile = "Dot Gain 10%".into();
+        assert_eq!(app.gray_dot_gain(), 10.0);
+        app.settings.color.gray_profile = "Gray Gamma 2.2".into();
+        assert_eq!(app.gray_dot_gain(), 0.0);
+        // The built-in list offers the press's dot gains.
+        for g in ["Dot Gain 10%", "Dot Gain 15%", "Dot Gain 20%", "Dot Gain 25%", "Dot Gain 30%"] {
+            assert!(crate::new_document::GRAY_PROFILES.contains(&g), "{g}");
+        }
+    }
 
     fn frame(ctx: &Context, app: &mut App, enter: bool) {
         let mut input = egui::RawInput {

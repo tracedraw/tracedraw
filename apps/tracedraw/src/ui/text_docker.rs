@@ -1059,7 +1059,7 @@ pub(crate) fn character_panel(
 /// The OpenType feature buttons of the Character section (#1201), in
 /// their order: the feature's tag and the key of its name (the tip's
 /// second line is the `_desc` of the key).
-const FEATURE_BUTTONS: [(&str, &str); 13] = [
+pub(crate) const FEATURE_BUTTONS: [(&str, &str); 13] = [
     ("liga", "docker.ligatures"),
     ("dlig", "docker.discretionary_ligatures"),
     ("smcp", "docker.small_caps"),
@@ -1111,6 +1111,35 @@ fn features_of(ctx: &egui::Context, sp: &TextSpan) -> std::sync::Arc<Vec<String>
     let f = std::sync::Arc::new(fonts.face_features(&sp.font_family, sp.bold, sp.italic));
     ctx.data_mut(|d| d.insert_temp(id, f.clone()));
     f
+}
+
+/// The OpenType features of the font `sp` is drawn with, for the
+/// OpenType button beside a text selection (#5127).
+pub(crate) fn font_features(ctx: &egui::Context, sp: &TextSpan) -> std::sync::Arc<Vec<String>> {
+    features_of(ctx, sp)
+}
+
+/// Turn the OpenType feature `tag` on or off on the selected characters
+/// (one undo step), turning off the feature it excludes (lining and
+/// old-style figures) as the Character section's buttons do (#5127).
+pub(crate) fn set_feature_on_selection(app: &mut App, tag: &str, on: bool) {
+    let tag = tag.to_string();
+    let off: Vec<&'static str> = EXCLUSIVE_FEATURES
+        .iter()
+        .filter_map(|(a, b)| match (tag == *a, tag == *b) {
+            (true, _) => Some(*b),
+            (_, true) => Some(*a),
+            _ => None,
+        })
+        .collect();
+    edit_spans(app, move |s| {
+        s.set_feature(&tag, Some(on));
+        if on {
+            for other in &off {
+                s.set_feature(other, None);
+            }
+        }
+    });
 }
 
 /// A button label of two parts: `big` at the label size and `small`

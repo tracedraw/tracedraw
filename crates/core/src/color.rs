@@ -91,6 +91,22 @@ pub mod engine {
         MAP_GRAY.load(std::sync::atomic::Ordering::Relaxed)
     }
 
+    /// The midtone dot gain of the grayscale profile, in hundredths of a
+    /// percent (0: none), applied to grey colours on screen (#4561).
+    static GRAY_GAIN: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+
+    /// Show grey colours through a "Dot Gain N%" grayscale profile: a 50 %
+    /// grey prints as 50 + N % ink, the ends stay (0 for none).
+    pub fn set_gray_dot_gain(percent: f32) {
+        let v = (percent.clamp(0.0, 100.0) * 100.0).round() as u32;
+        GRAY_GAIN.store(v, std::sync::atomic::Ordering::Relaxed);
+    }
+
+    /// The grayscale profile's midtone dot gain, in percent (0: none).
+    pub fn gray_dot_gain() -> f32 {
+        GRAY_GAIN.load(std::sync::atomic::Ordering::Relaxed) as f32 / 100.0
+    }
+
     /// The installed ICC engine, if any.
     pub fn icc() -> Option<Arc<IccEngine>> {
         ICC.read().unwrap_or_else(|e| e.into_inner()).clone()
@@ -335,6 +351,13 @@ impl Color {
     pub fn to_rgb_f32(self) -> [f32; 3] {
         if let Color::Spot { .. } = self {
             return self.process().to_rgb_f32();
+        }
+        if let Color::Gray { v } = self {
+            let gain = engine::gray_dot_gain();
+            if gain > 0.0 {
+                let v = 1.0 - dot_gain_ink(1.0 - v.clamp(0.0, 1.0), gain / 100.0);
+                return [v, v, v];
+            }
         }
         if matches!(
             self,
@@ -650,9 +673,51 @@ pub fn lab_to_rgb(l: f32, a: f32, b: f32) -> [f32; 3] {
     ]
 }
 
+
+/// The ink a dot of `ink` (0 to 1) prints as with a midtone dot gain of
+/// `gain` (0.2 for "Dot Gain 20%"): a 50 % dot grows by `gain`, the ends
+/// stay where they are (#4561).
+pub fn dot_gain_ink(ink: f32, gain: f32) -> f32 {
+    let k = ink.clamp(0.0, 1.0);
+    (k + 4.0 * gain * k * (1.0 - k)).clamp(0.0, 1.0)
+}
+
+/// The midtone dot gain, in percent, of a grayscale profile named like
+/// "Dot Gain 20%" (any case, the space optional); `None` for others
+/// ("Gray Gamma 2.2", a profile file of another name).
+pub fn dot_gain_of_profile(name: &str) -> Option<f32> {
+    let lower = name.trim().to_ascii_lowercase();
+    let rest = lower.strip_prefix("dot gain")?.trim();
+    let digits: String = rest
+        .chars()
+        .take_while(|c| c.is_ascii_digit() || *c == '.')
+        .collect();
+    digits.parse::<f32>().ok().filter(|g| (0.0..=100.0).contains(g))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn dot_gain_profiles_darken_the_midtones_only() {
+        assert_eq!(dot_gain_of_profile("Dot Gain 20%"), Some(20.0));
+        assert_eq!(dot_gain_of_profile("dot gain 15 %"), Some(15.0));
+        assert_eq!(dot_gain_of_profile("Dot Gain 30%"), Some(30.0));
+        assert_eq!(dot_gain_of_profile("Gray Gamma 2.2"), None);
+        // A 50 % dot prints as 70 % with 20 % gain; paper and solid stay.
+        assert!((dot_gain_ink(0.5, 0.2) - 0.7).abs() < 1e-6);
+        assert_eq!(dot_gain_ink(0.0, 0.2), 0.0);
+        assert_eq!(dot_gain_ink(1.0, 0.2), 1.0);
+        // More gain, darker; the curve keeps its order.
+        assert!(dot_gain_ink(0.3, 0.3) > dot_gain_ink(0.3, 0.1));
+        let mut last = 0.0;
+        for i in 0..=20 {
+            let k = dot_gain_ink(i as f32 / 20.0, 0.3);
+            assert!(k >= last);
+            last = k;
+        }
+    }
 
     /// A colour with a component that is not a number (one a damaged
     /// file's gradient function gave) still has a screen colour: the

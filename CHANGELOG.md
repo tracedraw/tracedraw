@@ -6,6 +6,9 @@ full, row-by-row status.
 
 ## Unreleased
 
+- Colour Management: grey colours can show, and print through the screen colours, with the dot gain of the drawing's grayscale profile; Dot Gain 10%, 25% and 30% join the list (off by default, #4561).
+- Fit Text to Path: Options > Edit can group the text with its path (off by default), and the path bar of a fitted text works when the text is inside a group (#4826).
+- Text: an OpenType button under the characters selected while editing lists the font's features and stylistic sets and applies them with a click (Options > Edit, off by default, #5127).
 - Effects > Texture: Plastic and Etching show on photos and soft pictures. Their relief was measured on a fixed scale, so a picture's gentle slopes stayed under one shade of difference and the effects seemed to do nothing; the relief is now measured against the picture's own slopes, and Etching cuts the picture's dark parts into the plate (discussion #4341).
 - Options > Appearance: Effect rows alike gives the effect rows of the Properties panel one look: buttons at the right, clear of the scroll bar, an eye and a remove button for the layer effects applied and an add button for the others; off by default (#5223).
 - TraceCut: Cut Queue lines jobs up from the selection, each with its material and copies, and sends them one at a time or all together, with smoother curves, arcs round sharp corners and a slower speed round corners (#5236).

@@ -1728,6 +1728,8 @@ pub struct App {
     /// The carried CMYK profile the colour engine was installed with
     /// (its data's address), see `App::sync_document_colors`.
     pub color_profile_key: Option<usize>,
+    /// The grey dot gain installed with the colour settings (#4561).
+    pub gray_gain_key: f32,
     /// The Transformations docker's page and fields.
     pub transform: crate::ui::transform_docker::TransformForm,
     /// Selected nodes: (shape, element index).
@@ -2404,6 +2406,8 @@ pub struct App {
     /// Where the Crop and Clear buttons were drawn on the canvas this
     /// frame (screen space), for the tests (#1202).
     pub crop_button_rects: Option<(egui::Rect, egui::Rect)>,
+    /// Where the OpenType button beside a text selection was drawn (#5127).
+    pub opentype_button_rect: Option<egui::Rect>,
     pub transparency_default: crate::effects_ui::TransparencySettings,
     /// The Transparency tool's way of working, picked on its bar: a click
     /// makes the whole object evenly transparent (Uniform), or a drag
@@ -3896,6 +3900,7 @@ impl App {
             font_previews: Default::default(),
             font_generation: tracedraw_text::fonts().generation(),
             color_profile_key: None,
+            gray_gain_key: 0.0,
             transform: Default::default(),
             node_selection: Vec::new(),
             segment_spot: None,
@@ -4199,6 +4204,7 @@ impl App {
             extrude_drag: None,
             crop_area: None,
             crop_button_rects: None,
+            opentype_button_rect: None,
             crop_drag: None,
             transparency_default: Default::default(),
             transparency_uniform_mode: false,
@@ -4807,6 +4813,8 @@ impl App {
         let bpc = c.black_point_compensation;
         self.color_profile_key = carried.map(|p| std::sync::Arc::as_ptr(&p.data) as usize);
         tracedraw_core::color::engine::set_map_gray_to_black(c.map_gray_to_black);
+        self.gray_gain_key = self.gray_dot_gain();
+        tracedraw_core::color::engine::set_gray_dot_gain(self.gray_gain_key);
         // The built-in formulas, when chosen as the colour engine.
         if c.builtin_engine || (rgb.is_none() && cmyk.is_none()) {
             engine::clear();
@@ -4827,9 +4835,22 @@ impl App {
             .cmyk_profile
             .as_ref()
             .map(|p| std::sync::Arc::as_ptr(&p.data) as usize);
-        if key != self.color_profile_key {
+        if key != self.color_profile_key || self.gray_dot_gain() != self.gray_gain_key {
             self.apply_color_settings();
         }
+    }
+
+    /// The midtone dot gain grey colours show with, in percent: that of
+    /// the drawing's grayscale profile (the default one when the drawing
+    /// names none) while Colour Management applies it, else 0 (#4561).
+    pub fn gray_dot_gain(&self) -> f32 {
+        let c = &self.settings.color;
+        if !c.apply_gray_profile {
+            return 0.0;
+        }
+        let md = &self.doc().metadata.gray_profile;
+        let name = if md.trim().is_empty() { &c.gray_profile } else { md };
+        tracedraw_core::color::dot_gain_of_profile(name).unwrap_or(0.0)
     }
 
     /// The CMYK profile Colour Management loaded from a file, as a
