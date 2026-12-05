@@ -5508,7 +5508,8 @@ impl App {
         }
     }
 
-    /// Take palette `i` of the user's out of the list (its file stays):
+    /// Take palette `i` of the user's out of the list (its file stays,
+    /// except the copy Import Palette Library kept):
     /// its bar closes; the default bar shows the default palette if it
     /// showed this one. Built-in palettes stay.
     pub fn delete_palette(&mut self, i: usize) {
@@ -5517,6 +5518,13 @@ impl App {
         };
         if p.builtin {
             return;
+        }
+        // A palette of the palette folder leaves it too, or it would
+        // come back at the next start.
+        if let (Some(path), Some(dir)) = (&p.path, crate::palette::library_dir()) {
+            if path.parent() == Some(dir.as_path()) {
+                let _ = std::fs::remove_file(path);
+            }
         }
         let id = crate::settings::palette_id(p);
         self.settings.palette_bars.retain(|b| b.palette != id);
@@ -5551,6 +5559,116 @@ impl App {
                     Err(e) => app.status = format!("{}: {e}", path.display()),
                 }
             });
+    }
+
+    /// Import Palette Library: palette files the user has (colour books,
+    /// swatch files, palettes from other programs) picked several at once
+    /// and kept in TraceDraw's own palette folder, so they stay in the
+    /// Palette Manager from then on, wherever the files came from. No
+    /// bar opens for them.
+    pub fn import_palette_library(&mut self) {
+        crate::files::Dialog::new()
+            .add_filter(
+                crate::palette::filter_label(
+                    &tr("file.palettes"),
+                    crate::palette::PALETTE_EXTENSIONS,
+                ),
+                crate::palette::PALETTE_EXTENSIONS,
+            )
+            .pick_files(self, |app, paths| {
+                app.import_palette_files(&paths);
+            });
+    }
+
+    /// Copy each of `paths` that reads as a palette into the palette
+    /// folder and list it (a palette of the same file name is replaced);
+    /// the status bar says how many came in, and which could not be read.
+    /// Returns how many came in.
+    pub fn import_palette_files(&mut self, paths: &[std::path::PathBuf]) -> usize {
+        match crate::palette::library_dir() {
+            Some(dir) => self.import_palette_files_to(&dir, paths),
+            None => 0,
+        }
+    }
+
+    /// [`Self::import_palette_files`] with the palette folder `dir`.
+    pub fn import_palette_files_to(
+        &mut self,
+        dir: &std::path::Path,
+        paths: &[std::path::PathBuf],
+    ) -> usize {
+        let mut added = 0;
+        let mut failed = Vec::new();
+        for path in paths {
+            let name = path.file_name().map(std::ffi::OsStr::to_os_string);
+            let read = crate::palette::load_palette(path)
+                .ok()
+                .filter(|p| !p.colors.is_empty());
+            let (Some(name), Some(_)) = (name, read) else {
+                failed.push(path.display().to_string());
+                continue;
+            };
+            let dest = dir.join(name);
+            let copied = std::fs::create_dir_all(dir).is_ok()
+                && (path == &dest || std::fs::copy(path, &dest).is_ok());
+            match crate::palette::load_palette(&dest) {
+                Ok(p) if copied => {
+                    match self.palettes.iter().position(|q| q.path.as_ref() == Some(&dest)) {
+                        Some(i) if !self.palette_locked(i) => self.palettes[i] = p,
+                        Some(_) => {}
+                        None => self.palettes.push(p),
+                    }
+                    added += 1;
+                }
+                _ => failed.push(path.display().to_string()),
+            }
+        }
+        self.status = if failed.is_empty() {
+            trf("palette.library_imported", &[("n", &added.to_string())])
+        } else {
+            trf(
+                "palette.library_import_failed",
+                &[("n", &added.to_string()), ("files", &failed.join(", "))],
+            )
+        };
+        self.rebuild_palette();
+        added
+    }
+
+    /// The palettes kept in the palette folder, back in the list at
+    /// start (those not in it yet), in file-name order.
+    pub fn restore_library_palettes(&mut self) {
+        if let Some(dir) = crate::palette::library_dir() {
+            self.restore_library_palettes_from(&dir);
+        }
+    }
+
+    /// [`Self::restore_library_palettes`] from the palette folder `dir`.
+    pub fn restore_library_palettes_from(&mut self, dir: &std::path::Path) {
+        let Ok(entries) = std::fs::read_dir(dir) else {
+            return;
+        };
+        let mut paths: Vec<std::path::PathBuf> = entries
+            .flatten()
+            .map(|e| e.path())
+            .filter(|p| {
+                p.extension()
+                    .and_then(|e| e.to_str())
+                    .is_some_and(|e| {
+                        crate::palette::PALETTE_EXTENSIONS.contains(&e.to_ascii_lowercase().as_str())
+                    })
+            })
+            .collect();
+        paths.sort();
+        for path in paths {
+            if self.palettes.iter().any(|p| p.path.as_ref() == Some(&path)) {
+                continue;
+            }
+            match crate::palette::load_palette(&path) {
+                Ok(p) => self.palettes.push(p),
+                Err(e) => log::warn!("palette library: {}: {e}", path.display()),
+            }
+        }
     }
 
     /// A palette opened from a file: it joins the list and gets a strip

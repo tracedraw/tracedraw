@@ -4771,7 +4771,9 @@ impl App {
         self.sprayer_preset_pictures.clear();
         self.settings = s;
         self.apply_color_settings();
-        // The palettes made in TraceDraw, then the bars as they were left.
+        // The palettes made in TraceDraw and those of the palette folder,
+        // then the bars as they were left.
+        self.restore_library_palettes();
         self.restore_user_palettes();
         self.rebuild_palette();
     }

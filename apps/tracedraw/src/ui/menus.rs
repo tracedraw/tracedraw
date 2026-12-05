@@ -1837,7 +1837,7 @@ pub(crate) mod replay {
 
     /// Items that would block on a native file chooser, start another
     /// program (an editor or the web browser) or close the window.
-    const SKIP: [&str; 25] = [
+    const SKIP: [&str; 26] = [
         "menu.tools.plugin_install",
         "menu.object.insert_object_add",
         "menu.object.insert_object_file",
@@ -1861,6 +1861,7 @@ pub(crate) mod replay {
         "menu.bitmaps.edit_bitmap_with",
         "menu.tools.scripts_run",
         "menu.window.palette_open",
+        "menu.window.palette_import_library",
         "menu.window.workspace_export",
         "menu.window.workspace_import",
     ];
@@ -6761,6 +6762,9 @@ fn window_menu(app: &mut App, ui: &mut Ui) {
         }
         if item(ui, "menu.window.palette_open", "", true) {
             app.open_palette_file();
+        }
+        if item(ui, "menu.window.palette_import_library", "", true) {
+            app.import_palette_library();
         }
         if item(ui, "menu.window.palette_editor", "", true) {
             app.dialog = Dialog::PaletteEditor(Default::default());

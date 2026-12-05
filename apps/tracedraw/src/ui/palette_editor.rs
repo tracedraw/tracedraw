@@ -811,8 +811,8 @@ pub fn dialog(app: &mut App, ctx: &Context, st: &mut PaletteEditorState, close: 
         };
         crate::files::Dialog::new()
             .add_filter(
-                crate::palette::filter_label(&tr("file.palettes"), &["tdpal", "gpl"]),
-                &["tdpal", "gpl"],
+                crate::palette::filter_label(&tr("file.palettes"), &["tdpal", "gpl", "ase"]),
+                &["tdpal", "gpl", "ase"],
             )
             .set_file_name(format!("{name}.tdpal"))
             .save_file(app, move |app, p| {
@@ -825,8 +825,8 @@ pub fn dialog(app: &mut App, ctx: &Context, st: &mut PaletteEditorState, close: 
         let name = app.palette_name(index);
         crate::files::Dialog::new()
             .add_filter(
-                crate::palette::filter_label(&tr("file.palettes"), &["tdpal", "gpl"]),
-                &["tdpal", "gpl"],
+                crate::palette::filter_label(&tr("file.palettes"), &["tdpal", "gpl", "ase"]),
+                &["tdpal", "gpl", "ase"],
             )
             .set_file_name(format!("{name}.tdpal"))
             .save_file(app, move |app, p| {

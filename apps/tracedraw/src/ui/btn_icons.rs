@@ -589,7 +589,7 @@ fn exact(key: &str) -> Option<Src> {
         "options.reset_origin" => Src::B(B::Target),
         "options.dynamic_add_angle" => Src::B(B::Plus),
         "options.page_look_reset" => Src::B(B::Reset),
-        "options.open_folder" => Src::B(B::Folder),
+        "options.open_folder" | "menu.window.palette_import_library" => Src::B(B::Folder),
         "quick_export.browse" => Src::B(B::FolderOutline),
         "quick_export.open_folder" => Src::Action(Action::Open),
         "options.clear_folder" => Src::B(B::Clear),

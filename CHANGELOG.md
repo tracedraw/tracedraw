@@ -112,6 +112,7 @@ full, row-by-row status.
 - Bend with Pins: the preview shows the selected objects themselves, pictures included, and the drawing shows the bend on the objects once a pin is let go (Preview, on at first); Cancel puts them back and OK keeps the bend as one undo step (#5184).
 - Blend along a path: New path takes the start and end objects onto the curve, one at each end, and groups the blend with the curve, so they move as one and the group stays selected and editable from the Blend bar and panel; the blend follows the curve when its nodes are edited; a double click on a blend's steps or on that group brings back the Blend tool's object and colour acceleration guide (#5039).
 - Blend: a fountain fill blended into a flat colour, or into a fountain of another kind or number of colours, gives steps shaded by fountains part way between the two ends instead of flat colours (#5039).
+- Palettes: Window > Color Palettes > Import Palette Library (also under New Palette in the Palette Manager) adds palette files one already owns, several at once, and keeps a copy in TraceDraw's palettes folder so they stay listed after a restart; color books (.acb) and .cpl palettes now open too, their spot colors named with the book's prefix and suffix and kept as spot inks; .ase files are saved with their CMYK, gray and spot colors (Palette Editor > Save As); a .acb, .cpl, .aco or .xml palette is never written over when its colors are edited (#4803).
 
 ## 0.58.0 (2026-12-04)
 
