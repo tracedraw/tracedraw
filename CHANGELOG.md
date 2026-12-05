@@ -20,6 +20,9 @@ full, row-by-row status.
 - Shape builder: Fill and Outline swatches on its bar give the shapes it builds their own colours (#4981).
 - Linux AppImage: the TraceDraw file type is registered for the desktop, as in the other packages (#5161).
 - Text: the font preview of the property bar no longer flickers when the Text toolbar is open too; each list ended the other's preview at every frame (#5166).
+- Connectors: an end dragged off its object with the Shape tool stays joined while the mouse button is held, and is let go only when dropped away from every object; dropped back on an anchor it joins there (#5264).
+- Text outlines kept for drawing stay within their shared budget when several render workers add them at once or the fonts change, and failed picture decodes are remembered in a small list of their own instead of piling up (#5265, #5267).
+- Canvas: pictures of earlier zooms are kept according to the memory free (more with plenty, fewer under pressure), and large page renders check for room first, falling back to drawing on one thread (#5271, #5272).
 - Colour Management: grey colours can show, and print through the screen colours, with the dot gain of the drawing's grayscale profile; Dot Gain 10%, 25% and 30% join the list (off by default, #4561).
 - Fit Text to Path: Options > Edit can group the text with its path (off by default), and the path bar of a fitted text works when the text is inside a group (#4826).
 - Text: an OpenType button under the characters selected while editing lists the font's features and stylistic sets and applies them with a click (Options > Edit, off by default, #5127).
