@@ -1275,6 +1275,8 @@ fn shape_builder_bar(app: &mut App, ui: &mut Ui) {
     ui.checkbox(&mut app.builder.segment_mode, tr("toolbar.builder_segments"))
         .rich_tip(crate::ui::tips::keyed("toolbar.builder_segments"));
     vsep(ui);
+    builder_colors(app, ui);
+    vsep(ui);
     ui.checkbox(&mut app.builder.keep_originals, tr("toolbar.builder_keep"))
         .rich_tip(crate::ui::tips::keyed("toolbar.builder_keep"));
     // The guidelines cut the objects too (#3558), off by default.
@@ -1306,6 +1308,39 @@ fn shape_builder_bar(app: &mut App, ui: &mut Ui) {
         .clicked()
     {
         app.builder_cancel();
+    }
+}
+
+/// The fill and outline of the shapes the Shape Builder builds next, on
+/// its bar as in its right-click menu (#4981, #4744): a swatch each that
+/// opens the colour picker, and the way back to the colours of the
+/// objects the shapes come from.
+fn builder_colors(app: &mut App, ui: &mut Ui) {
+    use tracedraw_core::{Color, Fill, Stroke};
+    ui.label(tr("context.builder_fill"));
+    let mut fill = match &app.builder.fill {
+        Some(f) => f.preview_color().unwrap_or(Color::WHITE),
+        None => Color::BLACK,
+    };
+    if crate::ui::color_picker::color_button(ui, &mut fill) {
+        app.builder.fill = Some(Fill::Solid(fill));
+    }
+    ui.label(tr("context.builder_outline"));
+    let current = app.builder.outline.clone().flatten();
+    let mut line = current.as_ref().map_or(Color::BLACK, |st| st.color);
+    if crate::ui::color_picker::color_button(ui, &mut line) {
+        let mut st = current.unwrap_or_else(|| Stroke::hairline(line));
+        st.color = line;
+        app.builder.outline = Some(Some(st));
+    }
+    let chosen = app.builder.fill.is_some() || app.builder.outline.is_some();
+    if ui
+        .add_enabled(chosen, crate::ui::btn_icons::Ib::new("context.builder_own_colors"))
+        .rich_tip(crate::ui::tips::keyed("context.builder_own_colors"))
+        .clicked()
+    {
+        app.builder.fill = None;
+        app.builder.outline = None;
     }
 }
 

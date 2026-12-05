@@ -13,6 +13,13 @@ full, row-by-row status.
 - A contour round a picture with transparency follows a smooth outline of what shows, with no pixel steps on curves and diagonals (#5254).
 - Bitmap effect Plastic shows on flat-colour shapes (text made a picture) as well as photos: glossy highlights on the slopes facing the light, shade on the others (#5244).
 - Printing on Windows sends the sheets at most at 600 dpi and as lighter picture files, several times faster for printers that report 1200 dpi (#5243).
+- Spelling: Options > Spelling > Underline misspelled words while typing (off by default) puts a red wavy line under unknown words while a text is edited; right-click one for suggestions or Add to Dictionary. The dictionary download lists Spanish for Mexico, Argentina, Colombia, Chile, Peru, Venezuela, Ecuador, Uruguay and the United States (#4539).
+- Tabs: when the drawing tabs are longer than the window, a button at their right lists every open drawing to switch to; the page counter in the status bar lists the pages to go to with a click (#5132).
+- Mesh and colour points: the chosen point shows a colour button beside it on the drawing, and the chosen stop of the fountain fill editor is highlighted; the colours picked in one drag are one undo step (#5128).
+- Outline: an arrowhead size box beside each arrowhead list, and Options > Display > Preview arrowheads under the pointer (off by default) shows the pointed arrowhead on the selected line while the list is open (#5097).
+- Shape builder: Fill and Outline swatches on its bar give the shapes it builds their own colours (#4981).
+- Linux AppImage: the TraceDraw file type is registered for the desktop, as in the other packages (#5161).
+- Text: the font preview of the property bar no longer flickers when the Text toolbar is open too; each list ended the other's preview at every frame (#5166).
 - Colour Management: grey colours can show, and print through the screen colours, with the dot gain of the drawing's grayscale profile; Dot Gain 10%, 25% and 30% join the list (off by default, #4561).
 - Fit Text to Path: Options > Edit can group the text with its path (off by default), and the path bar of a fitted text works when the text is inside a group (#4826).
 - Text: an OpenType button under the characters selected while editing lists the font's features and stylistic sets and applies them with a click (Options > Edit, off by default, #5127).

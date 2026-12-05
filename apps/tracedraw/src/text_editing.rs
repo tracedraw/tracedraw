@@ -1565,6 +1565,91 @@ impl App {
     }
 }
 
+impl App {
+    /// The underlines of the misspelled words of the text being typed,
+    /// with Options > Text > Spelling > Underline misspelled words on
+    /// (#4539): for each word, one line per line of text it sits on, a
+    /// little under the baseline, with the line's height (page units).
+    /// None with the option off or no text edited.
+    pub fn misspelled_marks(&self) -> Vec<(Point, Point, f64)> {
+        let prefs = &self.settings.spelling;
+        if !prefs.underline_misspelled {
+            return Vec::new();
+        }
+        let Some(te) = self.text_edit.as_ref() else {
+            return Vec::new();
+        };
+        let text = self.edit_text();
+        let ranges =
+            crate::spell::misspelled_ranges(&text, prefs.ignore_digits, prefs.ignore_capitals);
+        if ranges.is_empty() {
+            return Vec::new();
+        }
+        let Some((layout, to_page)) = self.text_layout_of(te.shape) else {
+            return Vec::new();
+        };
+        let mut out = Vec::new();
+        let mut line = |x0: f64, x1: f64, base: f64, desc: f64, asc: f64| {
+            let y = base - desc * 0.45;
+            let from = to_page * layout.placed(Point::new(x0, y));
+            let to = to_page * layout.placed(Point::new(x1, y));
+            let top = to_page * layout.placed(Point::new(x0, base + asc));
+            let bottom = to_page * layout.placed(Point::new(x0, base - desc));
+            out.push((from, to, (top - bottom).hypot()));
+        };
+        for (a, b) in ranges {
+            let Some((mut x0, mut base, mut asc, mut desc)) = layout.caret(a) else {
+                continue;
+            };
+            let mut x1 = x0;
+            for k in a + 1..=b {
+                let Some((x, bk, ak, dk)) = layout.caret(k) else {
+                    break;
+                };
+                if (bk - base).abs() < 1e-9 {
+                    x1 = x;
+                } else {
+                    // The word goes on on the next line.
+                    line(x0, x1, base, desc, asc);
+                    (x0, x1, base, asc, desc) = (x, x, bk, ak, dk);
+                }
+            }
+            line(x0, x1, base, desc, asc);
+        }
+        out
+    }
+
+    /// The misspelled word of the text being typed under the page point
+    /// `p` (else at the caret), with its character range, for the right
+    /// click's suggestions (#4539); `None` with the option off.
+    pub fn misspelled_word_under(&self, p: Option<Point>) -> Option<(usize, usize, String)> {
+        let prefs = &self.settings.spelling;
+        if !prefs.underline_misspelled {
+            return None;
+        }
+        let te = self.text_edit.as_ref()?;
+        let at = p.and_then(|p| self.text_hit_char(p)).unwrap_or(te.caret);
+        crate::spell::misspelled_word_at(
+            &self.edit_text(),
+            at,
+            prefs.ignore_digits,
+            prefs.ignore_capitals,
+        )
+    }
+
+    /// Put `replacement` in place of the characters `[a, b)` of the text
+    /// being typed, as typing it over them would (#4539).
+    pub fn replace_typed_word(&mut self, a: usize, b: usize, replacement: &str) {
+        let Some(te) = self.text_edit.as_mut() else {
+            return;
+        };
+        te.anchor = a;
+        te.caret = b;
+        te.typing = None;
+        self.text_insert(replacement);
+    }
+}
+
 /// Layout of a text shape (any `ShapeKind::Text`, placed under `parent`)
 /// and the transform from layout space to the page. The layout is the
 /// font system's shared one: the caret, the marks of non-printing

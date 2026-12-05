@@ -694,6 +694,11 @@ pub struct Settings {
     /// with no click. Off by default.
     #[serde(default)]
     pub hover_opens_lists: bool,
+    /// Options > Display: the arrowhead under the pointer in the
+    /// Properties list of arrowheads shows on the selected lines while
+    /// the list is open (#5097). Off by default.
+    #[serde(default)]
+    pub arrowhead_list_preview: bool,
     /// The Font Manager's folders, installed files, Favorites and
     /// collections.
     #[serde(default)]
@@ -2909,6 +2914,10 @@ pub struct SpellingPrefs {
     /// A word the spell checker replaces is added to the Autocorrect
     /// replacements, so typing it wrong again corrects it.
     pub add_to_autocorrect: bool,
+    /// Words the dictionaries do not know get a red wavy underline while
+    /// their text is typed, with suggestions on the right click (#4539).
+    /// Off by default.
+    pub underline_misspelled: bool,
     /// A folder of Hunspell dictionaries besides TraceDraw's own.
     pub dictionary_folder: Option<PathBuf>,
     /// The dictionaries switched off, by name (`pt_BR`).
@@ -3073,6 +3082,7 @@ impl Default for Settings {
             undo_selects_changed: true,
             show_tooltips: true,
             hover_opens_lists: false,
+            arrowhead_list_preview: false,
             font_manager: Default::default(),
             tracecut: Default::default(),
             hide_bbox_curve_tools: false,
