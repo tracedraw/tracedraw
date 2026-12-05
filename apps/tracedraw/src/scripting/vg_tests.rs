@@ -1046,3 +1046,29 @@ fn export_ex_writes_the_selection_to_ai_and_dxf() {
     assert!(!dxf.contains("LWPOLYLINE") || dxf.matches("LWPOLYLINE").count() <= 1, "{dxf}");
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// #5230: `Layer.Import` brings drawings in as well as pictures: an SVG
+/// of two objects comes as one group of both.
+#[test]
+fn layer_import_reads_drawings_too() {
+    let dir = std::env::temp_dir().join(format!("td-vg-import-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).expect("dir");
+    let svg = dir.join("two.svg");
+    std::fs::write(
+        &svg,
+        br#"<svg xmlns="http://www.w3.org/2000/svg" width="20mm" height="10mm"><rect x="1" y="1" width="5" height="5"/><circle cx="12" cy="5" r="3"/></svg>"#,
+    )
+    .expect("svg");
+    let mut app = App::headless();
+    let path = svg.to_string_lossy().replace('\\', "\\\\");
+    let out = run(
+        &mut app,
+        &format!("var s = ActiveLayer.Import(\"{path}\"); print(s.Shapes.Count);"),
+    );
+    let groups: Vec<Shape> = all(&app)
+        .into_iter()
+        .filter(|s| matches!(&s.kind, ShapeKind::Group { children } if children.len() == 2))
+        .collect();
+    assert_eq!(groups.len(), 1, "{out:?}");
+    let _ = std::fs::remove_dir_all(&dir);
+}

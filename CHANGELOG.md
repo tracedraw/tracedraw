@@ -6,6 +6,12 @@ full, row-by-row status.
 
 ## Unreleased
 
+- Import as Contact Sheet: All pages of the active document lays every page out as thumbnails on a new page at the end, each under its page name (#5234).
+- Import as Contact Sheet: File types limits a folder to the kinds listed, and Names with their folders puts each file's folders under its name (#5230).
+- Macros: Layer.Import reads drawings (SVG, PDF, DXF, EMF, EPS, .cdr and more) as well as pictures, so contact sheet macros work with every format the app imports (#5230).
+- Drop menu: Copy Contents Here copies a frame's contents into the frame it is let go over, placed the same way (#5219).
+- Palettes: a colour dragged onto the default palette joins it where it is let go; a built-in palette is copied first so it stays as shipped (#5217).
+- Objects dragged from one drawing window onto another drawing's window, also on a second monitor, are copied there where they are let go, in one undo step (#5215).
 - Multipage View: dimensions added to an object go with it when the object alone is dragged onto another page (#5235).
 - Print Preview: Fold arrows is also in the booklet settings, beside the signature choices (#5232).
 - Undo: with an object of the facing page selected, undoing steps no longer threw away what Redo could bring back; the object goes back to its page once nothing is left to redo (#5227).

@@ -110,6 +110,29 @@ const FILE_METHODS: [&str; 2] = ["export", "import_bitmap"];
 
 struct Host(RefCell<HostInner>);
 
+/// Fresh ids for every object inside `s` (its own id is given when it is
+/// added), so a file's objects never share ids with the drawing's.
+fn renumber_children(s: &mut Shape, next: &mut dyn FnMut() -> ShapeId) {
+    let each = |c: &mut Shape, next: &mut dyn FnMut() -> ShapeId| {
+        c.id = next();
+        renumber_children(c, next);
+    };
+    match &mut s.kind {
+        ShapeKind::Group { children } => {
+            for c in children.iter_mut() {
+                each(c, next);
+            }
+        }
+        ShapeKind::ClipFrame { frame, contents } => {
+            each(frame, next);
+            for c in contents.iter_mut() {
+                each(c, next);
+            }
+        }
+        _ => {}
+    }
+}
+
 impl boa_engine::gc::Finalize for Host {}
 // The host holds no garbage-collected values.
 unsafe impl boa_engine::gc::Trace for Host {
@@ -2748,29 +2771,30 @@ impl HostInner {
                 json!({"yes": !path.is_empty() && std::path::Path::new(&path).is_file()})
             }
             "import_bitmap" => {
+                // Pictures and drawings alike, as File > Import reads them
+                // (#5230): several objects come as one group.
                 let layer = self.layer_for(a)?;
                 let path = macro_path(
                     a.get("path")
                         .and_then(|p| p.as_str())
                         .ok_or("missing path")?,
                 );
-                let img = crate::files::open_image(&path)
-                    .map_err(|e| e.to_string())?
-                    .to_rgba8();
-                let (w, h) = img.dimensions();
-                let png = crate::bitmap_fx::encode(&img).ok_or("encode failed")?;
-                let mm_w = w as f64 * 25.4 / 96.0;
-                let mm_h = h as f64 * 25.4 / 96.0;
-                let s = Shape::new(
-                    ShapeId(0),
-                    ShapeKind::Bitmap {
-                        rect: Rect::new(0.0, 0.0, mm_w, mm_h),
-                        width_px: w,
-                        height_px: h,
-                        png: png.into(),
-                        fx: None,
-                    },
-                );
+                let p = std::path::Path::new(&path);
+                let mut shapes = crate::app::App::read_file_objects(p)?;
+                if shapes.is_empty() {
+                    return Err(format!("nothing could be read from {path}"));
+                }
+                let mut s = if shapes.len() == 1 {
+                    shapes.remove(0)
+                } else {
+                    let mut g = Shape::new(ShapeId(0), ShapeKind::Group { children: Vec::new() });
+                    g.fill = tracedraw_core::Fill::None;
+                    g.stroke = None;
+                    g.name = p.file_stem().map(|s| s.to_string_lossy().to_string());
+                    g.kind = ShapeKind::Group { children: shapes };
+                    g
+                };
+                renumber_children(&mut s, &mut || self.new_id());
                 self.add(layer, s)?
             }
             "export" if a.get("selection").and_then(|v| v.as_bool()) == Some(true)

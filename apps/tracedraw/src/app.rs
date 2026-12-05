@@ -2475,6 +2475,18 @@ pub struct App {
     /// is still shown). Kept from frame to frame, since a drop is handled
     /// while the rows are drawn, before later bars say where they are.
     pub palette_drop_rects: Vec<(usize, egui::Rect)>,
+    /// Where the default palette's swatches were drawn last, for a colour
+    /// dropped among them (discussion #5217).
+    pub main_palette_strip: Option<crate::ui::palette::StripGeom>,
+    /// The drawings shown in windows other than the active one's, where
+    /// they are on the desktop this frame and the frame before, for
+    /// objects dragged there (discussion #5215).
+    pub parked_spots: Vec<crate::window_drop::ParkedSpot>,
+    pub parked_spots_prev: Vec<crate::window_drop::ParkedSpot>,
+    /// The pointer on the desktop, and the active drawing's canvas there,
+    /// as the active window saw them this frame.
+    pub pointer_desktop: Option<egui::Pos2>,
+    pub canvas_desktop: Option<egui::Rect>,
     /// Where each palette strip was drawn this frame, the one drawn last
     /// (over the others) last: a picture from the drawing let go there
     /// gives that palette its colours (#2137).
@@ -4049,6 +4061,11 @@ impl App {
             objects_docker_rect: None,
             color_styles_sel: Vec::new(),
             palette_drop_rects: Vec::new(),
+            main_palette_strip: None,
+            parked_spots: Vec::new(),
+            parked_spots_prev: Vec::new(),
+            pointer_desktop: None,
+            canvas_desktop: None,
             palette_strip_rects: Vec::new(),
             palette_new: None,
             pointer_screen: None,
@@ -12799,6 +12816,70 @@ impl App {
         // Text that continues in other frames flows on into them (#4104).
         crate::textflow::link_and_flow_marked_frames(&mut doc);
         Ok((doc, report))
+    }
+
+    /// The objects a drawing or picture file holds, as File > Import reads
+    /// them, without a drawing to put them in: for macros, whose
+    /// `Layer.Import` took pictures only, so drawings (SVG, PDF and the
+    /// others) did not come in (#5230). A PDF or a drawing of several
+    /// pages gives its first page; a picture gives one bitmap, sized at
+    /// its resolution.
+    pub(crate) fn read_file_objects(path: &std::path::Path) -> std::result::Result<Vec<Shape>, String> {
+        use tracedraw_core::id::IdSource;
+        let ext = Self::file_kind(path);
+        if closed_native_format(&ext) {
+            return Err(closed_format_message(path));
+        }
+        let bytes = || crate::files::read(path).map_err(|e| e.to_string());
+        let first_page = |doc: tracedraw_core::Document| -> Vec<Shape> {
+            doc.pages
+                .first()
+                .map(|p| p.layers.iter().flat_map(|l| l.shapes.iter().cloned()).collect())
+                .unwrap_or_default()
+        };
+        Ok(match ext.as_str() {
+            "svg" | "svgz" => {
+                let text = Self::read_svg_text(path)?;
+                tracedraw_io::svg_import::parse(&text, &mut IdSource::default())?.shapes
+            }
+            "pdf" | "ai" => tracedraw_io::pdf_import::parse(&bytes()?, &mut IdSource::default())?
+                .pages
+                .into_iter()
+                .next()
+                .map(|p| p.shapes)
+                .unwrap_or_default(),
+            "dxf" => {
+                let text = String::from_utf8_lossy(&bytes()?).into_owned();
+                tracedraw_io::dxf::parse(&text, &mut IdSource::default())?.shapes
+            }
+            "emf" | "wmf" => tracedraw_io::emf::parse(&bytes()?, &mut IdSource::default())?.shapes,
+            "plt" | "hpgl" | "hgl" => tracedraw_io::plt::parse(&bytes()?, &mut IdSource::default())?.shapes,
+            "eps" | "ps" => tracedraw_io::eps_import::parse(&bytes()?, &mut IdSource::default())?.shapes,
+            "psd" | "psb" => tracedraw_io::psd::parse(&bytes()?, &mut IdSource::default())?.shapes,
+            "cdr" | "cmx" => first_page(Self::open_cdr(path)?.0),
+            "tdraw" => {
+                let json = tracedraw_core::document::tdraw_text(&bytes()?).map_err(|e| e.to_string())?;
+                first_page(tracedraw_core::Document::from_json(&json).map_err(|e| e.to_string())?)
+            }
+            _ => {
+                let img = crate::files::open_image(path)
+                    .map_err(|e| e.to_string())?
+                    .to_rgba8();
+                let (w, h) = img.dimensions();
+                let png = crate::bitmap_fx::encode(&img).ok_or("encode failed")?;
+                let (mm_w, mm_h) = (w as f64 * 25.4 / 96.0, h as f64 * 25.4 / 96.0);
+                vec![Shape::new(
+                    ShapeId(0),
+                    ShapeKind::Bitmap {
+                        rect: Rect::new(0.0, 0.0, mm_w, mm_h),
+                        width_px: w,
+                        height_px: h,
+                        png: png.into(),
+                        fx: None,
+                    },
+                )]
+            }
+        })
     }
 
     /// Read an SVG file (plain or gzip-compressed) as text.

@@ -84,6 +84,7 @@ mod grid_geom;
 mod grid_handles;
 mod drag_copies;
 mod drop_menu;
+mod window_drop;
 mod effect_line;
 #[cfg(test)]
 mod effect_line_tests;

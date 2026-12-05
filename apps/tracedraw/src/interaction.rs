@@ -4924,6 +4924,17 @@ impl App {
                     }
                 }
             }
+            // Let go over another drawing's window: copies go there and
+            // the objects stay where they were (discussion #5215).
+            Drag::Move { .. } if self.window_drop_target().is_some() => {
+                self.drag_copy = false;
+                self.ctrl_copy = false;
+                self.drop_frame = None;
+                self.end_page_drag_group();
+                if let Some((i, at)) = self.window_drop_target() {
+                    self.copy_selection_to_drawing(i, at);
+                }
+            }
             // Objects let go on the Color Styles docker: a window makes
             // colour styles of their colours, and they stay where they
             // were (#2625).

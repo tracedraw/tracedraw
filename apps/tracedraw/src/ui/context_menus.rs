@@ -699,6 +699,7 @@ pub(crate) const CATALOG: &[MenuDefinition] = &[
             "drop.copy_width_here",
             "drop.copy_height_here",
             "drop.place_inside",
+            "drop.copy_contents_here",
             "drop.cancel",
         ],
     },

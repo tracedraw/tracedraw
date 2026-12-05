@@ -7,6 +7,11 @@
 //! subfolders too; the cells can have a set size and a set number of
 //! rows, the files a page cannot hold going on to new pages; each cell
 //! can have a frame, and each picture can be made a bitmap (#5063).
+//!
+//! With "All pages of the active document" (#5234) the cells hold the
+//! drawing's own pages instead of files: a copy of each page as it shows
+//! (its master layers too, hidden layers left out) on a white page with a
+//! thin edge, fitted in its cell, on a new page added after the last one.
 
 use crate::app::App;
 use crate::bitmap_modes::{ConvertMode, ConvertOptions};
@@ -57,6 +62,14 @@ pub struct ContactSheet {
     /// files, with those of its subfolders.
     pub from_folder: bool,
     pub subfolders: bool,
+    /// The pages of the active drawing instead of files (#5234).
+    pub doc_pages: bool,
+    /// The kinds of file a folder gives, by extension ("cdr; jpg",
+    /// "*.cdr;*.jpg"); empty for every kind File > Import reads (#5230).
+    pub types: String,
+    /// Each name with its folders below the folder all the files share
+    /// (#5230).
+    pub caption_folders: bool,
     /// Each file's objects made one bitmap of this resolution and mode.
     pub rasterize: bool,
     pub raster_dpi: f64,
@@ -84,6 +97,9 @@ impl Default for ContactSheet {
             frame_fill: None,
             from_folder: false,
             subfolders: false,
+            doc_pages: false,
+            types: String::new(),
+            caption_folders: false,
             rasterize: false,
             raster_dpi: 150.0,
             raster_mode: ConvertMode::Rgb,
@@ -201,6 +217,11 @@ impl ContactSheet {
     /// The objects a cell has besides its picture: the frame (its fill
     /// behind the picture) and the name.
     fn cell_shapes(&self, app: &mut App, cell: &Cell, path: &std::path::Path) -> Vec<Shape> {
+        self.cell_shapes_named(app, cell, &file_name(path))
+    }
+
+    /// [`Self::cell_shapes`] with `name` as the caption.
+    fn cell_shapes_named(&self, app: &mut App, cell: &Cell, name: &str) -> Vec<Shape> {
         let mut out = Vec::new();
         if self.frame {
             let mut f = Shape::new(
@@ -229,7 +250,7 @@ impl ContactSheet {
             let mut s = Shape::new(
                 app.engine.new_shape_id(),
                 ShapeKind::Text {
-                    spans: vec![TextSpan::new(file_name(path), font, pt)],
+                    spans: vec![TextSpan::new(name.to_string(), font, pt)],
                     origin: cell.caption,
                     frame: None,
                     align: TextAlign::Center,
@@ -252,6 +273,29 @@ fn file_name(path: &std::path::Path) -> String {
         .unwrap_or_default()
 }
 
+/// The folder every one of `paths` lies in, the deepest such.
+fn shared_folder(paths: &[std::path::PathBuf]) -> Option<std::path::PathBuf> {
+    let mut base = paths.first()?.parent()?.to_path_buf();
+    for p in paths {
+        while !p.starts_with(&base) {
+            base = base.parent()?.to_path_buf();
+        }
+    }
+    Some(base)
+}
+
+/// `path`'s name with its folders below `base` ("trips/rome.jpg").
+fn name_below(path: &std::path::Path, base: &std::path::Path) -> String {
+    path.strip_prefix(base)
+        .map(|r| {
+            r.components()
+                .map(|c| c.as_os_str().to_string_lossy().into_owned())
+                .collect::<Vec<_>>()
+                .join("/")
+        })
+        .unwrap_or_else(|_| file_name(path))
+}
+
 /// Whether File > Import reads `path`, by its extension.
 fn importable(path: &std::path::Path) -> bool {
     path.extension()
@@ -264,7 +308,30 @@ fn importable(path: &std::path::Path) -> bool {
 /// `subfolders` says, sorted by path, at most [`MAX_FOLDER_FILES`].
 /// Hidden files and folders are passed over, and so are folders deeper
 /// than 16.
+#[cfg(test)]
 pub fn folder_files(dir: &std::path::Path, subfolders: bool) -> Vec<std::path::PathBuf> {
+    folder_files_of(dir, subfolders, "")
+}
+
+/// The extensions a list of kinds such as "cdr; jpg" or "*.cdr;*.jpg"
+/// names, lower case; empty for any kind.
+pub fn type_list(types: &str) -> Vec<String> {
+    types
+        .split(|c: char| c == ';' || c == ',' || c.is_whitespace())
+        .map(|t| t.trim().trim_start_matches('*').trim_start_matches('.').to_ascii_lowercase())
+        .filter(|t| !t.is_empty() && t != "*")
+        .collect()
+}
+
+/// [`folder_files`] of the kinds `types` lists only ([`type_list`]).
+pub fn folder_files_of(dir: &std::path::Path, subfolders: bool, types: &str) -> Vec<std::path::PathBuf> {
+    let kinds = type_list(types);
+    let wanted = |p: &std::path::Path| {
+        kinds.is_empty()
+            || p.extension()
+                .and_then(|e| e.to_str())
+                .is_some_and(|e| kinds.contains(&e.to_ascii_lowercase()))
+    };
     let mut out = Vec::new();
     #[cfg(not(target_arch = "wasm32"))]
     {
@@ -285,7 +352,7 @@ pub fn folder_files(dir: &std::path::Path, subfolders: bool) -> Vec<std::path::P
                     if subfolders && depth < 16 {
                         todo.push((p, depth + 1));
                     }
-                } else if importable(&p) {
+                } else if importable(&p) && wanted(&p) {
                     out.push(p);
                 }
             }
@@ -295,7 +362,7 @@ pub fn folder_files(dir: &std::path::Path, subfolders: bool) -> Vec<std::path::P
         }
     }
     #[cfg(target_arch = "wasm32")]
-    let _ = (dir, subfolders);
+    let _ = (dir, subfolders, &wanted);
     out.sort();
     out.truncate(MAX_FOLDER_FILES);
     out
@@ -313,7 +380,7 @@ impl App {
                 crate::files::FolderUse::ContactSheet.action()
             {
                 crate::files::pick_folder_with(token, None, move |app, dir| {
-                    let paths = folder_files(&dir, cs.subfolders);
+                    let paths = folder_files_of(&dir, cs.subfolders, &cs.types);
                     if paths.is_empty() {
                         app.status = tr("contact_sheet.folder_empty");
                     } else {
@@ -361,8 +428,12 @@ impl App {
             .map_or(self.doc().pages.len(), |i| i + 1);
         let mut cmds: Vec<Command> = Vec::new();
         let mut extra: Vec<Vec<Shape>> = vec![Vec::new(); pages];
+        let base = cs.caption_folders.then(|| shared_folder(&paths)).flatten();
         for (p, cell) in paths.iter().zip(&cells) {
-            let shapes = cs.cell_shapes(self, cell, p);
+            let shapes = match &base {
+                Some(b) => cs.cell_shapes_named(self, cell, &name_below(p, b)),
+                None => cs.cell_shapes(self, cell, p),
+            };
             if cell.page == 0 {
                 cmds.extend(shapes.into_iter().map(|shape| Command::AddShape { layer, shape }));
             } else {
@@ -402,6 +473,126 @@ impl App {
     }
 }
 
+/// A copy of page `idx` of `doc` as it shows, on a white sheet of its
+/// size with a thin grey edge, fitted in `cell` with its proportions kept
+/// and centred there; none for a page that is not there.
+fn page_thumbnail(
+    app: &mut App,
+    idx: usize,
+    cell: Rect,
+) -> Option<Shape> {
+    let doc = app.doc();
+    let page = doc.pages.get(idx)?;
+    let pr = page.rect();
+    let mut children: Vec<Shape> = doc
+        .layers_for_page(page.id)
+        .ok()?
+        .into_iter()
+        .filter(|l| l.visible && !l.desktop)
+        .flat_map(|l| l.shapes.iter().filter(|s| s.visible).cloned())
+        .collect();
+    let mut sheet = Shape::new(
+        app.engine.new_shape_id(),
+        ShapeKind::Rect {
+            rect: pr,
+            radius: 0.0,
+            corners: None,
+        },
+    );
+    sheet.fill = Fill::Solid(Color::WHITE);
+    sheet.stroke = Some(Stroke {
+        color: Color::rgb8(160, 160, 160),
+        width: Stroke::HAIRLINE,
+        ..Default::default()
+    });
+    let mut kids = Vec::with_capacity(children.len() + 1);
+    kids.push(sheet);
+    for c in children.drain(..) {
+        let id = app.engine.new_shape_id();
+        kids.push(crate::app::reid_pub(c, id, &mut app.engine));
+    }
+    let (w, h) = (pr.width(), pr.height());
+    if !(w > 1e-9 && h > 1e-9) {
+        return None;
+    }
+    let k = (cell.width() / w).min(cell.height() / h);
+    if !(k.is_finite() && k > 0.0) {
+        return None;
+    }
+    let fit = tracedraw_core::geometry::Affine::translate((
+        cell.center().x - pr.center().x * k,
+        cell.center().y - pr.center().y * k,
+    )) * tracedraw_core::geometry::Affine::scale(k);
+    let mut g = Shape::new(app.engine.new_shape_id(), ShapeKind::Group { children: kids });
+    g.fill = Fill::None;
+    g.stroke = None;
+    g.transform_by(fit);
+    Some(g)
+}
+
+impl App {
+    /// Import as Contact Sheet with "All pages of the active document"
+    /// (#5234): every page of the drawing laid out as `cs` says on a new
+    /// page after the last one (more pages when set rows or sizes cannot
+    /// hold them all), with frames and names ("Page n" or the page's
+    /// name), one undo step; the new page is shown. The number of pages
+    /// laid out.
+    pub fn contact_sheet_of_pages(&mut self, cs: &ContactSheet) -> usize {
+        self.last_contact_sheet = cs.clone();
+        let n = self.doc().pages.len();
+        let page = self.page_rect();
+        let cells = cs.cells(n, page);
+        if cells.is_empty() {
+            return 0;
+        }
+        let sheets = cells.iter().map(|c| c.page).max().unwrap_or(0) + 1;
+        let mut shapes: Vec<Vec<Shape>> = vec![Vec::new(); sheets];
+        for (idx, cell) in cells.iter().enumerate() {
+            let name = self
+                .doc()
+                .pages
+                .get(idx)
+                .map(|p| p.name.trim().to_string())
+                .filter(|s| !s.is_empty())
+                .unwrap_or_else(|| crate::i18n::trf("contact_sheet.page_n", &[("n", &(idx + 1).to_string())]));
+            let mut extra = cs.cell_shapes_named(self, cell, &name);
+            // The frame's fill goes behind the page, the name in front.
+            let frame = cs.frame.then(|| extra.remove(0));
+            if let Some(f) = frame {
+                shapes[cell.page].push(f);
+            }
+            if let Some(t) = page_thumbnail(self, idx, cell.pic) {
+                shapes[cell.page].push(t);
+            }
+            shapes[cell.page].extend(extra);
+        }
+        let size = self.page_size();
+        let at = self.doc().pages.len();
+        let title = crate::i18n::tr("contact_sheet.sheet_page");
+        let cmds: Vec<Command> = shapes
+            .into_iter()
+            .enumerate()
+            .map(|(k, shapes)| Command::InsertPage {
+                at: at + k,
+                name: Some(if sheets > 1 {
+                    format!("{title} {}", k + 1)
+                } else {
+                    title.clone()
+                }),
+                size,
+                layer: None,
+                shapes,
+            })
+            .collect();
+        if let Err(e) = self.engine.run_batch("Contact Sheet of Pages", &cmds) {
+            self.status = e.to_string();
+            return 0;
+        }
+        self.goto_page(at);
+        n
+    }
+}
+
 pub fn dialog(app: &mut App, ctx: &Context, st: &mut ContactSheet, close: &mut bool) {
     let units = app.units;
     window(ctx, tr("contact_sheet.title")).show(ctx, |ui| {
@@ -436,7 +627,9 @@ pub fn dialog(app: &mut App, ctx: &Context, st: &mut ContactSheet, close: &mut b
                 *v = n.round().clamp(min, f64::from(MAX_COLUMNS)) as u32;
             }
         };
-        ui.horizontal(|ui| {
+        ui.checkbox(&mut st.doc_pages, tr("contact_sheet.doc_pages"))
+            .rich_tip(crate::ui::tips::keyed("contact_sheet.doc_pages"));
+        ui.add_enabled_ui(!st.doc_pages, |ui| ui.horizontal(|ui| {
             ui.checkbox(&mut st.from_folder, tr("contact_sheet.from_folder"))
                 .rich_tip(match crate::files::FolderUse::ContactSheet.tip() {
                     Some(why) => format!("{}\n{}", tr("contact_sheet.from_folder_desc"), tr(why)),
@@ -446,7 +639,14 @@ pub fn dialog(app: &mut App, ctx: &Context, st: &mut ContactSheet, close: &mut b
                 ui.checkbox(&mut st.subfolders, tr("contact_sheet.subfolders"))
                     .rich_tip(crate::ui::tips::keyed("contact_sheet.subfolders"));
             });
-        });
+        }));
+        if st.from_folder && !st.doc_pages {
+            ui.horizontal(|ui| {
+                ui.label(tr("contact_sheet.types"));
+                ui.add(egui::TextEdit::singleline(&mut st.types).desired_width(150.0).hint_text("*.cdr; *.svg; *.jpg"))
+                    .rich_tip(crate::ui::tips::keyed("contact_sheet.types"));
+            });
+        }
         ui.separator();
         egui::Grid::new("contact_sheet").num_columns(2).show(ui, |ui| {
             ui.label(tr("contact_sheet.columns"));
@@ -523,8 +723,12 @@ pub fn dialog(app: &mut App, ctx: &Context, st: &mut ContactSheet, close: &mut b
                 ui.label(tr("contact_sheet.caption_gap"));
                 length(ui, &mut st.caption_gap, "contact_sheet.caption_gap");
             });
+            if !st.doc_pages {
+                ui.checkbox(&mut st.caption_folders, tr("contact_sheet.caption_folders"))
+                    .rich_tip(crate::ui::tips::keyed("contact_sheet.caption_folders"));
+            }
         }
-        ui.horizontal(|ui| {
+        ui.add_enabled_ui(!st.doc_pages, |ui| ui.horizontal(|ui| {
             ui.checkbox(&mut st.rasterize, tr("contact_sheet.rasterize"))
                 .rich_tip(crate::ui::tips::keyed("contact_sheet.rasterize"));
             if st.rasterize {
@@ -544,14 +748,18 @@ pub fn dialog(app: &mut App, ctx: &Context, st: &mut ContactSheet, close: &mut b
                         }
                     });
             }
-        });
+        }));
         ui.add_space(4.0);
         ui.weak(tr("contact_sheet.hint"));
         ui.add_space(6.0);
         if ok_cancel(ui, close) {
             let st = st.clone();
             app.last_contact_sheet = st.clone();
-            app.pick_contact_sheet_files(st);
+            if st.doc_pages {
+                app.contact_sheet_of_pages(&st);
+            } else {
+                app.pick_contact_sheet_files(st);
+            }
         }
     });
 }
@@ -604,6 +812,86 @@ mod tests {
         assert!((pic.y1 - bare.y1).abs() < 1e-9);
         assert!(at.y < pic.y0 && at.y > bare.y0, "{at:?} {pic:?}");
         assert!((at.x - pic.center().x).abs() < 1e-9);
+    }
+
+    /// #5234: "All pages of the active document" lays each page out in
+    /// its cell, fitted with its proportions kept, named, on a new page
+    /// after the last one, as one undo step.
+    #[test]
+    fn all_pages_of_the_drawing_go_on_one_new_sheet() {
+        use tracedraw_core::geometry::Shape as _;
+        let mut app = App::headless();
+        let size = app.page_size();
+        for k in 0..2 {
+            app.run(Command::InsertPage {
+                at: 1 + k,
+                name: None,
+                size,
+                layer: None,
+                shapes: Vec::new(),
+            });
+        }
+        assert_eq!(app.doc().pages.len(), 3);
+        // A rectangle on the first page.
+        app.new_shape(ShapeKind::Rect {
+            rect: Rect::new(10.0, 10.0, 60.0, 40.0),
+            radius: 0.0,
+            corners: None,
+        })
+        .expect("rect");
+        let cs = ContactSheet {
+            columns: 2,
+            doc_pages: true,
+            frame: true,
+            ..Default::default()
+        };
+        assert_eq!(app.contact_sheet_of_pages(&cs), 3);
+        assert_eq!(app.doc().pages.len(), 4);
+        let sheet = &app.doc().pages[3];
+        assert_eq!(app.page, sheet.id, "the sheet is shown");
+        let shapes: Vec<_> = sheet.layers.iter().flat_map(|l| l.shapes.iter()).collect();
+        let groups: Vec<_> = shapes
+            .iter()
+            .filter(|s| matches!(s.kind, ShapeKind::Group { .. }))
+            .collect();
+        assert_eq!(groups.len(), 3);
+        let texts = shapes
+            .iter()
+            .filter(|s| matches!(s.kind, ShapeKind::Text { .. }))
+            .count();
+        assert_eq!(texts, 3);
+        let cells = cs.cells(3, app.page_rect());
+        for (g, c) in groups.iter().zip(&cells) {
+            let b = g.page_path().bounding_box();
+            assert!(b.x0 >= c.pic.x0 - 0.01 && b.x1 <= c.pic.x1 + 0.01, "{b:?} in {:?}", c.pic);
+            assert!(b.y0 >= c.pic.y0 - 0.01 && b.y1 <= c.pic.y1 + 0.01, "{b:?} in {:?}", c.pic);
+            // The page's proportions are kept.
+            let r = size.width / size.height;
+            assert!((b.width() / b.height() - r).abs() < 0.02, "{b:?}");
+        }
+        // The first page's copy holds its rectangle besides the sheet.
+        match &groups[0].kind {
+            ShapeKind::Group { children } => assert_eq!(children.len(), 2),
+            _ => unreachable!(),
+        }
+        app.undo();
+        assert_eq!(app.doc().pages.len(), 3);
+    }
+
+    /// #5230: the kinds of file a folder gives, and names with their
+    /// folders below the one the files share.
+    #[test]
+    fn file_kinds_and_names_with_their_folders() {
+        assert_eq!(type_list("*.CDR; *.jpg,svg"), vec!["cdr", "jpg", "svg"]);
+        assert!(type_list(" *.* ").is_empty());
+        let paths = vec![
+            std::path::PathBuf::from("/a/b/x.png"),
+            std::path::PathBuf::from("/a/b/c/y.svg"),
+        ];
+        let base = shared_folder(&paths).expect("base");
+        assert_eq!(base, std::path::PathBuf::from("/a/b"));
+        assert_eq!(name_below(&paths[1], &base), "c/y.svg");
+        assert_eq!(name_below(&paths[0], &base), "x.png");
     }
 
     #[test]
@@ -688,6 +976,19 @@ mod tests {
         assert_eq!(all.len(), 3, "{all:?}");
         assert!(all.iter().any(|p| p.ends_with("more/inner.png")));
         assert!(folder_files(&dir.join("nowhere"), true).is_empty());
+        // Of the kinds asked for only (#5230).
+        assert!(folder_files_of(&dir, true, "*.svg").is_empty());
+        assert_eq!(folder_files_of(&dir, true, "*.png; *.jpg").len(), 3);
+        // A macro's Import reads drawings as well as pictures (#5230).
+        std::fs::write(
+            dir.join("shape.svg"),
+            br#"<svg xmlns="http://www.w3.org/2000/svg" width="20mm" height="10mm"><rect x="1" y="1" width="5" height="5"/><circle cx="12" cy="5" r="3"/></svg>"#,
+        )
+        .expect("svg");
+        let objs = crate::app::App::read_file_objects(&dir.join("shape.svg")).expect("svg read");
+        assert_eq!(objs.len(), 2, "{objs:?}");
+        let pic = crate::app::App::read_file_objects(&dir.join("photo-0.png")).expect("png read");
+        assert!(matches!(pic.as_slice(), [s] if matches!(s.kind, ShapeKind::Bitmap { .. })));
         let _ = std::fs::remove_dir_all(&dir);
     }
 

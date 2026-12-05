@@ -38,6 +38,14 @@ the names take a font, a colour and a **distance** from their picture.
 **Make bitmaps** turns each file's objects into one bitmap of the
 resolution and colour mode shown.
 
+**File types** limits a folder to the kinds listed (for example
+`*.svg; *.pdf; *.png`), and **Names with their folders** puts each file's
+folders under its name when files come from several folders.
+
+**All pages of the active document** lays every page of the active document out
+as thumbnails on one new page at the end (more pages when they do not fit),
+each under its page name.
+
 ## Notes on some formats {#formats}
 
 - **PDF and AI**: the [[pdf_import.title]] dialog box asks how to read the

@@ -481,6 +481,7 @@ fn root_frame(app: &mut App, ui: &mut Ui) {
     app.objects_layer_rows.clear();
     app.objects_docker_rect = None;
     app.palette_strip_rects.clear();
+    app.parked_spots_prev = std::mem::take(&mut app.parked_spots);
     app.docker_preview_point = None;
     let ctx = ui.ctx().clone();
     // Pixels are measured at the active drawing's resolution, distances
@@ -1211,6 +1212,7 @@ pub(crate) fn drawing_window(app: &mut App, ui: &mut Ui, full: egui::Rect) {
     );
     app.canvas_rect = canvas_rect;
     app.anchor_view(canvas_rect.min);
+    crate::window_drop::note_active(app, ui.ctx());
 
     if app.fit_pending {
         app.view.fit(app.fit_rect(), canvas_rect);

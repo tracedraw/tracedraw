@@ -352,6 +352,43 @@ struct Axis {
     origin: Pos2,
 }
 
+/// Where a strip's swatches lie on the screen, kept for colours dropped
+/// among them (discussion #5217).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct StripGeom {
+    pub rect: Rect,
+    pub origin: Pos2,
+    pub vertical: bool,
+    pub stride: f32,
+    pub cols: usize,
+    pub lines: usize,
+    pub scroll: usize,
+    pub no_color: bool,
+}
+
+impl StripGeom {
+    /// The place in the palette's list of colours a colour dropped at
+    /// `at` goes to: before the swatch whose left half is under the
+    /// pointer, after it on its right half. None off the strip.
+    pub fn insert_index(&self, at: Pos2) -> Option<usize> {
+        if !self.rect.contains(at) {
+            return None;
+        }
+        let (along, across) = if self.vertical {
+            (at.y - self.origin.y, at.x - self.origin.x)
+        } else {
+            (at.x - self.origin.x, at.y - self.origin.y)
+        };
+        let st = self.stride.max(1.0);
+        let col = ((along - LEAD - 1.0) / st).round().max(0.0) as usize;
+        let col = col.min(self.cols.max(1));
+        let line = ((across - 3.0) / st).floor().max(0.0) as usize;
+        let line = line.min(self.lines.max(1) - 1);
+        let slot = self.scroll + line * self.cols.max(1) + col;
+        Some(slot.saturating_sub(usize::from(self.no_color)))
+    }
+}
+
 impl Axis {
     /// The rectangle `len` long and `thick` across, starting `along` the
     /// strip and `across` from its edge.
@@ -771,6 +808,18 @@ fn row(app: &mut App, ui: &mut Ui, which: Row, vertical: bool) {
     let max_scroll = count.saturating_sub(slots);
     let scroll = (*scroll_of(app, which)).min(max_scroll);
     *scroll_of(app, which) = scroll;
+    if which == Row::Main {
+        app.main_palette_strip = Some(StripGeom {
+            rect,
+            origin: ax.origin,
+            vertical,
+            stride: st,
+            cols,
+            lines,
+            scroll,
+            no_color,
+        });
+    }
 
     // The palette menu button.
     let menu_rect = ax.rect(13.0, EDGE, 15.0, 22.0);
