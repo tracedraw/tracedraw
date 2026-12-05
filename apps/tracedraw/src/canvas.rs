@@ -1190,9 +1190,11 @@ fn draw_page(app: &App, painter: &Painter, rect: ERect, preview: Option<Affine>)
     if !clean_sheet && app.show_baseline_grid {
         draw_baseline_grid(app, painter, rect, paper);
     }
-    if others {
-        crate::multipage::draw_other_pages(app, painter, rect, started, main_rendered);
-    }
+    let over_page = if others {
+        crate::multipage::draw_other_pages(app, painter, rect, started, main_rendered)
+    } else {
+        Vec::new()
+    };
 
     if let Some((tex, at)) = main {
         // The bands of the new picture done so far, sharp over the last
@@ -1233,6 +1235,7 @@ fn draw_page(app: &App, painter: &Painter, rect: ERect, preview: Option<Affine>)
         if let Some((bands, bands_at, _)) = incoming {
             painter.image(bands, bands_at, full, Color32::WHITE);
         }
+        crate::multipage::paint_over_current_page(painter, paper, &over_page);
         app.paint_edited_text_overlay(painter, rect);
     }
     // A contour or shadow being dragged: the object alone, small, until
