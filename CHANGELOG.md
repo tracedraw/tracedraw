@@ -6,6 +6,7 @@ full, row-by-row status.
 
 ## Unreleased
 
+- .cdr: an embedded spreadsheet whose picture shows question marks for characters its program could not draw (Cyrillic, sometimes digits) takes those texts from the workbook kept with it, where one cell alone matches (#5375).
 - Eyedropper: on the outline of an object with a transparency, the colour is read as it shows, what lies beneath coming through, in the outline's own colour model; the outline's colour was read as if it had no transparency (#5369).
 - Shape Builder and Segment Delete: segments of objects beside the page (on the desktop layer, where objects drawn off the page go) are found and taken as those on the page are; they were missed (#5365).
 - Shape Builder: parts cut by an open curve follow the curve, the new object and what is left of the others, instead of many short lines along it; the curve itself is no longer cut into pieces where it bounds the new object (#5356).

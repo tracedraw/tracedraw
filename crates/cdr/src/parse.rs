@@ -671,6 +671,9 @@ struct Ctx<'a> {
     /// The metafile pictures embedded objects were last drawn as, by
     /// storage name (`ole2` chunks), for those without a picture above.
     embedded_metafiles: HashMap<String, Vec<u8>>,
+    /// The cells of the workbooks kept beside the embedded objects'
+    /// pictures, by storage name (#5375).
+    embedded_workbooks: HashMap<String, Vec<String>>,
     /// Labels of embedded packages (wrapped files with no picture), by
     /// storage name.
     embedded_packages: HashMap<String, String>,
@@ -836,6 +839,7 @@ impl<'a> Ctx<'a> {
             bitmaps: HashMap::new(),
             embedded: HashMap::new(),
             embedded_metafiles: HashMap::new(),
+            embedded_workbooks: HashMap::new(),
             embedded_packages: HashMap::new(),
             embedded_package_files: HashMap::new(),
             embedded_any_files: HashMap::new(),
@@ -1062,6 +1066,8 @@ pub(crate) fn parse_document_kept_data(
             ctx.embedded.extend(pictures);
             let metafiles = crate::ole::embedded_metafiles(ctx.data(c));
             ctx.embedded_metafiles.extend(metafiles);
+            let workbooks = crate::ole::embedded_workbook_cells(ctx.data(c));
+            ctx.embedded_workbooks.extend(workbooks);
             let packages = crate::ole::embedded_packages(ctx.data(c));
             ctx.embedded_packages.extend(packages);
             let drawings = crate::ole::embedded_package_files(ctx.data(c), |label| {
@@ -4035,6 +4041,17 @@ impl<'a> Ctx<'a> {
                 * Affine::scale_non_uniform(rect.width() / size.width, rect.height() / size.height);
             for s in &mut shapes {
                 s.absorb(fit);
+            }
+            // Question marks the picture's program drew for characters
+            // it could not show, read back from the workbook kept with
+            // the picture where one cell alone fits (#5375).
+            if let Some(cells) = self.embedded_workbooks.get(name) {
+                let mended = mend_question_marks(&mut shapes, cells);
+                if mended > 0 {
+                    self.report.warn(format!(
+                        "embedded spreadsheet \"{name}\": {mended} text(s) with question marks read from its workbook"
+                    ));
+                }
             }
             self.pending_renumber = true;
             return Some(ShapeKind::Group { children: shapes });
@@ -20334,5 +20351,108 @@ pub(crate) mod tests {
             });
             assert!(placed, "{style}: {:?}", s.effects);
         }
+    }
+}
+
+/// The texts of `shapes` (groups opened) that show a question mark, each
+/// given the one cell of `cells` it matches, the same length with the
+/// same character everywhere but where the picture has a question mark;
+/// a text more than one cell matches is left as drawn, nothing guessed
+/// (#5375). The number of texts mended.
+pub(crate) fn mend_question_marks(shapes: &mut [Shape], cells: &[String]) -> usize {
+    let fits = |shown: &[char], cell: &str| {
+        let c: Vec<char> = cell.chars().collect();
+        c.len() == shown.len()
+            && c.iter().zip(shown).all(|(a, b)| *b == '?' || a == b)
+            && c.iter().zip(shown).any(|(a, b)| *b == '?' && *a != '?')
+    };
+    let mut mended = 0;
+    for s in shapes.iter_mut() {
+        match &mut s.kind {
+            ShapeKind::Group { children } => mended += mend_question_marks(children, cells),
+            ShapeKind::Text { spans, .. } => {
+                let shown: Vec<char> = spans.iter().flat_map(|sp| sp.text.chars()).collect();
+                if !shown.contains(&'?') {
+                    continue;
+                }
+                // The same value in two cells is still one reading.
+                let mut found = cells.iter().filter(|c| fits(&shown, c));
+                let Some(first) = found.next() else {
+                    continue;
+                };
+                if found.any(|c| c != first) {
+                    continue;
+                }
+                let mut chars = first.chars();
+                for sp in spans.iter_mut() {
+                    let n = sp.text.chars().count();
+                    sp.text = chars.by_ref().take(n).collect();
+                }
+                mended += 1;
+            }
+            _ => {}
+        }
+    }
+    mended
+}
+
+#[cfg(test)]
+mod mend_tests {
+    use super::*;
+
+    fn text(parts: &[&str]) -> Shape {
+        Shape::new(
+            tracedraw_core::ShapeId(1),
+            ShapeKind::Text {
+                spans: parts.iter().map(|p| TextSpan::new(*p, "Arial", 10.0)).collect(),
+                origin: Point::ZERO,
+                frame: None,
+                align: TextAlign::Left,
+                para: Default::default(),
+                on_path: None,
+            },
+        )
+    }
+
+    fn shown(s: &Shape) -> String {
+        match &s.kind {
+            ShapeKind::Text { spans, .. } => spans.iter().map(|sp| sp.text.as_str()).collect(),
+            ShapeKind::Group { children } => children.iter().map(shown).collect::<Vec<_>>().join("|"),
+            _ => String::new(),
+        }
+    }
+
+    /// #5375: a text the picture drew with question marks takes the one
+    /// cell of the workbook it matches, across its runs and inside
+    /// groups; one more than one cell matches, or none, stays as drawn.
+    #[test]
+    fn question_marks_are_read_from_the_one_matching_cell() {
+        let cells: Vec<String> = ["\u{42f} 7 10", "x 1", "y 1", "00042", "\u{42f} 7 10"]
+            .iter()
+            .map(|s| s.to_string())
+            .collect();
+        let mut shapes = vec![
+            text(&["? 7 ", "?0"]),
+            Shape::new(
+                tracedraw_core::ShapeId(2),
+                ShapeKind::Group {
+                    children: vec![text(&["? 1"]), text(&["00042"]), text(&["?? 9"])],
+                },
+            ),
+        ];
+        assert_eq!(mend_question_marks(&mut shapes, &cells), 1);
+        assert_eq!(shown(&shapes[0]), "\u{42f} 7 10");
+        match &shapes[0].kind {
+            ShapeKind::Text { spans, .. } => {
+                assert_eq!(spans[0].text, "\u{42f} 7 ");
+                assert_eq!(spans[1].text, "10");
+            }
+            _ => unreachable!(),
+        }
+        // "? 1" fits two cells: left as drawn; no question mark: as is.
+        assert_eq!(shown(&shapes[1]), "? 1|00042|?? 9");
+        // A cell that has the question mark itself is not a mending.
+        let mut q = vec![text(&["a?"])];
+        assert_eq!(mend_question_marks(&mut q, &["a?".to_string()]), 0);
     }
 }
