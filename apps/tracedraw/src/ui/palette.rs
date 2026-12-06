@@ -484,10 +484,30 @@ static DEFAULTS: std::sync::LazyLock<std::collections::HashMap<String, (Color, C
             .collect()
     });
 
-/// Whether the drawing's primary colour mode is RGB.
+/// Whether the palettes show their colours as RGB: the drawing's
+/// primary colour mode is RGB (#483) and no palette of RGB colours is
+/// shown. With an RGB palette open beside it, a CMYK palette keeps its
+/// own colours, so the two do not look the same and the one clicked
+/// applies its own kind of colour (#5220).
 fn rgb_drawing(app: &App) -> bool {
     app.has_document()
         && app.doc().metadata.primary_color_mode == tracedraw_core::document::PrimaryColorMode::Rgb
+        && !rgb_palette_shown(app)
+}
+
+/// Whether a palette shown in a bar holds RGB colours (spot inks and
+/// registration aside), such as the RGB default palette.
+fn rgb_palette_shown(app: &App) -> bool {
+    app.visible_palettes.iter().any(|&i| {
+        app.palettes.get(i).is_some_and(|p| {
+            let mut own = p
+                .colors
+                .iter()
+                .filter(|(_, c)| !matches!(c, Color::Spot { .. } | Color::Registration))
+                .peekable();
+            own.peek().is_some() && own.all(|(_, c)| c.model_name() == "RGB")
+        })
+    })
 }
 
 /// `c` as an RGB colour, a spot ink or registration as it is. A CMYK
@@ -3374,6 +3394,35 @@ mod tests {
             .find(|p| p.key == "palette.default_rgb")
             .expect("the RGB default palette");
         assert_eq!(builtin.colors, crate::palette::default_rgb());
+    }
+
+    /// With the RGB default palette shown beside the CMYK one, an RGB
+    /// drawing shows the CMYK palette's own colours: both read as RGB
+    /// and looked the same (#5220). Alone, the CMYK palette is shown as
+    /// RGB as before (#483).
+    #[test]
+    fn a_cmyk_palette_beside_an_rgb_one_keeps_its_colours() {
+        let mut app = App::headless();
+        let mut metadata = app.doc().metadata.clone();
+        metadata.primary_color_mode = tracedraw_core::document::PrimaryColorMode::Rgb;
+        app.run(tracedraw_core::Command::SetMetadata { metadata });
+        let blue = |row: &[(String, Color)]| {
+            row.iter()
+                .find(|(n, _)| n == "Blue")
+                .map(|(_, c)| *c)
+                .expect("Blue")
+        };
+        assert_eq!(blue(&colors_of(&app, Row::Main)), Color::rgb8(0, 0, 255));
+        let rgb = app
+            .palettes
+            .iter()
+            .position(|p| p.key == "palette.default_rgb")
+            .expect("the RGB default palette");
+        app.visible_palettes.push(rgb);
+        let main = colors_of(&app, Row::Main);
+        assert_eq!(main, app.palette);
+        assert_eq!(blue(&main).model_name(), "CMYK");
+        assert_eq!(palette_value(&app, Row::Main, 0), None);
     }
 
     /// A CMYK colour outside the default palette takes 255 (1 - min(1,

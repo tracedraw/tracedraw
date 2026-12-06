@@ -15,6 +15,7 @@ full, row-by-row status.
 - Export: a page image laid on white is laid in its own pixels, without a second picture as large held at the same time (#5363).
 - Export and print: a page with a lens is drawn in strips that each cover only the rows the lenses on it read, instead of the whole page for every strip (#5008).
 - Moving the selection with the arrow keys redraws only the area the objects left and the area they reach, as a drag does, instead of the whole view (#5005).
+- Palettes: in an RGB drawing, a CMYK palette shown beside an RGB palette keeps its own CMYK colours; both were shown as RGB and looked the same. A CMYK palette shown alone is shown as RGB as before (#5220).
 - Drawing: a long thick outline seen at a high zoom draws only the parts near the view; its parts far outside were stroked for every frame (#4924).
 - Shadow and Contour: dragging their handles over a large object shows the preview as sharp as the screen, in the part of the object seen in the window; the preview was made at a fixed small size, so it came out blurred and flickered as the effect grew (#5350).
 - Text docker: the space after a paragraph in % of the character height shows as the larger of it and the space before, as .cdr files give it: a heading with 125 % after showed 25 %, and 125 % typed opened a gap of one and a quarter lines instead of a quarter (#5349).
