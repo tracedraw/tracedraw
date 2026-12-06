@@ -8,6 +8,7 @@ full, row-by-row status.
 
 - Text docker: the space after a paragraph in % of the character height shows as the larger of it and the space before, as .cdr files give it: a heading with 125 % after showed 25 %, and 125 % typed opened a gap of one and a quarter lines instead of a quarter (#5349).
 - .cdr: dotted tab leaders open and are saved: an index's dots between the entries and their page numbers were left out, and paragraph text saved as lines keeps them as dots between the parts (#5347).
+- Shadow and Contour: dragging their handles over a large object shows the preview as sharp as the screen, in the part of the object seen in the window; the preview was made at a fixed small size, so it came out blurred and flickered as the effect grew (#5350).
 - Drawing: an object whose only effect is a transparency is left out of the parts of the view it does not reach, as an object without effects is; it was drawn, with its mask made ready, in every band of the page (#5338).
 - Page border: it stays on while the view zooms, where the picture shown scaled until the new one came covered it, and with Mask Outside Page on, turning the border off takes it away (it stayed drawn over the mask) (#5346).
 - .cdr: contours saved by versions 19 and 24 open as live contours, on texts as well as shapes, so editing the text or the shape redraws them; they opened as separate curves that stayed in the old letter shapes (#5329).
