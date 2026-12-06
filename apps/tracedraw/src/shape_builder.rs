@@ -416,18 +416,71 @@ pub(crate) fn cell_at(
 /// cut it, and the merge kept them where the cut was gone, a curve in
 /// many short pieces (#3587).
 pub fn merged(parts: &[BezPath], areas: &[BezPath]) -> BezPath {
+    // Each part is worked out on its own, and the edge two parts share
+    // came out a hair different in each (millionths of a mm): the weld
+    // then kept that edge as a line across the new object, or a step in
+    // its outline (#5359). Points that close are made one before each
+    // weld.
+    let mut snap = Snap::default();
+    let parts: Vec<BezPath> = parts.iter().map(|p| snap.path(p)).collect();
     let mut it = parts.iter();
     let Some(first) = it.next() else {
         return BezPath::new();
     };
-    let all = it.fold(overlay(first, &BezPath::new(), Op::Weld), |acc, p| {
-        overlay(&acc, p, Op::Weld)
+    let all = it.fold(snap.path(&overlay(first, &BezPath::new(), Op::Weld)), |acc, p| {
+        snap.path(&overlay(&acc, p, Op::Weld))
     });
     if all.elements().is_empty() || areas.is_empty() {
         return all;
     }
     let sources: Vec<&BezPath> = areas.iter().collect();
     onto_sources(&all, &sources)
+}
+
+/// Points of the parts closer than [`SNAP`] made one (the first one met
+/// stands for the others), so an edge two parts share is the same edge
+/// in both (#5359).
+#[derive(Default)]
+struct Snap {
+    cells: std::collections::HashMap<(i64, i64), Vec<Point>>,
+}
+
+/// How near two points of the parts are to be one point, mm.
+const SNAP: f64 = 1e-5;
+
+impl Snap {
+    fn point(&mut self, p: Point) -> Point {
+        if !(p.x.is_finite() && p.y.is_finite()) {
+            return p;
+        }
+        let (cx, cy) = ((p.x / SNAP).floor() as i64, (p.y / SNAP).floor() as i64);
+        for dx in -1..=1 {
+            for dy in -1..=1 {
+                if let Some(v) = self.cells.get(&(cx + dx, cy + dy)) {
+                    if let Some(q) = v.iter().find(|q| (**q - p).hypot() < SNAP) {
+                        return *q;
+                    }
+                }
+            }
+        }
+        self.cells.entry((cx, cy)).or_default().push(p);
+        p
+    }
+
+    fn path(&mut self, path: &BezPath) -> BezPath {
+        use tracedraw_core::geometry::PathEl;
+        let mut out = BezPath::new();
+        for el in path.elements() {
+            match *el {
+                PathEl::MoveTo(p) => out.move_to(self.point(p)),
+                PathEl::LineTo(p) => out.line_to(self.point(p)),
+                PathEl::QuadTo(c, p) => out.quad_to(c, self.point(p)),
+                PathEl::CurveTo(c1, c2, p) => out.curve_to(c1, c2, self.point(p)),
+                PathEl::ClosePath => out.close_path(),
+            }
+        }
+        out
+    }
 }
 
 /// Whether `s` is an open curve that cuts parts (#3814), not locked.
@@ -1055,7 +1108,10 @@ impl App {
             let grown: Vec<BezPath> = parts.iter().map(|q| grown(q, OPEN_CUT * 0.6)).collect();
             tidy_polygon(&without_slivers(&merged(&grown, &[])))
         };
-        let sources: Vec<&BezPath> = areas.iter().collect();
+        // The open curves are sources too: an edge a curve cut is laid
+        // back onto that curve, as an object's edge is onto the object,
+        // not left as the flattening of the thin gap round it (#5356).
+        let sources: Vec<&BezPath> = areas.iter().chain(lines.iter().map(|(_, l)| l)).collect();
         let area = if sources.is_empty() {
             union.clone()
         } else {
@@ -3000,5 +3056,124 @@ mod lines_merge_tests {
         assert_eq!(path.elements().len(), 7, "{:?}", path.elements());
         let a = tracedraw_core::shaping::filled_area(&path, Default::default());
         assert!(a > 300.0 && a < 306.0, "{a}");
+    }
+}
+
+#[cfg(test)]
+mod open_curve_and_grid_tests {
+    use super::*;
+    use crate::app::App;
+    use crate::tools::Tool;
+    use tracedraw_core::command::Command;
+    use tracedraw_core::geometry::PathEl;
+
+    /// #5356: a rectangle cut by an open curve; the part taken and what is
+    /// left of the rectangle follow the curve as one curve, not the many
+    /// short lines of the thin gap round it, and the curve itself stays
+    /// whole (it bounds the new object, nothing of it lies inside).
+    #[test]
+    fn parts_cut_by_an_open_curve_follow_the_curve() {
+        let mut app = App::headless();
+        let layer = app.active_layer().unwrap();
+        let mut sq = BezPath::new();
+        sq.move_to((0.0, 0.0));
+        sq.line_to((40.0, 0.0));
+        sq.line_to((40.0, 30.0));
+        sq.line_to((0.0, 30.0));
+        sq.close_path();
+        let a = app.engine.new_shape_id();
+        app.run(Command::AddShape {
+            layer,
+            shape: Shape::new(a, ShapeKind::Path { path: sq, closed: true }),
+        });
+        let mut c = BezPath::new();
+        c.move_to((-5.0, 10.0));
+        c.curve_to((10.0, -10.0), (30.0, 40.0), (45.0, 15.0));
+        let b = app.engine.new_shape_id();
+        app.run(Command::AddShape {
+            layer,
+            shape: Shape::new(b, ShapeKind::Path { path: c.clone(), closed: false }),
+        });
+        app.select(vec![a, b]);
+        app.tool = Tool::ShapeBuilder;
+        app.builder_take(Point::new(5.0, 25.0));
+        app.builder_finish(false);
+        let shapes = app.doc().layer(layer).unwrap().shapes.clone();
+        assert_eq!(shapes.len(), 3);
+        for s in &shapes {
+            let p = s.page_path();
+            assert!(p.elements().len() <= 6, "{:?}: {:?}", s.id, p.elements());
+            if s.id == b {
+                assert_eq!(p.elements(), c.elements(), "the curve stays whole");
+            } else {
+                let curves = p.elements().iter().filter(|e| matches!(e, PathEl::CurveTo(..))).count();
+                assert_eq!(curves, 1, "{:?}", p.elements());
+            }
+        }
+    }
+
+    /// #5359: cells of a graph paper merged, along any path through the
+    /// grid, make one outline with no line left across it and no step
+    /// where two cells met, covering the cells taken.
+    #[test]
+    fn graph_paper_cells_merge_with_no_inner_lines() {
+        for (rx, ry, rw, rh) in [(3.7, 11.3, 99.4, 66.6), (0.0, 0.0, 100.0, 70.0), (-13.31, 7.77, 57.1, 41.3)] {
+            for trial in 0..6u32 {
+                let mut app = App::headless();
+                app.graph_rows = 5;
+                app.graph_cols = 7;
+                app.create_graph_paper(tracedraw_core::geometry::Rect::new(rx, ry, rx + rw, ry + rh));
+                let group = app.selection[0];
+                let layer = app.active_layer().unwrap();
+                let before: Vec<ShapeId> = app.doc().layer(layer).unwrap().shapes.iter().map(|s| s.id).collect();
+                app.select(vec![group]);
+                app.tool = Tool::ShapeBuilder;
+                let (cw, ch) = (rw / 7.0, rh / 5.0);
+                let mut seed = trial * 7919 + 13;
+                let (mut c, mut r) = (trial % 7, trial % 5);
+                let mut cells = std::collections::HashSet::new();
+                for _ in 0..8 {
+                    cells.insert((c, r));
+                    app.builder_take(Point::new(rx + (f64::from(c) + 0.5) * cw, ry + (f64::from(r) + 0.5) * ch));
+                    seed = seed.wrapping_mul(1_103_515_245).wrapping_add(12345);
+                    match (seed >> 16) % 4 {
+                        0 => c = (c + 1).min(6),
+                        1 => c = c.saturating_sub(1),
+                        2 => r = (r + 1).min(4),
+                        _ => r = r.saturating_sub(1),
+                    }
+                }
+                app.builder_finish(false);
+                let made: Vec<Shape> = app
+                    .doc()
+                    .layer(layer)
+                    .unwrap()
+                    .shapes
+                    .iter()
+                    .filter(|s| !before.contains(&s.id))
+                    .cloned()
+                    .collect();
+                assert_eq!(made.len(), 1);
+                let p = made[0].page_path();
+                let moves = p.elements().iter().filter(|e| matches!(e, PathEl::MoveTo(_))).count();
+                assert_eq!(moves, 1, "{:?}", p.elements());
+                let pts: Vec<Point> = p
+                    .elements()
+                    .iter()
+                    .filter_map(|e| match *e {
+                        PathEl::MoveTo(q) | PathEl::LineTo(q) => Some(q),
+                        _ => None,
+                    })
+                    .collect();
+                let n = pts.len();
+                for i in 0..n {
+                    let (a, b, c) = (pts[(i + n - 1) % n], pts[i], pts[(i + 1) % n]);
+                    assert!((b - a).cross(c - b).abs() > 1e-6, "step at {b:?}: {:?}", p.elements());
+                }
+                let want = cells.len() as f64 * cw * ch;
+                let got = tracedraw_core::shaping::filled_area(&p, Default::default());
+                assert!((got - want).abs() < 1e-3, "{got} vs {want}");
+            }
+        }
     }
 }
