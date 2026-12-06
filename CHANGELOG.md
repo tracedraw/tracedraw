@@ -19,6 +19,7 @@ full, row-by-row status.
 - Moving the selection with the arrow keys redraws only the area the objects left and the area they reach, as a drag does, instead of the whole view (#5005).
 - Palettes: in an RGB drawing, a CMYK palette shown beside an RGB palette keeps its own CMYK colours; both were shown as RGB and looked the same. A CMYK palette shown alone is shown as RGB as before (#5220).
 - Drawing: a long thick outline seen at a high zoom draws only the parts near the view; its parts far outside were stroked for every frame (#4924).
+- Zoom: the pictures kept of other zooms survive a change of the window's size, so going back to an earlier zoom after resizing the window shows it at once instead of drawing it again (#5384).
 - Shadow and Contour: dragging their handles over a large object shows the preview as sharp as the screen, in the part of the object seen in the window; the preview was made at a fixed small size, so it came out blurred and flickered as the effect grew (#5350).
 - Text docker: the space after a paragraph in % of the character height shows as the larger of it and the space before, as .cdr files give it: a heading with 125 % after showed 25 %, and 125 % typed opened a gap of one and a quarter lines instead of a quarter (#5349).
 - .cdr: dotted tab leaders open and are saved: an index's dots between the entries and their page numbers were left out, and paragraph text saved as lines keeps them as dots between the parts (#5347).
