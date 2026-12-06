@@ -1115,6 +1115,12 @@ impl Raster {
         self.settle.is_some()
     }
 
+    /// True when the picture shown was rendered at `zoom`: false while it
+    /// is shown scaled after a zoom, until the new one comes (#5346).
+    pub fn picture_at_zoom(&self, zoom: f32) -> bool {
+        self.texture.is_some() && self.key.as_ref().is_some_and(|k| k.zoom == zoom)
+    }
+
     /// The zoom the picture shown was rendered at, for tests.
     #[cfg(test)]
     pub fn picture_zoom(&self) -> Option<f32> {

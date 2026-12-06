@@ -1228,7 +1228,13 @@ fn draw_page(app: &App, painter: &Painter, rect: ERect, preview: Option<Affine>)
         Vec::new()
     };
 
+    // The page border under the drawing goes over the picture again
+    // while the picture is shown scaled or the backdrop fills round it:
+    // their paper, smoothed over a pixel or two, covered the border, so
+    // it went away while the view zoomed (#5346).
     if let Some((tex, at)) = main {
+        #[cfg_attr(target_arch = "wasm32", allow(unused_mut))]
+        let mut cover_border = !app.raster.borrow().picture_at_zoom(view.zoom);
         // The bands of the new picture done so far, sharp over the last
         // one while it is shown scaled after a zoom (#2389). Under them
         // the last picture is left out: both are see-through, and a
@@ -1247,6 +1253,7 @@ fn draw_page(app: &App, painter: &Painter, rect: ERect, preview: Option<Affine>)
         #[cfg(not(target_arch = "wasm32"))]
         if let Some((back, back_at)) = backdrop {
             for part in backdrop_parts(rect, at, back_at) {
+                cover_border = true;
                 for part in outside(part, covered) {
                     painter
                         .with_clip_rect(part)
@@ -1268,6 +1275,9 @@ fn draw_page(app: &App, painter: &Painter, rect: ERect, preview: Option<Affine>)
             painter.image(bands, bands_at, full, Color32::WHITE);
         }
         crate::multipage::paint_over_current_page(painter, paper, &over_page);
+        if cover_border && !clean_sheet && app.show_page_border && !app.settings.page_border_above {
+            page_frame(painter, paper, page_border_stroke(app));
+        }
         app.paint_edited_text_overlay(painter, rect);
     }
     // A contour or shadow being dragged: the object alone, small, until
@@ -1434,13 +1444,13 @@ fn mask_outside_pages(app: &App, painter: &Painter, rect: ERect, paper: ERect) {
     for r in outside(rect, &pages) {
         painter.rect_filled(r, 0.0, mask);
     }
-    for p in &pages {
-        painter.rect_stroke(
-            *p,
-            0.0,
-            EStroke::new(1.0, Tokens::page_border()),
-            epaint::StrokeKind::Outside,
-        );
+    // The page border as View > Page Border and Options set it: it was
+    // drawn here always, so turning it off left it on over the mask
+    // (#5346).
+    if app.show_page_border {
+        for p in &pages {
+            page_frame(painter, *p, page_border_stroke(app));
+        }
     }
     let stroke = EStroke::new(1.0, Tokens::SELECTION);
     let view = &app.view;
@@ -7685,6 +7695,49 @@ mod tests {
         let old: crate::settings::ViewPrefs =
             serde_json::from_str(r#"{"page_border": false}"#).expect("old");
         assert!(!old.page_border && old.page_shadow);
+    }
+
+    /// #5346: with Mask Outside Page on, the page border follows View >
+    /// Page Border too: turned off, no line stays round the page over
+    /// the mask (it was drawn there always).
+    #[test]
+    fn the_mask_outside_the_page_keeps_the_border_off_when_it_is_off() {
+        let ctx = crate::theme::ui_context();
+        let mut app = App::headless();
+        app.show_welcome = false;
+        app.mask_outside_page = true;
+        let edged = |app: &mut App| -> bool {
+            let mut seen = false;
+            for _ in 0..2 {
+                let input = egui::RawInput {
+                    screen_rect: Some(ERect::from_min_size(Pos2::ZERO, egui::vec2(1600.0, 1000.0))),
+                    ..Default::default()
+                };
+                let mut out = ctx.run_ui(input, |ui| crate::ui::root(app, ui));
+                out.textures_delta.clear();
+                let r = app.view.rect_to_screen(app.page_rect());
+                let paper = ERect::from_min_max(r.min.round(), r.max.round());
+                fn walk(s: &egui::Shape, paper: ERect, seen: &mut bool) {
+                    match s {
+                        egui::Shape::Vec(v) => v.iter().for_each(|s| walk(s, paper, seen)),
+                        egui::Shape::Rect(r) => {
+                            *seen |= border_band(r, paper)
+                                .is_some_and(|b| b.color == Tokens::page_border());
+                            *seen |= r.rect == paper
+                                && r.stroke.width > 0.0
+                                && r.stroke.color == Tokens::page_border();
+                        }
+                        _ => {}
+                    }
+                }
+                seen = false;
+                out.shapes.iter().for_each(|c| walk(&c.shape, paper, &mut seen));
+            }
+            seen
+        };
+        assert!(edged(&mut app), "the border over the mask when it is on");
+        app.show_page_border = false;
+        assert!(!edged(&mut app), "no border over the mask when it is off");
     }
 
     /// #3078: the page's shadow and border take the colour, offset,

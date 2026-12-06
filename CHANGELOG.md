@@ -6,6 +6,7 @@ full, row-by-row status.
 
 ## Unreleased
 
+- Page border: it stays on while the view zooms, where the picture shown scaled until the new one came covered it, and with Mask Outside Page on, turning the border off takes it away (it stayed drawn over the mask) (#5346).
 - .cdr: contours saved by versions 19 and 24 open as live contours, on texts as well as shapes, so editing the text or the shape redraws them; they opened as separate curves that stayed in the old letter shapes (#5329).
 - Drawing: an outline with no arrowheads is drawn from the path already prepared for the screen instead of a copy of it (#5340).
 - B-spline: a click with the B-spline tool on an end of an open B-spline takes that curve up again: its control points show as the ones being placed, the clicks after it add points to the same curve, and a click on its other end closes it. Before, the new points became a separate stretch joined to the old one, with no sign it went on and no way to close it at its first point (#5332).
