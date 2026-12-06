@@ -6,6 +6,7 @@ full, row-by-row status.
 
 ## Unreleased
 
+- Drawing: an object whose only effect is a transparency is left out of the parts of the view it does not reach, as an object without effects is; it was drawn, with its mask made ready, in every band of the page (#5338).
 - Page border: it stays on while the view zooms, where the picture shown scaled until the new one came covered it, and with Mask Outside Page on, turning the border off takes it away (it stayed drawn over the mask) (#5346).
 - .cdr: contours saved by versions 19 and 24 open as live contours, on texts as well as shapes, so editing the text or the shape redraws them; they opened as separate curves that stayed in the old letter shapes (#5329).
 - Drawing: an outline with no arrowheads is drawn from the path already prepared for the screen instead of a copy of it (#5340).

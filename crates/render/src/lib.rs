@@ -218,6 +218,25 @@ fn flat_symbol_reach(
         .then(|| b.inflate(1.0, 1.0))
 }
 
+/// True when `s` paints no further than it would without its effects:
+/// its only effects are transparencies, which fade its own pixels and
+/// draw nothing past them, with no shadow or bitmap effect, and it is a
+/// plain object (not a group, clip frame or symbol). Such an object is
+/// left out of the bands it does not reach, as one without effects is
+/// (#5338: each one was drawn, with its mask prepared, in every band).
+fn effects_stay_inside(s: &Shape) -> bool {
+    !s.effects.is_empty()
+        && s.effects
+            .iter()
+            .all(|e| matches!(e, tracedraw_core::live::Effect::Transparency { .. }))
+        && s.shadow.is_none()
+        && s.raster_fx.is_none()
+        && !matches!(
+            s.kind,
+            ShapeKind::Group { .. } | ShapeKind::ClipFrame { .. } | ShapeKind::SymbolInstance { .. }
+        )
+}
+
 /// [`page_bounds_cache`] of layers already resolved for painting, with
 /// the drawing's symbols (an instance of a plain one has a box, #4557).
 #[cfg(not(target_arch = "wasm32"))]
@@ -292,7 +311,7 @@ fn bounds_walk(s: &Shape, parent: Affine, map: &mut PageBounds, symbols: &[trace
         Reach::Nothing
     } else if let Some(r) = flat_symbol_reach(s, parent, symbols) {
         Reach::Inside(r)
-    } else if !s.effects.is_empty()
+    } else if (!s.effects.is_empty() && !effects_stay_inside(s))
         || s.shadow.is_some()
         || s.raster_fx.is_some()
         || matches!(s.kind, ShapeKind::SymbolInstance { .. })
@@ -2035,7 +2054,7 @@ impl Renderer<'_> {
         if !shape.visible {
             return true;
         }
-        if !shape.effects.is_empty()
+        if (!shape.effects.is_empty() && !effects_stay_inside(shape))
             || shape.shadow.is_some()
             || shape.raster_fx.is_some()
             || self.preview.is_some_and(|p| p.shapes.contains(&shape.id))
@@ -14687,6 +14706,85 @@ mod culling_tests {
         assert!(drawn.data() == plain.data());
         let stop = std::sync::atomic::AtomicBool::new(true);
         assert!(render_page_cancellable(&doc, page, &opts, &stop).is_none());
+    }
+
+    /// #5338: an object whose only effect is a transparency paints no
+    /// further than its own outline, so off the band it is left out like
+    /// one without effects, alone or inside a group; another effect with
+    /// it, or a shadow, keeps it drawn. In view it draws as before.
+    #[test]
+    fn a_transparency_alone_does_not_keep_an_object_off_the_band_drawn() {
+        let opts = RenderOptions {
+            width: 400,
+            height: 300,
+            view: ViewTransform {
+                zoom: 4.0,
+                origin_x: -400.0,
+                origin_y: 300.0 + 400.0,
+                stretch_y: 1.0,
+            },
+            ..RenderOptions::default()
+        };
+        let visible = visible_page_rect(&opts);
+        let mut pixmap = Pixmap::new(400, 300).unwrap();
+        let r = Renderer {
+            pixmap: &mut pixmap,
+            screen: opts.view.affine(),
+            zoom: 4.0,
+            flags: Flags::from_options(&opts),
+            symbols: &[],
+            preview: None,
+            bounds: None,
+            origin: (0, 0),
+            cancel: None,
+        };
+        let faded = |id: u64, rect: Rect| {
+            let mut s = rect_shape(id, rect);
+            s.effects.push(tracedraw_core::live::Effect::Transparency {
+                mask: tracedraw_core::Fill::Solid(tracedraw_core::Color::rgb8(128, 128, 128)),
+                merge: tracedraw_core::live::MergeMode::Multiply,
+                target: 2,
+            });
+            s
+        };
+        let far = faded(1, Rect::new(0.0, 0.0, 10.0, 10.0));
+        assert!(r.out_of_sight(&far, &visible));
+        assert!(!r.out_of_sight(&faded(2, Rect::new(120.0, 120.0, 130.0, 130.0)), &visible));
+        let mut shadowed = far.clone();
+        shadowed.shadow = Some(tracedraw_core::document::Shadow::default());
+        assert!(!r.out_of_sight(&shadowed, &visible));
+        let mut blurred = far.clone();
+        blurred.effects.push(tracedraw_core::live::Effect::GaussianBlur {
+            radius: 2.0,
+            pins: Vec::new(),
+        });
+        assert!(!r.out_of_sight(&blurred, &visible));
+        // In a group: the group's reach is the object's box, not anywhere.
+        let group = Shape::new(
+            ShapeId(9),
+            ShapeKind::Group {
+                children: vec![far.clone()],
+            },
+        );
+        let mut map = PageBounds::default();
+        assert!(matches!(
+            bounds_walk(&group, Affine::IDENTITY, &mut map, &[]),
+            Reach::Inside(_)
+        ));
+        // Through the page render: the far one leaves no pixel, the near
+        // one is drawn faded as before.
+        let mut doc = Document::new("t", tracedraw_core::geometry::Size::new(300.0, 300.0));
+        let page = doc.pages[0].id;
+        let layer = doc.pages[0].layers[0].id;
+        doc.layer_mut(layer).unwrap().shapes.push(far);
+        let px = render_page(&doc, page, &opts).unwrap();
+        assert!(px.pixels().iter().all(|p| p.alpha() == 0));
+        doc.layer_mut(layer)
+            .unwrap()
+            .shapes
+            .push(faded(3, Rect::new(120.0, 120.0, 130.0, 130.0)));
+        let px = render_page(&doc, page, &opts).unwrap();
+        assert!(px.pixels().iter().any(|p| p.alpha() > 0));
     }
 
     /// Objects wholly outside the part of the page on screen are not
