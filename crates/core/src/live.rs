@@ -3857,17 +3857,25 @@ fn contour(shape: &Shape, rule: crate::shaping::FillRule, p: &ContourParams) -> 
             .iter()
             .any(|e| matches!(e, PathEl::ClosePath))
         && has_loose_end(&base);
-    let step_path = |d: f64| {
+    // Each step is kept within a tenth of its distance from the step
+    // before it, so close steps don't waver into each other (#5351).
+    let step_path = |d: f64, gap: f64| {
         if open {
             crate::shaping::open_offset_band(&base, d, p.corners)
         } else {
-            crate::shaping::offset_filled(&base, sign * d, p.corners, rule)
+            crate::shaping::offset_step(&base, sign * d, gap, p.corners, rule)
         }
     };
     let mut paths = Vec::new();
     if p.to_center && !open {
         for i in 1..=MAX_CONTOUR_STEPS {
-            let q = crate::shaping::offset_filled(&base, sign * offset * i as f64, p.corners, rule);
+            let q = crate::shaping::offset_step(
+                &base,
+                sign * offset * i as f64,
+                offset,
+                p.corners,
+                rule,
+            );
             if q.elements().is_empty() {
                 break;
             }
@@ -3876,9 +3884,11 @@ fn contour(shape: &Shape, rule: crate::shaping::FillRule, p: &ContourParams) -> 
     } else {
         let n = p.steps.clamp(1, MAX_CONTOUR_STEPS);
         let total = offset * n as f64;
+        let mut before = 0.0;
         for i in 1..=n {
             let d = total * accelerate(i as f64 / n as f64, p.accel_objects);
-            let q = step_path(d);
+            let q = step_path(d, d - before);
+            before = d;
             if q.elements().is_empty() {
                 break;
             }

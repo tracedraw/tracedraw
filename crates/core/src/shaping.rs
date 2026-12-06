@@ -28,9 +28,15 @@ pub enum Op {
 
 /// Flatten a path into closed contours (one per subpath).
 pub fn contours(path: &BezPath) -> Vec<Vec<[f64; 2]>> {
+    contours_within(path, TOL)
+}
+
+/// Flatten a path into closed contours like [`contours`], straight
+/// pieces staying within `tol` mm of the curves.
+fn contours_within(path: &BezPath, tol: f64) -> Vec<Vec<[f64; 2]>> {
     let mut out: Vec<Vec<[f64; 2]>> = Vec::new();
     let mut cur: Vec<[f64; 2]> = Vec::new();
-    kurbo::flatten(path.elements().iter().copied(), TOL, &mut |el| match el {
+    kurbo::flatten(path.elements().iter().copied(), tol, &mut |el| match el {
         PathEl::MoveTo(p) => {
             if cur.len() >= 3 {
                 out.push(std::mem::take(&mut cur));
@@ -1428,6 +1434,32 @@ pub fn offset_filled(path: &BezPath, d: f64, join: Join, fill: FillRule) -> BezP
     fit_polygon_curves(&offset_polygon_with(path, d, join, fill), fit_tolerance(d))
 }
 
+/// One of a run of contour steps `spacing` mm apart: `path` offset like
+/// [`offset_filled`], kept within a tenth of the spacing of the true
+/// offset. With the fixed tolerances (a fiftieth of a millimetre to
+/// flatten, a twentieth to fit) a small ellipse with steps a twentieth
+/// of a millimetre apart had each step off by up to the spacing itself,
+/// each a little differently, so the steps wavered, bunched up and
+/// showed bands (#5351).
+pub fn offset_step(path: &BezPath, d: f64, spacing: f64, join: Join, fill: FillRule) -> BezPath {
+    if !(d.is_finite() && spacing.is_finite()) {
+        return BezPath::new();
+    }
+    // Never finer than a hundred-thousandth of the outline's size: far
+    // under what shows, and the outline's pieces stay few enough to
+    // offset quickly.
+    let size = {
+        let b = kurbo::Shape::bounding_box(path);
+        b.width().max(b.height())
+    };
+    let floor = (size / 100_000.0).max(STEP_TOL_MIN);
+    let tol = fit_tolerance(d).min(spacing.abs() / 10.0).max(floor);
+    fit_polygon_curves(&offset_polygon_within(path, d, join, fill, (tol / 2.0).min(TOL)), tol)
+}
+
+/// The finest tolerance a contour step is fitted with, mm.
+const STEP_TOL_MIN: f64 = 5e-4;
+
 /// The area `path` fills read with `fill`, as straight-sided contours
 /// with the outer ones turning one way and the holes the other (no
 /// contour crossing another): several such areas put in one path fill
@@ -1675,13 +1707,18 @@ pub fn offset_polygon(path: &BezPath, d: f64) -> BezPath {
 }
 
 fn offset_polygon_with(path: &BezPath, d: f64, join: Join, fill: FillRule) -> BezPath {
+    offset_polygon_within(path, d, join, fill, TOL)
+}
+
+/// [`offset_polygon_with`], `path` flattened within `tol` mm.
+fn offset_polygon_within(path: &BezPath, d: f64, join: Join, fill: FillRule, tol: f64) -> BezPath {
     use i_overlay::float::simplify::SimplifyShape;
     use i_overlay::mesh::float::outline::offset::OutlineOffset;
     use i_overlay::mesh::float::style::{LineJoin, OutlineStyle};
     if !d.is_finite() {
         return BezPath::new();
     }
-    let subj = contours(path);
+    let subj = contours_within(path, tol);
     // Simplify guarantees orientation (outer CCW, holes CW) and no self-intersections.
     let clean = subj.simplify_shape(match fill {
         FillRule::EvenOdd => IFill::EvenOdd,
@@ -6215,5 +6252,49 @@ mod contour_timing {
                 .len();
         }
         eprintln!("20 steps over 40 circles: {:?}, {n} elements", t.elapsed());
+    }
+}
+
+#[cfg(test)]
+mod contour_step_tests {
+    use super::*;
+    use kurbo::{Ellipse, ParamCurve, Shape as _};
+
+    /// How far the worst point of each inward step of an ellipse strays
+    /// from its distance to the outline, mm.
+    fn worst_step_error(rx: f64, ry: f64, spacing: f64, steps: usize) -> f64 {
+        let base = Ellipse::new((0.0, 0.0), (rx, ry), 0.0).to_path(1e-6);
+        let outline: Vec<Point> = (0..8000)
+            .map(|k| {
+                let t = k as f64 / 8000.0 * std::f64::consts::TAU;
+                Point::new(rx * t.cos(), ry * t.sin())
+            })
+            .collect();
+        let mut worst: f64 = 0.0;
+        for i in 1..=steps {
+            let d = spacing * i as f64;
+            let q = offset_step(&base, -d, spacing, Join::Round, FillRule::NonZero);
+            assert!(!q.elements().is_empty(), "step {i} is missing");
+            for seg in q.segments() {
+                for s in 0..=6 {
+                    let p = seg.eval(s as f64 / 6.0);
+                    let m = outline.iter().map(|e| (*e - p).hypot()).fold(f64::MAX, f64::min);
+                    worst = worst.max((m - d).abs());
+                }
+            }
+        }
+        worst
+    }
+
+    /// Close contour steps on a small ellipse or circle keep their
+    /// spacing: each stays within a fifth of the gap of where it belongs,
+    /// instead of up to a whole gap off, so the steps no longer waver and
+    /// bunch into bands (#5351).
+    #[test]
+    fn close_contour_steps_on_small_ellipses_keep_their_spacing() {
+        let circle = worst_step_error(4.0, 4.0, 0.05, 70);
+        assert!(circle < 0.01, "circle steps off by {circle} mm");
+        let ellipse = worst_step_error(6.45, 1.5, 0.02, 70);
+        assert!(ellipse < 0.004, "ellipse steps off by {ellipse} mm");
     }
 }
