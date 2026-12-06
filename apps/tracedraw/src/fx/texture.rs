@@ -543,6 +543,11 @@ pub fn relief_sculpture(img: &RgbaImage, p: &P) -> RgbaImage {
     )
 }
 
+/// The side, pixels, of the smallest preview copy, up to which Plastic
+/// shapes a picture with its settings as they read: a larger one is
+/// shaped alike, only larger.
+const PLASTIC_REF_SIDE: f32 = 240.0;
+
 /// The picture wrapped in shiny plastic (#5244): its lights and darks
 /// (and the edges of what shows of it) read as a surface, smoothed by Smoothness, raised by Depth and lit from
 /// Light direction; the slopes facing the light get a glossy highlight of
@@ -556,7 +561,13 @@ pub fn plastic(img: &RgbaImage, p: &P) -> RgbaImage {
         return img.clone();
     }
     let smooth = p.f32("smoothness") / 100.0;
-    let base = gaussian(img, 0.5 + smooth * 3.0);
+    // How wide the bevels and the softening are goes with the size of the
+    // picture, so the result looks like the preview, a smaller copy of
+    // it: measured in pixels, a 300 dpi picture of a group got edges a
+    // few pixels wide, a fraction of what the preview showed (#5386).
+    // A picture no larger than the preview stays as it was.
+    let size = (w.max(h) as f32 / PLASTIC_REF_SIDE).max(1.0);
+    let base = gaussian(img, ((0.5 + smooth * 3.0) * size).max(0.3));
     // The surface rises with the lights of the picture and with what
     // shows of it: a shape of one flat colour on see-through pixels (text
     // made a picture) is a raised plate whose edges catch the light.
@@ -565,7 +576,7 @@ pub fn plastic(img: &RgbaImage, p: &P) -> RgbaImage {
         .map(|q| f32::from(q[3]) / 255.0 * (0.35 + 0.65 * luma(q) / 255.0))
         .collect();
     // The slopes are read across `reach` pixels each way.
-    let reach = (1.0 + smooth * 3.0).round() as i64;
+    let reach = ((1.0 + smooth * 3.0) * size).round().max(1.0) as i64;
     let lift = 2.0 + p.f32("depth") / 100.0 * 60.0;
     let hl = p.f32("highlight") / 100.0;
     let lc = p.rgb("light_color").map(|v| v as f32);
@@ -680,5 +691,47 @@ mod tests {
         assert!(lit > 40, "highlight {lit}");
         // The middle of the plate keeps its colour.
         assert!((out.get_pixel(40, 40)[1] as i32 - 130).abs() <= 3);
+    }
+}
+
+#[cfg(test)]
+mod plastic_size_tests {
+    use super::*;
+    use crate::fx::{apply_effect, new_effect, scaled};
+
+    fn board(tile: u32) -> RgbaImage {
+        RgbaImage::from_fn(tile * 4, tile * 4, |x, y| {
+            if ((x / tile) + (y / tile)) % 2 == 0 {
+                Rgba([0, 160, 80, 255])
+            } else {
+                Rgba([255, 255, 255, 255])
+            }
+        })
+    }
+
+    /// The share of pixels whose colour the effect changed visibly.
+    fn changed(a: &RgbaImage, b: &RgbaImage) -> f64 {
+        let n = a
+            .pixels()
+            .zip(b.pixels())
+            .filter(|(p, q)| (0..3).any(|i| (p[i] as i32 - q[i] as i32).abs() > 12))
+            .count();
+        n as f64 / f64::from(a.width() * a.height())
+    }
+
+    /// Plastic on a large picture (green and white tiles made a picture
+    /// at 300 dpi) looks like it does on the preview, a small copy: the
+    /// same share of the tiles is shaped, not a thin line along each edge
+    /// (#5386).
+    #[test]
+    fn plastic_on_a_large_picture_looks_like_its_preview() {
+        let e = new_effect("plastic");
+        let large = board(236);
+        let full = changed(&large, &apply_effect(&large, &e));
+        // The preview copy: 240 pixels across.
+        let small = board(60);
+        let preview = changed(&small, &apply_effect(&small, &scaled(&e, 60.0 / 236.0)));
+        assert!(full > 0.1, "only {full} of the large picture changed");
+        assert!((full - preview).abs() < 0.03, "result {full}, preview {preview}");
     }
 }
