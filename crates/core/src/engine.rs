@@ -231,6 +231,7 @@ impl Engine {
         };
         let uid_state = &mut e.uid_state;
         let doc = Arc::make_mut(&mut e.doc);
+        doc.fresh_repeated_ids();
         doc.assign_uids(uid_state);
         doc.refresh_text_flow();
         e

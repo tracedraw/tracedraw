@@ -11676,6 +11676,61 @@ mod symmetry_tests {
         assert_eq!(members(&app, g), vec![a, b]);
         assert!(app.doc().top_level_of(c) == Some(c));
     }
+
+    /// #5250: Break Symmetry Link gives every copy's members ids of
+    /// their own. They kept the original's id, so all but one could not be
+    /// picked and vanished when the view moved; a drawing saved so gets
+    /// new ids for the repeats when it opens.
+    #[test]
+    fn breaking_a_symmetry_gives_every_copy_its_own_ids() {
+        fn ids_of(s: &tracedraw_core::Shape, out: &mut Vec<ShapeId>) {
+            out.push(s.id);
+            if let ShapeKind::Group { children } = &s.kind {
+                for c in children {
+                    ids_of(c, out);
+                }
+            }
+        }
+        let all_ids = |doc: &tracedraw_core::Document| {
+            let mut ids = Vec::new();
+            for l in doc.all_layers() {
+                for s in &l.shapes {
+                    ids_of(s, &mut ids);
+                }
+            }
+            ids
+        };
+        let mut app = App::headless();
+        app.select(Vec::new());
+        app.create_symmetry();
+        let g = app.symmetry_edit.expect("editing");
+        let (_, c, a, _) = app.edited_symmetry().expect("symmetry");
+        app.set_symmetry_of(g, c, a, 11);
+        app.new_shape(ShapeKind::Ellipse {
+            rect: Rect::new(c.x - 10.0, 10.0, c.x + 10.0, 30.0),
+            arc: None,
+        })
+        .expect("ellipse");
+        app.finish_symmetry_edit();
+        app.break_symmetry_link();
+        let mut ids = all_ids(app.doc());
+        assert!(ids.len() > 22, "{ids:?}");
+        let n = ids.len();
+        ids.sort();
+        ids.dedup();
+        assert_eq!(ids.len(), n, "an id repeated");
+        // A drawing with a repeated id, as such a break saved it.
+        let mut doc = app.doc().clone();
+        let first = doc.pages[0].layers.iter().flat_map(|l| &l.shapes).next().unwrap().id;
+        let l = doc.pages[0].layers.iter_mut().find(|l| l.shapes.len() > 1).unwrap();
+        l.shapes[1].id = first;
+        let e = tracedraw_core::Engine::new(doc);
+        let mut ids = all_ids(e.document());
+        let n = ids.len();
+        ids.sort();
+        ids.dedup();
+        assert_eq!(ids.len(), n, "repeats given new ids on opening");
+    }
 }
 
 #[cfg(test)]

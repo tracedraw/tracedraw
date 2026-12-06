@@ -3093,7 +3093,7 @@ pub fn break_apart(shape: &Shape, mut next_id: impl FnMut() -> crate::ShapeId) -
     let ev = evaluate(shape);
     let mut out = Vec::new();
     for mut s in ev.below {
-        s.id = next_id();
+        fresh_ids(&mut s, &mut next_id);
         s.effects.clear();
         out.push(s);
     }
@@ -3101,11 +3101,41 @@ pub fn break_apart(shape: &Shape, mut next_id: impl FnMut() -> crate::ShapeId) -
     m.effects.clear();
     out.push(m);
     for mut s in ev.above {
-        s.id = next_id();
+        fresh_ids(&mut s, &mut next_id);
         s.effects.clear();
         out.push(s);
     }
     out
+}
+
+/// A new id for a copy and for every object inside it (group members, a
+/// clip frame's frame and contents): the copies of a symmetry or a
+/// transform of a group held the original's members under their ids, so
+/// after Break Symmetry Link every copy's member was the same object to
+/// picking and to the boxes measured for drawing, and all but one could
+/// not be picked or vanished when the view moved (#5250).
+fn fresh_ids(s: &mut Shape, next_id: &mut impl FnMut() -> crate::ShapeId) {
+    let old = s.id;
+    s.id = next_id();
+    match &mut s.kind {
+        ShapeKind::Group { children } => {
+            for c in children {
+                fresh_ids(c, next_id);
+            }
+        }
+        ShapeKind::ClipFrame { frame, contents } => {
+            // An old file's frame shares the clip frame's id: kept so.
+            if frame.id == old {
+                frame.id = s.id;
+            } else {
+                fresh_ids(frame, next_id);
+            }
+            for c in contents {
+                fresh_ids(c, next_id);
+            }
+        }
+        _ => {}
+    }
 }
 
 fn mix(a: Color, b: Color, t: f64, mode: u8) -> Color {

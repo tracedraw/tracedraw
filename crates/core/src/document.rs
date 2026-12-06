@@ -8990,6 +8990,57 @@ impl Document {
             .map_or(1, |m| m.saturating_add(1))
     }
 
+    /// Give a new id to every object that repeats one an earlier object
+    /// of the drawing has (on the pages and master layers, in groups and
+    /// clip frames); the number given. Break Symmetry Link left the
+    /// copies' members under the original's id (#5250): only one of them
+    /// could be picked, and the others vanished as the view moved. A clip
+    /// frame whose frame shares its id (an old file) keeps it so.
+    pub fn fresh_repeated_ids(&mut self) -> usize {
+        fn walk(
+            s: &mut Shape,
+            seen: &mut std::collections::HashSet<ShapeId>,
+            ids: &mut IdSource,
+            given: &mut usize,
+        ) {
+            if !seen.insert(s.id) {
+                s.id = ids.shape();
+                seen.insert(s.id);
+                *given += 1;
+            }
+            let own = s.id;
+            match &mut s.kind {
+                ShapeKind::Group { children } => {
+                    for c in children {
+                        walk(c, seen, ids, given);
+                    }
+                }
+                ShapeKind::ClipFrame { frame, contents } => {
+                    if frame.id != own {
+                        walk(frame, seen, ids, given);
+                    }
+                    for c in contents {
+                        walk(c, seen, ids, given);
+                    }
+                }
+                _ => {}
+            }
+        }
+        let mut seen = std::collections::HashSet::new();
+        let mut given = 0;
+        let ids = &mut self.ids;
+        for l in self
+            .master
+            .iter_mut()
+            .chain(self.pages.iter_mut().flat_map(|p| &mut p.layers))
+        {
+            for s in &mut l.shapes {
+                walk(s, &mut seen, ids, &mut given);
+            }
+        }
+        given
+    }
+
     /// Give every object an identity of its own: objects without one, and
     /// every object but the oldest (lowest id) of those sharing one, get a
     /// new one from `state`. Objects in groups, master layers and symbols
