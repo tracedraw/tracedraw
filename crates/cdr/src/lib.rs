@@ -33,6 +33,7 @@ mod kept_blends;
 mod kept_data;
 mod kept_document;
 mod kept_effects;
+mod object_data;
 pub mod parse;
 mod shadow_image;
 pub mod spot;

@@ -141,7 +141,7 @@ pub(crate) const KNOWN_CHUNKS: &[[u8; 4]] = &[
     *b"loda", *b"lobj", *b"trfd", *b"txsm", *b"flgs", *b"bbox", *b"spnd", *b"usdn", *b"ppdt",
     *b"vrsn", *b"mcfg", *b"fild", *b"fill", *b"outl", *b"stlt", *b"bmp ", *b"bmpf", *b"arrw",
     *b"arrx", *b"font", *b"ftbl", *b"ole2", *b"olel", *b"vpat", *b"imhd", *b"envd", *b"guid",
-    *b"ppid",
+    *b"ppid", *b"udfe", *b"udta", *b"udtd", *b"udid",
 ];
 
 /// The `loda` argument types this reader interprets, in any version.
@@ -927,6 +927,44 @@ pub(crate) fn parse_document_kept(
     )
 }
 
+/// Gives each object the Object Data the file holds for it under its
+/// static id (#5302): the fields TraceDraw kept itself come first, a Name
+/// value names an object without a name, and money and number fields
+/// show as the file formats them.
+fn give_object_data(
+    doc: &mut Document,
+    data: &crate::object_data::ObjectData,
+    ids: &HashMap<u32, tracedraw_core::ShapeId>,
+) {
+    let mut given = 0;
+    for (usdn, values) in &data.objects {
+        let Some(s) = ids.get(usdn).and_then(|&id| doc.find_shape_mut(id)) else {
+            continue;
+        };
+        for (k, v) in values {
+            if s.data.iter().any(|(have, _)| have == k) {
+                continue;
+            }
+            if k == "Name" && s.name.is_none() && !v.trim().is_empty() {
+                s.name = Some(v.clone());
+            }
+            s.data.push((k.clone(), v.clone()));
+        }
+        given += 1;
+    }
+    if given == 0 {
+        return;
+    }
+    for f in &data.fields {
+        if doc.metadata.data_formats.iter().any(|g| g.field == f.name) {
+            continue;
+        }
+        if let Some(format) = crate::object_data::field_format(&f.name, &f.format) {
+            doc.metadata.data_formats.push(format);
+        }
+    }
+}
+
 /// [`parse_document_kept`] that also gives objects back the data
 /// `kept_data` holds for them (see [`crate::kept_data`]).
 pub(crate) fn parse_document_kept_data(
@@ -942,7 +980,13 @@ pub(crate) fn parse_document_kept_data(
     spread_previews: bool,
 ) -> (Document, ParseReport) {
     let mut ctx = Ctx::new(main, tree, version.0);
-    if !kept.is_empty() || !kept_effects.is_empty() || !kept_data.is_empty() {
+    // The program's own Object Data, by each object's static id (#5302).
+    let object_data = crate::object_data::read(tree, main);
+    if !kept.is_empty()
+        || !kept_effects.is_empty()
+        || !kept_data.is_empty()
+        || !object_data.is_empty()
+    {
         ctx.static_ids = Some(HashMap::new());
     }
     ctx.report.version = Some(version);
@@ -1383,6 +1427,7 @@ pub(crate) fn parse_document_kept_data(
             );
         }
         crate::kept_data::restore(&mut doc, kept_data, &ids);
+        give_object_data(&mut doc, &object_data, &ids);
     }
     if !ctx.library_inks.is_empty() {
         let n = ctx.library_inks.len();
@@ -10358,6 +10403,87 @@ pub(crate) mod tests {
         // Page is 254 mm square; the rectangle sits at the centre.
         let p = s.transform * Point::ZERO;
         assert!((p.x - 127.0).abs() < 1e-9 && (p.y - 127.0).abs() < 1e-9);
+    }
+
+    /// The program's own Object Data (#5302): the fields of `LIST udaf`
+    /// and each object's values in `LIST udte`, found by the static id its
+    /// `udid` shares with the object's `usdn`; money shows as money.
+    #[test]
+    fn object_data_of_the_file_goes_to_its_object() {
+        fn wide(s: &str) -> Vec<u8> {
+            s.encode_utf16().chain([0]).flat_map(u16::to_le_bytes).collect()
+        }
+        let field = |id: u32, name: &str, format: &str| {
+            let mut d = vec![0u8; 30];
+            d[..4].copy_from_slice(&id.to_le_bytes());
+            d.extend(wide(name));
+            d.extend(wide(format));
+            d.extend(wide("None"));
+            chunk(b"udfe", &d)
+        };
+        let text = |id: u32, v: &str| {
+            let mut d = id.to_le_bytes().to_vec();
+            d.extend([2, 0]);
+            d.extend(wide(v));
+            d.push(0);
+            chunk(b"udta", &d)
+        };
+        let number = |id: u32, v: f64| {
+            let mut d = id.to_le_bytes().to_vec();
+            d.extend([0; 8]);
+            d.extend(v.to_le_bytes());
+            chunk(b"udtd", &d)
+        };
+        let fields = list(
+            b"udaf",
+            &[
+                field(1, "Name", "General"),
+                field(2, "Cost", r##"$"$"#,##0.00"##),
+                field(3, "Quantity", "0"),
+                field(4, "CDRStaticID", "General"),
+            ]
+            .concat(),
+        );
+        let entry = list(
+            b"udte",
+            &[
+                text(1, "KEYHOLE SLOTS"),
+                number(2, 2.5),
+                number(3, 2.0),
+                chunk(b"udid", &u32s(&[42])),
+            ]
+            .concat(),
+        );
+        let obj = list(
+            b"obj ",
+            &[
+                chunk(b"usdn", &u32s(&[42])),
+                chunk(b"loda", &loda(OBJ_RECT, &[(ARG_COORDS, i32s(&[254000, 127000, 0]))])),
+            ]
+            .concat(),
+        );
+        let body = [
+            chunk(b"vrsn", &u16s(&[900])),
+            chunk(b"mcfg", &mcfg(9, 2_540_000, 2_540_000)),
+            list(b"doc ", &[fields, list(b"udat", &entry)].concat()),
+            list(b"page", &list(b"layr", &obj)),
+        ]
+        .concat();
+        let (doc, rep) = crate::open_bytes(&riff(b"CDR9", &body), "t").expect("opens");
+        let s = &doc.pages[0].layers[0].shapes[0];
+        assert_eq!(
+            s.data,
+            vec![
+                ("Name".to_string(), "KEYHOLE SLOTS".to_string()),
+                ("Cost".to_string(), "2.5".to_string()),
+                ("Quantity".to_string(), "2".to_string()),
+            ]
+        );
+        assert_eq!(s.name.as_deref(), Some("KEYHOLE SLOTS"));
+        let cost = doc.metadata.data_formats.iter().find(|f| f.field == "Cost").expect("cost");
+        assert_eq!(cost.kind, tracedraw_core::data_format::DataKind::Currency);
+        assert_eq!((cost.symbol.as_str(), cost.decimals), ("$", 2));
+        assert!(!rep.unknown.lines().iter().any(|l| l.contains("udta")), "{:?}", rep.unknown.lines());
     }
 
     /// What the reader does not interpret is kept by object and listed in
