@@ -23,6 +23,7 @@ use tracedraw_core::{
 
 pub mod catalog;
 pub mod hyphen;
+mod embolden;
 #[cfg(any(windows, all(test, not(target_arch = "wasm32"))))]
 mod installed;
 mod kashida;
@@ -5146,9 +5147,12 @@ impl FontSystem {
                 gp = Affine::new([1.0, 0.0, 0.2, 1.0, 0.0, 0.0]) * gp;
             }
             if synth_bold {
+                // Heavier by moving the outline outward, as wide as the
+                // copy shifted right that it replaces (#5326): the left
+                // edge stays, strokes thicken across and a little up and
+                // down.
                 let off = size_pt * PT_MM * 0.02;
-                let g2 = Affine::translate((off, 0.0)) * gp.clone();
-                gp.extend(g2.elements().iter().copied());
+                gp = Affine::translate((off * 0.5, 0.0)) * embolden::embolden(&gp, off, off * 0.5);
             }
             if let Some(w) = widen {
                 gp = w * gp;
@@ -12558,7 +12562,9 @@ mod tests {
         let thick = g.outline(&[bold]);
         assert_eq!(black.path.elements().len(), thick.path.elements().len());
         let plain = g.outline(&[TextSpan::new("Hello", "Selawik", 100.0)]);
-        assert_ne!(black.path.elements().len(), plain.path.elements().len());
+        // Thickened: the same nodes, moved outward (#5326).
+        assert_ne!(black.path, plain.path);
+        assert_eq!(black.path.elements().len(), plain.path.elements().len());
         // A missing family's stand-in at the weight: the same as bold
         // text in the plain family name gets.
         const SELAWIK_BOLD: &[u8] =

@@ -6,6 +6,7 @@ full, row-by-row status.
 
 ## Unreleased
 
+- Text: bold on a font without a bold face thickens the outline itself instead of laying the letters over a copy shifted right, which forked sharp tips and doubled the ends of thin curved strokes (#5326).
 - Break Symmetry Link: each copy's objects get ids of their own; they kept the original's, so after the break only one could be picked and the others vanished when the view moved or zoomed. A drawing saved that way gets new ids for the repeats when it opens (#5250).
 - Shape tool: with a clip frame selected (such as the one Clip Into Contour makes), Reduce Nodes, Select All Nodes, Add Node to Every Segment, Reverse, Close and the freehand node marquee work on its frame, and the bar no longer offers Convert to Curves for it (#5319).
 - .cdr: Object Data saved by other programs opens with each object (field names, text and number values, money formats); only TraceDraw's own data was read before (#5302).
