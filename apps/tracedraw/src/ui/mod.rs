@@ -188,6 +188,8 @@ pub mod welcome;
 pub mod window_bars;
 pub mod windows;
 pub mod writing_tools;
+#[cfg(test)]
+mod panel_layout_tests;
 
 use crate::app::App;
 use crate::canvas;
@@ -530,6 +532,8 @@ fn root_frame(app: &mut App, ui: &mut Ui) {
     crate::ui::field::set_drag_on_box(app.settings.drag_number_boxes);
     crate::ui::field::set_tall_fields(app.settings.tall_number_boxes);
     crate::ui::propbar::set_alt_node_pics(app.settings.alt_node_icons);
+    crate::ui::field::set_value_bars(app.settings.value_bars);
+    crate::ui::propbar::set_names_above(app.settings.propbar_names_above);
     menus::invoke::set_bindings(&app.settings.shortcuts);
     menus::set_command_icons(&app.settings.command_icons);
     // F1: the Help page of the open dialog, the docker or the tool.

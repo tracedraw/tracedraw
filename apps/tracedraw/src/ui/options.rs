@@ -3764,6 +3764,10 @@ fn appearance_page(app: &mut App, ui: &mut Ui) {
             "options.alt_node_icons",
             "options.alt_node_icons_tip",
         ));
+    // Other ways to lay out panels and bars, each off at first so the
+    // program stays as it is for whoever leaves them (#3497 #4531 #4983
+    // #5135 #4477 #4750).
+    layout_choices(app, ui);
     let sys = crate::system_prefs::get();
     // Greyed with the reason where the system's text size cannot be read
     // (#1412): macOS has none for programs of this kind.
@@ -8781,5 +8785,23 @@ mod tests {
         assert!(app.options_highlight.is_some());
         let left: String = ctx.data(|d| d.get_temp(search_text_id())).unwrap_or_default();
         assert!(left.is_empty(), "the field is emptied: {left:?}");
+    }
+}
+
+/// Customization > Appearance: the panel and bar layouts offered as
+/// options (#3497 #4531 #4983 #5135 #4477 #4750), all off by default.
+fn layout_choices(app: &mut App, ui: &mut Ui) {
+    let s = &mut app.settings;
+    for (on, key) in [
+        (&mut s.symbols_four_lines, "options.symbols_four_lines"),
+        (&mut s.print_preview_tabs, "options.print_preview_tabs"),
+        (&mut s.effects_one_list, "options.effects_one_list"),
+        (&mut s.properties_text_everyday, "options.properties_text_everyday"),
+        (&mut s.properties_compact, "options.properties_compact"),
+        (&mut s.propbar_names_above, "options.propbar_names_above"),
+        (&mut s.value_bars, "options.value_bars"),
+    ] {
+        ui.checkbox(on, tr(key))
+            .rich_tip(crate::ui::tips::pair(key, &format!("{key}_tip")));
     }
 }

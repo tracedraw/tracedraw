@@ -158,6 +158,12 @@ full, row-by-row status.
 - Interactive Fill: the color picker of a gradient node's swatch has the node's transparency at its bottom, so color and transparency are set in one panel (D#4098).
 - Text > Number in Sequence numbers the selected texts in a run, along the rows or down the columns, replacing the last digits of each text (D#4344).
 - Options > Text > Paragraph Text: a Text tool click inside a closed shape types inside it, the lines kept inside the outline; the shape lights up under the pointer first. Off by default (D#3238).
+- Options > Appearance > Symbols in four lines: each symbol of the Symbols panel on four lines, its picture at the left, the name and uses beside it and the buttons two to a line, so a narrow panel cuts none of them; off by default (#3497).
+- Options > Appearance > Print Preview in tabs: the options panel shows Print (with the layout presets), Prepress and Layout one at a time; off by default (#4531).
+- Options > Appearance > Every effect in one list: the Effects panel starts with one searchable list of the tools' live effects, the effects set in their own panels, the stackable looks and the bitmap effects, each added with a click; off by default (#4983).
+- Options > Appearance > Everyday text controls first: with a text selected, Properties shows the font, size, styles and paint, then the paragraph's alignment, spacing and indents, and keeps offsets, OpenType and font axes in a fold; off by default (#5135).
+- Options > Appearance > Compact object properties: the outline shows line ends and arrowheads only for open lines, every line style on one line, and its position and the print settings in folds; off by default (#4477).
+- Options > Appearance > Names above the property bar's fields, and Number boxes as value bars (a bar showing where the value lies between its limits, an arrow at each end to step it, a drag along it to slide it, a double click to type); both off by default (#4750).
 
 ## 0.58.0 (2026-12-04)
 

@@ -1601,6 +1601,48 @@ fn draw_label_pic(ui: &mut Ui, pic: Pic) {
     );
 }
 
+thread_local! {
+    // Set each frame from the settings on the thread that draws.
+    static NAMES_ABOVE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Customization > Appearance > "Names above the property bar's fields"
+/// (#4750).
+pub fn set_names_above(on: bool) {
+    NAMES_ABOVE.with(|d| d.set(on));
+}
+
+fn names_above() -> bool {
+    NAMES_ABOVE.with(std::cell::Cell::get)
+}
+
+/// The height of a field's name drawn above it, points.
+const NAME_ABOVE_H: f32 = 12.0;
+
+/// A field the bar names with words, added by `add`: the name beside it,
+/// as the bars have it, or with the option in small letters above it, so
+/// the bar takes less width (#4750). Where the name above does not fit
+/// (two fields stacked in the bar's height), it stays beside.
+pub(crate) fn named<R>(ui: &mut Ui, name: &str, add: impl FnOnce(&mut Ui) -> R) -> R {
+    if !names_above() || ui.available_height() < ROW + 4.0 + NAME_ABOVE_H {
+        ui.label(name);
+        return add(ui);
+    }
+    ui.vertical(|ui| {
+        ui.spacing_mut().item_spacing.y = 0.0;
+        ui.add(
+            egui::Label::new(
+                egui::RichText::new(name.trim_end_matches(':'))
+                    .size(10.0)
+                    .color(Tokens::text_dim()),
+            )
+            .wrap_mode(egui::TextWrapMode::Extend),
+        );
+        ui.horizontal(|ui| add(ui)).inner
+    })
+    .inner
+}
+
 /// A text label before a field ("X:", "Units:").
 pub(crate) fn label_text(ui: &mut Ui, text: &str) {
     let resp = ui.add_sized(
@@ -1750,23 +1792,24 @@ pub fn guide_bar(app: &mut App, ui: &mut Ui) {
     let mut changed = false;
     let unit = app.units.world_mm();
     if kind != GuideKind::Horizontal {
-        ui.label(tr("guides.x"));
-        if let Some(v) = distance_in(ui, app, x, 90.0, Some(1.0), unit) {
+        if let Some(v) = named(ui, &tr("guides.x"), |ui| {
+            distance_in(ui, app, x, 90.0, Some(1.0), unit)
+        }) {
             x = v;
             changed = true;
         }
     }
     if kind != GuideKind::Vertical {
-        ui.label(tr("guides.y"));
-        if let Some(v) = distance_in(ui, app, y, 90.0, Some(1.0), unit) {
+        if let Some(v) = named(ui, &tr("guides.y"), |ui| {
+            distance_in(ui, app, y, 90.0, Some(1.0), unit)
+        }) {
             y = v;
             changed = true;
         }
     }
     if kind == GuideKind::Angled {
-        ui.label(tr("guides.angle"));
-        if ui
-            .add_sized(
+        if named(ui, &tr("guides.angle"), |ui| {
+            ui.add_sized(
                 [70.0, ROW],
                 crate::ui::field::NumField::new(&mut angle)
                     .speed(1.0)
@@ -1774,7 +1817,7 @@ pub fn guide_bar(app: &mut App, ui: &mut Ui) {
                     .suffix("°"),
             )
             .changed()
-        {
+        }) {
             changed = true;
         }
     }
@@ -3598,22 +3641,24 @@ pub fn polygon_part(app: &mut App, ui: &mut Ui, star: bool) {
             .unwrap_or((app.complex_points, app.complex_sharpness));
         let (n0, k0) = (n, k);
         crate::ui::tips::tip_over(ui, crate::ui::tips::keyed("toolbar.points_tip"), |ui| {
-            ui.label(tr("toolbar.points_sides"));
-            ui.add_sized(
-                [56.0, ROW + 4.0],
-                crate::ui::field::NumField::new(&mut n).range(COMPLEX_STAR_MIN_POINTS..=500),
-            );
+            named(ui, &tr("toolbar.points_sides"), |ui| {
+                ui.add_sized(
+                    [56.0, ROW + 4.0],
+                    crate::ui::field::NumField::new(&mut n).range(COMPLEX_STAR_MIN_POINTS..=500),
+                )
+            });
         });
         let max = complex_star_max_sharpness(n);
         crate::ui::tips::tip_over(
             ui,
             crate::ui::tips::keyed("toolbar.complex_sharpness_tip"),
             |ui| {
-                ui.label(tr("toolbar.sharpness"));
-                ui.add_sized(
-                    [56.0, ROW + 4.0],
-                    crate::ui::field::NumField::new(&mut k).range(1..=max),
-                );
+                named(ui, &tr("toolbar.sharpness"), |ui| {
+                    ui.add_sized(
+                        [56.0, ROW + 4.0],
+                        crate::ui::field::NumField::new(&mut k).range(1..=max),
+                    )
+                });
             },
         );
         let k = k.clamp(1, complex_star_max_sharpness(n));
@@ -3653,23 +3698,23 @@ pub fn polygon_part(app: &mut App, ui: &mut Ui, star: bool) {
             .is_some_and(|s| tracedraw_core::geometry::is_star_sharpness(s.3));
     let (n0, s0) = (n, sharp);
     crate::ui::tips::tip_over(ui, crate::ui::tips::keyed("toolbar.points_tip"), |ui| {
-        ui.label(tr("toolbar.points_sides"));
-        ui.add_sized(
-            [56.0, ROW + 4.0],
-            crate::ui::field::NumField::new(&mut n).range(3..=500),
-        );
+        named(ui, &tr("toolbar.points_sides"), |ui| {
+            ui.add_sized(
+                [56.0, ROW + 4.0],
+                crate::ui::field::NumField::new(&mut n).range(3..=500),
+            )
+        });
     });
     if star {
         crate::ui::tips::tip_over(ui, crate::ui::tips::keyed("toolbar.sharpness_tip"), |ui| {
-            ui.label(tr("toolbar.sharpness"));
             let mut pct = (sharp * 100.0).round();
-            if ui
-                .add_sized(
+            if named(ui, &tr("toolbar.sharpness"), |ui| {
+                ui.add_sized(
                     [56.0, ROW + 4.0],
                     crate::ui::field::NumField::new(&mut pct).range(-99.0..=99.0),
                 )
                 .changed()
-            {
+            }) {
                 sharp = sharpness_from_pct(pct, sharp);
             }
         });
@@ -3742,14 +3787,15 @@ pub fn char_offset_part(app: &mut App, ui: &mut Ui) {
                  range: std::ops::RangeInclusive<f64>,
                  suffix: &str| {
         crate::ui::tips::tip_over(ui, crate::ui::tips::keyed(tip), |ui| {
-            ui.label(label);
-            ui.add_sized(
-                [72.0, ROW + 4.0],
-                crate::ui::field::NumField::new(val)
-                    .range(range)
-                    .max_decimals(1)
-                    .suffix(suffix),
-            );
+            named(ui, label, |ui| {
+                ui.add_sized(
+                    [72.0, ROW + 4.0],
+                    crate::ui::field::NumField::new(val)
+                        .range(range)
+                        .max_decimals(1)
+                        .suffix(suffix),
+                )
+            });
         });
     };
     field(
@@ -4041,9 +4087,8 @@ pub fn rectangle_part(app: &mut App, ui: &mut Ui) {
     }
     sep(ui);
     let mut bulge = ((0..4).map(|i| current.edge_bulge(i)).fold(0.0, f64::max) * 100.0).round();
-    ui.label(egui::RichText::new(tr("toolbar.edge_bulge_short")).size(12.0));
-    if ui
-        .add(
+    if named(ui, &tr("toolbar.edge_bulge_short"), |ui| {
+        ui.add(
             crate::ui::field::NumField::new(&mut bulge)
                 .range(0.0..=100.0)
                 .suffix(" %")
@@ -4051,7 +4096,7 @@ pub fn rectangle_part(app: &mut App, ui: &mut Ui) {
         )
         .rich_tip(crate::ui::tips::keyed("toolbar.edge_bulge"))
         .changed()
-    {
+    }) {
         edit = Some(CornerEdit::Bulge(bulge / 100.0));
     }
     if let Some(e) = edit {
@@ -4420,9 +4465,10 @@ fn wrap_side_key(side: tracedraw_core::WrapSide) -> &'static str {
 /// The text wrap offset field (property bar list and context menu).
 pub fn wrap_offset_field(app: &mut App, ui: &mut Ui, offset: f64) {
     ui.horizontal(|ui| {
-        ui.label(tr("context.wrap_offset"));
         let mut v = offset;
-        if crate::ui::text_docker::length(ui, app, &mut v) {
+        if named(ui, &tr("context.wrap_offset"), |ui| {
+            crate::ui::text_docker::length(ui, app, &mut v)
+        }) {
             app.set_wrap_offset(v);
         }
     });

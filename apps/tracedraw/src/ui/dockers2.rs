@@ -3684,116 +3684,52 @@ fn symbols(app: &mut App, ui: &mut Ui) {
     let mut thumbs = std::mem::take(&mut app.symbol_thumbs);
     thumbs.begin_frame();
     let drawing = (app.engine.instance(), app.engine.revision());
+    let four = app.settings.symbols_four_lines;
     for (i, name) in syms {
+        if four {
+            // Four lines a symbol (#3497): the picture at the left
+            // spanning them, then the name, the uses, and the buttons
+            // two to a line, each half the room, so a narrow panel cuts
+            // none of them.
+            ui.horizontal_top(|ui| {
+                symbol_picture_sized(app, ui, &mut thumbs, drawing, i, SYMBOL_PICTURE_TALL);
+                ui.vertical(|ui| {
+                    ui.spacing_mut().item_spacing.y = 2.0;
+                    symbol_name(app, ui, i, &name);
+                    let uses = symbol_uses(app.doc(), i);
+                    dim(ui, trf("docker.instances_n", &[("n", &uses.to_string())]));
+                    let half = ((ui.available_width() - ui.spacing().item_spacing.x) / 2.0).max(40.0);
+                    ui.horizontal(|ui| {
+                        if editing == Some(i) {
+                            symbol_finish_cancel(app, ui, Some(half));
+                        } else {
+                            symbol_insert(app, ui, i, Some(half));
+                            symbol_edit(app, ui, i, Some(half));
+                        }
+                    });
+                    ui.horizontal(|ui| {
+                        symbol_duplicate(app, ui, i, Some(half));
+                        symbol_replace(app, ui, i, count, Some(half));
+                    });
+                });
+            });
+            ui.add_space(4.0);
+            continue;
+        }
         ui.horizontal(|ui| {
             // What the symbol draws, beside its name (#3249).
             symbol_picture(app, ui, &mut thumbs, drawing, i);
-            // A double click on the name renames the symbol in place.
-            let renaming = app
-                .symbol_rename
-                .as_ref()
-                .filter(|(idx, _)| *idx == i)
-                .map(|(_, s)| s.clone());
-            if let Some(mut text) = renaming {
-                let resp = ui.add(egui::TextEdit::singleline(&mut text).desired_width(90.0));
-                if !resp.has_focus() && !resp.lost_focus() {
-                    resp.request_focus();
-                }
-                if ui.input(|inp| inp.key_pressed(egui::Key::Escape)) {
-                    app.symbol_rename = None;
-                } else if resp.lost_focus() || ui.input(|inp| inp.key_pressed(egui::Key::Enter)) {
-                    app.rename_symbol(i, text.clone());
-                    app.symbol_rename = None;
-                } else {
-                    app.symbol_rename = Some((i, text));
-                }
-            } else {
-                let resp = ui.label(&name).rich_tip(tr("docker.rename_symbol_tip"));
-                if resp.double_clicked() {
-                    app.symbol_rename = Some((i, name.clone()));
-                }
-            }
-            if ui
-                .small_button(tr("docker.insert"))
-                .rich_tip(crate::ui::tips::pair(
-                    "docker.insert",
-                    "docker.insert_symbol_desc",
-                ))
-                .clicked()
-            {
-                app.insert_symbol_instance(i);
-            }
+            symbol_name(app, ui, i, &name);
+            symbol_insert(app, ui, i, None);
             // Edit: the symbol's objects edited on the page; Finish while
             // they are (#1980).
             if editing == Some(i) {
-                if ui
-                    .small_button(tr("clip.finish"))
-                    .rich_tip(tr("menu.object.symbol_finish"))
-                    .clicked()
-                {
-                    app.finish_clip_frame_edit();
-                }
-                // Cancel: the edit ends and the symbol stays as it was
-                // (#3437).
-                if ui
-                    .small_button(tr("docker.cancel_symbol_edit"))
-                    .rich_tip(tr("docker.cancel_symbol_edit_tip"))
-                    .clicked()
-                {
-                    app.cancel_symbol_edit();
-                }
-            } else if ui
-                .add_enabled(
-                    app.clip_frame_edit.is_none(),
-                    crate::ui::btn_icons::Ib::new("docker.edit_symbol").small(),
-                )
-                .rich_tip(crate::ui::tips::pair(
-                    "docker.edit_symbol",
-                    "docker.edit_symbol_desc",
-                ))
-                .clicked()
-            {
-                app.edit_symbol(i);
-            }
-            // A copy of the symbol, placed nowhere (#3437).
-            if ui
-                .add_enabled(
-                    app.clip_frame_edit.is_none(),
-                    crate::ui::btn_icons::Ib::new("docker.duplicate_symbol").small(),
-                )
-                .rich_tip(tr("docker.duplicate_symbol_tip"))
-                .clicked()
-            {
-                app.duplicate_symbol(i);
-            }
-            // Replace: merge this symbol into another. The first press
-            // picks the source, a press on another symbol's button merges
-            // the source into it.
-            let picking = app.symbol_replace_source;
-            let label = if picking == Some(i) {
-                tr("dialog.cancel")
-            } else if picking.is_some() {
-                tr("docker.replace_target")
+                symbol_finish_cancel(app, ui, None);
             } else {
-                tr("docker.replace_symbol")
-            };
-            if ui
-                .add_enabled(
-                    count > 1 && app.clip_frame_edit.is_none(),
-                    egui::Button::new(label).small(),
-                )
-                .rich_tip(tr("docker.replace_symbol_tip"))
-                .clicked()
-            {
-                match picking {
-                    Some(src) if src == i => app.symbol_replace_source = None,
-                    Some(src) => {
-                        app.merge_symbols(src, i);
-                        app.symbol_replace_source = None;
-                    }
-                    None => app.symbol_replace_source = Some(i),
-                }
+                symbol_edit(app, ui, i, None);
             }
+            symbol_duplicate(app, ui, i, None);
+            symbol_replace(app, ui, i, count, None);
             let uses = symbol_uses(app.doc(), i);
             dim(ui, trf("docker.instances_n", &[("n", &uses.to_string())]));
         });
@@ -3817,6 +3753,159 @@ fn symbols(app: &mut App, ui: &mut Ui) {
     }
 }
 
+/// A button of a symbol's row, `width` wide when given (the four-line
+/// layout, #3497), small as before otherwise.
+fn symbol_button(
+    ui: &mut Ui,
+    enabled: bool,
+    button: impl FnOnce(bool) -> egui::Button<'static>,
+    width: Option<f32>,
+) -> egui::Response {
+    match width {
+        Some(w) => ui.add_enabled_ui(enabled, |ui| ui.add_sized([w, 20.0], button(false))).inner,
+        None => ui.add_enabled(enabled, button(true)),
+    }
+}
+
+/// A text button of a symbol's row (see [`symbol_button`]).
+fn symbol_text_button(ui: &mut Ui, enabled: bool, text: String, width: Option<f32>) -> egui::Response {
+    symbol_button(
+        ui,
+        enabled,
+        |small| {
+            let b = egui::Button::new(text);
+            if small {
+                b.small()
+            } else {
+                b
+            }
+        },
+        width,
+    )
+}
+
+/// The symbol's name; a double click renames it in place.
+fn symbol_name(app: &mut App, ui: &mut Ui, i: usize, name: &str) {
+    let renaming = app
+        .symbol_rename
+        .as_ref()
+        .filter(|(idx, _)| *idx == i)
+        .map(|(_, s)| s.clone());
+    if let Some(mut text) = renaming {
+        let resp = ui.add(egui::TextEdit::singleline(&mut text).desired_width(90.0));
+        if !resp.has_focus() && !resp.lost_focus() {
+            resp.request_focus();
+        }
+        if ui.input(|inp| inp.key_pressed(egui::Key::Escape)) {
+            app.symbol_rename = None;
+        } else if resp.lost_focus() || ui.input(|inp| inp.key_pressed(egui::Key::Enter)) {
+            app.rename_symbol(i, text.clone());
+            app.symbol_rename = None;
+        } else {
+            app.symbol_rename = Some((i, text));
+        }
+    } else {
+        let resp = ui.label(name).rich_tip(tr("docker.rename_symbol_tip"));
+        if resp.double_clicked() {
+            app.symbol_rename = Some((i, name.to_string()));
+        }
+    }
+}
+
+fn symbol_insert(app: &mut App, ui: &mut Ui, i: usize, width: Option<f32>) {
+    if symbol_text_button(ui, true, tr("docker.insert"), width)
+        .rich_tip(crate::ui::tips::pair(
+            "docker.insert",
+            "docker.insert_symbol_desc",
+        ))
+        .clicked()
+    {
+        app.insert_symbol_instance(i);
+    }
+}
+
+/// Finish and Cancel while the symbol's objects are edited (#1980,
+/// #3437): Cancel leaves the symbol as it was.
+fn symbol_finish_cancel(app: &mut App, ui: &mut Ui, width: Option<f32>) {
+    if symbol_text_button(ui, true, tr("clip.finish"), width)
+        .rich_tip(tr("menu.object.symbol_finish"))
+        .clicked()
+    {
+        app.finish_clip_frame_edit();
+    }
+    if symbol_text_button(ui, true, tr("docker.cancel_symbol_edit"), width)
+        .rich_tip(tr("docker.cancel_symbol_edit_tip"))
+        .clicked()
+    {
+        app.cancel_symbol_edit();
+    }
+}
+
+fn symbol_edit(app: &mut App, ui: &mut Ui, i: usize, width: Option<f32>) {
+    let enabled = app.clip_frame_edit.is_none();
+    let resp = match width {
+        Some(w) => symbol_text_button(ui, enabled, tr("docker.edit_symbol"), Some(w)),
+        None => ui.add_enabled(
+            enabled,
+            crate::ui::btn_icons::Ib::new("docker.edit_symbol").small(),
+        ),
+    };
+    if resp
+        .rich_tip(crate::ui::tips::pair(
+            "docker.edit_symbol",
+            "docker.edit_symbol_desc",
+        ))
+        .clicked()
+    {
+        app.edit_symbol(i);
+    }
+}
+
+/// A copy of the symbol, placed nowhere (#3437).
+fn symbol_duplicate(app: &mut App, ui: &mut Ui, i: usize, width: Option<f32>) {
+    let enabled = app.clip_frame_edit.is_none();
+    let resp = match width {
+        Some(w) => symbol_text_button(ui, enabled, tr("docker.duplicate_symbol"), Some(w)),
+        None => ui.add_enabled(
+            enabled,
+            crate::ui::btn_icons::Ib::new("docker.duplicate_symbol").small(),
+        ),
+    };
+    if resp.rich_tip(tr("docker.duplicate_symbol_tip")).clicked() {
+        app.duplicate_symbol(i);
+    }
+}
+
+/// Replace: merge this symbol into another. The first press picks the
+/// source, a press on another symbol's button merges the source into it.
+fn symbol_replace(app: &mut App, ui: &mut Ui, i: usize, count: usize, width: Option<f32>) {
+    let picking = app.symbol_replace_source;
+    let label = if picking == Some(i) {
+        tr("dialog.cancel")
+    } else if picking.is_some() {
+        tr("docker.replace_target")
+    } else {
+        tr("docker.replace_symbol")
+    };
+    if symbol_text_button(ui, count > 1 && app.clip_frame_edit.is_none(), label, width)
+        .rich_tip(tr("docker.replace_symbol_tip"))
+        .clicked()
+    {
+        match picking {
+            Some(src) if src == i => app.symbol_replace_source = None,
+            Some(src) => {
+                app.merge_symbols(src, i);
+                app.symbol_replace_source = None;
+            }
+            None => app.symbol_replace_source = Some(i),
+        }
+    }
+}
+
+/// The side of a symbol's picture in the four-line layout (#3497):
+/// as tall as its four lines.
+const SYMBOL_PICTURE_TALL: f32 = 84.0;
+
 /// The side of a symbol's picture in the Symbols docker, points.
 const SYMBOL_PICTURE: f32 = 28.0;
 
@@ -3829,7 +3918,19 @@ fn symbol_picture(
     drawing: (u64, u64),
     index: usize,
 ) {
-    let (r, _) = ui.allocate_exact_size(egui::Vec2::splat(SYMBOL_PICTURE), egui::Sense::hover());
+    symbol_picture_sized(app, ui, thumbs, drawing, index, SYMBOL_PICTURE);
+}
+
+/// [`symbol_picture`] in a tile `side` points wide.
+fn symbol_picture_sized(
+    app: &App,
+    ui: &mut Ui,
+    thumbs: &mut crate::object_thumbs::ObjectThumbs,
+    drawing: (u64, u64),
+    index: usize,
+    side: f32,
+) {
+    let (r, _) = ui.allocate_exact_size(egui::Vec2::splat(side), egui::Sense::hover());
     let p = ui.painter();
     p.rect_filled(r, 2.0, egui::Color32::WHITE);
     p.rect_stroke(

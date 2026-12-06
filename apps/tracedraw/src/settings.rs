@@ -587,6 +587,49 @@ pub struct Settings {
     /// (#4854); off at first.
     #[serde(default)]
     pub alt_node_icons: bool,
+    /// Customization > Appearance > Symbols in four lines (#3497): each
+    /// symbol of the Symbols panel on four lines, its picture at the left
+    /// spanning them, the name and the count of uses beside it, then
+    /// Insert and Edit, Duplicate and Replace two to a line. Off at first.
+    #[serde(default)]
+    pub symbols_four_lines: bool,
+    /// Customization > Appearance > Print Preview in tabs (#4531): the
+    /// options panel of Print Preview shows Print (pages, scale and the
+    /// layout presets), Prepress, and Layout and imposition one at a time,
+    /// picked by tabs. Off at first: every section one under the other.
+    #[serde(default)]
+    pub print_preview_tabs: bool,
+    /// Customization > Appearance > Every effect in one list (#4983): the
+    /// Effects panel starts with one searchable list of every kind of
+    /// effect (the tools' live effects, the stackable looks and the bitmap
+    /// effects), each added to the selection with a click. Off at first.
+    #[serde(default)]
+    pub effects_one_list: bool,
+    /// Customization > Appearance > Everyday text controls first (#5135):
+    /// with a text selected, the Properties panel shows the font, size,
+    /// paint and paragraph settings first and keeps the advanced character
+    /// settings (offsets, styles, OpenType, axes) in a fold under them.
+    /// Off at first.
+    #[serde(default)]
+    pub properties_text_everyday: bool,
+    /// Customization > Appearance > Compact object properties (#4477):
+    /// the outline section of the Properties panel shows the line ends
+    /// and arrowheads only for open lines, the line styles on one line,
+    /// and the print and advanced settings in a fold at its end. Off at
+    /// first.
+    #[serde(default)]
+    pub properties_compact: bool,
+    /// Customization > Appearance > Names above the property bar's fields
+    /// (#4750): a field the property bar names with words has its name in
+    /// small letters above it instead of beside it. Off at first.
+    #[serde(default)]
+    pub propbar_names_above: bool,
+    /// Customization > Appearance > Number boxes as value bars (#4750): a
+    /// number box with limits shows how far along them its value is as a
+    /// bar, with an arrow at each side, a drag along it changing the value
+    /// and a double click typing one. Off at first.
+    #[serde(default)]
+    pub value_bars: bool,
     /// Options > General: show the splash screen while TraceDraw starts.
     #[serde(default = "default_true")]
     pub show_splash: bool,
@@ -3243,6 +3286,13 @@ impl Default for Settings {
             arrowheads_drawn: false,
             tall_number_boxes: false,
             alt_node_icons: false,
+            symbols_four_lines: false,
+            print_preview_tabs: false,
+            effects_one_list: false,
+            properties_text_everyday: false,
+            properties_compact: false,
+            propbar_names_above: false,
+            value_bars: false,
             show_splash: true,
             splash_seconds: 0.0,
             hardware_acceleration: true,

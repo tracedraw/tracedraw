@@ -1040,20 +1040,66 @@ pub(crate) fn character_panel(
         }
         row_check_when(app, ui, "outline", show_checks);
     });
+    // The everyday controls alone: the rest goes in a fold the caller
+    // puts after the paragraph (#5135).
+    if everyday(ui.ctx()) {
+        return;
+    }
     if !force_expanded && !expander(ui, "character") {
         return;
     }
     let Some(sp) = span else {
         return;
     };
+    character_more(app, ui, &sp, first, salt);
+}
+
+/// The Character section's less used settings: the offsets and angle,
+/// the styles, the OpenType features and the font's axes.
+fn character_more(
+    app: &mut App,
+    ui: &mut Ui,
+    sp: &TextSpan,
+    first: Option<&Shape>,
+    salt: &str,
+) {
     // Character offsets and angle: the selected characters while editing,
     // else every character.
     ui.horizontal_wrapped(|ui| {
         crate::ui::propbar::char_offset_part(app, ui);
     });
-    character_styles(app, ui, &sp, first, salt);
-    feature_buttons(app, ui, &sp);
-    font_axes(app, ui, &sp);
+    character_styles(app, ui, sp, first, salt);
+    feature_buttons(app, ui, sp);
+    font_axes(app, ui, sp);
+}
+
+/// [`character_more`] for `first`, on its own: the Properties panel's
+/// fold of advanced character settings with the everyday text controls
+/// first (#5135).
+pub(crate) fn character_advanced(
+    app: &mut App,
+    ui: &mut Ui,
+    first: Option<&tracedraw_core::Shape>,
+    salt: &str,
+) {
+    let Some(sp) = first.and_then(|t| app.shown_span(t)) else {
+        return;
+    };
+    character_more(app, ui, &sp, first, salt);
+}
+
+fn everyday_id() -> egui::Id {
+    egui::Id::new("text_docker_everyday")
+}
+
+/// Set while the Properties panel draws a text's everyday controls
+/// (#5135): [`character_panel`] then stops after the paint rows.
+pub(crate) fn set_everyday(ctx: &egui::Context, on: bool) {
+    ctx.data_mut(|d| d.insert_temp(everyday_id(), on));
+}
+
+fn everyday(ctx: &egui::Context) -> bool {
+    ctx.data(|d| d.get_temp::<bool>(everyday_id()).unwrap_or(false))
 }
 
 /// The OpenType feature buttons of the Character section (#1201), in

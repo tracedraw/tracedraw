@@ -2463,11 +2463,19 @@ fn properties(app: &mut App, ui: &mut Ui) {
                 let mut stroke = old.clone();
                 let custom = crate::ui::line_style::OutlineLib::of(app);
                 let mut touched = Vec::new();
+                // Compact (#4477): line ends and arrowheads only for open
+                // lines.
+                let compact = app.settings.properties_compact && !classic;
+                set_compact_outline(
+                    ui.ctx(),
+                    compact.then(|| shapes.iter().any(|s| holds_open_line(s))),
+                );
                 let edited = if classic {
                     classic::outline_editor(ui, &mut stroke, &custom, &mix, &mut touched)
                 } else {
                     outline_editor_mixed(ui, &mut stroke, &custom, &mix, &mut touched, true)
                 };
+                set_compact_outline(ui.ctx(), None);
                 let pointed = arrow_list_pointed(ui);
                 if edited {
                     // An arrowhead shown from its list goes first, so the
@@ -2512,16 +2520,24 @@ fn properties(app: &mut App, ui: &mut Ui) {
                 object_opacity_row(app, ui, "outline");
                 extra_strokes(app, ui, first, has);
                 // Overprint and the dialog's button on one row (#1200).
-                ui.horizontal_wrapped(|ui| {
-                    overprint_row(app, ui, false);
-                    if ui
-                        .ibutton("docker.outline_pen_dialog")
-                        .rich_tip(tr("docker.outline_pen_dialog_tip"))
-                        .clicked()
-                    {
-                        app.open_outline_pen();
-                    }
-                });
+                let row = |app: &mut App, ui: &mut Ui| {
+                    ui.horizontal_wrapped(|ui| {
+                        overprint_row(app, ui, false);
+                        if ui
+                            .ibutton("docker.outline_pen_dialog")
+                            .rich_tip(tr("docker.outline_pen_dialog_tip"))
+                            .clicked()
+                        {
+                            app.open_outline_pen();
+                        }
+                    });
+                };
+                // Compact (#4477): the print settings in a fold at the end.
+                if compact {
+                    ui.collapsing(tr("docker.print_settings"), |ui| row(app, ui));
+                } else {
+                    row(app, ui);
+                }
             }
             "fill" if app.text_selection_active() => {
                 // Characters selected in the text being edited: their own
@@ -2584,16 +2600,24 @@ fn properties(app: &mut App, ui: &mut Ui) {
                 fill_winding_row(app, ui);
                 extra_fills(app, ui, first, has);
                 // Overprint and the dialog's button on one row (#1200).
-                ui.horizontal_wrapped(|ui| {
-                    overprint_row(app, ui, true);
-                    if ui
-                        .ibutton("docker.edit_fill_dialog")
-                        .rich_tip(tr("docker.edit_fill_dialog_tip"))
-                        .clicked()
-                    {
-                        app.open_edit_fill();
-                    }
-                });
+                let row = |app: &mut App, ui: &mut Ui| {
+                    ui.horizontal_wrapped(|ui| {
+                        overprint_row(app, ui, true);
+                        if ui
+                            .ibutton("docker.edit_fill_dialog")
+                            .rich_tip(tr("docker.edit_fill_dialog_tip"))
+                            .clicked()
+                        {
+                            app.open_edit_fill();
+                        }
+                    });
+                };
+                // Compact (#4477): the print settings in a fold at the end.
+                if app.settings.properties_compact && !classic {
+                    ui.collapsing(tr("docker.print_settings"), |ui| row(app, ui));
+                } else {
+                    row(app, ui);
+                }
             }
             "transparency" => {
                 crate::ui::toolbar::transparency_section(app, ui);
@@ -2625,76 +2649,34 @@ fn properties(app: &mut App, ui: &mut Ui) {
                 if matches!(first.kind, ShapeKind::Text { .. }) {
                     let target = first.clone();
                     app.sync_text_defaults_from(target.id);
-                    ui.push_id("prop_char", |ui| {
-                        crate::ui::text_docker::character_panel(
-                            app,
-                            ui,
-                            Some(&target),
-                            "prop_char",
-                            false,
-                            true,
-                        );
-                        ui.add_space(4.0);
-                        ui.horizontal_wrapped(|ui| {
-                            crate::ui::keynav::ComboBox::from_id_salt("prop_char_case")
-                                .selected_text(tr("edit_text.case"))
-                                .width(110.0)
-                                .show_ui(ui, |ui| {
-                                    use crate::ops2::CaseMode as C;
-                                    for (m, key) in [
-                                        (C::Sentence, "menu.text.case_sentence"),
-                                        (C::Lower, "menu.text.case_lower"),
-                                        (C::Upper, "menu.text.case_upper"),
-                                        (C::Title, "menu.text.case_title"),
-                                        (C::Toggle, "menu.text.case_toggle"),
-                                    ] {
-                                        if ui.selectable_label(false, tr(key)).clicked() {
-                                            app.change_case(m);
-                                        }
-                                    }
-                                })
-                                .response
-                                .rich_tip(crate::ui::tips::pair(
-                                    "edit_text.case",
-                                    "edit_text.case_tip",
-                                ));
-                            if ui
-                                .ibutton("menu.text.edit_text")
-                                .rich_tip(tr("menu.text.edit_text_desc"))
-                                .clicked()
-                            {
-                                app.open_edit_text_dialog();
-                            }
-                            if !app.editing_text()
-                                && ui.ibutton("docker.edit_with_text_tool").clicked()
-                            {
-                                app.begin_text_edit(target.id);
-                            }
-                        });
-                        ui.add_space(4.0);
-                        ui.collapsing(tr("docker.paragraph"), |ui| {
-                            crate::ui::text_docker::paragraph_panel(
+                    if app.settings.properties_text_everyday {
+                        text_everyday_first(app, ui, &target);
+                    } else {
+                        ui.push_id("prop_char", |ui| {
+                            crate::ui::text_docker::character_panel(
                                 app,
                                 ui,
                                 Some(&target),
-                                "prop_para",
+                                "prop_char",
                                 false,
                                 true,
                             );
-                        });
-                        if matches!(target.kind, ShapeKind::Text { frame: Some(_), .. }) {
-                            ui.collapsing(tr("docker.frame"), |ui| {
-                                crate::ui::text_docker::frame_panel(
+                            ui.add_space(4.0);
+                            text_case_and_edit_row(app, ui, &target);
+                            ui.add_space(4.0);
+                            ui.collapsing(tr("docker.paragraph"), |ui| {
+                                crate::ui::text_docker::paragraph_panel(
                                     app,
                                     ui,
                                     Some(&target),
-                                    "prop_frame",
+                                    "prop_para",
                                     false,
                                     true,
                                 );
                             });
-                        }
-                    });
+                            text_frame_fold(app, ui, &target);
+                        });
+                    }
                 }
             }
             "summary" => summary_section(app, ui, &shapes),
@@ -2702,6 +2684,84 @@ fn properties(app: &mut App, ui: &mut Ui) {
         }
         ui.add_space(6.0);
     }
+}
+
+/// A text's case list, Edit Text and the Text tool's button, on one
+/// wrapping row of the Properties panel's Character section.
+fn text_case_and_edit_row(app: &mut App, ui: &mut Ui, target: &tracedraw_core::Shape) {
+    ui.horizontal_wrapped(|ui| {
+        crate::ui::keynav::ComboBox::from_id_salt("prop_char_case")
+            .selected_text(tr("edit_text.case"))
+            .width(110.0)
+            .show_ui(ui, |ui| {
+                use crate::ops2::CaseMode as C;
+                for (m, key) in [
+                    (C::Sentence, "menu.text.case_sentence"),
+                    (C::Lower, "menu.text.case_lower"),
+                    (C::Upper, "menu.text.case_upper"),
+                    (C::Title, "menu.text.case_title"),
+                    (C::Toggle, "menu.text.case_toggle"),
+                ] {
+                    if ui.selectable_label(false, tr(key)).clicked() {
+                        app.change_case(m);
+                    }
+                }
+            })
+            .response
+            .rich_tip(crate::ui::tips::pair(
+                "edit_text.case",
+                "edit_text.case_tip",
+            ));
+        if ui
+            .ibutton("menu.text.edit_text")
+            .rich_tip(tr("menu.text.edit_text_desc"))
+            .clicked()
+        {
+            app.open_edit_text_dialog();
+        }
+        if !app.editing_text() && ui.ibutton("docker.edit_with_text_tool").clicked() {
+            app.begin_text_edit(target.id);
+        }
+    });
+}
+
+/// A paragraph text's frame settings, in their fold.
+fn text_frame_fold(app: &mut App, ui: &mut Ui, target: &tracedraw_core::Shape) {
+    if matches!(target.kind, ShapeKind::Text { frame: Some(_), .. }) {
+        ui.collapsing(tr("docker.frame"), |ui| {
+            crate::ui::text_docker::frame_panel(
+                app,
+                ui,
+                Some(target),
+                "prop_frame",
+                false,
+                true,
+            );
+        });
+    }
+}
+
+/// A text's Character section with the everyday controls first (#5135):
+/// the font, size, spacing, styles and the three paint rows, then the
+/// paragraph's alignment, spacing and indents laid open under them, the
+/// case and edit buttons, and the less used character settings (offsets,
+/// OpenType, axes) and the frame each in a fold at the end.
+fn text_everyday_first(app: &mut App, ui: &mut Ui, target: &tracedraw_core::Shape) {
+    ui.push_id("prop_char", |ui| {
+        crate::ui::text_docker::set_everyday(ui.ctx(), true);
+        crate::ui::text_docker::character_panel(app, ui, Some(target), "prop_char", false, true);
+        crate::ui::text_docker::set_everyday(ui.ctx(), false);
+        ui.add_space(4.0);
+        group_heading(ui, "docker.paragraph");
+        crate::ui::text_docker::paragraph_panel(app, ui, Some(target), "prop_para", false, true);
+        ui.add_space(4.0);
+        text_case_and_edit_row(app, ui, target);
+        ui.add_space(4.0);
+        ui.collapsing(tr("docker.more_character"), |ui| {
+            crate::ui::text_docker::character_advanced(app, ui, Some(target), "prop_char");
+        });
+        text_frame_fold(app, ui, target);
+    });
 }
 
 /// What the Summary section of the Properties docker says about the
@@ -5427,22 +5487,28 @@ fn outline_editor_mixed(
                 tr(&format!("{n}_desc"))
             )
         };
-        ui.horizontal(|ui| {
-            prop_label(ui, "docker.caps");
-            ui.spacing_mut().item_spacing.x = 2.0;
-            let mixed = mix.has(StrokeField::Cap);
-            for (c, pic, n) in [
-                (tracedraw_core::LineCap::Butt, Pic::CapButt, "docker.cap_butt"),
-                (tracedraw_core::LineCap::Round, Pic::CapRound, "docker.cap_round"),
-                (tracedraw_core::LineCap::Square, Pic::CapSquare, "docker.cap_square"),
-            ] {
-                if pic_button_tipped(ui, pic, !mixed && s.cap == c, true, &choice_tip(n)) {
-                    s.cap = c;
-                    touched.push(StrokeField::Cap);
-                    changed = true;
+        // Compact (#4477): the line ends only where an open line has
+        // them.
+        let compact = compact_outline(ui.ctx());
+        let show_ends = compact != Some(false);
+        if show_ends {
+            ui.horizontal(|ui| {
+                prop_label(ui, "docker.caps");
+                ui.spacing_mut().item_spacing.x = 2.0;
+                let mixed = mix.has(StrokeField::Cap);
+                for (c, pic, n) in [
+                    (tracedraw_core::LineCap::Butt, Pic::CapButt, "docker.cap_butt"),
+                    (tracedraw_core::LineCap::Round, Pic::CapRound, "docker.cap_round"),
+                    (tracedraw_core::LineCap::Square, Pic::CapSquare, "docker.cap_square"),
+                ] {
+                    if pic_button_tipped(ui, pic, !mixed && s.cap == c, true, &choice_tip(n)) {
+                        s.cap = c;
+                        touched.push(StrokeField::Cap);
+                        changed = true;
+                    }
                 }
-            }
-        });
+            });
+        }
         ui.horizontal(|ui| {
             prop_label(ui, "docker.corners");
             ui.spacing_mut().item_spacing.x = 2.0;
@@ -5480,82 +5546,84 @@ fn outline_editor_mixed(
                 }
             });
         }
-        group_heading(ui, "docker.group_arrowheads");
-        ui.horizontal_wrapped(|ui| {
-            for (field, id, key) in [
-                (StrokeField::StartArrow, "Start", "docker.arrow_start"),
-                (StrokeField::EndArrow, "End", "docker.arrow_end"),
-            ] {
-                let end = field == StrokeField::EndArrow;
-                // With Share attributes on the end follows the start.
-                let enabled = !end || !s.share_arrowheads;
-                ui.add_enabled_ui(enabled, |ui| {
-                    let a = if end {
-                        &mut s.end_arrow
-                    } else {
-                        &mut s.start_arrow
-                    };
-                    if arrow_combo(ui, id, &tr(key), a, custom, mix.has(field)) {
-                        if !end && s.share_arrowheads {
-                            s.share_start_head();
+        if show_ends {
+            group_heading(ui, "docker.group_arrowheads");
+            ui.horizontal_wrapped(|ui| {
+                for (field, id, key) in [
+                    (StrokeField::StartArrow, "Start", "docker.arrow_start"),
+                    (StrokeField::EndArrow, "End", "docker.arrow_end"),
+                ] {
+                    let end = field == StrokeField::EndArrow;
+                    // With Share attributes on the end follows the start.
+                    let enabled = !end || !s.share_arrowheads;
+                    ui.add_enabled_ui(enabled, |ui| {
+                        let a = if end {
+                            &mut s.end_arrow
+                        } else {
+                            &mut s.start_arrow
+                        };
+                        if arrow_combo(ui, id, &tr(key), a, custom, mix.has(field)) {
+                            if !end && s.share_arrowheads {
+                                s.share_start_head();
+                            }
+                            touched.push(field);
+                            changed = true;
                         }
-                        touched.push(field);
-                        changed = true;
-                    }
-                    // The Arrowhead editor (#1210): size, offset, mirror,
-                    // rotation of this end's head.
-                    if ui
-                        .small_button("...")
-                        .rich_tip(crate::ui::tips::keyed("arrowhead_editor.edit"))
-                        .clicked()
-                    {
-                        crate::ui::arrowhead_editor::request(ui, end);
-                    }
-                });
-            }
-            if ui
-                .add(
-                    egui::Checkbox::new(&mut s.share_arrowheads, tr("arrowhead_editor.share"))
-                        .indeterminate(mix.has(StrokeField::ShareArrowheads)),
-                )
-                .rich_tip(crate::ui::tips::keyed("arrowhead_editor.share"))
-                .changed()
-            {
-                if s.share_arrowheads {
-                    s.share_start_head();
+                        // The Arrowhead editor (#1210): size, offset, mirror,
+                        // rotation of this end's head.
+                        if ui
+                            .small_button("...")
+                            .rich_tip(crate::ui::tips::keyed("arrowhead_editor.edit"))
+                            .clicked()
+                        {
+                            crate::ui::arrowhead_editor::request(ui, end);
+                        }
+                    });
                 }
-                touched.push(StrokeField::ShareArrowheads);
-                changed = true;
-            }
-        });
-        // Each head's size under its list, the mouse wheel over a box
-        // steps it (#5097); on a row of their own so the lists keep the
-        // panel's width.
-        ui.horizontal_wrapped(|ui| {
-            for end in [false, true] {
-                ui.add_enabled_ui(!end || !s.share_arrowheads, |ui| {
-                    prop_label(
-                        ui,
-                        if end {
-                            "docker.arrow_end"
-                        } else {
-                            "docker.arrow_start"
-                        },
-                    );
-                    if arrow_size_field(ui, s, end, mix) {
-                        touched.push(if end {
-                            StrokeField::EndHead
-                        } else {
-                            StrokeField::StartHead
-                        });
-                        if !end && s.share_arrowheads {
-                            touched.push(StrokeField::EndHead);
-                        }
-                        changed = true;
+                if ui
+                    .add(
+                        egui::Checkbox::new(&mut s.share_arrowheads, tr("arrowhead_editor.share"))
+                            .indeterminate(mix.has(StrokeField::ShareArrowheads)),
+                    )
+                    .rich_tip(crate::ui::tips::keyed("arrowhead_editor.share"))
+                    .changed()
+                {
+                    if s.share_arrowheads {
+                        s.share_start_head();
                     }
-                });
-            }
-        });
+                    touched.push(StrokeField::ShareArrowheads);
+                    changed = true;
+                }
+            });
+            // Each head's size under its list, the mouse wheel over a box
+            // steps it (#5097); on a row of their own so the lists keep the
+            // panel's width.
+            ui.horizontal_wrapped(|ui| {
+                for end in [false, true] {
+                    ui.add_enabled_ui(!end || !s.share_arrowheads, |ui| {
+                        prop_label(
+                            ui,
+                            if end {
+                                "docker.arrow_end"
+                            } else {
+                                "docker.arrow_start"
+                            },
+                        );
+                        if arrow_size_field(ui, s, end, mix) {
+                            touched.push(if end {
+                                StrokeField::EndHead
+                            } else {
+                                StrokeField::StartHead
+                            });
+                            if !end && s.share_arrowheads {
+                                touched.push(StrokeField::EndHead);
+                            }
+                            changed = true;
+                        }
+                    });
+                }
+            });
+        }
         group_heading(ui, "docker.group_line_style");
         ui.horizontal_wrapped(|ui| {
             prop_label(ui, "docker.dash");
@@ -5580,42 +5648,21 @@ fn outline_editor_mixed(
                     changed = true;
                 }
             }
-        });
-        // The fuller set of line styles, drawn (#3881), on a line of its
-        // own under the five.
-        ui.horizontal(|ui| {
-            prop_label(ui, "docker.more_dashes");
-            let mixed = mix.has(StrokeField::Dash);
-            let more = &crate::ui::propbar::DASHES[7..];
-            let current = (!mixed && more.contains(&s.dash.as_slice())).then(|| s.dash.clone());
-            let r = crate::ui::keynav::ComboBox::from_id_salt("docker_more_dashes")
-                .selected_text(String::new())
-                .width(84.0)
-                .show_ui(ui, |ui| {
-                    let mut picked = None;
-                    for d in more {
-                        if crate::ui::propbar::dash_item(ui, current.as_deref() == Some(*d), d) {
-                            picked = Some(d.to_vec());
-                        }
-                    }
-                    picked
-                });
-            if let Some(d) = &current {
-                crate::ui::line_style::paint_dash(
-                    ui.painter(),
-                    r.response.rect.shrink2(egui::vec2(6.0, 0.0)).with_max_x(r.response.rect.right() - 18.0),
-                    d,
-                );
-            }
-            r.response.rich_tip(tr("docker.more_dashes_tip"));
-            if let Some(d) = r.inner.flatten() {
-                if s.set_dash(&d) {
-                    touched.push(StrokeField::Cap);
-                }
-                touched.push(StrokeField::Dash);
+            // Compact (#4477): the fuller list on the same line.
+            if compact.is_some() && more_dashes_combo(ui, s, mix, touched) {
                 changed = true;
             }
         });
+        // The fuller set of line styles, drawn (#3881), on a line of its
+        // own under the five.
+        if compact.is_none() {
+            ui.horizontal(|ui| {
+                prop_label(ui, "docker.more_dashes");
+                if more_dashes_combo(ui, s, mix, touched) {
+                    changed = true;
+                }
+            });
+        }
         if !lib.dashes.is_empty() {
             // Custom dash patterns from Edit Line Style.
             ui.horizontal_wrapped(|ui| {
@@ -5668,50 +5715,11 @@ fn outline_editor_mixed(
                 crate::ui::line_style::request(ui);
             }
         });
-        group_heading(ui, "docker.group_position");
-        ui.horizontal(|ui| {
-            prop_label(ui, "docker.outline_position");
-            ui.spacing_mut().item_spacing.x = 2.0;
-            for (pos, pic, n) in [
-                (
-                    tracedraw_core::OutlinePosition::Outside,
-                    Pic::Outside,
-                    "docker.position_outside",
-                ),
-                (
-                    tracedraw_core::OutlinePosition::Center,
-                    Pic::Center,
-                    "docker.position_center",
-                ),
-                (
-                    tracedraw_core::OutlinePosition::Inside,
-                    Pic::Inside,
-                    "docker.position_inside",
-                ),
-            ] {
-                let shown = !mix.has(StrokeField::Position) && s.position == pos;
-                if pic_button_tipped(ui, pic, shown, true, &choice_tip(n)) {
-                    s.position = pos;
-                    touched.push(StrokeField::Position);
-                    changed = true;
-                }
-            }
-        });
-        for (field, key) in [
-            (StrokeField::BehindFill, "docker.behind_fill"),
-            (StrokeField::ScaleWithObject, "docker.scale_with_object"),
-        ] {
-            let v = if field == StrokeField::BehindFill {
-                &mut s.behind_fill
-            } else {
-                &mut s.scale_with_object
-            };
-            if ui
-                .add(egui::Checkbox::new(v, tr(key)).indeterminate(mix.has(field)))
-                .rich_tip(crate::ui::tips::keyed(key))
-                .changed()
-            {
-                touched.push(field);
+        // Compact (#4477): the place of the outline goes in the fold of
+        // less used settings.
+        if compact.is_none() {
+            group_heading(ui, "docker.group_position");
+            if position_rows(ui, s, mix, touched) {
                 changed = true;
             }
         }
@@ -5728,6 +5736,9 @@ fn outline_editor_mixed(
             .id_salt("docker_outline_advanced")
             .default_open(advanced_set)
             .show(ui, |ui| {
+                if compact.is_some() && position_rows(ui, s, mix, touched) {
+                    changed = true;
+                }
                 // The calligraphic nib (#1200): stretch as a percentage,
                 // the angle, and the nib itself, dragged to turn and
                 // flatten it, as in the Outline Pen dialog.
@@ -5795,6 +5806,141 @@ fn outline_editor_mixed(
             "docker.outline_advanced",
             "docker.outline_advanced_desc",
         ));
+    }
+    changed
+}
+
+/// The list of the fuller set of line styles (#3881); true when one was
+/// picked.
+fn more_dashes_combo(
+    ui: &mut Ui,
+    s: &mut Stroke,
+    mix: &StrokeMix,
+    touched: &mut Vec<StrokeField>,
+) -> bool {
+    let mut changed = false;
+    let mixed = mix.has(StrokeField::Dash);
+    let more = &crate::ui::propbar::DASHES[7..];
+    let current = (!mixed && more.contains(&s.dash.as_slice())).then(|| s.dash.clone());
+    let r = crate::ui::keynav::ComboBox::from_id_salt("docker_more_dashes")
+        .selected_text(String::new())
+        .width(84.0)
+        .show_ui(ui, |ui| {
+            let mut picked = None;
+            for d in more {
+                if crate::ui::propbar::dash_item(ui, current.as_deref() == Some(*d), d) {
+                    picked = Some(d.to_vec());
+                }
+            }
+            picked
+        });
+    if let Some(d) = &current {
+        crate::ui::line_style::paint_dash(
+            ui.painter(),
+            r.response.rect.shrink2(egui::vec2(6.0, 0.0)).with_max_x(r.response.rect.right() - 18.0),
+            d,
+        );
+    }
+    r.response.rich_tip(tr("docker.more_dashes_tip"));
+    if let Some(d) = r.inner.flatten() {
+        if s.set_dash(&d) {
+            touched.push(StrokeField::Cap);
+        }
+        touched.push(StrokeField::Dash);
+        changed = true;
+    }
+    changed
+}
+
+/// Where the Properties panel keeps, while it draws, whether the compact
+/// layout is on (#4477) and then whether the selection holds an open
+/// line.
+fn compact_outline_id() -> egui::Id {
+    egui::Id::new("properties_compact_outline")
+}
+
+/// `Some(open lines selected)` while the compact Properties draw.
+fn compact_outline(ctx: &egui::Context) -> Option<bool> {
+    ctx.data(|d| d.get_temp::<Option<bool>>(compact_outline_id()))
+        .flatten()
+}
+
+fn set_compact_outline(ctx: &egui::Context, v: Option<bool>) {
+    ctx.data_mut(|d| d.insert_temp(compact_outline_id(), v));
+}
+
+/// Whether `s`, or anything in it, is an open line: what has line ends
+/// and arrowheads (#4477).
+pub(crate) fn holds_open_line(s: &tracedraw_core::Shape) -> bool {
+    match &s.kind {
+        ShapeKind::Group { children } => children.iter().any(holds_open_line),
+        k => k.is_open_curve(),
+    }
+}
+
+/// The outline's place (outside, centre, inside), behind the fill and
+/// scaled with the object.
+fn position_rows(
+    ui: &mut Ui,
+    s: &mut Stroke,
+    mix: &StrokeMix,
+    touched: &mut Vec<StrokeField>,
+) -> bool {
+    use crate::ui::outline_pen::{pic_button_tipped, Pic};
+    let choice_tip = |n: &str| {
+        format!(
+            "{}\n{}. {}",
+            tr(n),
+            tr(&format!("{n}_tip")),
+            tr(&format!("{n}_desc"))
+        )
+    };
+    let mut changed = false;
+    ui.horizontal(|ui| {
+        prop_label(ui, "docker.outline_position");
+        ui.spacing_mut().item_spacing.x = 2.0;
+        for (pos, pic, n) in [
+            (
+                tracedraw_core::OutlinePosition::Outside,
+                Pic::Outside,
+                "docker.position_outside",
+            ),
+            (
+                tracedraw_core::OutlinePosition::Center,
+                Pic::Center,
+                "docker.position_center",
+            ),
+            (
+                tracedraw_core::OutlinePosition::Inside,
+                Pic::Inside,
+                "docker.position_inside",
+            ),
+        ] {
+            let shown = !mix.has(StrokeField::Position) && s.position == pos;
+            if pic_button_tipped(ui, pic, shown, true, &choice_tip(n)) {
+                s.position = pos;
+                touched.push(StrokeField::Position);
+                changed = true;
+            }
+        }
+    });
+    for (field, key) in [
+        (StrokeField::BehindFill, "docker.behind_fill"),
+        (StrokeField::ScaleWithObject, "docker.scale_with_object"),
+    ] {
+        let v = if field == StrokeField::BehindFill {
+            &mut s.behind_fill
+        } else {
+            &mut s.scale_with_object
+        };
+        if ui
+            .add(egui::Checkbox::new(v, tr(key)).indeterminate(mix.has(field)))
+            .rich_tip(crate::ui::tips::keyed(key))
+            .changed()
+        {
+            touched.push(field);
+            changed = true;
+        }
     }
     changed
 }
@@ -8465,6 +8611,107 @@ pub(crate) mod tests {
         assert_eq!(count(&list, "+"), n - 1, "{list:?}");
         assert_eq!(count(&list, "\u{00D7}"), 1);
         assert!(remove_x(&list) > 300.0);
+    }
+
+    /// The texts the Properties panel draws, with where they start.
+    fn properties_texts(app: &mut App, width: f32) -> Vec<(String, egui::Pos2)> {
+        let ctx = crate::theme::ui_context();
+        let mut found = Vec::new();
+        for _ in 0..2 {
+            let input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(width, 3000.0),
+                )),
+                ..Default::default()
+            };
+            let mut out = ctx.run_ui(input, |ui| properties(app, ui));
+            out.textures_delta.clear();
+            fn walk(s: &egui::Shape, texts: &mut Vec<(String, egui::Pos2)>) {
+                match s {
+                    egui::Shape::Text(t) => texts.push((t.galley.text().to_string(), t.pos)),
+                    egui::Shape::Vec(v) => v.iter().for_each(|s| walk(s, texts)),
+                    _ => {}
+                }
+            }
+            found.clear();
+            out.shapes.iter().for_each(|c| walk(&c.shape, &mut found));
+        }
+        found
+    }
+
+    /// Compact object properties (#4477): a closed shape shows no line
+    /// ends or arrowheads and its print settings fold away; an open line
+    /// keeps its arrowheads. Off, every row shows as before.
+    #[test]
+    fn compact_properties_show_line_ends_only_for_open_lines() {
+        let mut app = App::headless();
+        let rect = app
+            .new_shape(ShapeKind::Rect {
+                rect: tracedraw_core::geometry::Rect::new(10.0, 10.0, 60.0, 40.0),
+                radius: 0.0,
+                corners: None,
+            })
+            .expect("rect");
+        let mut line = kurbo::BezPath::new();
+        line.move_to((0.0, 0.0));
+        line.line_to((50.0, 20.0));
+        let open = app
+            .new_shape(ShapeKind::Path {
+                path: line,
+                closed: false,
+            })
+            .expect("line");
+        assert!(holds_open_line(&app.doc().shape_on_page(open).expect("line")));
+        assert!(!holds_open_line(&app.doc().shape_on_page(rect).expect("rect")));
+        app.settings.properties_closed.clear();
+        app.settings.properties_tab = "outline".into();
+        let has = |t: &[(String, egui::Pos2)], k: &str| t.iter().any(|(s, _)| *s == tr(k));
+        app.select(vec![rect]);
+        let plain = properties_texts(&mut app, 420.0);
+        assert!(has(&plain, "docker.group_arrowheads"), "{plain:?}");
+        assert!(has(&plain, "docker.group_position"), "{plain:?}");
+        app.settings.properties_compact = true;
+        let compact = properties_texts(&mut app, 420.0);
+        assert!(!has(&compact, "docker.group_arrowheads"), "{compact:?}");
+        assert!(!has(&compact, "docker.caps"), "{compact:?}");
+        assert!(!has(&compact, "docker.group_position"), "{compact:?}");
+        assert!(has(&compact, "docker.print_settings"), "{compact:?}");
+        app.select(vec![open]);
+        let open_line = properties_texts(&mut app, 420.0);
+        assert!(has(&open_line, "docker.group_arrowheads"), "{open_line:?}");
+        assert!(has(&open_line, "docker.caps"), "{open_line:?}");
+    }
+
+    /// Everyday text controls first (#5135): the paragraph's settings lie
+    /// open under the font and paint, the OpenType buttons wait in a fold
+    /// after them. Off, the character settings come whole and the
+    /// paragraph in its fold.
+    #[test]
+    fn everyday_text_controls_come_first() {
+        let mut app = App::headless();
+        app.start_text(tracedraw_core::geometry::Point::new(10.0, 20.0), None);
+        app.text_insert("Everyday");
+        app.finish_text();
+        app.settings.properties_closed.clear();
+        let has = |t: &[(String, egui::Pos2)], k: &str| t.iter().any(|(s, _)| *s == tr(k));
+        let plain = properties_texts(&mut app, 420.0);
+        assert!(has(&plain, "docker.opentype"), "{plain:?}");
+        assert!(!has(&plain, "docker.text_direction"), "{plain:?}");
+        app.settings.properties_text_everyday = true;
+        let everyday = properties_texts(&mut app, 420.0);
+        assert!(!has(&everyday, "docker.opentype"), "{everyday:?}");
+        assert!(has(&everyday, "docker.more_character"), "{everyday:?}");
+        let y = |k: &str| {
+            everyday
+                .iter()
+                .find(|(s, _)| *s == tr(k))
+                .map(|(_, p)| p.y)
+                .unwrap_or_else(|| panic!("{k} in {everyday:?}"))
+        };
+        assert!(y("docker.character") < y("docker.paragraph"));
+        assert!(y("docker.paragraph") < y("docker.text_direction"));
+        assert!(y("docker.text_direction") < y("docker.more_character"));
     }
 
     /// The Properties sections come open; a button or a header closes and

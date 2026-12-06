@@ -85,6 +85,38 @@ fn drag_on_box() -> bool {
     DRAG_ON_BOX.with(std::cell::Cell::get)
 }
 
+thread_local! {
+    // Set each frame from the settings on the thread that draws.
+    static VALUE_BARS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Customization > Appearance > "Number boxes as value bars" (#4750): a
+/// box with limits shows how far along them its value is as a bar, an
+/// arrow at each side steps it, a drag along it slides it and a double
+/// click types into it.
+pub fn set_value_bars(on: bool) {
+    VALUE_BARS.with(|d| d.set(on));
+}
+
+fn value_bars() -> bool {
+    VALUE_BARS.with(std::cell::Cell::get)
+}
+
+/// Whether a field limited to `lo..=hi` shows as a value bar with the
+/// option on: limits from zero up to a few thousand (opacities, widths,
+/// blurs, counts), not positions or angles running both ways.
+pub fn bar_range(lo: f64, hi: f64) -> bool {
+    lo.is_finite() && hi.is_finite() && lo >= 0.0 && hi > lo && hi - lo <= 10_000.0
+}
+
+/// How far along `lo..=hi` the value `v` is, 0 to 1.
+pub fn bar_fraction(v: f64, lo: f64, hi: f64) -> f32 {
+    if !(hi > lo) || !v.is_finite() {
+        return 0.0;
+    }
+    ((v - lo) / (hi - lo)).clamp(0.0, 1.0) as f32
+}
+
 /// How far right of a label drawn on its own (a bar's picture, a dialog's
 /// row label) a field may start and still be the field it names.
 const LABEL_REACH: f32 = 240.0;
@@ -338,6 +370,78 @@ impl<N: Numeric> Widget for NumField<'_, N> {
 }
 
 impl<N: Numeric> NumField<'_, N> {
+    /// A value bar's arrows, at the two ends of the box (#4750), with
+    /// the bar painted at `under`: the box's paper, then how far along
+    /// its limits the value is. A click on an arrow steps the value down
+    /// (left) or up (right). Returns the box's rectangle and the arrows'
+    /// joined response.
+    fn bar_arrows(
+        &self,
+        ui: &mut Ui,
+        id: egui::Id,
+        resp: &Response,
+        under: Option<egui::layers::ShapeIdx>,
+        stepped: &mut Option<(f64, egui::Modifiers)>,
+    ) -> (egui::Rect, Response) {
+        let r = resp.rect;
+        let (lo, hi) = self.range.unwrap_or((0.0, 1.0));
+        let (lo, hi) = (lo.min(hi), hi.max(lo));
+        if let Some(at) = under {
+            let inner = r.shrink(1.0);
+            let k = bar_fraction(self.value.to_f64(), lo, hi);
+            let filled = egui::Rect::from_min_max(
+                inner.min,
+                egui::pos2(inner.min.x + inner.width() * k, inner.max.y),
+            );
+            ui.painter().set(
+                at,
+                egui::Shape::Vec(vec![
+                    egui::Shape::rect_filled(r, 2.0, crate::theme::Tokens::field()),
+                    egui::Shape::rect_filled(
+                        filled,
+                        1.0,
+                        crate::theme::Tokens::ACCENT.gamma_multiply(0.35),
+                    ),
+                ]),
+            );
+        }
+        let left = egui::Rect::from_min_size(r.min, egui::vec2(SPIN_W, r.height()));
+        let right = egui::Rect::from_min_size(
+            egui::pos2(r.max.x - SPIN_W, r.min.y),
+            egui::vec2(SPIN_W, r.height()),
+        );
+        let sense = egui::Sense::CLICK | egui::Sense::DRAG;
+        let l = ui.interact(left, id.with("bar_left"), sense);
+        let rr = ui.interact(right, id.with("bar_right"), sense);
+        for (half, dir, a) in [(left, -1.0, &l), (right, 1.0, &rr)] {
+            let over = a.hovered();
+            let p = ui.painter();
+            if over {
+                p.rect_filled(half.shrink(1.0), 0.0, crate::theme::Tokens::icon_off());
+            }
+            let c = half.center();
+            let col = if over {
+                crate::theme::Tokens::text()
+            } else {
+                crate::theme::Tokens::text_dim()
+            };
+            let d = dir as f32;
+            p.add(egui::epaint::PathShape::convex_polygon(
+                vec![
+                    c + egui::vec2(-1.5 * d, -2.5),
+                    c + egui::vec2(-1.5 * d, 2.5),
+                    c + egui::vec2(1.5 * d, 0.0),
+                ],
+                col,
+                egui::Stroke::NONE,
+            ));
+            if a.clicked() {
+                *stepped = Some((dir, ui.input(|i| i.modifiers)));
+            }
+        }
+        (r, l.union(rr))
+    }
+
     /// The prefix, the box and the arrows, laid out left to right; `slot`
     /// is the width they share when the parent gave one.
     fn row(self, ui: &mut Ui, mut slot: Option<f32>) -> Response {
@@ -381,7 +485,17 @@ impl<N: Numeric> NumField<'_, N> {
         // of its own width grows to show its whole text: a value with its
         // unit (272.0 degrees on the ellipse's bar) lost its first digit,
         // most of all with larger interface fonts (#4526).
-        let mut width = (slot.unwrap_or(self.width) - SPIN_W).max(16.0);
+        // As a value bar (#4750) the arrows sit inside the box, one at each
+        // end, so the box takes the arrows' column too.
+        let bar = value_bars()
+            && !self.mixed
+            && self.range.is_some_and(|(lo, hi)| bar_range(lo.min(hi), hi.max(lo)));
+        let arrows_in = if bar { 2.0 * SPIN_W } else { 0.0 };
+        let mut width = if bar {
+            slot.unwrap_or(self.width).max(16.0 + arrows_in)
+        } else {
+            (slot.unwrap_or(self.width) - SPIN_W).max(16.0)
+        };
         if slot.is_none() {
             let font = egui::TextStyle::Body.resolve(ui.style());
             let text = ui
@@ -390,30 +504,40 @@ impl<N: Numeric> NumField<'_, N> {
                 .size()
                 .x;
             // The margins (4 a side) and room for the cursor.
-            width = width.max((text + 10.0).ceil());
+            width = width.max((text + 10.0 + arrows_in).ceil());
         }
         let spacing = ui.spacing().item_spacing;
         ui.spacing_mut().item_spacing.x = 0.0;
-        let mut resp = ui.add(
-            TextEdit::singleline(&mut buf)
-                .id(id)
-                .margin(egui::Margin::symmetric(4, if tall_fields() { 2 } else { 0 }))
-                .vertical_align(egui::Align::Center)
-                .desired_width(width),
-        );
+        // The bar is painted under the box's text, at this place.
+        let under = bar.then(|| ui.painter().add(egui::Shape::Noop));
+        let v_margin = if tall_fields() { 2 } else { 0 };
+        let mut edit = TextEdit::singleline(&mut buf)
+            .id(id)
+            .margin(egui::Margin::symmetric(4, v_margin))
+            .vertical_align(egui::Align::Center)
+            .desired_width(width);
+        if bar {
+            edit = edit
+                .margin(egui::Margin::symmetric(SPIN_W as i8 + 2, v_margin))
+                .horizontal_align(egui::Align::Center)
+                .background_color(egui::Color32::TRANSPARENT);
+        }
+        let mut resp = ui.add(edit);
         if self.focus {
             resp.request_focus();
         }
         // With the option on, a box not being typed into slides its value
         // when dragged; a click without a drag types into it, its text
         // selected (#4984). Laid over the box, this takes the press first.
+        // A value bar always slides when dragged, and types with a double
+        // click (#4750).
         let mut box_resp = None;
-        if drag_on_box() && !resp.has_focus() && !self.focus {
+        if (drag_on_box() || bar) && !resp.has_focus() && !self.focus {
             let over = ui.interact(resp.rect, id.with("box_drag"), egui::Sense::click_and_drag());
             if over.hovered() || over.dragged() {
                 ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeHorizontal);
             }
-            if over.clicked() {
+            if if bar { over.double_clicked() } else { over.clicked() } {
                 resp.request_focus();
                 let mut state = TextEdit::load_state(ui.ctx(), id).unwrap_or_default();
                 state.cursor.set_char_range(Some(egui::text::CCursorRange::two(
@@ -427,14 +551,21 @@ impl<N: Numeric> NumField<'_, N> {
         // The arrows: up over down, each half the box's height. They take
         // clicks and drags but no focus: Tab from the box goes to the next
         // box, not to the arrows beside it (#1537).
-        let (spin, spin_resp) = ui.allocate_exact_size(
-            egui::vec2(SPIN_W, resp.rect.height()),
-            egui::Sense::CLICK | egui::Sense::DRAG,
-        );
-        ui.spacing_mut().item_spacing = spacing;
         // The direction of a step and the modifiers held for it.
         let mut stepped: Option<(f64, egui::Modifiers)> = None;
-        if ui.is_rect_visible(spin) {
+        let (spin, spin_resp) = if bar {
+            let (r, s) = self.bar_arrows(ui, id, &resp, under, &mut stepped);
+            ui.spacing_mut().item_spacing = spacing;
+            (r, s)
+        } else {
+            let (spin, spin_resp) = ui.allocate_exact_size(
+                egui::vec2(SPIN_W, resp.rect.height()),
+                egui::Sense::CLICK | egui::Sense::DRAG,
+            );
+            ui.spacing_mut().item_spacing = spacing;
+            (spin, spin_resp)
+        };
+        if !bar && ui.is_rect_visible(spin) {
             let p = ui.painter();
             p.rect_filled(spin, 0.0, crate::theme::Tokens::field());
             let line = egui::Stroke::new(1.0, crate::theme::Tokens::control_border());

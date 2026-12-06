@@ -7096,6 +7096,16 @@ pub(crate) fn load_layout(app: &mut App, p: &crate::prefs::LayoutPreset) {
 /// The layout presets' rows at the top of the layout fields (#1796): the
 /// list, "+" to keep the layout under a name, "-" to delete the chosen
 /// preset (asked first), and the layout written to or read from a file.
+/// The layout presets on their own, in a grid of their own: Print
+/// Preview's first tab shows them with the option to put its sections in
+/// tabs (#4531).
+pub(crate) fn layout_presets(app: &App, ui: &mut Ui, st: &mut PrintState) {
+    egui::Grid::new("print_layout_presets_tab")
+        .num_columns(2)
+        .spacing([8.0, 6.0])
+        .show(ui, |ui| layout_preset_rows(app, ui, st));
+}
+
 fn layout_preset_rows(app: &App, ui: &mut Ui, st: &mut PrintState) {
     let presets = &app.settings.printing.layout_presets;
     // A preset whose settings were changed since is no longer chosen.
