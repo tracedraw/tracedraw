@@ -62,6 +62,23 @@ fn shows_other_than_its_fill(s: &tracedraw_core::Shape) -> bool {
     (several && !matches!(s.kind, ShapeKind::Bitmap { .. })) || s.opacity < 1.0 || effects
 }
 
+/// Whether the outline of `s` lets what lies beneath show through: the
+/// object's opacity below 1, or a transparency on its outline (or on
+/// fill and outline) that is not wholly opaque. A merge mode alone at
+/// full opacity is not: the outline keeps its own colour (#5369, #5185).
+fn outline_see_through(s: &tracedraw_core::Shape) -> bool {
+    use tracedraw_core::live::Effect;
+    s.opacity < 1.0
+        || s.effects.iter().any(|e| match e {
+            Effect::Transparency { mask, target, .. } => {
+                let opaque =
+                    matches!(mask, Fill::Solid(c) if c.to_rgb_f32().iter().all(|v| *v >= 0.999));
+                *target != 0 && !opaque
+            }
+            _ => false,
+        })
+}
+
 /// The colour model `colors` were all made in (a spot colour counts as
 /// its process colour's), when they share one other than RGB: what they
 /// show is read back in it, not in the screen's RGB (#4403, #4438).
@@ -715,6 +732,34 @@ impl App {
         })
     }
 
+    /// `c`, shown on the see-through outline (colour `own`) of `s` at
+    /// `p`, in the outline colour's model: a CMYK outline reads back in
+    /// its own inks and those of the other objects beneath, not in its
+    /// fill's (it covers its fill there) (#5369, #5185).
+    fn outline_shown_in_model(
+        &self,
+        s: &tracedraw_core::Shape,
+        own: Color,
+        c: Color,
+        p: Point,
+    ) -> Color {
+        match shared_model([own]) {
+            Some("CMYK") => {
+                let fill = fill_colors(&s.fill);
+                let mut known: Vec<Color> = self
+                    .colors_at(p)
+                    .into_iter()
+                    .filter(|k| !fill.contains(k))
+                    .collect();
+                known.push(own);
+                let rgb = c.to_rgb_f32();
+                snap_to_known_inks(cmyk_shown_as(rgb, inks_of(&known)), rgb, &known)
+            }
+            Some(m) => c.convert_to(m),
+            None => c,
+        }
+    }
+
     /// `c`, a colour shown on screen at `p`, in the colour model `m` of
     /// the objects there: in CMYK, made of the inks those objects use
     /// (#4672), else converted.
@@ -875,6 +920,14 @@ impl App {
                 // the gradient's edge from it.
                 let reach = crate::interaction::outline_reach(s, s.transform);
                 if reach > 0.0 && crate::canvas::path_within(&s.page_path(), p, reach) {
+                    // A see-through outline reads as it shows, what lies
+                    // beneath coming through, in the outline's own model
+                    // and inks, not the fill's (#5369).
+                    if outline_see_through(s) {
+                        if let Some(c) = self.shown_color_at(p) {
+                            return Some(self.outline_shown_in_model(s, st.color, c, p));
+                        }
+                    }
                     return Some(st.color);
                 }
             }
@@ -2207,9 +2260,68 @@ mod tests {
                     opacity: 0.5,
                 });
             }
-            assert_eq!(app.sample_color_at(Point::new(0.0, 20.0), false), Some(black), "case {case}");
-            assert_eq!(app.sample_color_at(Point::new(1.5, 20.0), false), Some(black), "case {case}");
+            if case == 1 {
+                // Half see-through (#5369): the outline reads as it shows
+                // over the white page, in its own black ink alone.
+                for x in [0.0, 1.5] {
+                    let got = app.sample_color_at(Point::new(x, 20.0), false);
+                    let Some(Color::Cmyk { c, m, y, k }) = got else {
+                        panic!("{got:?}");
+                    };
+                    assert!(c == 0.0 && m == 0.0 && y == 0.0, "{got:?}");
+                    assert!((k - 0.5).abs() < 0.06, "{got:?}");
+                }
+            } else {
+                assert_eq!(app.sample_color_at(Point::new(0.0, 20.0), false), Some(black), "case {case}");
+                assert_eq!(app.sample_color_at(Point::new(1.5, 20.0), false), Some(black), "case {case}");
+            }
             assert_ne!(app.sample_color_at(Point::new(20.0, 20.0), false), Some(black), "case {case}");
+        }
+    }
+
+    /// #5369: a filled circle with an outline and a transparency; the
+    /// eyedropper on the outline reads it as it shows, the page coming
+    /// through, as inside it reads the fill; at full opacity it reads the
+    /// outline's own colour.
+    #[test]
+    fn a_see_through_outline_is_read_as_shown() {
+        for (opacity, effect) in [(1.0, false), (0.5, false), (1.0, true)] {
+            let mut app = App::headless();
+            let a = rect(&mut app, Rect::new(0.0, 0.0, 40.0, 40.0));
+            app.run(Command::SetFill {
+                shapes: vec![a],
+                fill: Fill::Solid(Color::rgb8(250, 220, 30)),
+            });
+            let blue = Color::rgb8(20, 40, 200);
+            app.run(Command::SetStroke {
+                shapes: vec![a],
+                stroke: Some(tracedraw_core::Stroke {
+                    color: blue,
+                    width: 4.0,
+                    ..Default::default()
+                }),
+            });
+            app.run(Command::SetOpacity { shapes: vec![a], opacity });
+            if effect {
+                app.run(Command::SetEffects {
+                    shape: a,
+                    effects: vec![Effect::Transparency {
+                        mask: Fill::Solid(Color::rgb8(128, 128, 128)),
+                        merge: tracedraw_core::live::MergeMode::Normal,
+                        target: 2,
+                    }],
+                });
+            }
+            let got = app.sample_color_at(Point::new(0.0, 20.0), false).expect("a colour");
+            if opacity == 1.0 && !effect {
+                assert_eq!(got, blue);
+                continue;
+            }
+            let [r, g, b] = got.to_rgb_f32();
+            // Blue half over the white page: about (137, 147, 227).
+            assert!((r * 255.0 - 137.0).abs() < 8.0, "{got:?}");
+            assert!((g * 255.0 - 147.0).abs() < 8.0, "{got:?}");
+            assert!((b * 255.0 - 227.0).abs() < 8.0, "{got:?}");
         }
     }
 
