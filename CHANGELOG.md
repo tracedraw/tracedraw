@@ -6,6 +6,8 @@ full, row-by-row status.
 
 ## Unreleased
 
+## 0.59.0 (2026-12-06)
+
 - Text: bold on a font without a bold face thickens the outline itself instead of laying the letters over a copy shifted right, which forked sharp tips and doubled the ends of thin curved strokes (#5326).
 - Break Symmetry Link: each copy's objects get ids of their own; they kept the original's, so after the break only one could be picked and the others vanished when the view moved or zoomed. A drawing saved that way gets new ids for the repeats when it opens (#5250).
 - Shape tool: with a clip frame selected (such as the one Clip Into Contour makes), Reduce Nodes, Select All Nodes, Add Node to Every Segment, Reverse, Close and the freehand node marquee work on its frame, and the bar no longer offers Convert to Curves for it (#5319).
@@ -18,7 +20,7 @@ full, row-by-row status.
 - Options, all off by default: Edit > target arrow while picking the object to copy properties, effects, fill or contents from (#5174); Edit > Shorter property bar, without the outline unit list, with the arrowheads only for lines and without the Draw Inside and Draw Behind buttons (#4868); Customization > Appearance > Blue handles on symbols (#5163), Arrowheads drawn in the Outline panel's and the Arrowhead editor's lists (#3879), Taller number boxes (#3880) and Other Join Nodes and Break Curve pictures (#4854).
 - Page look: a Soft shadow button sets a light grey shadow close to the page with a soft edge (#5260).
 - TraceCut: Plotter Output sets a port's speed (baud rate) and handshake before each job, so a cutter on a serial or USB-serial port answers without setting the port up with the system's tools first; "As set" keeps the old behaviour (#4626).
-- Shape Builder: a place outside every object that the objects' edges close in, alone or with selected lines (the hole in the middle of a ring of overlapping circles), is a part too: it can be merged with the objects round it or made an object of its own, which takes the look of the front object round it (#5296).
+- Merging overlapping parts with a drag: a place outside every object that the objects' edges close in, alone or with selected lines (the hole in the middle of a ring of overlapping circles), is a part too: it can be merged with the objects round it or made an object of its own, which takes the look of the front object round it (#5296).
 - Texture fills: a texture's cached picture is told apart by the object's exact size and place, so two objects that fill the same screen area at different zooms no longer share one picture (#5283).
 - Canvas: page renders reuse each curve's geometry instead of copying it for every band, and measure nested groups once (#5284).
 - Pictures: ordinary PNGs are decoded row by row straight into the picture drawn, without a second full-size copy (#5285).
@@ -42,7 +44,7 @@ full, row-by-row status.
 - Tabs: when the drawing tabs are longer than the window, a button at their right lists every open drawing to switch to; the page counter in the status bar lists the pages to go to with a click (#5132).
 - Mesh and colour points: the chosen point shows a colour button beside it on the drawing, and the chosen stop of the fountain fill editor is highlighted; the colours picked in one drag are one undo step (#5128).
 - Outline: an arrowhead size box beside each arrowhead list, and Options > Display > Preview arrowheads under the pointer (off by default) shows the pointed arrowhead on the selected line while the list is open (#5097).
-- Shape builder: Fill and Outline swatches on its bar give the shapes it builds their own colours (#4981).
+- Merging overlapping parts with a drag: Fill and Outline swatches on its bar give the shapes it builds their own colours (#4981).
 - Linux AppImage: the TraceDraw file type is registered for the desktop, as in the other packages (#5161).
 - Text: the font preview of the property bar no longer flickers when the Text toolbar is open too; each list ended the other's preview at every frame (#5166).
 - Connectors: an end dragged off its object with the Shape tool stays joined while the mouse button is held, and is let go only when dropped away from every object; dropped back on an anchor it joins there (#5264).
@@ -87,7 +89,7 @@ full, row-by-row status.
 - Print: Fold arrows (booklets) under Finishing puts, outside the pages on the front of each booklet sheet, a dashed tick at every fold with an arrow across it showing which way the sheet folds there and the fold's number in the order the folds are made, for sheets of 2 to 64 pages a side (#5052).
 - QR code: a Wi-Fi network kind takes the network's name, password and security and makes the code phones join the network from (#4987).
 - Variable Outline: the property bar has Min left and Min right, the least reach of each side: a drag toward the outline stops there, and new nodes and typed widths start at it at least, so a side can start at a set width instead of closing to nothing (#4858).
-- Segment Delete: a box dragged with Shift held joins the end nodes inside it that lie near each other, curves of separate objects becoming one curve, without going to the Join tool or docker (#5029).
+- Segment Delete: a box dragged with Shift held joins the end nodes inside it that lie near each other, curves of separate objects becoming one curve, without going to the Join tool or panel (#5029).
 - Align and Distribute: with several objects selected, Alt+click on one of them marks it as the key object (a heavier box shows round it): aligning to the active object lines the others up with it, and spacing a set distance apart keeps it in place with the others either side of it; Alt+click on it again clears the mark (#5033).
 - Symmetry: while a symmetry is edited with its lines shown, the mirror lines snap like guidelines (with Snap to Guidelines on), so nodes, drawing tools and moved objects land exactly on them (#5092).
 - Options > Display: Smooth enlarged pictures (on at first). Off, a picture drawn larger than its pixels shows each pixel as a sharp square in the drawing window, so low-resolution artwork can be traced by hand exactly; exports and prints stay smoothed (#4989).
@@ -104,7 +106,7 @@ full, row-by-row status.
 - Text in older fonts made over the Latin codes (Senthamil Tamil fonts among them): a letter the font keeps at code 0xAD in its Unicode map now draws. Their keyboard layouts send ஷ as that code, which is the soft hyphen, hidden in every font, so the letter stayed blank; a soft hyphen that is a short dash stays hidden (#5202).
 - Transparency: pointing at a merge mode in the list of an object with no transparency no longer flickers; the bar keeps showing what the object has while the mode is previewed, so the list stays under the pointer (it showed Uniform, grew and moved) (#5181).
 - Color Eyedropper: on the outline of a filled object with a merge mode, a transparency or a gradient, the outline's own colour is read; what showed there was read back in the fill's inks, so a black outline round a yellow CMYK fill gave a colour of yellow ink or one no object had (#5185).
-- Color docker: Apply while choosing is on from the start, so a colour picked in the viewer, the sliders or the code goes to the selected objects at once, and the docker remembers it and Lock between sessions; the colour went nowhere until Fill was pressed (#5182).
+- Color panel: Apply while choosing is on from the start, so a colour picked in the viewer, the sliders or the code goes to the selected objects at once, and the panel remembers it and Lock between sessions; the colour went nowhere until Fill was pressed (#5182).
 - Align and Distribute: Space by rows and columns keeps the selected objects in the rows and columns they stand in and sets the gap between columns and between rows, edge to edge, lined up across the grid; empty places in a row stay empty (#5180).
 - Options > Tools > Zoom/Pan > Eased zoom glide (off at first): with Smooth zoom, the wheel zoom's glide starts gently, eases out, and a notch in the middle of a glide carries on from its speed instead of starting over, keeping the point under the pointer in place (#5178).
 - .cdr: a drawing with black and white pictures placed many times opens in seconds: each picture is coloured once for each pair of colours, and not at all where it keeps its own; a drawing with 900 such placings took three minutes to open (#5164).
@@ -123,7 +125,7 @@ full, row-by-row status.
 - .cdr: dashed outlines on text stay dashed when the file is opened and when it is saved (#5138).
 - Pictures: two pictures of the same size whose bytes differ only in places the picture cache did not sample (one edited in place, with data after the pixels) are no longer drawn as each other, at full size or zoomed out; the cache now also tells pictures apart by the checksums of their parts (#5004).
 - .cdr: texts fitted to one of several rings one inside the other sit on the right ring again (#4996).
-- Workflow window: it no longer blocks the main window; with it open, objects are selected on the page and the dockers work, and Preview or Run take the selection as it is when pressed (#5144).
+- Workflow window: it no longer blocks the main window; with it open, objects are selected on the page and the panels work, and Preview or Run take the selection as it is when pressed (#5144).
 - Export: a PNG so large it is written a strip at a time keeps the colour mode chosen (grey, indexed or 1-bit black and white, on white or see-through) like a smaller one, instead of coming out in full colour (#5009).
 - Workflow window: the number fields and sliders of the step settings step with the mouse wheel like everywhere else, plain for whole units, Ctrl for finer steps and Shift for ten (#5145).
 - Workflow window: the flow canvas zooms with Ctrl+wheel about the pointer and with Zoom In, Zoom Out and Fit to View buttons (+, - and 0 after a click on the canvas); the middle button or Space+drag moves the view, and the zoom is kept while the program runs (#5146).
@@ -139,9 +141,9 @@ full, row-by-row status.
 - Object > Convert to Ellipse works on any closed shape (a curve, rectangle, polygon or star, an arc or pie), which becomes the ellipse of its box, and on open curves, which become an open arc from end to end through their middle (a straight line the half circle over it); before it did nothing unless the curve already ran round an ellipse (#5026).
 - Shape tool: deleting every node of a curve deletes the curve, instead of leaving an empty curve of no nodes at the page's origin (#5031).
 - Shape Generator: Make Pattern Fill no longer makes the pattern the default fill, so the rectangles, ellipses and other shapes drawn next are not filled with it; the pattern is offered first in the Fill pattern lists (#4901).
-- Shape Builder with Use Page: the page's edges cut only along the page, not on past its corners across objects and guideline rooms beside it (#5037).
+- merging overlapping parts with a drag with Use Page: the page's edges cut only along the page, not on past its corners across objects and guideline rooms beside it (#5037).
 - Variable outline: between width nodes along straight sides the edges run straight also when the nodes stand partway along the sides or the stretch passes a corner or the closing point of the shape; only nodes on the corners themselves were taken before, so the sides still bowed (#5065).
-- Shape Builder with Use Grid: the grid cuts off the page as on it, as far as the window shows; off the page an isometric or other angled grid had only some of its directions, so the parts had the wrong shape (#5038).
+- merging overlapping parts with a drag with Use Grid: the grid cuts off the page as on it, as far as the window shows; off the page an isometric or other angled grid had only some of its directions, so the parts had the wrong shape (#5038).
 - Show Grid draws the grid inside the page too: the page's white paper (added for merge modes in 0.57.0) covered it there (#5030).
 - Show Printable Area draws its dashed frame again: the page's white paper covered it (#5016).
 - Object > Transformations > Rotate (and Skew), from a button put on a bar, Alt+F8 or a key given to it, also turns on the rotate handles of the selection, so the command shows something even when the Transformations panel is already open on that page (#5196).
