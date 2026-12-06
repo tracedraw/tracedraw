@@ -1484,7 +1484,7 @@ impl App {
     pub fn reduce_selected_nodes(&mut self) {
         let tol = 0.3 / self.view.zoom.max(0.05) as f64;
         let ids: Vec<ShapeId> = if self.node_selection.is_empty() {
-            self.selection.clone()
+            self.node_targets()
         } else {
             let mut v: Vec<ShapeId> = self.node_selection.iter().map(|(id, _)| *id).collect();
             v.dedup();
@@ -1518,7 +1518,7 @@ impl App {
     /// any tool; one undo step. Run again, it halves the segments again.
     pub fn add_node_every_segment(&mut self) {
         let mut cmds = Vec::new();
-        for id in self.selection.clone() {
+        for id in self.node_targets() {
             let Some((path, closed, _)) = self.path_of(id) else {
                 continue;
             };
@@ -1538,7 +1538,7 @@ impl App {
 
     /// Whether Add Node to Every Segment has a curve to work on.
     pub fn can_add_node_every_segment(&self) -> bool {
-        self.selection.iter().any(|id| self.path_of(*id).is_some())
+        self.node_targets().iter().any(|id| self.path_of(*id).is_some())
     }
 
     /// Align Nodes: move the selected nodes onto a common horizontal and/or vertical.
@@ -2091,7 +2091,7 @@ impl App {
 
     pub fn close_selected_curves(&mut self) {
         let ids: Vec<ShapeId> = if self.node_selection.is_empty() {
-            self.selection.clone()
+            self.node_targets()
         } else {
             self.node_selection.iter().map(|(id, _)| *id).collect()
         };
@@ -2115,7 +2115,7 @@ impl App {
 
     pub fn reverse_selected_curves(&mut self) {
         let mut cmds = Vec::new();
-        for id in self.selection.clone() {
+        for id in self.node_targets() {
             if let Some((path, closed, _)) = self.path_of(id) {
                 cmds.push(Command::SetShapeKind {
                     shape: id,

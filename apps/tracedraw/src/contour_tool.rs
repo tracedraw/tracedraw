@@ -1164,3 +1164,61 @@ mod tests {
         assert_eq!((s.corners, s.accel_objects), (Join::Round, 1.0));
     }
 }
+
+#[cfg(test)]
+mod clip_frame_nodes_tests {
+    use super::*;
+    use crate::app::App;
+    use tracedraw_core::geometry::Rect;
+
+    fn frame_path(app: &App, clip: ShapeId) -> tracedraw_core::geometry::BezPath {
+        let f = app.doc().find_shape(clip).expect("clip frame");
+        let ShapeKind::ClipFrame { frame, .. } = &f.kind else {
+            panic!("a clip frame: {:?}", f.kind);
+        };
+        let ShapeKind::Path { path, .. } = &frame.kind else {
+            panic!("a curve: {:?}", frame.kind);
+        };
+        path.clone()
+    }
+
+    /// #5319: the frame Clip Into Contour makes is a curve, and with the
+    /// clip frame selected the Shape tool's curve commands reach it: Add
+    /// Node to Every Segment, Reverse, Select All Nodes and then Delete.
+    /// Before, they looked at the clip frame itself, which has no nodes,
+    /// and the property bar offered Convert to Curves instead.
+    #[test]
+    fn the_frame_of_clip_into_contour_takes_node_commands() {
+        let mut app = App::headless();
+        let id = app
+            .new_shape(ShapeKind::Rect {
+                rect: Rect::new(0.0, 0.0, 20.0, 20.0),
+                radius: 0.0,
+                corners: None,
+            })
+            .expect("square");
+        app.select(vec![id]);
+        app.contour.direction = ContourDirection::Outside;
+        app.add_contour();
+        app.clip_into_contour();
+        let clip = app.selection[0];
+        app.tool = crate::tools::Tool::Shape;
+        let target = app.node_target(clip);
+        assert_ne!(target, clip);
+        assert!(app.can_add_node_every_segment());
+        let before = frame_path(&app, clip).elements().len();
+        app.add_node_every_segment();
+        let more = frame_path(&app, clip);
+        assert!(more.elements().len() > before, "{more:?}");
+        app.reverse_selected_curves();
+        assert_ne!(frame_path(&app, clip), more, "reversed");
+        app.select_all_nodes();
+        let all = app.node_selection.len();
+        assert!(all > 4);
+        assert!(app.node_selection.iter().all(|(s, _)| *s == target));
+        app.node_selection.truncate(2);
+        app.delete_nodes_or_selection();
+        let left = tracedraw_core::nodes::nodes(&frame_path(&app, clip)).len();
+        assert_eq!(left, all - 2);
+    }
+}

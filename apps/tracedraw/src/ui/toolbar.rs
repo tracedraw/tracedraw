@@ -3586,7 +3586,10 @@ fn shape_tool_bar(app: &mut App, ui: &mut Ui) {
     }
     let has_nodes = !app.node_selection.is_empty();
     let two_nodes = app.node_selection.len() >= 2;
-    let has_curve = shapes
+    // A clip frame's curve is its frame, as the Shape tool shows its
+    // nodes: the curve buttons work on it too (#5319).
+    let has_curve = app
+        .shape_tool_shapes()
         .iter()
         .any(|s| matches!(s.kind, ShapeKind::Path { .. }));
     // Selection mode: rectangular or freehand marquee.

@@ -6,6 +6,7 @@ full, row-by-row status.
 
 ## Unreleased
 
+- Shape tool: with a clip frame selected (such as the one Clip Into Contour makes), Reduce Nodes, Select All Nodes, Add Node to Every Segment, Reverse, Close and the freehand node marquee work on its frame, and the bar no longer offers Convert to Curves for it (#5319).
 - .cdr: Object Data saved by other programs opens with each object (field names, text and number values, money formats); only TraceDraw's own data was read before (#5302).
 - .cdr: line spacing is written as the distance between baselines, so text whose font has short lines of its own (legacy Hindi fonts) no longer opens in other programs with its lines far apart (#5308).
 - Segment Delete: Close the curve on the bar (off by default) closes a closed outline that loses a stretch again with a straight line between its new ends, so it keeps its fill (#5301).
