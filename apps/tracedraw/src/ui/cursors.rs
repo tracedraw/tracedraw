@@ -44,6 +44,8 @@ pub enum ToolCursor {
     Bucket,
     /// Turning the selection (rotate mode, corner handles).
     Rotate,
+    /// Turning a standalone bitmap selection, in sixteenth-turn steps.
+    BitmapRotate(u8),
     /// Slanting the selection (rotate mode, side handles): sideways for
     /// the top and bottom handles, up and down for the others.
     Skew {
@@ -655,19 +657,14 @@ fn nib_px(mm: f64, zoom: f32) -> f32 {
 /// takes pointer bitmaps, see [`bitmap_pointers`]) hand the drawing to
 /// the system as the pointer.
 pub fn show(ctx: &egui::Context, cursor: ToolCursor, pos: Option<Pos2>) {
-    let icon = match cursor {
-        ToolCursor::System(icon) => icon,
-        // On a software adapter a drawn pointer trails the real one by a
-        // slow frame: the system's nearest instead (#616).
-        _ if crate::ui::software_renderer() => system_icon(cursor),
-        _ => egui::CursorIcon::None,
-    };
-    ctx.set_cursor_icon(icon);
-    if icon != egui::CursorIcon::None {
+    if let ToolCursor::System(icon) = cursor {
+        ctx.set_cursor_icon(icon);
         return;
     }
-    if bitmap_pointers() {
+    let software = crate::ui::software_renderer();
+    if (!software || matches!(cursor, ToolCursor::BitmapRotate(_))) && bitmap_pointers() {
         if let Some(image) = bitmap(cursor, ctx.pixels_per_point()) {
+            ctx.set_cursor_icon(egui::CursorIcon::None);
             // Given to the system at the end of the frame, unless
             // something asks for another pointer meanwhile
             // ([`finish_frame`]); nothing is painted.
@@ -683,6 +680,13 @@ pub fn show(ctx: &egui::Context, cursor: ToolCursor, pos: Option<Pos2>) {
             return;
         }
     }
+    // Software rendering can make a cursor painted in the window trail
+    // the pointer. A native bitmap still moves with the system pointer.
+    if software {
+        ctx.set_cursor_icon(system_icon(cursor));
+        return;
+    }
+    ctx.set_cursor_icon(egui::CursorIcon::None);
     if let Some(p) = pos {
         let painter = ctx.layer_painter(egui::LayerId::new(
             egui::Order::Tooltip,
@@ -972,7 +976,7 @@ pub fn system_icon(cursor: ToolCursor) -> egui::CursorIcon {
         ToolCursor::ZoomOut => C::ZoomOut,
         ToolCursor::Hand { closed: true } => C::Grabbing,
         ToolCursor::Hand { closed: false } => C::Grab,
-        ToolCursor::Rotate => C::AllScroll,
+        ToolCursor::Rotate | ToolCursor::BitmapRotate(_) => C::AllScroll,
         ToolCursor::Skew { horizontal: true } => C::ResizeHorizontal,
         ToolCursor::Skew { horizontal: false } => C::ResizeVertical,
         ToolCursor::DragMove { copy: true } => C::Copy,
@@ -1008,6 +1012,7 @@ pub fn paint(painter: &Painter, cursor: ToolCursor, p: Pos2) {
         ToolCursor::Pipette => pipette(painter, p),
         ToolCursor::Bucket => bucket(painter, p),
         ToolCursor::Rotate => rotate_arrows(painter, p),
+        ToolCursor::BitmapRotate(direction) => bitmap_rotate_arrows(painter, p, direction),
         ToolCursor::Skew { horizontal } => skew_arrows(painter, p, horizontal),
         ToolCursor::ShapeArrow(mark) => shape_arrow(painter, p, mark),
         ToolCursor::DragMove { copy } => drag_move(painter, p, copy),
@@ -1479,6 +1484,42 @@ fn rotate_arrows(painter: &Painter, c: Pos2) {
     painter.circle_filled(c, 1.3, INK);
 }
 
+const BITMAP_ROTATION_DIRECTIONS: i32 = 16;
+const BITMAP_ROTATION_STEP: f32 = std::f32::consts::TAU / BITMAP_ROTATION_DIRECTIONS as f32;
+
+/// Binning directions lets the native pointer use a small set of cached bitmaps.
+pub(crate) fn bitmap_rotation_cursor(outward: Vec2) -> ToolCursor {
+    let sector = (outward.angle() / BITMAP_ROTATION_STEP).round() as i32;
+    ToolCursor::BitmapRotate(sector.rem_euclid(BITMAP_ROTATION_DIRECTIONS) as u8)
+}
+
+/// A quarter-circle shaft and closed arrowheads, with the hot spot at the middle of the arc.
+fn bitmap_rotate_arrows(painter: &Painter, hot_spot: Pos2, direction: u8) {
+    use std::f32::consts::FRAC_PI_4;
+
+    let angle = f32::from(direction) * BITMAP_ROTATION_STEP;
+    let radial = |theta: f32| Vec2::new(theta.cos(), theta.sin());
+    let radius = 12.8;
+    let center = hot_spot - radial(angle) * radius;
+    let arc = (0..=12)
+        .map(|step| center + radial(angle + FRAC_PI_4 * (step as f32 / 6.0 - 1.0)) * radius)
+        .collect::<Vec<_>>();
+    let outline = Color32::from_gray(105);
+    painter.add(Shape::line(arc.clone(), Stroke::new(3.6, outline)));
+    painter.add(Shape::line(arc, Stroke::new(1.6, HALO)));
+    for end in [-1.0, 1.0] {
+        let normal = radial(angle + end * FRAC_PI_4);
+        let tangent = Vec2::new(-normal.y, normal.x) * end;
+        let base = center + normal * radius;
+        let shoulder = normal * (4.8 * end);
+        painter.add(Shape::convex_polygon(
+            vec![base + shoulder, base + tangent * 8.8, base - shoulder],
+            HALO,
+            Stroke::new(1.0, outline),
+        ));
+    }
+}
+
 /// Two half arrows going opposite ways along the slant: sideways for a
 /// horizontal skew, up and down for a vertical one.
 fn skew_arrows(painter: &Painter, c: Pos2, horizontal: bool) {
@@ -1894,6 +1935,7 @@ mod tests {
             ToolCursor::Pipette,
             ToolCursor::Bucket,
             ToolCursor::Rotate,
+            ToolCursor::BitmapRotate(14),
             ToolCursor::Skew { horizontal: false },
             ToolCursor::TargetArrow,
             ToolCursor::TableArrow { down: true },
@@ -2156,6 +2198,43 @@ mod tests {
         assert!(painted > 0);
     }
 
+    #[test]
+    fn bitmap_rotate_pointer_curves_inward_from_each_corner() {
+        for (x, y) in [(-1, -1), (1, -1), (1, 1), (-1, 1)] {
+            let cursor = bitmap_rotation_cursor(Vec2::new(x as f32, y as f32));
+            for scale in [1, 2] {
+                let image = bitmap(cursor, scale as f32).expect("directional cursor image");
+                assert!(pixel(&image, 0, 0)[3] > 0);
+                // The arc covers more of each axis on the side facing the box.
+                let [w, h] = image.size.map(i32::from);
+                let [hx, hy] = image.hotspot.map(i32::from);
+                let (left, right) = (hx, w - 1 - hx);
+                let (top, bottom) = (hy, h - 1 - hy);
+                assert!((left - right) * x >= scale);
+                assert!((top - bottom) * y >= scale);
+            }
+        }
+    }
+
+    #[test]
+    fn bitmap_rotation_cursor_has_white_triangles_with_gray_edges() {
+        let cursor = bitmap_rotation_cursor(egui::vec2(1.0, -1.0));
+        let image = bitmap(cursor, 2.0).expect("top-right rotation cursor");
+        // Both arrowheads extend past the arc and have a white interior between gray edges.
+        for ((x, y), edges) in [
+            ((-24, -7), [(-24, -14), (-24, -1)]),
+            ((7, 24), [(1, 24), (14, 24)]),
+        ] {
+            assert_eq!(pixel(&image, x, y), [255, 255, 255, 255]);
+            for (x, y) in edges {
+                let [red, green, blue, alpha] = pixel(&image, x, y);
+                assert_eq!(red, green);
+                assert_eq!(red, blue);
+                assert!((100..=150).contains(&red) && alpha >= 225);
+            }
+        }
+    }
+
     /// Every drawn pointer has a bitmap with its hot spot inside it, in
     /// the screen's pixels: twice as many on a screen of two pixels a
     /// point, with the hot spot twice as far in. A small nib has one of
@@ -2170,6 +2249,7 @@ mod tests {
             ToolCursor::Pipette,
             ToolCursor::Bucket,
             ToolCursor::Rotate,
+            ToolCursor::BitmapRotate(14),
             ToolCursor::Skew { horizontal: true },
             ToolCursor::Skew { horizontal: false },
             ToolCursor::ShapeArrow(ShapeMark::Nothing),

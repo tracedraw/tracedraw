@@ -7,6 +7,7 @@
 
 pub mod adjust;
 pub mod art;
+mod bitmap_adjustment;
 pub mod blur;
 pub mod camera;
 pub mod color;
@@ -241,6 +242,11 @@ pub fn spec(id: &str) -> Option<&'static EffectSpec> {
     catalog().find(|s| s.id == id)
 }
 
+/// Adjustment layers also have a few effects outside the Effects catalog.
+pub(crate) fn bitmap_adjustment_spec(id: &str) -> Option<&'static EffectSpec> {
+    bitmap_adjustment::spec(id).or_else(|| spec(id))
+}
+
 /// A new effect with its default settings.
 pub fn new_effect(id: &str) -> BitmapEffect {
     BitmapEffect {
@@ -253,18 +259,46 @@ pub fn new_effect(id: &str) -> BitmapEffect {
 /// The Bitmap Effects lens: run the visible effects over straight RGBA
 /// pixels in place (registered with the renderer at start-up).
 pub fn lens_effects(effects: &[BitmapEffect], width: u32, height: u32, rgba: &mut Vec<u8>) {
+    run_effects(effects, width, height, rgba, spec);
+}
+
+/// Run the visible effects of a standalone bitmap adjustment layer in order.
+pub(crate) fn bitmap_adjustment_effects(
+    effects: &[BitmapEffect],
+    width: u32,
+    height: u32,
+    rgba: &mut Vec<u8>,
+) {
+    run_effects(effects, width, height, rgba, bitmap_adjustment_spec);
+}
+
+fn run_effects(
+    effects: &[BitmapEffect],
+    width: u32,
+    height: u32,
+    rgba: &mut Vec<u8>,
+    lookup: impl Fn(&str) -> Option<&'static EffectSpec>,
+) {
     let Some(mut img) = RgbaImage::from_raw(width, height, std::mem::take(rgba)) else {
         return;
     };
-    for e in effects.iter().filter(|e| e.visible) {
-        img = apply_effect(&img, e);
+    for effect in effects.iter().filter(|effect| effect.visible) {
+        img = apply_with_spec(&img, effect, lookup(&effect.id));
     }
     *rgba = img.into_raw();
 }
 
 /// Run one effect (unknown ones leave the image as it is).
 pub fn apply_effect(img: &RgbaImage, e: &BitmapEffect) -> RgbaImage {
-    match spec(&e.id) {
+    apply_with_spec(img, e, spec(&e.id))
+}
+
+pub(crate) fn apply_bitmap_adjustment(img: &RgbaImage, effect: &BitmapEffect) -> RgbaImage {
+    apply_with_spec(img, effect, bitmap_adjustment_spec(&effect.id))
+}
+
+fn apply_with_spec(img: &RgbaImage, e: &BitmapEffect, effect: Option<&EffectSpec>) -> RgbaImage {
+    match effect {
         Some(s) => {
             let p = P {
                 spec: s,

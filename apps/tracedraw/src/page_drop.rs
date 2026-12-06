@@ -113,6 +113,9 @@ impl App {
         let mut to: Vec<(LayerId, Vec<ShapeId>)> = Vec::new();
         for l in self.doc().all_layers() {
             for s in l.shapes.iter().filter(|s| self.selection.contains(&s.id)) {
+                if self.bitmap_layer_is_locked(s.id, crate::bitmap_layer_locks::Lock::Page) {
+                    continue;
+                }
                 let goes = self.layer_beside_page(l.id, s.bounds());
                 if goes == l.id {
                     continue;
@@ -149,7 +152,11 @@ impl App {
     /// selected. False when nothing went (no selection, the page has no
     /// unlocked layer, it is the current page).
     pub fn send_selection_to_page(&mut self, idx: usize, copy: bool) -> bool {
-        if self.selection.is_empty() || idx == self.page_index() {
+        if self.selection.is_empty()
+            || idx == self.page_index()
+            || self.bitmap_selection_is_locked(crate::bitmap_layer_locks::Lock::Page)
+            || self.bitmap_selection_is_locked(crate::bitmap_layer_locks::Lock::Position)
+        {
             return false;
         }
         let Some(layer) = self.page_drop_layer(idx) else {
@@ -193,6 +200,10 @@ impl App {
             self.end_page_drag_group();
             self.page_tab_hover = hover;
             self.track_page_tab_color_drag(time);
+            return;
+        }
+        if self.bitmap_selection_is_locked(crate::bitmap_layer_locks::Lock::Page) {
+            self.page_tab_hover = None;
             return;
         }
         self.page_drag_ctrl = ctrl;

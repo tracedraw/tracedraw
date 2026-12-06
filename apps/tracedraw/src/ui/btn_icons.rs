@@ -15,6 +15,7 @@ use crate::theme::Tokens;
 use crate::tools::Tool;
 use crate::ui::icons::Action;
 use crate::ui::menu_glyphs::Glyph;
+use crate::ui::pixel_layers::LayerIcon;
 use crate::ui::propbar::Pic;
 use egui::{epaint, Atom, Color32, Id, Painter, Pos2, Rect, Response, Stroke, Ui, Vec2, Widget};
 
@@ -123,6 +124,7 @@ pub enum Src {
     Pic(Pic),
     Action(Action),
     Glyph(Glyph),
+    Layer(LayerIcon),
     /// The fill kinds' pictures of the Properties docker (0 = none ...
     /// 6 = procedural).
     Fill(usize),
@@ -521,7 +523,14 @@ fn exact(key: &str) -> Option<Src> {
         "pixel.opt.clone_source" => Src::Pic(Pic::MirrorH),
         "pixel.sel.fill" => Src::Tool(Tool::InteractiveFill),
         "pixel.sel.save" => Src::Action(Action::Save),
+        "pixel.sel.load" => Src::B(B::Bookmark),
         "pixel.sel.quick_mask" => Src::B(B::Mask),
+        "pixel.mask.invert" => Src::Layer(LayerIcon::InvertMask),
+        "pixel.mask.apply" => Src::Layer(LayerIcon::ApplyMask),
+        "pixel.mask.delete" => Src::Layer(LayerIcon::DeleteMask),
+        "pixel.layer.adjustment" => Src::Layer(LayerIcon::Adjustment),
+        "bitmap.layers.style_title" => Src::Layer(LayerIcon::Style),
+        "bitmap.properties.edit" => Src::Action(Action::Options),
         "pixel.red_eye" => Src::B(B::Eye),
         "pixel.content_fill" => Src::B(B::Wand),
         "pixel.light.add" | "pixel.light.remove" | "pixel.light.clear" | "pixel.light.fill" => {
@@ -765,6 +774,10 @@ pub fn draw(painter: &Painter, r: Rect, key: &str, color: Color32) -> bool {
         }
         Src::Glyph(g) => {
             crate::ui::menu_glyphs::draw(painter, r, g, color);
+            true
+        }
+        Src::Layer(icon) => {
+            crate::ui::pixel_layers::draw_icon(painter, r, icon, color);
             true
         }
         Src::Fill(i) => {

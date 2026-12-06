@@ -2,6 +2,7 @@
 //! transformations, lock, combine, bitmap import.
 
 use crate::app::App;
+use crate::bitmap_paint_bounds::{self, AlphaBounds, PixelBounds};
 use tracedraw_core::{
     document::{Shape, ShapeKind},
     geometry::{Affine, Point, Rect, Vec2},
@@ -9,17 +10,38 @@ use tracedraw_core::{
 };
 
 /// A bitmap prepared without touching the document, including its PNG encoding.
+#[derive(Clone)]
 pub(crate) struct PreparedImage {
-    pub png: Vec<u8>,
+    pub png: tracedraw_core::SharedBytes,
     pub width: u32,
     pub height: u32,
+    pub paint_bounds: Option<AlphaBounds<PixelBounds>>,
 }
 
 impl PreparedImage {
     pub(crate) fn encode(img: image::RgbaImage) -> Result<Self, String> {
         let (width, height) = img.dimensions();
         let png = crate::bitmap_fx::encode(&img).ok_or_else(|| "PNG encode failed".to_string())?;
-        Ok(Self { png, width, height })
+        Ok(Self {
+            png: png.into(),
+            width,
+            height,
+            paint_bounds: None,
+        })
+    }
+
+    pub(crate) fn encode_for_bitmap(img: image::RgbaImage) -> Result<Self, String> {
+        let bounds =
+            bitmap_paint_bounds::classify(img.dimensions(), bitmap_paint_bounds::occupied(&img));
+        let mut image = Self::encode(img)?;
+        image.paint_bounds = Some(bounds);
+        Ok(image)
+    }
+
+    pub(crate) fn remember_bitmap_bounds(&self) {
+        if let Some(bounds) = self.paint_bounds {
+            bitmap_paint_bounds::remember(&self.png, (self.width, self.height), bounds);
+        }
     }
 }
 
@@ -2074,7 +2096,12 @@ impl App {
         name: Option<String>,
         dpi: Option<(f64, f64)>,
     ) -> Option<tracedraw_core::ShapeId> {
-        let image = match PreparedImage::encode(img) {
+        let prepared = if self.editor == crate::app::EditorKind::Bitmap {
+            PreparedImage::encode_for_bitmap(img)
+        } else {
+            PreparedImage::encode(img)
+        };
+        let image = match prepared {
             Ok(image) => image,
             Err(error) => {
                 self.status = crate::i18n::trf("status.could_not_encode_image", &[("e", &error)]);
@@ -2101,18 +2128,17 @@ impl App {
         name: Option<String>,
         dpi: Option<(f64, f64)>,
     ) -> Option<tracedraw_core::ShapeId> {
+        let layer = self.active_layer()?;
         let image = PreparedImage {
-            png,
+            png: png.into(),
             width: w,
             height: h,
+            paint_bounds: None,
         };
-        self.place_prepared_image(
-            image,
-            name,
-            dpi,
-            self.page_rect().center(),
-            self.active_layer()?,
-        )
+        if self.editor == crate::app::EditorKind::Bitmap {
+            bitmap_paint_bounds::remember_png(&image.png, (w, h));
+        }
+        self.place_prepared_image(image, name, dpi, self.page_rect().center(), layer)
     }
 
     /// Commit an already encoded image at its final centre in one undo step.
@@ -2124,10 +2150,14 @@ impl App {
         center: Point,
         layer: tracedraw_core::LayerId,
     ) -> Option<tracedraw_core::ShapeId> {
+        if self.editor == crate::app::EditorKind::Bitmap {
+            image.remember_bitmap_bounds();
+        }
         let PreparedImage {
             png,
             width: w,
             height: h,
+            ..
         } = image;
         let (dpi_x, dpi_y) =
             dpi.unwrap_or((crate::image_dpi::DEFAULT_DPI, crate::image_dpi::DEFAULT_DPI));
@@ -2147,7 +2177,7 @@ impl App {
                 rect,
                 width_px: w,
                 height_px: h,
-                png: png.into(),
+                png,
                 fx: None,
             },
         );

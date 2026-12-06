@@ -718,10 +718,14 @@ const CHECKER_CELL: f32 = 8.0;
 /// textured rectangle however large the view (the view is redrawn every
 /// frame).
 pub fn checkerboard(p: &Painter, r: Rect) {
+    checkerboard_with_gray(p, r, 0xE6);
+}
+
+pub(crate) fn checkerboard_with_gray(p: &Painter, r: Rect, gray: u8) {
     if r.width() <= 0.0 || r.height() <= 0.0 {
         return;
     }
-    let tex = checker_texture(p.ctx());
+    let tex = checker_texture(p.ctx(), gray);
     let uv = Rect::from_min_max(
         Pos2::ZERO,
         Pos2::new(
@@ -733,15 +737,14 @@ pub fn checkerboard(p: &Painter, r: Rect) {
 }
 
 /// The checkerboard's texture, loaded on first use and kept.
-fn checker_texture(ctx: &Context) -> egui::TextureHandle {
-    let id = egui::Id::new("preview_checkerboard");
+fn checker_texture(ctx: &Context, gray: u8) -> egui::TextureHandle {
+    let id = egui::Id::new(("preview_checkerboard", gray));
     if let Some(t) = ctx.data(|d| d.get_temp::<egui::TextureHandle>(id)) {
         return t;
     }
-    let (l, d) = (255u8, 0xE6u8);
-    let px = |v: u8| [v, v, v, 255];
-    let rgba: Vec<u8> = [px(l), px(d), px(d), px(l)].concat();
-    let img = egui::ColorImage::from_rgba_unmultiplied([2, 2], &rgba);
+    let light = Color32::WHITE;
+    let dark = Color32::from_gray(gray);
+    let img = egui::ColorImage::new([2, 2], vec![light, dark, dark, light]);
     let t = ctx.load_texture(
         "preview_checkerboard",
         img,

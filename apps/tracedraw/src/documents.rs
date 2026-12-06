@@ -21,11 +21,15 @@
 //! copied and an edit made in one window is what every other window of
 //! the drawing shows.
 
-use crate::app::{App, Drag, PageNumberSettings};
+use crate::app::{App, Drag, EditorKind, PageNumberSettings};
+use crate::ui::dialogs::Dialog;
 use crate::view::View;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 use tracedraw_core::{Document, Engine, PageId, ShapeId};
+
+/// The document metadata that identifies a standalone bitmap drawing.
+pub(crate) const BITMAP_EDITOR_DATA: (&str, &str) = ("tracedraw.editor", "bitmap");
 
 /// Source of the ids that tell open drawings apart.
 static NEXT_DRAWING: AtomicU64 = AtomicU64::new(1);
@@ -37,6 +41,12 @@ pub struct DocSlot {
     /// The window's number among its drawing's windows (from 1), shown
     /// as "name:n" while the drawing has more than one.
     pub window: u32,
+    /// The editor used by this document window.
+    pub editor: crate::app::EditorKind,
+    /// A standalone bitmap session kept with this window between tab switches.
+    pub(crate) parked_bitmap: Option<Box<crate::pixel_edit_app::PixelEdit>>,
+    /// Original picture edit awaiting a flatten decision in this drawing.
+    parked_vector_picture: Option<(Box<crate::pixel_edit_app::PixelEdit>, bool)>,
     /// This slot keeps the drawing part for all of the drawing's windows
     /// (none of them is the active one).
     pub holds: bool,
@@ -88,6 +98,9 @@ impl Default for DocSlot {
         DocSlot {
             drawing: NEXT_DRAWING.fetch_add(1, Ordering::Relaxed),
             window: 1,
+            editor: crate::app::EditorKind::Vector,
+            parked_bitmap: None,
+            parked_vector_picture: None,
             holds: false,
             engine: Engine::default(),
             page: None,
@@ -116,10 +129,27 @@ impl Default for DocSlot {
     }
 }
 
+impl DocSlot {
+    pub(crate) fn has_unsaved_changes(&self) -> bool {
+        self.engine.is_dirty()
+            || self.parked_bitmap.as_ref().is_some_and(|edit| edit.changed)
+            || self.parked_vector_picture.is_some()
+    }
+}
+
 impl App {
     /// True when at least one drawing is open (not only the Welcome Screen).
     pub fn has_document(&self) -> bool {
         !self.docs.is_empty()
+    }
+
+    /// The editor shown by document window `i`.
+    pub fn editor_kind(&self, i: usize) -> crate::app::EditorKind {
+        if i == self.active_doc {
+            self.editor
+        } else {
+            self.docs.get(i).map(|slot| slot.editor).unwrap_or_default()
+        }
     }
 
     /// Swap the window part of the active fields with slot `i`.
@@ -129,6 +159,7 @@ impl App {
         };
         let page = slot.page.unwrap_or(self.page);
         slot.page = Some(self.page);
+        std::mem::swap(&mut self.editor, &mut slot.editor);
         self.page = page;
         std::mem::swap(&mut self.view, &mut slot.view);
         std::mem::swap(&mut self.selection, &mut slot.selection);
@@ -243,6 +274,9 @@ impl App {
     /// [`App::end_peek`] with the returned value puts everything back.
     pub(crate) fn peek(&mut self, i: usize) -> Option<usize> {
         self.swap_window(i);
+        if let Some(slot) = self.docs.get_mut(i) {
+            std::mem::swap(&mut self.pixel_edit, &mut slot.parked_bitmap);
+        }
         let holder = self.holder(i);
         if let Some(h) = holder {
             self.swap_drawing(h);
@@ -257,11 +291,50 @@ impl App {
             self.swap_drawing(h);
         }
         self.swap_window(i);
+        if let Some(slot) = self.docs.get_mut(i) {
+            std::mem::swap(&mut self.pixel_edit, &mut slot.parked_bitmap);
+        }
+    }
+
+    /// Restore the vector tool once a vector document becomes active again.
+    pub(crate) fn restore_vector_tools(&mut self) {
+        if self.editor == crate::app::EditorKind::Vector {
+            if let Some((tool, previous, zoom_once)) = self.vector_tools.take() {
+                self.tool = tool;
+                self.previous_tool = previous;
+                self.zoom_one_shot = zoom_once;
+            }
+        }
+    }
+
+    fn resume_vector_picture(&mut self) {
+        if self.editor != EditorKind::Vector {
+            return;
+        }
+        let Some(drawing) = self.docs.get(self.active_doc).map(|slot| slot.drawing) else {
+            return;
+        };
+        let pending = self
+            .docs
+            .iter_mut()
+            .filter(|slot| slot.drawing == drawing)
+            .find_map(|slot| slot.parked_vector_picture.take());
+        if let Some((edit, dont_ask)) = pending {
+            self.pixel_edit = Some(edit);
+            crate::ui::pixel_mode::enter(self);
+            self.dialog = Dialog::ConfirmPixelFlatten { dont_ask };
+        }
+    }
+
+    pub(crate) fn vector_picture_flatten_pending(&self) -> bool {
+        self.editor == EditorKind::Vector
+            && self.pixel_edit.is_some()
+            && matches!(self.dialog, Dialog::ConfirmPixelFlatten { .. })
     }
 
     /// Drop the in-progress interactions of the drawing being left: they
     /// refer to its objects.
-    fn end_transient_editing(&mut self) {
+    fn end_transient_editing(&mut self, next_editor: EditorKind) {
         // Time counted for the drawing being left belongs to it.
         self.flush_tracked_time();
         // Every level of clip frames inside clip frames (#4110).
@@ -277,8 +350,29 @@ impl App {
         if self.symmetry_edit.is_some() {
             self.finish_symmetry_edit();
         }
-        // A picture being edited keeps what was done to it.
-        if self.pixel_edit.is_some() {
+        // A bitmap session still here must finish against the current drawing.
+        if self.editor == EditorKind::Bitmap {
+            self.finish_bitmap_workspace_edit();
+        } else if next_editor == EditorKind::Bitmap && self.pixel_edit.is_some() {
+            // A background file open can reach here even though the picture
+            // editor hides the tabs. Keep its decision with the source drawing.
+            let dialog = std::mem::replace(&mut self.dialog, Dialog::None);
+            self.finish_pixel_edit();
+            if self.vector_picture_flatten_pending() {
+                if let Some(mut edit) = self.pixel_edit.take() {
+                    crate::ui::pixel_mode::leave(self, &edit);
+                    edit.main_dockers = None;
+                    if let Some(slot) = self.docs.get_mut(self.active_doc) {
+                        let dont_ask = matches!(dialog, Dialog::ConfirmPixelFlatten { dont_ask: true });
+                        slot.parked_vector_picture = Some((edit, dont_ask));
+                    }
+                }
+            }
+            self.dialog = match dialog {
+                Dialog::ConfirmPixelFlatten { .. } => Dialog::None,
+                other => other,
+            };
+        } else {
             self.finish_pixel_edit();
         }
         self.drag = Drag::None;
@@ -322,12 +416,25 @@ impl App {
         self.navigator_tex = None;
         self.repeatables.clear();
         self.flyout_open = None;
-        self.raster.borrow_mut().invalidate();
+        self.raster.borrow_mut().pause();
+        for raster in self.page_rasters.get_mut().values_mut() {
+            raster.pause();
+        }
     }
 
     /// Open `doc` in a new tab after the others and make it active.
     pub fn open_document(&mut self, doc: Document, file: Option<PathBuf>) {
-        self.end_transient_editing();
+        let bitmap = doc
+            .data
+            .iter()
+            .any(|(key, value)| (key.as_str(), value.as_str()) == BITMAP_EDITOR_DATA);
+        let editor = if bitmap {
+            EditorKind::Bitmap
+        } else {
+            EditorKind::Vector
+        };
+        self.park_bitmap_workspace();
+        self.end_transient_editing(editor);
         // A new drawing starts in the units in use.
         let units = self.units;
         if self.has_document() {
@@ -335,6 +442,7 @@ impl App {
             self.park_active();
         }
         self.page = doc.pages.first().map(|p| p.id).unwrap_or(self.page);
+        self.editor = EditorKind::Vector;
         self.add_carried_fonts(&doc.fonts);
         self.engine = Engine::new(doc);
         self.engine
@@ -363,6 +471,11 @@ impl App {
         self.docs.push(DocSlot::default());
         self.active_doc = self.docs.len() - 1;
         self.show_welcome = false;
+        if bitmap {
+            self.open_bitmap_editor();
+        } else {
+            self.restore_vector_tools();
+        }
         // On a phone an open docker is a sheet over the whole room beside
         // its tab strip, so a drawing opened or started behind it seemed
         // not to open at all (#3735): the drawing comes in front, and the
@@ -471,10 +584,14 @@ impl App {
         if i == self.active_doc {
             return;
         }
-        self.end_transient_editing();
+        self.park_bitmap_workspace();
+        self.end_transient_editing(self.editor_kind(i));
         self.park_active();
         self.unpark(i);
         self.active_doc = i;
+        self.ensure_bitmap_editor();
+        self.restore_vector_tools();
+        self.resume_vector_picture();
         // The status bar's message was about the other drawing (#1128).
         self.status.clear();
     }
@@ -508,7 +625,7 @@ impl App {
         if !self.has_document() {
             return;
         }
-        self.end_transient_editing();
+        self.end_transient_editing(self.editor);
         let a = self.active_doc.min(self.docs.len() - 1);
         self.active_doc = a;
         let drawing = self.docs[a].drawing;
@@ -530,6 +647,7 @@ impl App {
         let slot = DocSlot {
             drawing,
             window,
+            editor: self.editor,
             page: Some(self.page),
             view: self.view,
             selection: self.selection.clone(),
@@ -543,6 +661,7 @@ impl App {
         self.docs.insert(at, slot);
         self.unpark(at);
         self.active_doc = at;
+        self.ensure_bitmap_editor();
         self.show_welcome = false;
     }
 
@@ -584,12 +703,20 @@ impl App {
         if !self.has_document() {
             return;
         }
-        self.end_transient_editing();
         let i = self.active_doc.min(self.docs.len() - 1);
+        let next = self
+            .docs
+            .get(i + 1)
+            .or_else(|| i.checked_sub(1).and_then(|j| self.docs.get(j)));
+        let next_editor = next.map_or(EditorKind::Vector, |slot| slot.editor);
+        self.end_transient_editing(next_editor);
         if let Some(j) = self.twin(i) {
             // The drawing stays, with its other window.
             self.swap_drawing(j);
             self.docs[j].holds = true;
+            if let Some(pending) = self.docs[i].parked_vector_picture.take() {
+                self.docs[j].parked_vector_picture = Some(pending);
+            }
         }
         let drawing = self.docs.remove(i).drawing;
         // The drawing's other windows are numbered again from 1, in tab
@@ -601,6 +728,7 @@ impl App {
         }
         // The fields hold the closed window (and drawing): drop them.
         self.engine = Engine::default();
+        self.editor = crate::app::EditorKind::Vector;
         self.page = self.engine.document().pages[0].id;
         self.selection.clear();
         self.file = None;
@@ -627,11 +755,15 @@ impl App {
             // The Welcome Screen comes back unless its tab was closed:
             // then the workspace stays empty.
             self.show_welcome = !self.settings.welcome_tab_closed;
+            self.restore_vector_tools();
             return;
         }
         let next = i.min(self.docs.len() - 1);
         self.unpark(next);
         self.active_doc = next;
+        self.ensure_bitmap_editor();
+        self.restore_vector_tools();
+        self.resume_vector_picture();
     }
 
     /// Tab label of window `i`: its drawing's name, then ":n" (the
@@ -665,7 +797,7 @@ impl App {
             .as_ref()
             .and_then(|p| p.file_stem().map(|s| s.to_string_lossy().to_string()))
             .unwrap_or_else(|| slot.engine.document().title.clone());
-        if slot.engine.is_dirty() {
+        if slot.has_unsaved_changes() {
             format!("{name}*")
         } else {
             name
@@ -685,14 +817,43 @@ impl App {
         })
     }
 
+    /// An active bitmap edit can hold changes before the document sees them.
+    pub(crate) fn active_document_dirty(&self) -> bool {
+        self.engine.is_dirty()
+            || (self.editor == crate::app::EditorKind::Bitmap
+                && self
+                    .pixel_edit
+                    .as_ref()
+                    .is_some_and(|pe| pe.changed || pe.warp.is_some()))
+    }
+
+    /// Store standalone artwork before a file operation, keeping its tools available.
+    pub(crate) fn commit_bitmap_workspace_for_file(&mut self) {
+        if self.editor != crate::app::EditorKind::Bitmap {
+            return;
+        }
+        self.finish_bitmap_free_transform(true);
+        let tool = if self.bitmap_object_mode() {
+            None
+        } else {
+            let tool = self.pixel_edit.as_ref().map(|edit| edit.tool);
+            self.finish_bitmap_workspace_edit();
+            tool
+        };
+        self.ensure_bitmap_editor();
+        if let Some(tool) = tool {
+            self.set_bitmap_pixel_tool(tool);
+        }
+    }
+
     /// Indices of the open drawings with unsaved changes.
     pub fn dirty_documents(&self) -> Vec<usize> {
         (0..self.docs.len())
             .filter(|&i| {
                 if i == self.active_doc {
-                    self.engine.is_dirty()
+                    self.active_document_dirty()
                 } else {
-                    self.docs[i].engine.is_dirty()
+                    self.docs[i].has_unsaved_changes()
                 }
             })
             .collect()
@@ -703,6 +864,11 @@ impl App {
     pub fn close_all_documents(&mut self) {
         self.closing_all = true;
         while self.has_document() {
+            if self.vector_picture_flatten_pending() {
+                self.after_close_question(false);
+                return;
+            }
+            self.commit_bitmap_workspace_for_file();
             // One of several windows of a drawing closes without asking.
             if self.engine.is_dirty() && !self.has_twin(self.active_doc) {
                 self.show_welcome = false;
@@ -721,6 +887,10 @@ impl App {
     /// File > Exit and the window's close button: ask about every drawing
     /// with unsaved changes, then quit.
     pub fn request_exit(&mut self) {
+        if self.vector_picture_flatten_pending() {
+            return;
+        }
+        self.commit_bitmap_workspace_for_file();
         if self.dirty_documents().is_empty() {
             self.quit_now = true;
             return;
@@ -763,9 +933,26 @@ impl App {
     /// other pages, their comments and the work time stay behind.
     pub fn duplicate_page_to_new_document(&mut self) {
         let page = self.page;
-        let mut doc = self.doc().clone();
-        let Some(index) = doc.pages.iter().position(|p| p.id == page) else {
+        let Some(index) = self.doc().pages.iter().position(|p| p.id == page) else {
             return;
+        };
+        // Keep ordinary pixel edits and their undo history in the source tab.
+        // Gestures that depend on pointer release finish before the copy.
+        self.park_bitmap_workspace();
+        self.finish_bitmap_page_edit();
+        let edit = self
+            .docs
+            .get(self.active_doc)
+            .and_then(|slot| slot.parked_bitmap.as_deref());
+        let mut doc = if let Some(snapshot) = edit.and_then(|edit| edit.bitmap_backup_snapshot()) {
+            let Some(doc) = snapshot.document(self.doc()) else {
+                self.ensure_bitmap_editor();
+                self.status = crate::i18n::tr("pixel.status.unreadable");
+                return;
+            };
+            doc
+        } else {
+            self.doc().clone()
         };
         if doc.master.iter().any(|l| l.page_range.is_some()) {
             doc = doc.with_master_layers_on_pages(&[index]);
@@ -1201,6 +1388,379 @@ mod tests {
     }
 
     #[test]
+    fn switching_bitmap_tabs_keeps_the_pixels_and_layers_in_the_original_drawing() {
+        use crate::app::EditorKind;
+
+        let mut app = App::headless();
+        let vector = app.active_doc;
+        let vector_engine = app.engine.instance();
+        let mut state = crate::new_document::NewDocState::from_settings(
+            &app.settings.new_document,
+            app.peek_untitled_name(),
+        );
+        state.editor = EditorKind::Bitmap;
+        crate::new_document::create(&mut app, &state);
+        let bitmap = app.active_doc;
+        app.settings.pixel_keep_layers = false;
+        app.settings.pixel_save_layers = false;
+        app.settings.warnings.pixel_flatten = true;
+
+        let original = image::RgbaImage::from_pixel(2, 2, image::Rgba([120, 0, 0, 255]));
+        assert!(app.insert_bitmap_picture(original, None));
+        let picture = app.selection[0];
+        assert!(app.open_bitmap_pixel_target(picture));
+        app.pixel_edit
+            .as_mut()
+            .expect("editing picture")
+            .open_bitmap_contents();
+        app.engine.mark_saved();
+        let stored = app.engine.revision();
+        app.choose_bitmap_tool(crate::pixel_edit::PixelTool::Brush);
+        let color = image::Rgba([0, 90, 170, 255]);
+        assert!(app.insert_bitmap_picture(image::RgbaImage::from_pixel(2, 2, color), None));
+        let session = app.pixel_edit.as_ref().expect("editing picture").session;
+
+        app.switch_document(vector);
+        assert_eq!(app.engine.instance(), vector_engine);
+        assert_eq!(app.editor, EditorKind::Vector);
+        assert!(app.pixel_edit.is_none());
+        assert!(matches!(app.dialog, crate::ui::dialogs::Dialog::None));
+        assert_eq!(
+            app.tab_engine(bitmap).expect("bitmap drawing").revision(),
+            stored
+        );
+        assert!(app.drawing_title(bitmap).ends_with('*'));
+        assert!(app.dirty_documents().contains(&bitmap));
+
+        app.switch_document(bitmap);
+        let edit = app.pixel_edit.as_mut().expect("original picture");
+        assert_eq!(edit.session, session);
+        assert_eq!(edit.shape, picture);
+        assert_eq!(edit.tool, crate::pixel_edit::PixelTool::Brush);
+        assert_eq!(edit.pi.layers.len(), 2);
+        assert_eq!(*edit.pi.img.get_pixel(0, 0), color);
+        edit.undo();
+        assert_eq!(edit.pi.layers.len(), 1);
+        assert_eq!(*edit.pi.img.get_pixel(0, 0), image::Rgba([120, 0, 0, 255]));
+        assert!(!app.active_document_dirty());
+        app.pixel_edit.as_mut().expect("editable picture").redo();
+        assert!(app.active_document_dirty());
+
+        // A second window shares the committed drawing, including these layers.
+        app.new_window();
+        assert!(app.bitmap_object_mode());
+        assert!(app.open_bitmap_pixel_target(picture));
+        let edit = app.pixel_edit.as_mut().expect("shared picture");
+        assert_eq!(edit.pi.layers.len(), 2);
+        assert_eq!(*edit.pi.img.get_pixel(0, 0), color);
+        assert!(edit.apply(false, |pi| {
+            pi.img.put_pixel(1, 1, image::Rgba([90, 40, 30, 255]));
+            Some([1, 1, 2, 2])
+        }));
+        app.switch_document(bitmap);
+        assert!(app.open_bitmap_pixel_target(picture));
+        let edit = app.pixel_edit.as_ref().expect("original window");
+        assert_eq!(*edit.pi.img.get_pixel(1, 1), image::Rgba([90, 40, 30, 255]));
+    }
+
+    #[test]
+    #[ignore = "measures 4096 by 4096 bitmap writeback on a document switch"]
+    fn frame_times_for_switching_from_an_edited_bitmap() {
+        use crate::app::EditorKind;
+        use image::{Rgba, RgbaImage};
+        use std::time::Instant;
+
+        const SIDE: u32 = 4096;
+        let sample = |layer: u32| {
+            RgbaImage::from_fn(SIDE, SIDE, |x, y| {
+                let noise = (x ^ (y + layer * 41)).wrapping_mul(0x045d_9f3b);
+                let grain = (noise >> 29) as u8;
+                Rgba([
+                    ((x + y) / 32 + layer * 17) as u8 ^ grain,
+                    ((x * 3 + y) / 64) as u8 ^ grain,
+                    ((y * 3 + x) / 64 + layer * 21) as u8 ^ grain,
+                    if layer == 0 { 255 } else { 64 + (x / 32) as u8 },
+                ])
+            })
+        };
+        let changed = Rgba([247, 29, 113, 216]);
+
+        for layers in [1, 3] {
+            let mut times = Vec::new();
+            let mut return_times = Vec::new();
+            for pass in 0..=3 {
+                let mut app = App::headless();
+                let vector = app.active_doc;
+                let mut state = crate::new_document::NewDocState::from_settings(
+                    &app.settings.new_document,
+                    app.peek_untitled_name(),
+                );
+                state.editor = EditorKind::Bitmap;
+                crate::new_document::create(&mut app, &state);
+                let bitmap = app.active_doc;
+                assert!(app.insert_bitmap_picture(sample(0), None));
+                let picture = app.selection[0];
+                assert!(app.open_bitmap_pixel_target(picture));
+                let edit = app.pixel_edit.as_mut().expect("picture open for editing");
+                for layer in 1..layers {
+                    edit.pi.insert_layer(format!("Layer {layer}"), sample(layer));
+                }
+                let center = SIDE / 2;
+                assert!(edit.apply(false, |pi| {
+                    pi.img.put_pixel(center, center, changed);
+                    Some([center, center, center + 1, center + 1])
+                }));
+
+                let started = Instant::now();
+                app.switch_document(vector);
+                let ms = started.elapsed().as_secs_f64() * 1000.0;
+
+                assert_eq!(app.editor, EditorKind::Vector);
+                assert!(app.pixel_edit.is_none());
+                let returning = Instant::now();
+                app.switch_document(bitmap);
+                let return_ms = returning.elapsed().as_secs_f64() * 1000.0;
+                assert!(app.open_bitmap_pixel_target(picture));
+                let saved = &app.pixel_edit.as_ref().expect("picture reopened").pi;
+                assert_eq!(saved.layers.len(), layers as usize);
+                assert_eq!(*saved.img.get_pixel(center, center), changed);
+                if pass == 3 && saved.is_layered() {
+                    // Time the individual writeback operations after both switches.
+                    let start = Instant::now();
+                    let composite = saved.composite();
+                    let blended = Instant::now();
+                    let png = crate::bitmap_fx::encode(&composite).expect("composite PNG");
+                    let encoded = Instant::now();
+                    let mut cache = crate::pixel_keep::KeptLayers::default();
+                    cache.keep(picture, &png, saved);
+                    let cached = Instant::now();
+                    let data = crate::pixel_keep::save(saved, &png).expect("layer data");
+                    let persisted = Instant::now();
+                    std::hint::black_box((data, cache));
+                    let ms = |duration: std::time::Duration| duration.as_secs_f64() * 1000.0;
+                    eprintln!(
+                        "{layers} layer(s), writeback sample (ms): composite {:.2}, PNG {:.2}, keep layers {:.2}, serialize layers {:.2}",
+                        ms(blended - start), ms(encoded - blended),
+                        ms(cached - encoded), ms(persisted - cached),
+                    );
+                }
+                eprintln!("{layers} layer(s), run {pass}: out {ms:.3} ms, back {return_ms:.3} ms");
+                if pass != 0 {
+                    times.push(ms);
+                    return_times.push(return_ms);
+                }
+            }
+            times.sort_by(f64::total_cmp);
+            return_times.sort_by(f64::total_cmp);
+            eprintln!(
+                "{layers} layer(s), medians: out {:.3} ms {times:.3?}, back {:.3} ms {return_times:.3?}",
+                times[1], return_times[1]
+            );
+        }
+    }
+
+    #[test]
+    fn switching_or_closing_a_bitmap_tab_restores_the_vector_tool() {
+        use crate::app::EditorKind;
+        use crate::tools::Tool;
+
+        let mut app = App::headless();
+        let vector = app.active_doc;
+        app.set_tool(Tool::Pen);
+        let mut state = crate::new_document::NewDocState::from_settings(
+            &app.settings.new_document,
+            "Bitmap".into(),
+        );
+        state.editor = EditorKind::Bitmap;
+        crate::new_document::create(&mut app, &state);
+        let bitmap = app.active_doc;
+        assert_eq!(app.tool, Tool::Pick);
+        app.switch_document(vector);
+        assert_eq!(app.tool, Tool::Pen);
+
+        app.set_tool(Tool::Zoom);
+        app.zoom_one_shot = true;
+        app.switch_document(bitmap);
+        assert_eq!(app.tool, Tool::Pick);
+        assert!(!app.zoom_one_shot);
+        app.close_active_document();
+        assert_eq!(app.editor, EditorKind::Vector);
+        assert_eq!(app.tool, Tool::Zoom);
+        assert_eq!(app.previous_tool, Tool::Pen);
+        assert!(app.zoom_one_shot);
+    }
+
+    #[test]
+    fn duplicate_bitmap_page_to_new_document_keeps_picture_and_draft_layers() {
+        use crate::new_document::NewDocState;
+        use crate::pixel_edit::PixelTool;
+        use image::{Rgba, RgbaImage};
+
+        let ink = Rgba([46, 125, 182, 255]);
+        for draft in [false, true] {
+            let mut app = App::headless();
+            let mut state = NewDocState::from_settings(&app.settings.new_document, "Source".into());
+            state.editor = EditorKind::Bitmap;
+            state.settings.pages = 2;
+            state.settings.values.width_mm = 10.0;
+            state.settings.values.height_mm = 10.0;
+            crate::new_document::create(&mut app, &state);
+            let source = app.active_doc;
+            app.goto_page(1);
+            let second = app.page;
+            if draft {
+                assert!(app.begin_bitmap_drawing(app.page_rect().center(), PixelTool::Brush));
+            } else {
+                assert!(app.insert_bitmap_picture(RgbaImage::new(4, 4), None));
+                app.choose_bitmap_tool(PixelTool::Brush);
+            }
+            let edit = app.pixel_edit.as_mut().expect("editing the second page");
+            let (picture, session) = (edit.shape, edit.session);
+            assert!(edit.apply_all(true, |pi| {
+                pi.add_layer("Ink");
+                pi.img.put_pixel(1, 2, ink);
+                Some([1, 2, 2, 3])
+            }));
+
+            app.duplicate_page_to_new_document();
+            assert_ne!(app.active_doc, source);
+            assert_eq!(app.editor, EditorKind::Bitmap);
+            assert_eq!(app.doc().pages.len(), 1);
+            assert_eq!(app.page, second);
+            let shape = app.doc().find_shape(picture).expect("copied picture");
+            let ShapeKind::Bitmap { png, .. } = &shape.kind else {
+                panic!("copied bitmap")
+            };
+            let image = crate::bitmap_fx::decode(png).expect("copied pixels");
+            assert_eq!(*image.get_pixel(1, 2), ink);
+            assert!(app.open_bitmap_pixel_target(picture));
+            let copy = app.pixel_edit.as_mut().expect("copied layers");
+            assert_eq!(copy.pi.layers.len(), 2);
+            assert_eq!(copy.pi.layers[copy.pi.active].name, "Ink");
+            assert_eq!(*copy.pi.img.get_pixel(1, 2), ink);
+            assert!(copy.apply(false, |pi| {
+                pi.img.put_pixel(1, 2, Rgba([0, 0, 0, 0]));
+                Some([1, 2, 2, 3])
+            }));
+
+            app.switch_document(source);
+            assert_eq!(app.doc().pages.len(), 2);
+            assert_eq!(app.page, second);
+            let edit = app.pixel_edit.as_mut().expect("source layers");
+            assert_eq!(edit.session, session);
+            assert_eq!(edit.tool, PixelTool::Brush);
+            assert_eq!(*edit.pi.img.get_pixel(1, 2), ink);
+            edit.undo();
+            assert_eq!(edit.pi.layers.len(), 1);
+        }
+    }
+
+    #[test]
+    fn duplicate_bitmap_page_to_new_document_finishes_pending_placement() {
+        use image::{Rgba, RgbaImage};
+
+        let mut app = App::headless();
+        let mut state = crate::new_document::NewDocState::from_settings(
+            &app.settings.new_document,
+            "Placement".into(),
+        );
+        state.editor = EditorKind::Bitmap;
+        crate::new_document::create(&mut app, &state);
+        let source = app.active_doc;
+        let ink = Rgba([110, 70, 30, 255]);
+        assert!(app.insert_bitmap_picture(RgbaImage::from_pixel(4, 3, ink), None));
+        let picture = app.selection[0];
+        assert!(app.open_bitmap_pixel_target(picture));
+        let edit = app.pixel_edit.as_mut().expect("placing pixels");
+        edit.placement.dx = 2.0;
+
+        app.duplicate_page_to_new_document();
+        assert_ne!(app.active_doc, source);
+        for tab in [app.active_doc, source] {
+            app.switch_document(tab);
+            let shape = app.doc().find_shape(picture).expect("placed picture");
+            let ShapeKind::Bitmap { png, .. } = &shape.kind else {
+                panic!("placed bitmap")
+            };
+            let image = crate::bitmap_fx::decode(png).expect("placed pixels");
+            assert_eq!(image.dimensions(), (6, 3));
+            assert_eq!(image.get_pixel(0, 0)[3], 0);
+            assert_eq!(*image.get_pixel(5, 0), ink);
+        }
+    }
+
+    #[test]
+    fn bitmap_save_to_keeps_pixels_from_an_open_picture_or_a_draft() {
+        use crate::app::EditorKind;
+        use crate::new_document::{NewDocSettings, NewDocState};
+        use crate::pixel_edit::PixelTool;
+        use image::{Rgba, RgbaImage};
+
+        let dir = temp_dir("save-bitmap-session");
+        let ink = Rgba([40, 90, 190, 255]);
+        for (draft, name) in [(false, "picture.tdraw"), (true, "draft.tdraw")] {
+            let mut app = App::headless();
+            let mut settings = NewDocSettings::default();
+            settings.values.width_mm = 20.0;
+            settings.values.height_mm = 20.0;
+            let mut state = NewDocState::from_settings(&settings, "Saved bitmap".into());
+            state.editor = EditorKind::Bitmap;
+            crate::new_document::create(&mut app, &state);
+            if draft {
+                let center = app.page_rect().center();
+                assert!(app.begin_bitmap_drawing(center, PixelTool::Brush));
+            } else {
+                let original = RgbaImage::from_pixel(2, 2, Rgba([120, 0, 0, 255]));
+                assert!(app.insert_bitmap_picture(original, None));
+                app.choose_bitmap_tool(PixelTool::Brush);
+            }
+            assert!(!app.bitmap_object_mode());
+            app.engine.mark_saved();
+            let edit = app.pixel_edit.as_mut().expect("open bitmap session");
+            let picture = edit.shape;
+            assert!(edit.apply(false, |pi| {
+                pi.img.put_pixel(0, 0, ink);
+                Some([0, 0, 1, 1])
+            }));
+            assert_eq!(app.dirty_documents(), vec![app.active_doc]);
+            assert!(app.has_unsaved());
+
+            let path = dir.join(name);
+            app.save_to(path.clone());
+            assert!(!app.has_unsaved());
+            assert!(app.bitmap_object_mode());
+            assert!(app.pixel_edit.is_some(), "the bitmap tools stay available");
+            app.close_active_document();
+            app.open_path(path);
+            assert_eq!(app.editor, EditorKind::Bitmap);
+            assert!(app.bitmap_object_mode());
+            assert_eq!(app.pixel_edit.as_ref().map(|pe| pe.tool), Some(PixelTool::Move));
+            assert!(!app.has_unsaved());
+            let shape = app.doc().find_shape(picture).expect("saved bitmap object");
+            let ShapeKind::Bitmap { png, .. } = &shape.kind else {
+                panic!("a bitmap object was saved");
+            };
+            let image = crate::bitmap_fx::decode(png).expect("saved pixels");
+            assert_eq!(*image.get_pixel(0, 0), ink);
+        }
+    }
+
+    #[test]
+    fn a_vector_drawing_with_a_picture_reopens_in_the_vector_editor() {
+        let dir = temp_dir("save-vector-picture");
+        let path = dir.join("vector.tdraw");
+        let mut app = App::headless();
+        let image = image::RgbaImage::from_pixel(2, 2, image::Rgba([60, 30, 180, 255]));
+        let picture = app.place_image(image, None).expect("picture in a vector drawing");
+        app.save_to(path.clone());
+        app.close_active_document();
+        app.open_path(path);
+        assert_eq!(app.editor, crate::app::EditorKind::Vector);
+        assert!(app.pixel_edit.is_none());
+        assert!(app.doc().find_shape(picture).is_some());
+    }
+
+    #[test]
     fn each_drawing_keeps_its_objects_history_and_selection() {
         let mut app = App::headless();
         assert_eq!(app.docs.len(), 1);
@@ -1314,6 +1874,99 @@ mod tests {
         assert!(app.installer.arm());
         app.request_exit();
         assert!(app.quit_now && app.installer.is_armed());
+    }
+
+    #[test]
+    fn leaving_a_vector_picture_for_a_bitmap_tab_preserves_its_flatten_decision() {
+        use crate::app::EditorKind;
+        use image::{Rgba, RgbaImage};
+
+        let bitmap = || {
+            let mut doc = Document::new("Bitmap tab", Size::new(70.0, 50.0));
+            let (key, value) = BITMAP_EDITOR_DATA;
+            doc.data.push((key.into(), value.into()));
+            doc
+        };
+        let ink = Rgba([25, 60, 180, 255]);
+        for transition in ["open", "switch", "close_right", "close_left", "close_all"] {
+            let mut app = App::headless();
+            let vector = app.active_doc;
+            if matches!(transition, "close_right" | "close_left") {
+                app.new_window();
+            }
+            let source = app.active_doc;
+            let tab = if transition == "open" {
+                None
+            } else {
+                app.open_document(bitmap(), None);
+                let tab = app.active_doc;
+                app.switch_document(source);
+                if transition == "close_left" {
+                    app.move_document(tab, source);
+                }
+                Some(tab)
+            };
+            let previous_engine = app.engine.instance();
+            let original_ink = Rgba([120, 45, 20, 255]);
+            let original = RgbaImage::from_pixel(4, 3, original_ink);
+            let picture = app.place_image(original, None).expect("vector picture");
+            app.settings.pixel_keep_layers = false;
+            app.settings.pixel_save_layers = false;
+            app.settings.warnings.pixel_flatten = true;
+            assert!(app.edit_bitmap_inside(picture));
+            let edit = app.pixel_edit.as_mut().expect("vector picture session");
+            assert!(edit.apply_all(true, |pi| {
+                pi.insert_layer("Detail", RgbaImage::from_pixel(4, 3, ink));
+                Some([0, 0, 4, 3])
+            }));
+
+            // A switch can also happen with an explicit Finish waiting.
+            let dont_ask = transition == "switch";
+            if dont_ask {
+                app.finish_pixel_edit();
+                assert!(matches!(app.dialog, Dialog::ConfirmPixelFlatten { .. }));
+                app.dialog = Dialog::ConfirmPixelFlatten { dont_ask };
+            }
+            match transition {
+                "open" => app.open_document(bitmap(), None),
+                "switch" | "close_all" => app.switch_document(tab.expect("parked bitmap tab")),
+                "close_right" | "close_left" => app.close_active_document(),
+                _ => unreachable!(),
+            }
+            assert_eq!(app.editor, EditorKind::Bitmap, "{transition}");
+            assert_ne!(app.engine.instance(), previous_engine);
+            assert!(app.bitmap_object_mode());
+            assert!(matches!(app.dialog, Dialog::None));
+            assert!(!app.settings.pixel_keep_layers && !app.settings.pixel_save_layers);
+            assert!(app.settings.warnings.pixel_flatten);
+
+            if transition == "close_all" {
+                app.engine.mark_saved();
+                app.close_all_documents();
+                assert!(!app.closing_all);
+            } else {
+                app.switch_document(vector);
+            }
+            assert_eq!(app.editor, EditorKind::Vector);
+            assert_eq!(app.engine.instance(), previous_engine);
+            assert_eq!(app.dialog, Dialog::ConfirmPixelFlatten { dont_ask });
+            let edit = app.pixel_edit.as_ref().expect("resumed vector picture");
+            assert_eq!(edit.shape, picture);
+            assert_eq!(edit.pi.layers.len(), 2, "{transition}");
+            assert_eq!(*edit.pi.img.get_pixel(0, 0), ink);
+            let picture_ink = |app: &App| {
+                let kind = &app.doc().find_shape(picture).expect("original object").kind;
+                let tracedraw_core::ShapeKind::Bitmap { png, .. } = kind else {
+                    panic!("the object is a picture");
+                };
+                *crate::bitmap_fx::decode(png).expect("picture pixels").get_pixel(0, 0)
+            };
+            assert_eq!(picture_ink(&app), original_ink, "{transition}");
+            app.close_document();
+            assert_eq!(app.dialog, Dialog::ConfirmPixelFlatten { dont_ask });
+            app.finish_pixel_edit_now();
+            assert_eq!(picture_ink(&app), ink, "{transition}");
+        }
     }
 
     fn shapes(app: &App) -> usize {

@@ -67,8 +67,8 @@ pub fn note_active(app: &mut App, ctx: &egui::Context) {
 
 impl App {
     /// The drawing (its slot) and the point on its page a move let go
-    /// now would copy the selection to; none over the active canvas or
-    /// away from any other drawing.
+    /// now would copy the selection to; only windows of the same editor
+    /// accept the selection.
     pub fn window_drop_target(&self) -> Option<(usize, Point)> {
         if !matches!(self.drag, Drag::Move { .. }) && !matches!(self.drag, Drag::None) {
             return None;
@@ -88,6 +88,9 @@ impl App {
             .docs
             .iter()
             .position(|d| (d.drawing, d.window) == spot.key)?;
+        if self.editor_kind(i) != self.editor {
+            return None;
+        }
         let at = spot.view.to_page(p - spot.origin);
         (at.x.is_finite() && at.y.is_finite()).then_some((i, at))
     }
@@ -203,5 +206,80 @@ mod tests {
         app.switch_document(first);
         let r = app.doc().find_shape(a).map(|s| s.bounds()).expect("kept");
         assert!((r.center().x - 20.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn objects_released_over_a_different_editor_stay_in_their_source() {
+        use crate::app::EditorKind;
+
+        let mut app = App::headless();
+        let vector = app.active_doc;
+        let vector_center = app.page_rect().center();
+        let vector_shape = app
+            .new_shape(ShapeKind::Rect {
+                rect: Rect::from_points(
+                    vector_center - Vec2::new(10.0, 5.0),
+                    vector_center + Vec2::new(10.0, 5.0),
+                ),
+                radius: 0.0,
+                corners: None,
+            })
+            .expect("vector object");
+        let mut state = crate::new_document::NewDocState::from_settings(
+            &app.settings.new_document,
+            "Bitmap".into(),
+        );
+        state.editor = EditorKind::Bitmap;
+        state.bitmap_white_background = false;
+        crate::new_document::create(&mut app, &state);
+        let bitmap = app.active_doc;
+        let center = app.page_rect().center();
+        let image = image::RgbaImage::from_pixel(32, 24, image::Rgba([32, 64, 128, 255]));
+        assert!(app.insert_bitmap_picture(image, Some(center)));
+        let bitmap_shape = *app.selection.first().expect("bitmap object");
+
+        for (source, target, shape, editor) in [
+            (vector, bitmap, vector_shape, EditorKind::Vector),
+            (bitmap, vector, bitmap_shape, EditorKind::Bitmap),
+        ] {
+            app.switch_document(source);
+            assert_eq!(app.editor, editor);
+            app.select(vec![shape]);
+            let bounds = app.selection_bounds().expect("selected object");
+            let start = bounds.center();
+            let total = Vec2::new(30.0, 5.0);
+            app.drag = Drag::Move {
+                start,
+                last: start + total,
+                total,
+                start_bounds: bounds,
+                source: None,
+                start_geometry: None,
+            };
+            app.canvas_desktop = Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(800.0, 600.0),
+            ));
+            let slot = &app.docs[target];
+            app.parked_spots = vec![ParkedSpot {
+                key: (slot.drawing, slot.window),
+                rect: egui::Rect::from_min_size(
+                    egui::pos2(1000.0, 0.0),
+                    egui::vec2(600.0, 600.0),
+                ),
+                origin: egui::vec2(1000.0, 0.0),
+                view: app.view,
+            }];
+            app.pointer_desktop = Some(egui::pos2(1100.0, 300.0));
+
+            app.end_drag();
+
+            assert_eq!(app.active_doc, source);
+            assert_eq!(app.editor, editor);
+            let moved = app.selection_bounds().expect("object still selected").center();
+            assert!((moved - (start + total)).hypot() < 1e-6);
+            app.switch_document(target);
+            assert_eq!(count(&app), 1);
+        }
     }
 }

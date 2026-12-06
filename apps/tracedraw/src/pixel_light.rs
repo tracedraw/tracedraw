@@ -528,6 +528,9 @@ impl PixelEdit {
         if let Some(b) = b {
             let mut v = self.view.borrow_mut();
             v.dirty = Some(union(v.dirty, b));
+            if self.expand_canvas_on_move && self.edits_document_picture() {
+                self.bump();
+            }
         }
     }
 
@@ -582,6 +585,9 @@ impl PixelEdit {
 
     /// Fill the active light inside the selection.
     pub fn fill_light(&mut self) {
+        if self.bitmap_locked(crate::bitmap_layer_locks::Lock::Pixels) {
+            return;
+        }
         self.lights_live();
         let b = self.lights.fill(&self.pi);
         self.relight(b);
@@ -825,6 +831,77 @@ mod tests {
         };
         assert_eq!(*out.get_pixel(12, 10), blue);
         assert_eq!(*out.get_pixel(35, 3), Rgba([100, 100, 100, 255]));
+    }
+
+    #[test]
+    fn lighting_updates_the_standalone_bitmap_composite() {
+        use crate::app::App;
+        use crate::bitmap_layer_appearance::{self, BlendMode};
+        use tracedraw_core::{geometry::Rect, ShapeKind};
+
+        let mut app = App::headless();
+        app.open_bitmap_editor();
+        let png = crate::bitmap_fx::encode(&gray(40, 20, 100)).expect("encoded picture");
+        let id = app
+            .new_shape(ShapeKind::Bitmap {
+                rect: Rect::new(0.0, 0.0, 40.0, 20.0),
+                width_px: 40,
+                height_px: 20,
+                png: png.into(),
+                fx: None,
+            })
+            .expect("placed picture");
+        assert!(bitmap_layer_appearance::set_blend(
+            &mut app,
+            id,
+            BlendMode::Multiply,
+        ));
+        assert!(app.open_bitmap_pixel_target(id));
+        let stack = app
+            .bitmap_render_stack(crate::pixel_channel_view::BitmapChannel::Rgb)
+            .expect("bitmap render stack");
+        assert!(stack.needs_full_composite);
+
+        let ctx = egui::Context::default();
+        let preview_pixel = |app: &App| {
+            let edit = app.pixel_edit.as_ref().expect("picture edit");
+            let preview = stack
+                .preview_document(&ctx, app.engine.shared_document(), edit)
+                .expect("live preview document");
+            let image = tracedraw_render::render_page_on_one_thread(
+                &preview.document,
+                app.page,
+                &tracedraw_render::RenderOptions {
+                    width: 40,
+                    height: 20,
+                    view: tracedraw_render::ViewTransform {
+                        zoom: 1.0,
+                        origin_x: 0.0,
+                        origin_y: 20.0,
+                        stretch_y: 1.0,
+                    },
+                    bitmap_override: preview.pixels,
+                    ..Default::default()
+                },
+            )
+            .expect("rendered preview");
+            let pixel = image.pixel(20, 10).expect("preview pixel");
+            Rgba([pixel.red(), pixel.green(), pixel.blue(), pixel.alpha()])
+        };
+
+        let before = preview_pixel(&app);
+        let edit = app.pixel_edit.as_mut().expect("picture edit");
+        edit.opts.size = 10.0;
+        edit.opts.hardness = 1.0;
+        edit.opts.flow = 1.0;
+        edit.change_lights(|lights| lights.list[0].relief = 0.0);
+        edit.light_input(20.0, 10.0, LightEvent::Click, false);
+        let illuminated = *edit.pi.img.get_pixel(20, 10);
+        assert_ne!(illuminated, before);
+        assert_eq!(preview_pixel(&app), illuminated);
+
+        assert!(app.pixel_edit.as_mut().expect("picture edit").undo_light());
+        assert_eq!(preview_pixel(&app), before);
     }
 
     #[test]

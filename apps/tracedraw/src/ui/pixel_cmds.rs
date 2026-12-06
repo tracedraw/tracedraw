@@ -3,7 +3,7 @@
 //! from its menu, the standard bar and the keys. See
 //! docs/behavior/edit-inside-picture.md.
 
-use crate::app::App;
+use crate::app::{App, EditorKind};
 use crate::pixel_edit::{self, Tones};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -250,15 +250,42 @@ impl PixelCmd {
 
     /// Whether it can run now.
     pub fn enabled(self, app: &App) -> bool {
+        if app.editor == EditorKind::Bitmap {
+            if app.bitmap_free_transform_active() {
+                return match self {
+                    Self::Undo | Self::Redo => app.can_step_bitmap_transform(self == Self::Redo),
+                    Self::ZoomIn | Self::ZoomOut | Self::ZoomFit | Self::Zoom100 => true,
+                    _ => false,
+                };
+            }
+            if self.is_page_layer_command() {
+                return super::bitmap_layers::command_enabled(app, self);
+            }
+        }
+        if app.bitmap_object_mode() {
+            return self.enabled_for_bitmap_objects(app);
+        }
         let Some(pe) = app.pixel_edit.as_ref() else {
             return false;
         };
+        if self.blocked_by_lock(|lock| pe.bitmap_locked(lock)) {
+            return false;
+        }
         let has = pe.pi.sel.is_some();
         let n = pe.pi.layers.len().max(1);
         let i = pe.pi.active;
         match self {
-            PixelCmd::Undo => pe.history.can_undo(),
-            PixelCmd::Redo => pe.history.can_redo(),
+            PixelCmd::Undo => {
+                pe.history.can_undo()
+                    || (app.editor == EditorKind::Bitmap
+                        && (pe.has_pending_bitmap_move()
+                            || pe.lights.can_undo()
+                            || app.undo_label().is_some()))
+            }
+            PixelCmd::Redo => {
+                pe.history.can_redo()
+                    || (app.editor == EditorKind::Bitmap && !pe.changed && app.redo_label().is_some())
+            }
             PixelCmd::SelectNone
             | PixelCmd::Feather
             | PixelCmd::Grow
@@ -275,6 +302,105 @@ impl PixelCmd {
             PixelCmd::LayerDown | PixelCmd::MergeDown => i > 0,
             PixelCmd::Flatten => pe.pi.is_layered(),
             _ => true,
+        }
+    }
+
+    fn is_page_layer_command(self) -> bool {
+        matches!(
+            self,
+            PixelCmd::LayerNew
+                | PixelCmd::LayerDuplicate
+                | PixelCmd::LayerDelete
+                | PixelCmd::LayerUp
+                | PixelCmd::LayerDown
+        )
+    }
+
+    /// Selection-only tools remain usable on a protected layer.
+    fn blocked_by_lock(self, is_locked: impl Fn(crate::bitmap_layer_locks::Lock) -> bool) -> bool {
+        use crate::bitmap_layer_locks::Lock;
+        match self {
+            Self::FlipH | Self::FlipV | Self::TurnRight | Self::TurnLeft | Self::Turn180
+            | Self::Crop | Self::AutoCrop | Self::CanvasSize | Self::SmartResize => {
+                is_locked(Lock::Pixels) || is_locked(Lock::Position) || is_locked(Lock::Transparency)
+            }
+            Self::Cut
+            | Self::CopyToLayer
+            | Self::CutToLayer
+            | Self::Delete
+            | Self::Paste
+            | Self::MergeDown
+            | Self::Flatten => is_locked(Lock::Pixels) || is_locked(Lock::Transparency),
+            Self::Fill | Self::StrokeSelection | Self::RedEye | Self::ContentFill | Self::Grayscale
+            | Self::BlackWhite => is_locked(Lock::Pixels),
+            _ => false,
+        }
+    }
+
+    fn enabled_for_bitmap_objects(self, app: &App) -> bool {
+        if !matches!(self, Self::Cut | Self::Delete | Self::Paste)
+            && self.blocked_by_lock(|lock| app.bitmap_selection_is_locked(lock))
+        {
+            return false;
+        }
+        let has_picture = || matches!(app.selection.as_slice(), [id] if app.can_edit_bitmap(*id));
+        match self {
+            PixelCmd::Undo => app.bitmap_object_drag_active() || app.undo_label().is_some(),
+            PixelCmd::Redo => app.redo_label().is_some(),
+            PixelCmd::Copy | PixelCmd::SelectNone => !app.selection.is_empty(),
+            PixelCmd::Cut | PixelCmd::Delete => {
+                !app.selection.is_empty()
+                    && !app.bitmap_selection_has_background()
+                    && app.can_delete()
+            }
+            PixelCmd::Paste
+            | PixelCmd::PasteAsLayer
+            | PixelCmd::SelectAll
+            | PixelCmd::ZoomIn
+            | PixelCmd::ZoomOut
+            | PixelCmd::ZoomFit
+            | PixelCmd::Zoom100
+            | PixelCmd::Hints => true,
+            PixelCmd::CopyToLayer
+            | PixelCmd::CutToLayer
+            | PixelCmd::Fill
+            | PixelCmd::Shadows
+            | PixelCmd::Midtones
+            | PixelCmd::Highlights
+            | PixelCmd::QuickMask
+            | PixelCmd::FlipH
+            | PixelCmd::FlipV
+            | PixelCmd::RedEye
+            | PixelCmd::TurnRight
+            | PixelCmd::TurnLeft
+            | PixelCmd::Turn180
+            | PixelCmd::AutoCrop
+            | PixelCmd::Grayscale
+            | PixelCmd::BlackWhite
+            | PixelCmd::CanvasSize
+            | PixelCmd::SmartResize
+            | PixelCmd::Histogram => has_picture(),
+            // Pixel selections and their layers belong to an open picture.
+            PixelCmd::Finish
+            | PixelCmd::Cancel
+            | PixelCmd::ContentFill
+            | PixelCmd::InvertSelection
+            | PixelCmd::Feather
+            | PixelCmd::Grow
+            | PixelCmd::Border
+            | PixelCmd::Smooth
+            | PixelCmd::SaveSelection
+            | PixelCmd::Crop
+            | PixelCmd::LayerNew
+            | PixelCmd::LayerDuplicate
+            | PixelCmd::LayerDelete
+            | PixelCmd::LayerUp
+            | PixelCmd::LayerDown
+            | PixelCmd::MergeDown
+            | PixelCmd::Flatten
+            | PixelCmd::Expand
+            | PixelCmd::Contract
+            | PixelCmd::StrokeSelection => false,
         }
     }
 
@@ -310,11 +436,11 @@ impl PixelCmd {
 
     /// Open its box (`asks`), else run it.
     pub fn ask_or_run(self, app: &mut App, pos: Option<egui::Pos2>) {
-        if !self.enabled(app) {
-            return;
-        }
         if !self.asks() {
             self.run(app);
+            return;
+        }
+        if !self.enabled(app) || (app.bitmap_object_mode() && !app.ensure_bitmap_pixel_target()) {
             return;
         }
         if let Some(pe) = app.pixel_edit.as_mut() {
@@ -337,6 +463,9 @@ impl PixelCmd {
 
     /// Whether it is on (the quick mask).
     pub fn checked(self, app: &App) -> Option<bool> {
+        if self == PixelCmd::QuickMask && app.bitmap_object_mode() {
+            return self.enabled(app).then_some(false);
+        }
         let pe = app.pixel_edit.as_ref()?;
         match self {
             PixelCmd::QuickMask => {
@@ -350,6 +479,59 @@ impl PixelCmd {
     pub fn run(self, app: &mut App) {
         if !self.enabled(app) {
             return;
+        }
+        if app.editor == EditorKind::Bitmap {
+            if self.is_page_layer_command() {
+                return super::bitmap_layers::run_command(app, self);
+            }
+            match self {
+                PixelCmd::ZoomIn | PixelCmd::ZoomOut => {
+                    return app.zoom_step(self == PixelCmd::ZoomIn);
+                }
+                PixelCmd::ZoomFit => return app.zoom_to_page(),
+                PixelCmd::Zoom100 => return app.set_zoom_percent(100.0),
+                PixelCmd::PasteAsLayer => return app.pixel_paste(),
+                PixelCmd::Undo | PixelCmd::Redo => {
+                    let redo = self == PixelCmd::Redo;
+                    if app.bitmap_free_transform_active() {
+                        return app.step_bitmap_transform(redo);
+                    }
+                    if !app.bitmap_object_mode() {
+                        if let Some(pe) = app.pixel_edit.as_mut() {
+                            let canceled = pe.cancel_bitmap_move_drag();
+                            if canceled && !redo {
+                                return;
+                            }
+                            if redo && pe.history.can_redo() {
+                                return pe.redo();
+                            }
+                            if !redo && (pe.history.can_undo() || pe.lights.can_undo()) {
+                                return pe.undo();
+                            }
+                        }
+                    }
+                    return app.bitmap_document_history(redo);
+                }
+                _ => {}
+            }
+        }
+        if app.bitmap_object_mode() {
+            match self {
+                PixelCmd::Delete if super::bitmap_layer_folders::selected_folder(app).is_some() => {
+                    return super::bitmap_layers::run_command(app, PixelCmd::LayerDelete);
+                }
+                PixelCmd::Delete => return app.delete_selection(),
+                PixelCmd::SelectAll => {
+                    return app.select_all_of(|shape| !crate::bitmap_layer_locks::is_background(shape));
+                }
+                PixelCmd::SelectNone => return app.select(Vec::new()),
+                PixelCmd::Copy | PixelCmd::Cut | PixelCmd::Paste | PixelCmd::Hints => {}
+                _ => {
+                    if !app.ensure_bitmap_pixel_target() {
+                        return;
+                    }
+                }
+            }
         }
         match self {
             PixelCmd::Finish => {
@@ -472,11 +654,11 @@ impl PixelCmd {
                 }
             }
             PixelCmd::Crop => {
-                pe.apply_all(true, pixel_edit::crop_to_selection);
+                pe.apply_picture(true, pixel_edit::crop_to_selection);
             }
             PixelCmd::FlipH | PixelCmd::FlipV => {
                 let across = self == PixelCmd::FlipH;
-                pe.apply_all(true, |pi| {
+                pe.apply_picture(true, |pi| {
                     pixel_edit::flip(pi, across);
                     whole(pi)
                 });
@@ -532,19 +714,19 @@ impl PixelCmd {
                     PixelCmd::Turn180 => 2,
                     _ => 3,
                 };
-                pe.apply_all(true, |pi| crate::pixel_ops::turn(pi, q));
+                pe.apply_picture(true, |pi| crate::pixel_ops::turn(pi, q));
                 let area = pe.ws_area;
                 let (w, h) = pe.pi.img.dimensions();
                 pe.ws.fit(area, w, h, false);
             }
             PixelCmd::AutoCrop => {
-                pe.apply_all(true, crate::pixel_ops::auto_crop);
+                pe.apply_picture(true, crate::pixel_ops::auto_crop);
             }
             PixelCmd::Grayscale => {
-                pe.apply_all(true, crate::pixel_ops::grayscale);
+                pe.apply_picture(false, crate::pixel_ops::grayscale);
             }
             PixelCmd::BlackWhite => {
-                pe.apply_all(true, |pi| crate::pixel_ops::black_and_white(pi, 128));
+                pe.apply_picture(false, |pi| crate::pixel_ops::black_and_white(pi, 128));
             }
             PixelCmd::CanvasSize
             | PixelCmd::SmartResize
@@ -563,5 +745,156 @@ mod tests {
         for c in PixelCmd::ALL {
             assert_ne!(crate::i18n::tr(c.key()), c.key(), "{c:?}");
         }
+    }
+
+    #[test]
+    fn bitmap_object_selection_and_history_leave_the_artboard_alone() {
+        let mut app = App::headless();
+        app.open_bitmap_editor();
+        PixelCmd::SelectAll.run(&mut app);
+        assert!(app.selection.is_empty());
+        assert!(!PixelCmd::Delete.enabled(&app));
+        assert!(!PixelCmd::Copy.enabled(&app));
+        assert!(PixelCmd::Paste.enabled(&app));
+
+        let img = image::RgbaImage::from_pixel(4, 3, image::Rgba([190, 60, 20, 255]));
+        assert!(app.insert_bitmap_picture(img.clone(), None));
+        let first = app.selection[0];
+        assert!(app.insert_bitmap_picture(img, None));
+        let second = app.selection[0];
+        PixelCmd::SelectAll.run(&mut app);
+        assert_eq!(app.selection, [first, second]);
+        assert!(PixelCmd::Copy.enabled(&app));
+        assert!(PixelCmd::Cut.enabled(&app));
+        PixelCmd::SelectNone.run(&mut app);
+        assert!(app.selection.is_empty());
+
+        PixelCmd::SelectAll.run(&mut app);
+        PixelCmd::Delete.run(&mut app);
+        assert!(app.doc().find_shape(first).is_none());
+        assert!(app.doc().find_shape(second).is_none());
+        assert!(app.doc().all_layers().all(|layer| layer.shapes.is_empty()));
+        PixelCmd::Undo.run(&mut app);
+        assert!(app.doc().find_shape(first).is_some());
+        assert!(app.doc().find_shape(second).is_some());
+        PixelCmd::Redo.run(&mut app);
+        assert!(app.doc().find_shape(first).is_none());
+        assert!(app.doc().find_shape(second).is_none());
+        assert!(app.bitmap_object_mode());
+    }
+
+    #[test]
+    fn bitmap_pixel_commands_open_the_selected_picture_when_available() {
+        let mut app = App::headless();
+        app.open_bitmap_editor();
+        assert!(!PixelCmd::Grayscale.enabled(&app));
+        PixelCmd::Grayscale.run(&mut app);
+        assert!(app.bitmap_object_mode());
+
+        let color = image::Rgba([200, 60, 60, 255]);
+        let img = image::RgbaImage::from_pixel(4, 3, color);
+        assert!(app.insert_bitmap_picture(img, None));
+        let picture = app.selection[0];
+        assert!(PixelCmd::LayerDelete.enabled(&app));
+        assert!(app.bitmap_object_mode());
+
+        PixelCmd::Grayscale.run(&mut app);
+        let edit = app.pixel_edit.as_ref().expect("bitmap picture");
+        assert_eq!(edit.shape, picture);
+        let gray = *edit.pi.img.get_pixel(0, 0);
+        assert_ne!(gray, color);
+        assert_eq!(gray[0], gray[1]);
+        assert_eq!(gray[1], gray[2]);
+        app.choose_bitmap_tool(crate::pixel_edit::PixelTool::Move);
+        assert!(app.bitmap_object_mode());
+
+        PixelCmd::LayerNew.run(&mut app);
+        assert!(app.bitmap_object_mode());
+        let layer = app.selection[0];
+        assert_ne!(layer, picture);
+        assert!(app.doc().find_shape(layer).is_some());
+        let original = app.doc().find_shape(picture).expect("edited picture");
+        let tracedraw_core::ShapeKind::Bitmap { png, .. } = &original.kind else {
+            panic!("expected bitmap picture");
+        };
+        let pixels = crate::bitmap_fx::decode(png).expect("edited pixels");
+        assert_eq!(*pixels.get_pixel(0, 0), gray);
+    }
+
+    #[test]
+    fn bitmap_new_layer_in_move_mode_is_a_selected_transparent_picture() {
+        let mut app = App::headless();
+        app.open_bitmap_editor();
+        assert!(PixelCmd::LayerNew.enabled(&app));
+
+        PixelCmd::LayerNew.run(&mut app);
+        assert!(app.bitmap_object_mode());
+        let id = app.selection[0];
+        let picture = app.doc().find_shape(id).expect("new picture");
+        let tracedraw_core::ShapeKind::Bitmap { rect, png, .. } = &picture.kind else {
+            panic!("expected a bitmap layer");
+        };
+        assert_eq!(*rect, app.page_rect());
+        let rgba = crate::bitmap_fx::decode(png).expect("new pixels");
+        assert!(rgba.pixels().all(|p| p[3] == 0));
+        assert!(PixelCmd::LayerDelete.enabled(&app));
+        PixelCmd::LayerDelete.run(&mut app);
+        assert!(app.doc().find_shape(id).is_none());
+        assert!(app.bitmap_object_mode());
+    }
+
+    #[test]
+    fn bitmap_document_history_refreshes_a_pixel_session_and_keeps_the_tool() {
+        use crate::pixel_edit::PixelTool;
+        let mut app = App::headless();
+        app.open_bitmap_editor();
+        let image = image::RgbaImage::from_pixel(4, 3, image::Rgba([200, 60, 60, 255]));
+        assert!(app.insert_bitmap_picture(image.clone(), None));
+        let bottom = app.selection[0];
+        assert!(app.insert_bitmap_picture(image, None));
+        let top = app.selection[0];
+        app.choose_bitmap_tool(PixelTool::Brush);
+
+        assert!(PixelCmd::LayerDown.enabled(&app));
+        PixelCmd::LayerDown.run(&mut app);
+        assert_eq!(app.doc().locate(top).expect("top picture").1, 0);
+        assert_eq!(app.doc().locate(bottom).expect("bottom picture").1, 1);
+        assert!(app.open_bitmap_pixel_target(top));
+        assert!(PixelCmd::Undo.enabled(&app));
+        PixelCmd::Undo.run(&mut app);
+        assert_eq!(app.doc().locate(top).expect("original top slot").1, 1);
+        let edit = app.pixel_edit.as_ref().expect("reopened picture");
+        assert_eq!(edit.shape, top);
+        assert_eq!(edit.tool, PixelTool::Brush);
+
+        assert!(PixelCmd::Redo.enabled(&app));
+        PixelCmd::Redo.run(&mut app);
+        assert_eq!(app.doc().locate(top).expect("reordered picture").1, 0);
+        let edit = app.pixel_edit.as_ref().expect("reopened picture after redo");
+        assert_eq!(edit.shape, top);
+        assert_eq!(edit.tool, PixelTool::Brush);
+    }
+
+    #[test]
+    fn undo_of_a_new_layer_while_the_brush_uses_it_returns_to_the_workspace() {
+        use crate::pixel_edit::PixelTool;
+        let mut app = App::headless();
+        app.open_bitmap_editor();
+        app.choose_bitmap_tool(PixelTool::Brush);
+        PixelCmd::LayerNew.run(&mut app);
+        let edit = app.pixel_edit.as_ref().expect("new layer");
+        let id = edit.shape;
+        assert_eq!(edit.tool, PixelTool::Brush);
+        assert!(app.doc().find_shape(id).is_some());
+        assert!(PixelCmd::Undo.enabled(&app));
+        PixelCmd::Undo.run(&mut app);
+        assert!(app.doc().find_shape(id).is_none());
+        assert!(app.bitmap_object_mode());
+        assert_eq!(app.pixel_edit.as_ref().expect("workspace").tool, PixelTool::Brush);
+
+        assert!(PixelCmd::Redo.enabled(&app));
+        PixelCmd::Redo.run(&mut app);
+        assert!(app.doc().find_shape(id).is_some());
+        assert_eq!(app.pixel_edit.as_ref().expect("workspace").tool, PixelTool::Brush);
     }
 }

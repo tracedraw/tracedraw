@@ -31,6 +31,25 @@
 
 開啟 [[newdoc.color_settings]] 以選擇繪圖的 [[newdoc.rgb_profile]]、[[newdoc.cmyk_profile]] 和 [[newdoc.gray_profile]]，以及 [[newdoc.intent]]。預設值為 sRGB、內建的 CMYK 描述檔、20% 網點擴大的灰階，以及相對色度。請參閱[色彩管理](../color/color-management.md)。
 
+## 點陣圖文件的頁面大小 {#bitmap-page-size}
+
+選擇 [[pixel.menu.image > menu.layout.page_size]] 以調整目前頁面的範圍。
+比較目前和新的頁面大小，再用像素、百分比或實體單位輸入寬度和高度。
+相對模式可輸入增減量。錨點預設在中央。選擇邊緣或角落，
+可讓內容維持和頁面該處的對齊位置。
+
+文件保留原始解析度，圖層也保留像素和縮放比例。若有背景圖層，
+擴充色會填在新增區域的內容下方。沒有背景圖層時，新增區域為透明。
+超出新頁面範圍的內容仍保留在工作區，關閉頁面遮罩後即可看見。
+
+## 點陣圖文件的影像尺寸 {#bitmap-image-size}
+
+選擇 [[pixel.menu.image > bitmap.image_size.title]] 以變更文件的像素尺寸、
+實體尺寸或解析度。對話方塊顯示預估影像大小，解析度可用像素／英吋
+或像素／公分輸入。目前頁面的尺寸變化決定所有頁面與圖層的縮放比例。
+啟用 [[dialog.resample]] 時，點陣圖圖層的像素尺寸變更後會重新取樣。
+關閉這個選項即可保留原始像素，同時調整實體尺寸和列印解析度。
+
 ## 略過對話方塊 {#skip}
 
 勾選 [[newdoc.dont_show]] 即可直接以上次使用的值建立新繪圖。若要再次顯示對話方塊，請在 [[menu.tools > menu.tools.options > menu.tools.options_app]] 的 [[options.general]] 頁面上開啟對應的設定。請參閱 [TraceDraw 選項](../customize/options-app.md#general)。

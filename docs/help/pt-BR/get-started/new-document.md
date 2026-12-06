@@ -59,6 +59,34 @@ Abra [[newdoc.color_settings]] para escolher o [[newdoc.rgb_profile]], o
 com ganho de ponto de 20% e colorimétrico relativo. Veja
 [Gerenciamento de cores](../color/color-management.md).
 
+## Tamanho da página em documentos bitmap {#bitmap-page-size}
+
+Escolha [[pixel.menu.image > menu.layout.page_size]] para alterar os
+limites da página ativa. Compare o tamanho atual com o novo. Informe a
+largura e a altura em pixels, porcentagem ou unidades físicas. O modo
+relativo permite somar ou subtrair valores. O ponto de ancoragem fica no
+centro por padrão. Escolha
+uma borda ou um canto para manter o conteúdo alinhado a essa parte da
+página.
+
+O documento mantém a resolução, e as camadas mantêm os pixels e a escala.
+Se houver uma camada de fundo, a cor de extensão preenche a área
+acrescentada por baixo do conteúdo. Sem uma camada de fundo, essa área
+fica transparente. O conteúdo fora dos novos limites continua visível
+quando a máscara da página está desativada.
+
+## Tamanho da imagem em documentos bitmap {#bitmap-image-size}
+
+Escolha [[pixel.menu.image > bitmap.image_size.title]] para alterar as
+dimensões em pixels, o tamanho físico ou a resolução do documento. A caixa
+mostra o tamanho estimado da imagem. A resolução pode ser informada em
+pixels por polegada ou por centímetro. A página ativa define os fatores de
+escala para todas as páginas e suas
+camadas. Com [[dialog.resample]] ativado, as camadas raster são
+reamostradas quando suas dimensões em pixels mudam. Desative essa opção
+para preservar os pixels originais ao alterar o tamanho físico e a
+resolução de impressão.
+
 ## Pular a caixa de diálogo {#skip}
 
 Marque [[newdoc.dont_show]] para criar novos desenhos de imediato, com os

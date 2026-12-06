@@ -40,6 +40,7 @@ pub fn begin(app: &mut App, ctx: &egui::Context, selected_only: bool) {
     if app.preview_session.is_some() {
         return;
     }
+    app.commit_bitmap_workspace_for_file();
     app.zoom_glide.stop();
     app.pan_inertia.stop();
     app.preview_selected_only = selected_only;
@@ -588,9 +589,13 @@ pub fn page_sorter(app: &mut App, ui: &mut Ui) {
         app.run(Command::MovePage { page: id, to });
     }
     if let Some(id) = del {
-        app.run(Command::DeletePage { page: id });
-        if app.page == id {
-            app.page = app.doc().pages[0].id;
+        if app.editor == crate::app::EditorKind::Bitmap && app.page == id {
+            app.delete_page();
+        } else {
+            app.run(Command::DeletePage { page: id });
+            if app.page == id {
+                app.page = app.doc().pages[0].id;
+            }
         }
     }
 }

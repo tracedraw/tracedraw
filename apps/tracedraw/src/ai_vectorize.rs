@@ -334,7 +334,6 @@ mod tests {
 
     /// A drawing with one 40 x 20 mm bitmap at (10, 30), selected.
     fn app_with_bitmap() -> (App, ShapeId) {
-        crate::i18n::set_language("en");
         let mut app = App::headless();
         app.settings.ai_enabled = true;
         app.ai_vectorize.key = "secret".into();
@@ -400,7 +399,7 @@ mod tests {
         let (mut app, bitmap) = app_with_bitmap();
         app.ai_vectorize.fake = Some(svg_reply);
         let before = app.engine.history_labels().0.len();
-        app.ai_vectorize();
+        crate::i18n::with_thread_language("en", || app.ai_vectorize());
         assert!(!app.ai_vectorize.busy());
         assert_eq!(app.ai_vectorize.status, VectorizeStatus::Done);
         assert_eq!(

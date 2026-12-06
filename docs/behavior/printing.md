@@ -12,6 +12,13 @@ printers' plugins draw the PDF on a transparent bitmap, and one that
 drops the alpha printed whatever the sheet leaves unpainted black
 (#2663, `export::tests::android_prints_go_out_on_white_paper`).
 
+In a Bitmap editor tab, the standard toolbar, File > Print and Ctrl+P
+open the same Print dialog. Print and Print Preview commit the active picture
+or draft first, including typed text. They use the open bitmap document's page
+sizes and print range. Only visible artwork on printable layers is included.
+Each page clips its artwork to the page size plus any enabled print bleed,
+regardless of whether the canvas shows artwork beyond the page.
+
 ## Printers
 
 The Printer list holds the system's printers in name order (ignoring
@@ -675,6 +682,7 @@ With any mark on, a 12 mm margin (plus the bleed) surrounds the pages.
 - `printers::tests::windows_tiles_go_pixel_for_pixel_at_the_printers_resolution`, `printers::tests::the_windows_printer_resolution_is_read`, `export::tests::printed_sheet_strips_put_together_are_the_whole_sheet`, `export::tests::windows_prints_at_the_printers_resolution`
 - `printers::tests::properties_open_the_printers_own_settings`, `pick_drag_tests::the_print_dialog_reads_the_printers_off_the_interface_thread`, `pick_drag_tests::a_destination_picked_while_the_printers_are_read_stays`
 - `export::tests::page_lists_and_ranges_pick_pages`
+- `app::tests::bitmap_print_includes_a_draft_stroke_on_the_current_page`
 - `export::tests::print_colour_options_change_the_sheets_objects`
 - `export::tests::copies_repeat_sheets_collated_or_not_and_ps_gets_its_level`
 

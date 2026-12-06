@@ -1206,6 +1206,12 @@ pub struct Settings {
     /// from before it came (once; closed after, it stays closed).
     #[serde(default)]
     pub pixel_hints_added: bool,
+    /// The standalone bitmap editor's panels and right column visibility.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub bitmap_dockers: Option<(DockerSetup, bool)>,
+    /// The standalone Properties panel has been offered once in the saved layout.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub bitmap_properties_added: bool,
     /// The image editing mode's layers stay after Finish while the
     /// drawing is open: Edit Inside on the picture again opens them
     /// (#4112). Turned off, they go and their memory is freed.
@@ -3330,6 +3336,8 @@ impl Default for Settings {
             dockers: None,
             pixel_dockers: None,
             pixel_hints_added: false,
+            bitmap_dockers: None,
+            bitmap_properties_added: false,
             pixel_keep_layers: true,
             pixel_save_layers: false,
             recent_fonts: Vec::new(),

@@ -324,6 +324,18 @@ pub fn encode_bw(img: &RgbaImage) -> Option<Vec<u8>> {
     Some(out)
 }
 
+/// Store the separated effects alongside the ordinary flattened bitmap.
+pub(crate) fn store_bitmap_style_passes(png: Vec<u8>, passes: &tracedraw_render::BitmapStylePasses) -> Option<Vec<u8>> {
+    // PNG signature and fixed-size IHDR chunk.
+    let (header, pixels) = png.split_at_checked(33)?;
+    let passes = passes.encode()?;
+    let mut encoded = Vec::with_capacity(png.len() + 12 + passes.len());
+    encoded.extend_from_slice(header);
+    put_chunk(&mut encoded, tracedraw_render::BITMAP_STYLE_PASSES_CHUNK, &passes);
+    encoded.extend_from_slice(pixels);
+    Some(encoded)
+}
+
 /// One PNG chunk: length, type, data and the CRC of type and data.
 fn put_chunk(out: &mut Vec<u8>, ty: &[u8; 4], data: &[u8]) {
     out.extend_from_slice(&(data.len() as u32).to_be_bytes());

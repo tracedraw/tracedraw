@@ -378,6 +378,10 @@ fn caption_font() -> egui::FontId {
 /// column on a side, or floating as a grid two buttons wide.
 pub fn toolbox(app: &mut App, ui: &mut Ui, dock: crate::ui::bars::Dock) {
     use crate::ui::bars::Dock;
+    if app.editor == crate::app::EditorKind::Bitmap {
+        super::bitmap_tools::toolbox(app, ui, dock);
+        return;
+    }
     // The image editing mode: the image tools.
     if app.pixel_edit.is_some() {
         crate::ui::pixel_mode::toolbox(app, ui, dock);

@@ -561,7 +561,7 @@ mod tests {
     use super::*;
     use egui::{Event, PointerButton};
 
-    fn frame(ctx: &egui::Context, app: &mut App, events: Vec<Event>) {
+    fn frame(ctx: &egui::Context, app: &mut App, events: Vec<Event>) -> egui::FullOutput {
         let input = egui::RawInput {
             screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(700.0, 800.0))),
             events,
@@ -569,6 +569,7 @@ mod tests {
         };
         let mut out = ctx.run_ui(input, |ui| crate::ui::root(app, ui));
         out.textures_delta.clear();
+        out
     }
 
     fn click(ctx: &egui::Context, app: &mut App, at: Pos2) {
@@ -592,6 +593,44 @@ mod tests {
         ctx.read_response(doc_tab_id(i))
             .map(|r| r.rect)
             .expect("the tab is drawn")
+    }
+
+    #[test]
+    fn bitmap_tab_shows_the_drawing_name_and_unsaved_marker() {
+        let ctx = crate::theme::ui_context();
+        let mut app = App::headless();
+        let mut state = crate::new_document::NewDocState::from_settings(
+            &app.settings.new_document,
+            "Artwork".into(),
+        );
+        state.editor = crate::app::EditorKind::Bitmap;
+        state.bitmap_white_background = false;
+        crate::new_document::create(&mut app, &state);
+        let bitmap = app.active_doc;
+        assert_eq!(app.editor, crate::app::EditorKind::Bitmap);
+
+        let drawn_title = |app: &mut App| {
+            let input = egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(700.0, 100.0))),
+                ..Default::default()
+            };
+            let mut out = ctx.run_ui(input, |ui| document_tabs(app, ui));
+            out.textures_delta.clear();
+            let bounds = tab(&ctx, bitmap);
+            out.shapes
+                .into_iter()
+                .find_map(|clipped| match clipped.shape {
+                    egui::Shape::Text(text) if bounds.contains(text.pos) => {
+                        Some(text.galley.text().to_owned())
+                    }
+                    _ => None,
+                })
+                .expect("the tab title is painted")
+        };
+        assert_eq!(drawn_title(&mut app), "Artwork");
+        let picture = image::RgbaImage::from_pixel(8, 8, image::Rgba([0, 0, 0, 255]));
+        assert!(app.insert_bitmap_picture(picture, None));
+        assert_eq!(drawn_title(&mut app), "Artwork*");
     }
 
     /// Twelve drawings in a 700 point window: the tabs past the window's
@@ -731,6 +770,94 @@ mod tests {
             .expect("another tab in reach");
         click(&ctx, &mut app, tab(&ctx, j).center());
         assert_eq!(app.active_doc, j);
+    }
+
+    #[test]
+    fn switching_editor_kind_draws_the_target_canvas_in_the_first_frame() {
+        use crate::app::{DockerTab, EditorKind};
+
+        let ctx = crate::theme::ui_context();
+        let frame = |app: &mut App, events| {
+            let mut output = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(1440.0, 900.0))),
+                    events,
+                    ..Default::default()
+                },
+                |ui| crate::ui::root(app, ui),
+            );
+            output.textures_delta.clear();
+            output.platform_output.num_completed_passes
+        };
+        let click_tab = |app: &mut App, target| {
+            let response = ctx.read_response(doc_tab_id(target)).expect("the target tab is drawn");
+            let at = response.rect.center();
+            assert!(response.interact_rect.contains(at), "the target tab is visible");
+            frame(app, vec![Event::PointerMoved(at)]);
+            let button = |pressed| Event::PointerButton {
+                pos: at,
+                button: PointerButton::Primary,
+                pressed,
+                modifiers: egui::Modifiers::NONE,
+            };
+            frame(app, vec![button(true)]);
+            frame(app, vec![button(false)])
+        };
+        let snapshot = |app: &App| {
+            let raster = app.raster.borrow();
+            assert!(raster.has_picture());
+            (
+                app.canvas_rect,
+                app.view.origin,
+                app.view.zoom,
+                raster.render_count(),
+            )
+        };
+        let mut app = App::headless();
+        let vector = app.active_doc;
+        app.new_document();
+        let other_vector = app.active_doc;
+        app.show_dockers = false;
+        app.settings.bitmap_dockers = None;
+        let mut state = crate::new_document::NewDocState::from_settings(
+            &app.settings.new_document,
+            "Bitmap".into(),
+        );
+        state.editor = EditorKind::Bitmap;
+        crate::new_document::create(&mut app, &state);
+        let bitmap = app.active_doc;
+        app.open_docker(DockerTab::PixelLayers);
+        for _ in 0..3 {
+            frame(&mut app, Vec::new());
+        }
+        let bitmap_view = snapshot(&app);
+        app.switch_document(vector);
+        for _ in 0..3 {
+            frame(&mut app, Vec::new());
+        }
+        let vector_view = snapshot(&app);
+        assert_ne!(vector_view.0, bitmap_view.0, "the dockers change the canvas size");
+
+        for (target, editor, expected) in [
+            (bitmap, EditorKind::Bitmap, bitmap_view),
+            (vector, EditorKind::Vector, vector_view),
+        ] {
+            assert_eq!(click_tab(&mut app, target), 2);
+            assert_eq!(app.active_doc, target);
+            assert_eq!(app.editor, editor);
+            assert_eq!(snapshot(&app), expected, "the destination view needs no render");
+        }
+
+        assert_eq!(click_tab(&mut app, other_vector), 1);
+        assert_eq!(app.active_doc, other_vector);
+        assert_eq!(app.editor, EditorKind::Vector);
+
+        ctx.options_mut(|options| options.max_passes = std::num::NonZeroUsize::MIN);
+        assert_eq!(click_tab(&mut app, bitmap), 1);
+        assert_eq!(app.active_doc, bitmap, "the click still changes the document");
+        assert!(ctx.has_requested_repaint());
+        frame(&mut app, Vec::new());
+        assert_eq!(app.canvas_rect, bitmap_view.0, "the next frame lays out the bitmap editor");
     }
 
     /// Moving a tab keeps the active window and the others' order.

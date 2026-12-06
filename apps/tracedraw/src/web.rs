@@ -251,12 +251,10 @@ fn watch_pasted_files() {
             return;
         }
         let text = data.get_data("text/plain").ok().filter(|t| !t.is_empty());
-        crate::clipboard::expect_handed();
+        let Some(mut handed) = crate::clipboard::Handed::for_browser_event(text) else {
+            return;
+        };
         wasm_bindgen_futures::spawn_local(async move {
-            let mut handed = crate::clipboard::Handed {
-                text,
-                ..Default::default()
-            };
             for file in files {
                 match blob_bytes(&file).await {
                     Some(bytes) => handed.files.push(crate::clipboard::PastedFile {

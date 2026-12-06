@@ -18,6 +18,7 @@ pub(crate) struct Texture {
     w: usize,
     h: usize,
     px: Vec<Color32>,
+    options: egui::TextureOptions,
 }
 
 #[derive(Default)]
@@ -37,11 +38,13 @@ impl Textures {
                                 w,
                                 h,
                                 px: img.pixels.clone(),
+                                options: d.options,
                             },
                         );
                     }
                     Some([x0, y0]) => {
                         if let Some(t) = self.0.get_mut(id) {
+                            t.options = d.options;
                             for y in 0..h {
                                 for x in 0..w {
                                     if x0 + x < t.w && y0 + y < t.h {
@@ -60,12 +63,31 @@ impl Textures {
         let Some(t) = self.0.get(&id) else {
             return [1.0; 4];
         };
-        let fx = (u * t.w as f32 - 0.5).clamp(0.0, (t.w - 1) as f32);
-        let fy = (v * t.h as f32 - 0.5).clamp(0.0, (t.h - 1) as f32);
-        let (x0, y0) = (fx.floor() as usize, fy.floor() as usize);
-        let (x1, y1) = ((x0 + 1).min(t.w - 1), (y0 + 1).min(t.h - 1));
-        let (ax, ay) = (fx - x0 as f32, fy - y0 as f32);
-        let c = |x: usize, y: usize| t.px[y * t.w + x].to_array().map(|b| b as f32 / 255.0);
+        let fx = u * t.w as f32;
+        let fy = v * t.h as f32;
+        let index = |value: f32, size: usize| {
+            let (value, size) = (value as isize, size as isize);
+            match t.options.wrap_mode {
+                egui::TextureWrapMode::ClampToEdge => value.clamp(0, size - 1) as usize,
+                egui::TextureWrapMode::Repeat => value.rem_euclid(size) as usize,
+                egui::TextureWrapMode::MirroredRepeat => {
+                    let value = value.rem_euclid(2 * size);
+                    value.min(2 * size - 1 - value) as usize
+                }
+            }
+        };
+        let c = |x, y| {
+            t.px[index(y, t.h) * t.w + index(x, t.w)]
+                .to_array()
+                .map(|b| b as f32 / 255.0)
+        };
+        if t.options.magnification == egui::TextureFilter::Nearest {
+            return c(fx.floor(), fy.floor());
+        }
+        let (fx, fy) = (fx - 0.5, fy - 0.5);
+        let (x0, y0) = (fx.floor(), fy.floor());
+        let (x1, y1) = (x0 + 1.0, y0 + 1.0);
+        let (ax, ay) = (fx - x0, fy - y0);
         let (a, b, cc, d) = (c(x0, y0), c(x1, y0), c(x0, y1), c(x1, y1));
         let mut out = [0.0; 4];
         for i in 0..4 {

@@ -9,7 +9,10 @@
 //! `docs/behavior/edit-inside-picture.md`.
 
 use image::{GrayImage, Luma, Rgba, RgbaImage};
+use std::borrow::Cow;
+use std::sync::Arc;
 pub use tracedraw_core::live::MergeMode;
+use tracedraw_core::BitmapMaskProperties;
 
 /// The tools of the picture editing bar.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -292,13 +295,15 @@ pub struct BrushOpts {
     pub flow: f32,
     /// The paint colour (straight RGBA).
     pub color: [u8; 4],
+    /// The other colour of a two-colour gradient.
+    pub background_color: [u8; 4],
     /// Colour distance the wand and the fill take in, 0 to 255.
     pub tolerance: u8,
     /// The wand and the fill spread only to touching pixels.
     pub contiguous: bool,
     /// The sponge takes colour away instead of adding it.
     pub desaturate: bool,
-    /// The gradient goes from the colour to see-through (else to white).
+    /// The gradient goes from the foreground colour to see-through.
     pub gradient_to_clear: bool,
     /// How the gradient spreads.
     pub gradient: crate::pixel_paint::GradientKind,
@@ -428,6 +433,7 @@ impl Default for BrushOpts {
             opacity: 1.0,
             flow: 0.6,
             color: [0, 0, 0, 255],
+            background_color: [255, 255, 255, 255],
             tolerance: 32,
             contiguous: true,
             desaturate: false,
@@ -485,6 +491,7 @@ pub struct PixelLayer {
     /// How much of each pixel shows (255 all, 0 none): hides pixels
     /// without wiping them. The picture's size.
     pub mask: Option<GrayImage>,
+    pub mask_properties: BitmapMaskProperties,
     /// Shows only where the layer beneath it (the nearest one not
     /// clipped) has pixels.
     pub clip: bool,
@@ -496,8 +503,12 @@ pub struct PixelLayer {
     /// from its see-through each time the layers are put together
     /// (#4369).
     pub style: Option<crate::pixel_style::LayerStyle>,
+    /// Standalone bitmap effects that have been configured, including disabled ones.
+    pub(crate) configured_style_effects: u16,
     /// A text layer: its pixels are drawn from this text (#4370).
     pub text: Option<crate::pixel_text::PixelText>,
+    /// Pixels created by the bitmap workspace's shape tool.
+    pub bitmap_shape: bool,
 }
 
 impl PixelLayer {
@@ -510,11 +521,29 @@ impl PixelLayer {
             visible: true,
             locked: false,
             mask: None,
+            mask_properties: BitmapMaskProperties::default(),
             clip: false,
             adjust: None,
             style: None,
+            configured_style_effects: 0,
             text: None,
+            bitmap_shape: false,
         }
+    }
+
+    pub(crate) fn mask_for_composite(
+        &self,
+        bitmap: bool,
+    ) -> Option<(&GrayImage, BitmapMaskProperties)> {
+        let properties = if bitmap {
+            self.mask_properties
+        } else {
+            BitmapMaskProperties::default()
+        };
+        self.mask
+            .as_ref()
+            .filter(|_| properties.enabled && properties.density != 0)
+            .map(|mask| (mask, properties))
     }
 
     /// Its styles, when any shows.
@@ -537,6 +566,8 @@ pub struct PixelImage {
     pub layers: Vec<PixelLayer>,
     /// The layer in use.
     pub active: usize,
+    /// A standalone bitmap object's style, applied after combining its layers.
+    pub(crate) bitmap_object_style: Option<crate::pixel_style::LayerStyle>,
 }
 
 /// A rectangle of changed pixels: x0, y0 inclusive, x1, y1 exclusive.
@@ -562,6 +593,7 @@ impl PixelImage {
             origin: (0, 0),
             layers: vec![PixelLayer::new("")],
             active: 0,
+            bitmap_object_style: None,
         }
     }
 
@@ -597,6 +629,89 @@ impl PixelImage {
             }
         }
         b
+    }
+
+    /// Add transparent room around the picture while keeping every layer,
+    /// mask and selection aligned. `left` and `top` move the old picture
+    /// into the new canvas, while `right` and `bottom` add room after it.
+    /// Count the extra RGBA buffers the operation will need at the new size.
+    pub fn expand_canvas(
+        &mut self,
+        left: u32,
+        top: u32,
+        right: u32,
+        bottom: u32,
+        extra_rgba: u8,
+    ) -> Option<Dirty> {
+        if left == 0 && top == 0 && right == 0 && bottom == 0 {
+            return None;
+        }
+        let (w, h) = self.img.dimensions();
+        let nw = w.checked_add(left)?.checked_add(right)?;
+        let nh = h.checked_add(top)?.checked_add(bottom)?;
+        if nw == 0 || nh == 0 {
+            return None;
+        }
+        let origin = (
+            self.origin.0.checked_sub(i64::from(left))?,
+            self.origin.1.checked_sub(i64::from(top))?,
+        );
+        let pixels = u64::from(nw) * u64::from(nh);
+        let mut bytes_per_pixel = 4 * (1 + u64::from(extra_rgba)) + u64::from(self.sel.is_some());
+        for layer in &self.layers {
+            bytes_per_pixel +=
+                4 * u64::from(layer.img.width() > 0) + u64::from(layer.mask.is_some());
+        }
+        // The original canvas and the Undo snapshot both still hold the old pixels.
+        let available = HISTORY_BYTES.saturating_sub(self.bytes().saturating_mul(2)) as u64;
+        if pixels > available / bytes_per_pixel {
+            return None;
+        }
+        let buffer = |channels, fill| {
+            let len = usize::try_from(pixels * channels).ok()?;
+            let mut data = Vec::new();
+            data.try_reserve_exact(len).ok()?;
+            data.resize(len, fill);
+            Some(data)
+        };
+        let place = |img: &RgbaImage| {
+            let mut out = RgbaImage::from_raw(nw, nh, buffer(4, 0)?)?;
+            image::imageops::replace(&mut out, img, i64::from(left), i64::from(top));
+            Some(out)
+        };
+        let place_gray = |img: &GrayImage, fill| {
+            let mut out = GrayImage::from_raw(nw, nh, buffer(1, fill)?)?;
+            image::imageops::replace(&mut out, img, i64::from(left), i64::from(top));
+            Some(out)
+        };
+        let img = place(&self.img)?;
+        let mut layers = Vec::with_capacity(self.layers.len());
+        for layer in &self.layers {
+            let img = if layer.img.width() > 0 {
+                Some(place(&layer.img)?)
+            } else {
+                None
+            };
+            let mask = match &layer.mask {
+                Some(mask) => Some(place_gray(mask, 255)?),
+                None => None,
+            };
+            layers.push((img, mask));
+        }
+        let sel = match &self.sel {
+            Some(selection) => Some(place_gray(selection, 0)?),
+            None => None,
+        };
+        self.img = img;
+        for (layer, (img, mask)) in self.layers.iter_mut().zip(layers) {
+            if let Some(img) = img {
+                layer.img = img;
+            }
+            layer.mask = mask;
+        }
+        self.sel = sel;
+        self.origin = origin;
+        Some([0, 0, nw, nh])
     }
 }
 
@@ -917,14 +1032,14 @@ pub fn bucket_fill(pi: &mut PixelImage, x: u32, y: u32, o: &BrushOpts) -> Option
 }
 
 /// A gradient from `a` to `b` (picture pixels) in the selection, spread
-/// as `o.gradient` says: the colour at `a`, fading to clear (or white) at
-/// `b`.
+/// as `o.gradient` says: the foreground at `a`, fading to clear or the
+/// background colour at `b`.
 pub fn gradient(pi: &mut PixelImage, a: (f32, f32), b: (f32, f32), o: &BrushOpts) -> Option<Dirty> {
     let bounds = pi.sel_bounds()?;
     let end = if o.gradient_to_clear {
         [o.color[0], o.color[1], o.color[2], 0]
     } else {
-        [255, 255, 255, 255]
+        o.background_color
     };
     for y in bounds[1]..bounds[3] {
         for x in bounds[0]..bounds[2] {
@@ -1086,6 +1201,14 @@ impl PixelImage {
             })
     }
 
+    pub(crate) fn is_bitmap_layered(&self) -> bool {
+        self.is_layered() || self.shown_bitmap_object_style().is_some()
+    }
+
+    pub(crate) fn shown_bitmap_object_style(&self) -> Option<&crate::pixel_style::LayerStyle> {
+        self.bitmap_object_style.as_ref().filter(|style| style.shows())
+    }
+
     /// The layer in use is locked.
     pub fn active_locked(&self) -> bool {
         self.layers
@@ -1161,9 +1284,12 @@ impl PixelImage {
             n.merge = f.merge;
             n.visible = f.visible;
             n.mask = f.mask;
+            n.mask_properties = f.mask_properties;
             n.clip = f.clip;
             n.style = f.style;
+            n.configured_style_effects = f.configured_style_effects;
             n.text = f.text;
+            n.bitmap_shape = f.bitmap_shape;
         }
     }
 
@@ -1315,9 +1441,133 @@ impl PixelImage {
             .unwrap_or_else(|| RgbaImage::new(w, h))
     }
 
+    #[cfg(test)]
+    fn composite_bitmap(&self) -> RgbaImage {
+        let (w, h) = self.img.dimensions();
+        self.composite_bitmap_region([0, 0, w, h], None)
+            .unwrap_or_else(|| RgbaImage::new(w, h))
+    }
+
     /// The pixels seen in box `b`, the layer in use shown as `active` when
     /// given (an effect's preview). The result has the box's size.
     pub fn composite_region(&self, b: Dirty, active: Option<&RgbaImage>) -> Option<RgbaImage> {
+        self.composite_region_with_edges(b, active, false)
+    }
+
+    /// The standalone workspace treats the space outside an image as transparent.
+    pub(crate) fn composite_bitmap_region(
+        &self,
+        b: Dirty,
+        active: Option<&RgbaImage>,
+    ) -> Option<RgbaImage> {
+        let Some(style) = self.shown_bitmap_object_style() else {
+            return self.composite_bitmap_layers(b, active).map(Cow::into_owned);
+        };
+        let (w, h) = self.img.dimensions();
+        let [x0, y0, x1, y1] = [b[0].min(w), b[1].min(h), b[2].min(w), b[3].min(h)];
+        if x1 <= x0 || y1 <= y0 {
+            return None;
+        }
+        // A gradient uses the bounds of visible pixels. Internal adjustments
+        // also have to see their full input before the object is styled.
+        let whole = style.gradient_overlay.on
+            || self
+                .layers
+                .iter()
+                .any(|layer| layer.visible && layer.opacity > 0.0 && layer.adjust.is_some());
+        let [left, top, right, bottom] = if whole {
+            [0, 0, w, h]
+        } else {
+            let pad = style.reach();
+            [
+                x0.saturating_sub(pad),
+                y0.saturating_sub(pad),
+                x1.saturating_add(pad).min(w),
+                y1.saturating_add(pad).min(h),
+            ]
+        };
+        let source = self.composite_bitmap_layers([left, top, right, bottom], active)?;
+        let (styled, (pad_x, pad_y)) =
+            crate::pixel_style::render_bitmap_at(&source, style, (left, top), (w, h));
+        let (x, y) = (x0 - left + pad_x, y0 - top + pad_y);
+        let (width, height) = (x1 - x0, y1 - y0);
+        if (x, y) == (0, 0) && styled.dimensions() == (width, height) {
+            Some(styled)
+        } else {
+            Some(image::imageops::crop_imm(&styled, x, y, width, height).to_image())
+        }
+    }
+
+    /// Render styles that blend their rear effects against the document.
+    pub(crate) fn render_bitmap_style_passes(
+        &self,
+    ) -> Option<(RgbaImage, Option<tracedraw_render::BitmapStylePasses>)> {
+        use crate::pixel_style::render_bitmap_with_passes;
+
+        let (width, height) = self.img.dimensions();
+        let object_style = self.shown_bitmap_object_style();
+        let layer = self.layers.get(self.active)?;
+        let style = match object_style {
+            Some(style) => style,
+            None if self.layers.len() == 1 && layer.adjust.is_none()
+                && layer.visible && layer.opacity == 1.0 && layer.merge == MergeMode::Normal =>
+            {
+                layer.shown_style()?
+            }
+            None => return None,
+        };
+        if !style.has_bitmap_rear_blends() {
+            return None;
+        }
+        let source = if object_style.is_some() {
+            self.composite_bitmap_layers([0, 0, width, height], None)?
+        } else if let Some((mask, properties)) = layer.mask_for_composite(true) {
+            let mut source = self.img.clone();
+            apply_bitmap_layer_mask(&mut source, mask, properties, (0, 0));
+            Cow::Owned(source)
+        } else {
+            Cow::Borrowed(&self.img)
+        };
+        let (image, passes) = render_bitmap_with_passes(&source, style);
+        Some((image, passes.map(|(behind, content)| tracedraw_render::BitmapStylePasses {
+            behind,
+            content,
+        })))
+    }
+
+    /// Assemble the component layers before applying the bitmap object style.
+    /// When a single plain layer covers the requested image, borrow it as-is.
+    pub(crate) fn composite_bitmap_layers<'a>(
+        &'a self,
+        b: Dirty,
+        active: Option<&'a RgbaImage>,
+    ) -> Option<Cow<'a, RgbaImage>> {
+        if self.is_layered() || !matches!(self.layers.as_slice(), [layer] if layer.adjust.is_none()) {
+            return self.composite_region_with_edges(b, active, true).map(Cow::Owned);
+        }
+        let (w, h) = self.img.dimensions();
+        let [x0, y0, x1, y1] = [b[0].min(w), b[1].min(h), b[2].min(w), b[3].min(h)];
+        if x1 <= x0 || y1 <= y0 {
+            return None;
+        }
+        let source = active
+            .filter(|img| img.dimensions() == (w, h))
+            .unwrap_or(&self.img);
+        if [x0, y0, x1, y1] == [0, 0, w, h] {
+            Some(Cow::Borrowed(source))
+        } else {
+            Some(Cow::Owned(
+                image::imageops::crop_imm(source, x0, y0, x1 - x0, y1 - y0).to_image(),
+            ))
+        }
+    }
+
+    fn composite_region_with_edges(
+        &self,
+        b: Dirty,
+        active: Option<&RgbaImage>,
+        transparent_edges: bool,
+    ) -> Option<RgbaImage> {
         let (w, h) = self.img.dimensions();
         let (x0, y0) = (b[0].min(w), b[1].min(h));
         let (x1, y1) = (b[2].min(w), b[3].min(h));
@@ -1344,34 +1594,66 @@ impl PixelImage {
                 continue;
             }
             // An adjustment layer: the effect run on what is seen so far.
-            let adjusted = l.adjust.as_ref().and_then(|e| {
-                Some(crate::fx::apply_effect(
-                    &pixmap_to_rgba(&target, bw, bh)?,
-                    e,
-                ))
+            let adjusted = l.adjust.as_ref().and_then(|effect| {
+                let beneath = pixmap_to_rgba(&target, bw, bh)?;
+                Some(if transparent_edges {
+                    crate::fx::apply_bitmap_adjustment(&beneath, effect)
+                } else {
+                    crate::fx::apply_effect(&beneath, effect)
+                })
             });
             let style = l.shown_style().filter(|_| l.adjust.is_none());
             let mut part = match adjusted {
                 Some(a) => a,
                 None => image::imageops::crop_imm(px, x0, y0, bw, bh).to_image(),
             };
-            if let Some(m) = &l.mask {
-                let mp = image::imageops::crop_imm(m, x0, y0, bw, bh).to_image();
-                apply_mask_to(&mut part, &mp);
+            let mask = l.mask_for_composite(transparent_edges);
+            if let Some((mask, properties)) = mask {
+                apply_bitmap_layer_mask(&mut part, mask, properties, (x0, y0));
             }
             // The styles, worked out on the box with room round it for
             // what they reach, cut back to the box.
             let styled = style.map(|st| {
-                let pad = st.reach();
-                let (px0, py0) = (x0.saturating_sub(pad), y0.saturating_sub(pad));
-                let (px1, py1) = ((x1 + pad).min(w), (y1 + pad).min(h));
-                let mut big = image::imageops::crop_imm(px, px0, py0, px1 - px0, py1 - py0).to_image();
-                if let Some(m) = &l.mask {
-                    let mp = image::imageops::crop_imm(m, px0, py0, px1 - px0, py1 - py0).to_image();
-                    apply_mask_to(&mut big, &mp);
+                let (px0, py0, px1, py1) = if transparent_edges && st.gradient_overlay.on {
+                    // A component gradient uses its full visible bounds,
+                    // including the mask, even during a partial refresh.
+                    (0, 0, w, h)
+                } else {
+                    let pad = st.reach();
+                    (
+                        x0.saturating_sub(pad),
+                        y0.saturating_sub(pad),
+                        (x1 + pad).min(w),
+                        (y1 + pad).min(h),
+                    )
+                };
+                let source = if transparent_edges
+                    && (px0, py0, px1, py1) == (0, 0, w, h)
+                    && mask.is_none()
+                {
+                    Cow::Borrowed(px)
+                } else {
+                    let mut big =
+                        image::imageops::crop_imm(px, px0, py0, px1 - px0, py1 - py0).to_image();
+                    if let Some((mask, properties)) = mask {
+                        apply_bitmap_layer_mask(&mut big, mask, properties, (px0, py0));
+                    }
+                    Cow::Owned(big)
+                };
+                let (out, (left, top)) = if transparent_edges {
+                    crate::pixel_style::render_bitmap_at(&source, st, (px0, py0), (w, h))
+                } else {
+                    (crate::pixel_style::render(&source, st), (0, 0))
+                };
+                let (offset_x, offset_y) = (x0 - px0 + left, y0 - py0 + top);
+                if transparent_edges
+                    && (offset_x, offset_y) == (0, 0)
+                    && out.dimensions() == (bw, bh)
+                {
+                    out
+                } else {
+                    image::imageops::crop_imm(&out, offset_x, offset_y, bw, bh).to_image()
                 }
-                let out = crate::pixel_style::render(&big, st);
-                image::imageops::crop_imm(&out, x0 - px0, y0 - py0, bw, bh).to_image()
             });
             if clipped {
                 if let Some(b) = &base {
@@ -1474,6 +1756,44 @@ pub fn apply_mask_to(img: &mut RgbaImage, mask: &GrayImage) {
     }
 }
 
+// Three box passes have finite support. Keep enough neighbours so a dirty
+// tile and a full render sample the same coverage at every pixel.
+fn apply_bitmap_layer_mask(
+    image: &mut RgbaImage,
+    mask: &GrayImage,
+    properties: BitmapMaskProperties,
+    (x, y): (u32, u32),
+) {
+    let radius = u32::from(properties.feather.min(BitmapMaskProperties::MAX_FEATHER));
+    let pad = radius * 3;
+    let left = x.saturating_sub(pad);
+    let top = y.saturating_sub(pad);
+    let right = x.saturating_add(image.width()).saturating_add(pad).min(mask.width());
+    let bottom = y.saturating_add(image.height()).saturating_add(pad).min(mask.height());
+    if right <= left || bottom <= top {
+        return;
+    }
+    let (mask, x, y) = if radius == 0 {
+        (Cow::Borrowed(mask), x, y)
+    } else {
+        let area = image::imageops::crop_imm(mask, left, top, right - left, bottom - top);
+        (Cow::Owned(feather(&area.to_image(), radius)), x - left, y - top)
+    };
+    if (x, y) == (0, 0) && mask.dimensions() == image.dimensions()
+        && !properties.inverted && properties.density == 100
+    {
+        apply_mask_to(image, &mask);
+        return;
+    }
+    let coverage: [u8; 256] = std::array::from_fn(|value| properties.alpha(value as u8));
+    for (pixels, levels) in image.rows_mut().zip(mask.rows().skip(y as usize)) {
+        for (pixel, value) in pixels.zip(levels.skip(x as usize)) {
+            let alpha = u16::from(coverage[usize::from(value[0])]);
+            pixel[3] = ((u16::from(pixel[3]) * alpha + 127) / 255) as u8;
+        }
+    }
+}
+
 impl PixelImage {
     /// A mask on the layer in use: the selection's shape (all shown with
     /// no selection).
@@ -1485,6 +1805,7 @@ impl PixelImage {
         if l.mask.is_some() {
             return false;
         }
+        l.mask_properties = BitmapMaskProperties::default();
         l.mask = Some(match &self.sel {
             Some(m) => m.clone(),
             None => GrayImage::from_pixel(w, h, Luma([255])),
@@ -1501,12 +1822,22 @@ impl PixelImage {
         true
     }
 
+    pub(crate) fn apply_bitmap_layer_mask(&mut self) -> bool {
+        let Some(layer) = self.layers.get_mut(self.active) else {
+            return false;
+        };
+        if let Some((mask, properties)) = layer.mask_for_composite(true) {
+            apply_bitmap_layer_mask(&mut self.img, mask, properties, (0, 0));
+        }
+        self.delete_layer_mask()
+    }
+
     /// The mask of the layer in use taken away (its pixels all show).
     pub fn delete_layer_mask(&mut self) -> bool {
-        self.layers
-            .get_mut(self.active)
-            .and_then(|l| l.mask.take())
-            .is_some()
+        self.layers.get_mut(self.active).is_some_and(|layer| {
+            layer.mask_properties = BitmapMaskProperties::default();
+            layer.mask.take().is_some()
+        })
     }
 
     /// The mask of the layer in use turned inside out.
@@ -2528,11 +2859,35 @@ fn sel_outside(sel: &GrayImage, x: i64, y: i64) -> bool {
 // Undo steps
 // ---------------------------------------------------------------------
 
+enum HistoryStep {
+    Image(Arc<PixelImage>),
+    Selection(Option<GrayImage>),
+    MaskProperties(usize, BitmapMaskProperties),
+}
+
+impl HistoryStep {
+    fn swap(self, now: &mut PixelImage) -> Self {
+        match self {
+            Self::Image(image) => {
+                Self::Image(Arc::new(std::mem::replace(now, Arc::unwrap_or_clone(image))))
+            }
+            Self::Selection(mask) => Self::Selection(std::mem::replace(&mut now.sel, mask)),
+            Self::MaskProperties(index, old) => {
+                let previous = now.layers.get_mut(index).map_or(old, |layer| {
+                    std::mem::replace(&mut layer.mask_properties, old)
+                });
+                Self::MaskProperties(index, previous)
+            }
+        }
+    }
+}
+
 /// The picture's undo and redo steps, kept within a memory budget.
 #[derive(Default)]
 pub struct History {
-    undo: Vec<PixelImage>,
-    redo: Vec<PixelImage>,
+    undo: Vec<HistoryStep>,
+    redo: Vec<HistoryStep>,
+    trimmed: bool,
 }
 
 /// About this much memory for the steps: less on a phone or tablet and
@@ -2556,19 +2911,57 @@ const MIN_STEPS: usize = if cfg!(any(target_os = "android", target_os = "ios", t
 impl History {
     /// Remember `state` before it is changed.
     pub fn push(&mut self, state: &PixelImage) {
-        self.undo.push(state.clone());
+        self.push_owned(state.clone());
+    }
+
+    pub(crate) fn push_owned(&mut self, state: PixelImage) {
+        self.push_shared(Arc::new(state));
+    }
+
+    pub(crate) fn push_shared(&mut self, state: Arc<PixelImage>) {
+        let bytes = state.bytes();
+        self.push_step(HistoryStep::Image(state), bytes);
+    }
+
+    /// Remember only the mask when loading a selection leaves the artwork intact.
+    pub(crate) fn replace_selection(&mut self, state: &mut PixelImage, mask: Option<GrayImage>) {
+        let bytes = state.bytes();
+        let previous = std::mem::replace(&mut state.sel, mask);
+        self.push_step(HistoryStep::Selection(previous), bytes);
+    }
+
+    /// Store a settings change without retaining a duplicate of the image.
+    pub(crate) fn set_mask_properties(
+        &mut self,
+        state: &mut PixelImage,
+        properties: BitmapMaskProperties,
+    ) -> bool {
+        let bytes = state.bytes();
+        let index = state.active;
+        let Some(layer) = state.layers.get_mut(index).filter(|layer| layer.mask.is_some()) else {
+            return false;
+        };
+        if layer.mask_properties == properties {
+            return false;
+        }
+        let previous = std::mem::replace(&mut layer.mask_properties, properties);
+        self.push_step(HistoryStep::MaskProperties(index, previous), bytes);
+        true
+    }
+
+    fn push_step(&mut self, step: HistoryStep, image_bytes: usize) {
+        self.undo.push(step);
         self.redo.clear();
-        let per = state.bytes().max(1);
-        let most = (HISTORY_BYTES / per).clamp(MIN_STEPS, 100);
+        let most = (HISTORY_BYTES / image_bytes.max(1)).clamp(MIN_STEPS, 100);
         while self.undo.len() > most {
-            self.undo.remove(0);
+            self.trimmed |= !matches!(self.undo.remove(0), HistoryStep::Selection(_));
         }
     }
 
     pub fn undo(&mut self, now: &mut PixelImage) -> bool {
         match self.undo.pop() {
             Some(prev) => {
-                self.redo.push(std::mem::replace(now, prev));
+                self.redo.push(prev.swap(now));
                 true
             }
             None => false,
@@ -2578,11 +2971,25 @@ impl History {
     pub fn redo(&mut self, now: &mut PixelImage) -> bool {
         match self.redo.pop() {
             Some(next) => {
-                self.undo.push(std::mem::replace(now, next));
+                self.undo.push(next.swap(now));
                 true
             }
             None => false,
         }
+    }
+
+    pub(crate) fn before_edit(&self) -> Option<&PixelImage> {
+        match self.undo.last()? {
+            HistoryStep::Image(image) => Some(image),
+            HistoryStep::Selection(_) | HistoryStep::MaskProperties(..) => None,
+        }
+    }
+
+    pub(crate) fn redo_changes_image(&self) -> bool {
+        matches!(
+            self.redo.last(),
+            Some(HistoryStep::Image(_) | HistoryStep::MaskProperties(..))
+        )
     }
 
     pub fn can_undo(&self) -> bool {
@@ -2591,6 +2998,14 @@ impl History {
 
     pub fn can_redo(&self) -> bool {
         !self.redo.is_empty()
+    }
+
+    pub(crate) fn image_unchanged(&self) -> bool {
+        !self.trimmed
+            && self
+                .undo
+                .iter()
+                .all(|step| matches!(step, HistoryStep::Selection(_)))
     }
 }
 
@@ -2723,6 +3138,172 @@ mod tests {
 
     fn solid(w: u32, h: u32, c: [u8; 4]) -> PixelImage {
         PixelImage::new(RgbaImage::from_pixel(w, h, Rgba(c)))
+    }
+
+    #[test]
+    fn bitmap_inner_styles_show_at_opaque_image_edges() {
+        use crate::pixel_style::{LayerStyle, StrokeAt};
+
+        let color = Rgba([68, 96, 128, 255]);
+        let mut pi = solid(48, 48, color.0);
+        let mut stroke = LayerStyle::default();
+        stroke.stroke.on = true;
+        stroke.stroke.at = StrokeAt::Inside;
+        let mut glow = LayerStyle::default();
+        glow.inner_glow.on = true;
+        let mut bevel = LayerStyle::default();
+        bevel.bevel.on = true;
+        for style in [stroke, glow, bevel] {
+            pi.layers[0].style = Some(style);
+            let rendered = pi.composite_bitmap();
+            assert_eq!(rendered.dimensions(), (48, 48));
+            assert_eq!(*rendered.get_pixel(24, 24), color);
+            assert!(
+                rendered.pixels().any(|p| *p != color),
+                "opaque layer edges should show {style:?}"
+            );
+            assert!(pi.composite().pixels().all(|p| *p == color));
+        }
+    }
+
+    #[test]
+    fn bitmap_style_padding_keeps_transparent_content_and_pattern_aligned() {
+        use crate::pixel_style::{LayerStyle, StrokeAt};
+
+        let img = RgbaImage::from_fn(48, 48, |x, y| {
+            if (8..40).contains(&x) && (8..40).contains(&y) {
+                Rgba([68, 96, 128, 175])
+            } else {
+                Rgba([0; 4])
+            }
+        });
+        let mut pi = PixelImage::new(img);
+        let mut style = LayerStyle::default();
+        style.stroke.on = true;
+        style.stroke.at = StrokeAt::Inside;
+        style.pattern_overlay.on = true;
+        style.pattern_overlay.tile = 5;
+        pi.layers[0].style = Some(style);
+        let full = pi.composite_bitmap();
+        assert!(full
+            .pixels()
+            .zip(pi.img.pixels())
+            .all(|(styled, source)| styled[3] == source[3]));
+        assert_eq!(*full.get_pixel(13, 13), Rgba([64, 64, 64, 175]));
+        assert_eq!(*full.get_pixel(16, 13), Rgba([224, 224, 224, 175]));
+        assert_ne!(full.get_pixel(8, 13), full.get_pixel(13, 13));
+        let region = pi.composite_bitmap_region([3, 3, 17, 17], None).unwrap();
+        assert_eq!(
+            region,
+            image::imageops::crop_imm(&full, 3, 3, 14, 14).to_image()
+        );
+    }
+
+    #[test]
+    fn bitmap_component_overlay_regions_match_masked_full_image() {
+        use crate::pixel_style::LayerStyle;
+
+        let (width, height) = (61, 47);
+        let mut pi = solid(width, height, [68, 96, 128, 255]);
+        pi.layers[0].mask = Some(GrayImage::from_fn(width, height, |x, y| {
+            Luma([if (3..54).contains(&x) && (5..42).contains(&y) {
+                216
+            } else {
+                0
+            }])
+        }));
+        let preview = RgbaImage::from_fn(width, height, |x, y| {
+            Rgba([
+                139,
+                68,
+                23,
+                if (8..51).contains(&x) && (4..39).contains(&y) {
+                    255
+                } else {
+                    0
+                },
+            ])
+        });
+
+        let mut gradient = LayerStyle::default();
+        gradient.gradient_overlay.on = true;
+        gradient.gradient_overlay.angle = 32.0;
+        let mut pattern = LayerStyle::default();
+        pattern.pattern_overlay.on = true;
+        pattern.pattern_overlay.tile = 7;
+        for style in [gradient, pattern] {
+            pi.layers[0].style = Some(style);
+            for active in [None, Some(&preview)] {
+                let full = pi
+                    .composite_bitmap_region([0, 0, width, height], active)
+                    .unwrap();
+                let part = pi.composite_bitmap_region([22, 17, 41, 31], active).unwrap();
+                assert_eq!(
+                    part,
+                    image::imageops::crop_imm(&full, 22, 17, 19, 14).to_image()
+                );
+                assert_ne!(part.get_pixel(0, 0), part.get_pixel(10, 0));
+            }
+        }
+    }
+
+    #[test]
+    fn bitmap_object_style_uses_the_masked_composite_even_with_a_hidden_active_layer() {
+        use crate::pixel_style::LayerStyle;
+
+        let color = Rgba([68, 96, 128, 255]);
+        let mut pi = solid(48, 48, color.0);
+        pi.layers[0].mask = Some(GrayImage::from_fn(48, 48, |x, _| {
+            Luma([if x < 24 { 255 } else { 0 }])
+        }));
+        pi.insert_layer(
+            "Hidden",
+            RgbaImage::from_pixel(48, 48, Rgba([78, 54, 21, 255])),
+        );
+        pi.layers[1].visible = false;
+        let unstyled = pi.composite();
+        let mut style = LayerStyle::default();
+        style.color_overlay.on = true;
+        style.color_overlay.color = [120, 80, 40];
+        pi.bitmap_object_style = Some(style);
+
+        let rendered = pi.composite_bitmap();
+        assert_eq!(rendered.dimensions(), (48, 48));
+        assert_eq!(*rendered.get_pixel(12, 24), Rgba([120, 80, 40, 255]));
+        assert_eq!(rendered.get_pixel(35, 24)[3], 0);
+        assert_eq!(pi.active, 1);
+        assert_eq!(pi.composite(), unstyled);
+    }
+
+    #[test]
+    fn bitmap_object_style_regions_match_the_full_picture() {
+        use crate::pixel_style::{LayerStyle, StrokeAt};
+
+        let mut pi = PixelImage::new(RgbaImage::from_fn(63, 51, |x, y| {
+            Rgba([68, 96, 128, 142 + (x + y) as u8])
+        }));
+        assert!(matches!(
+            pi.composite_bitmap_layers([0, 0, 63, 51], None),
+            Some(Cow::Borrowed(_))
+        ));
+        let mut local = LayerStyle::default();
+        local.stroke.on = true;
+        local.stroke.at = StrokeAt::Inside;
+        local.pattern_overlay.on = true;
+        local.pattern_overlay.tile = 5;
+        let mut global = LayerStyle::default();
+        global.gradient_overlay.on = true;
+        for style in [local, global] {
+            pi.bitmap_object_style = Some(style);
+            assert!(pi.is_bitmap_layered());
+            assert!(!pi.is_layered());
+            let full = pi.composite_bitmap();
+            let region = pi.composite_bitmap_region([17, 0, 38, 11], None).unwrap();
+            assert_eq!(
+                region,
+                image::imageops::crop_imm(&full, 17, 0, 21, 11).to_image()
+            );
+        }
     }
 
     #[test]
@@ -3016,6 +3597,28 @@ mod tests {
         gradient(&mut g, (0.0, 2.0), (20.0, 2.0), &o).unwrap();
         assert!(g.img.get_pixel(0, 1)[0] < 20);
         assert!(g.img.get_pixel(19, 1)[0] > 235);
+    }
+
+    #[test]
+    fn standalone_bitmap_gradient_uses_the_chosen_background() {
+        let mut o = BrushOpts {
+            color: [255, 40, 60, 255],
+            background_color: [20, 180, 210, 255],
+            gradient_to_clear: false,
+            ..BrushOpts::default()
+        };
+        let mut pi = solid(5, 1, [0; 4]);
+        let start = (0.5, 0.5);
+        let end = (4.5, 0.5);
+        assert!(gradient(&mut pi, start, end, &o).is_some());
+        assert_eq!(*pi.img.get_pixel(0, 0), Rgba(o.color));
+        assert_eq!(*pi.img.get_pixel(4, 0), Rgba(o.background_color));
+
+        pi = solid(5, 1, [0; 4]);
+        o.gradient_to_clear = true;
+        assert!(gradient(&mut pi, start, end, &o).is_some());
+        assert_eq!(*pi.img.get_pixel(0, 0), Rgba(o.color));
+        assert_eq!(pi.img.get_pixel(4, 0)[3], 0);
     }
 
     #[test]
@@ -3384,6 +3987,35 @@ mod tests {
         assert_eq!(pi.img.get_pixel(1, 1)[3], 0);
         assert!(pi.layers[1].mask.is_none());
         assert!(!pi.delete_layer_mask());
+    }
+
+    #[test]
+    fn bitmap_mask_feather_matches_partial_renders_and_can_be_baked() {
+        let mut picture = solid(34, 18, [210, 70, 30, 255]);
+        let mask = GrayImage::from_fn(34, 18, |x, _| Luma([if x < 17 { 255 } else { 0 }]));
+        picture.layers[0].mask = Some(mask.clone());
+        picture.layers[0].mask_properties = BitmapMaskProperties {
+            density: 50,
+            feather: 2,
+            inverted: true,
+            ..BitmapMaskProperties::default()
+        };
+        let result = picture.composite_bitmap();
+        assert_eq!(result.get_pixel(0, 0)[3], 127);
+        assert_eq!(result.get_pixel(33, 0)[3], 255);
+        assert!((128..255).contains(&result.get_pixel(17, 9)[3]));
+        let partial = picture.composite_bitmap_region([11, 2, 23, 13], None).unwrap();
+        assert_eq!(partial, image::imageops::crop_imm(&result, 11, 2, 12, 11).to_image());
+        assert_eq!(picture.layers[0].mask.as_ref(), Some(&mask));
+
+        let legacy = picture.composite();
+        assert_eq!(legacy.get_pixel(0, 0)[3], 255);
+        assert_eq!(legacy.get_pixel(33, 0)[3], 0);
+
+        assert!(picture.apply_bitmap_layer_mask());
+        assert!(picture.layers[0].mask.is_none());
+        assert!(picture.layers[0].mask_properties.is_default());
+        assert!(picture.img.pixels().zip(result.pixels()).all(|(a, b)| a[3] == b[3]));
     }
 
     #[test]

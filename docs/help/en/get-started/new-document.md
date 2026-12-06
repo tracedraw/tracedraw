@@ -57,6 +57,33 @@ Open [[newdoc.color_settings]] to choose the [[newdoc.rgb_profile]],
 gain grayscale and relative colorimetric. See
 [Color management](../color/color-management.md).
 
+## Bitmap page size {#bitmap-page-size}
+
+Choose [[pixel.menu.image > menu.layout.page_size]] to change the bounds of
+the active bitmap page. Compare the current dimensions with the new size.
+Enter a width and height in pixels, percent or physical units, and select
+Relative to add or subtract from the current dimensions. The anchor
+defaults to the centre. Choose another cell to keep an edge or corner in
+place.
+
+The document keeps its resolution and the layers keep their pixel data and
+scale. With a visible background layer, the extension color fills the
+additional area below the artwork, using the toolbox background color by
+default. Pages without a visible background layer grow transparently.
+Artwork beyond the new bounds remains visible when the page mask is off.
+
+## Bitmap image size {#bitmap-image-size}
+
+Choose [[pixel.menu.image > bitmap.image_size.title]] to change the pixel
+dimensions, physical dimensions or resolution of a bitmap document. The
+dialog shows the estimated composite size. The width and height share a
+unit and can be linked. Resolution can be entered in pixels per inch or
+pixels per centimetre. The current page provides the scale factors for every
+page and its layers. With [[dialog.resample]] on, choose the method for
+recalculating raster pixels. Turn it off to keep the original pixel count
+while changing physical size and print resolution. Reset restores the
+opening values.
+
 ## Skipping the dialog box {#skip}
 
 Tick [[newdoc.dont_show]] to create new drawings at once, with the values

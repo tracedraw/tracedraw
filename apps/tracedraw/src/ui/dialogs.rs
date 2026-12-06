@@ -13,7 +13,7 @@ use egui::{Context, Ui};
 use tracedraw_core::{
     document::ShapeKind,
     geometry::{Rect, Size},
-    Color, Command,
+    Color, Command, PageId,
 };
 
 pub use crate::ui::options::OptionsPage;
@@ -1608,6 +1608,17 @@ pub enum Dialog {
         layer: tracedraw_core::LayerId,
         name: String,
     },
+    BitmapLayerNew {
+        drawing: u64,
+        page: PageId,
+        group: bool,
+        name: String,
+    },
+    BitmapLayerDelete {
+        drawing: u64,
+        page: PageId,
+        layers: Vec<tracedraw_core::ShapeId>,
+    },
     /// A layer's Properties from its menu in the Objects docker (#1477).
     LayerProperties(crate::ui::objects_docker::LayerProps),
     NewRangeLayer(crate::ui::objects_docker::NewRangeLayer),
@@ -1776,6 +1787,14 @@ pub enum Dialog {
     Pins(crate::ui::pins_dialog::PinsState),
     ConvertToBitmap(crate::bitmap_modes::ConvertOptions),
     StraightenImage(crate::ui::straighten_dialog::StraightenState),
+    BitmapCanvasSize {
+        target: (u64, PageId),
+        state: super::bitmap_canvas_size::CanvasSize,
+    },
+    BitmapImageSize {
+        target: crate::bitmap_image_size::ImageSizeTarget,
+        state: crate::ui::bitmap_image_size::ImageSize,
+    },
     Resample(crate::resample::ResampleState),
     InflateBitmap(InflateState),
     Trace(TraceState),
@@ -2466,6 +2485,10 @@ pub fn show(app: &mut App, ctx: &Context) {
     // A trace running shows its window, whatever closed it.
     if app.trace_job.is_some() && matches!(app.dialog, Dialog::None) {
         app.dialog = Dialog::Tracing;
+    }
+    // Escape or a different dialog can replace Image Size while its worker runs.
+    if !matches!(app.dialog, Dialog::BitmapImageSize { .. }) && app.bitmap_image_size_job.is_some() {
+        app.cancel_bitmap_image_size();
     }
     if app.curves_job.is_some() && matches!(app.dialog, Dialog::None) {
         app.dialog = Dialog::CurvesToText;
@@ -3198,6 +3221,72 @@ pub fn show(app: &mut App, ctx: &Context) {
                     });
                 }
             });
+        }
+        Dialog::BitmapLayerNew {
+            drawing,
+            page,
+            group,
+            name,
+        } => {
+            if app.editor != crate::app::EditorKind::Bitmap
+                || app.engine.instance() != *drawing
+                || app.page != *page
+            {
+                close = true;
+            } else {
+                let title = if *group {
+                    "bitmap.layers.new_group"
+                } else {
+                    "docker.new_layer"
+                };
+                window(ctx, tr(title)).show(ctx, |ui| {
+                    ui.horizontal(|ui| {
+                        let label = ui.label(tr("dialog.layer_name"));
+                        selected_name_field(ui, name).labelled_by(label.id);
+                    });
+                    if ok_cancel(ui, &mut close) {
+                        let name = Some(name.trim().to_owned());
+                        if *group {
+                            super::bitmap_layers::change_stack(app, |app, active| {
+                                super::bitmap_layer_folders::create_with_name(
+                                    app, active, false, name,
+                                );
+                                None
+                            });
+                        } else {
+                            app.begin_bitmap_layer_at(false, name);
+                        }
+                    }
+                });
+            }
+        }
+        Dialog::BitmapLayerDelete {
+            drawing,
+            page,
+            layers,
+        } => {
+            if app.editor != crate::app::EditorKind::Bitmap
+                || app.engine.instance() != *drawing
+                || app.page != *page
+                || super::bitmap_layers::layer_selection(app) != layers.as_slice()
+            {
+                close = true;
+            } else {
+                let title = tr("docker.delete_layer");
+                let delete = tr("docker.delete");
+                let cancel = tr("dialog.cancel");
+                if let Some(choice) = super::chrome::message_box(
+                    ctx,
+                    super::chrome::MessageIcon::Question,
+                    &title,
+                    &[&delete, &cancel],
+                ) {
+                    if choice == 0 {
+                        super::pixel_cmds::PixelCmd::LayerDelete.run(app);
+                    }
+                    close = true;
+                }
+            }
         }
         Dialog::LayerProperties(st) => {
             window(ctx, tr("docker.layer_properties")).show(ctx, |ui| {
@@ -4126,6 +4215,23 @@ pub fn show(app: &mut App, ctx: &Context) {
         }
         Dialog::StraightenImage(st) => {
             crate::ui::straighten_dialog::straighten_dialog(app, ctx, st, &mut close)
+        }
+        Dialog::BitmapCanvasSize { target, state } => {
+            if Some(*target) == app.bitmap_canvas_size_target() {
+                if let Some(request) = super::bitmap_canvas_size::dialog(ctx, state, &mut close) {
+                    app.apply_bitmap_canvas_size(request);
+                }
+            } else {
+                close = true;
+            }
+        }
+        Dialog::BitmapImageSize { target, state } => {
+            if Some(*target) == app.bitmap_image_size_target() {
+                crate::ui::bitmap_image_size::dialog(app, ctx, state, &mut close);
+            } else {
+                app.cancel_bitmap_image_size();
+                close = true;
+            }
         }
         Dialog::Resample(st) => {
             let mut apply = false;

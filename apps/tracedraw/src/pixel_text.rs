@@ -10,7 +10,7 @@
 use image::RgbaImage;
 use serde::{Deserialize, Serialize};
 use tracedraw_core::{
-    geometry::{Point, Size},
+    geometry::{Affine, Point, Size},
     Color, Document, Fill, Shape, ShapeKind, TextAlign, TextSpan,
 };
 
@@ -83,16 +83,25 @@ impl Default for PixelText {
 const PT_PER_PX: f64 = 72.0 / 25.4;
 
 impl PixelText {
-    /// The text drawn on a clear picture `w` by `h`, the picture's top
-    /// left pixel lying at `origin` in the picture as first opened.
-    pub fn render(&self, w: u32, h: u32, origin: (i64, i64)) -> RgbaImage {
-        let blank = || RgbaImage::new(w, h);
-        if w == 0 || h == 0 || self.text.trim().is_empty() {
-            return blank();
-        }
-        let mut doc = Document::new("text", Size::new(w as f64, h as f64));
-        let mut ids = doc.ids().clone();
-        let mut span = TextSpan::new(self.text.clone(), self.font.clone(), self.size as f64 * PT_PER_PX);
+    pub(crate) fn size_pt(&self) -> f64 {
+        f64::from(self.size) * PT_PER_PX
+    }
+
+    /// The layout used to draw the pixels, mapped from its baseline to the page.
+    pub(crate) fn canvas_layout(
+        &self,
+        img_to_page: Affine,
+    ) -> Option<(std::sync::Arc<tracedraw_text::TextLayout>, Affine)> {
+        // The text origin never changes when rendering trims the image.
+        let from_layout = Affine::new([1.0, 0.0, 0.0, -1.0, f64::from(self.at.0), f64::from(self.at.1)]);
+        crate::text_editing::layout_of_text_shape(
+            &self.shape(tracedraw_core::ShapeId(0), Point::ZERO),
+            img_to_page * from_layout,
+        )
+    }
+
+    fn shape(&self, id: tracedraw_core::ShapeId, origin: Point) -> Shape {
+        let mut span = TextSpan::new(self.text.clone(), self.font.clone(), self.size_pt());
         span.bold = self.bold;
         span.italic = self.italic;
         span.tracking_pct = self.tracking as f64;
@@ -104,14 +113,11 @@ impl PixelText {
         }
         let mut para = tracedraw_core::ParagraphStyle::default();
         para.leading_pct = self.leading.clamp(10.0, 1000.0) as f64;
-        let x = self.at.0 as f64 - origin.0 as f64;
-        let y = self.at.1 as f64 - origin.1 as f64;
         let mut shape = Shape::new(
-            ids.shape(),
+            id,
             ShapeKind::Text {
                 spans: vec![span],
-                // The page's y runs up from its bottom edge.
-                origin: Point::new(x, h as f64 - y),
+                origin,
                 frame: None,
                 align: match self.align {
                     Align::Left => TextAlign::Left,
@@ -126,6 +132,43 @@ impl PixelText {
         shape.fill = Fill::Solid(Color::rgb8(r, g, b));
         shape.stroke = None;
         shape.opacity = a as f64 / 255.0;
+        shape
+    }
+
+    /// The ink rectangle of a standalone text object, in its pixel space.
+    pub fn ink_rect(&self) -> Option<((i64, i64), (u32, u32))> {
+        if self.text.trim().is_empty() {
+            return None;
+        }
+        let bounds = self.shape(tracedraw_core::ShapeId(0), Point::ZERO).local_bounds();
+        if !bounds.is_finite() || bounds.area() <= 0.0 {
+            return None;
+        }
+        // One pixel of room for antialiasing. The baseline is in y-down
+        // picture coordinates, while the glyph outlines are y-up.
+        let x = f64::from(self.at.0);
+        let y = f64::from(self.at.1);
+        let left = (x + bounds.x0).floor() - 1.0;
+        let top = (y - bounds.y1).floor() - 1.0;
+        let width = (x + bounds.x1).ceil() + 1.0 - left;
+        let height = (y - bounds.y0).ceil() + 1.0 - top;
+        // A long line of text should not allocate an unbounded image.
+        (width <= 8192.0 && height <= 8192.0 && width * height <= 16_777_216.0)
+            .then_some(((left as i64, top as i64), (width as u32, height as u32)))
+    }
+
+    /// The text drawn on a clear picture `w` by `h`, the picture's top
+    /// left pixel lying at `origin` in the picture as first opened.
+    pub fn render(&self, w: u32, h: u32, origin: (i64, i64)) -> RgbaImage {
+        let blank = || RgbaImage::new(w, h);
+        if w == 0 || h == 0 || self.text.trim().is_empty() {
+            return blank();
+        }
+        let mut doc = Document::new("text", Size::new(w as f64, h as f64));
+        let mut ids = doc.ids().clone();
+        let x = self.at.0 as f64 - origin.0 as f64;
+        let y = self.at.1 as f64 - origin.1 as f64;
+        let shape = self.shape(ids.shape(), Point::new(x, h as f64 - y));
         let page = doc.pages[0].id;
         if let Some(l) = doc.pages[0].layers.first_mut() {
             l.shapes.push(shape);

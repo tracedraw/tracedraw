@@ -22,7 +22,7 @@
 use crate::app::App;
 use crate::i18n::tr;
 use crate::theme::Tokens;
-use crate::ui::tips::RichTip;
+use crate::ui::{bitmap_layer_footer_effects, tips::RichTip};
 use egui::{Pos2, Rect, Sense, Stroke, Ui, Vec2, ViewportBuilder, ViewportId};
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -236,12 +236,16 @@ fn window(app: &mut App, ui: &mut Ui, key: (u64, u32)) {
         .show(ui, |ui| {
             let full = ui.available_rect_before_wrap();
             if active {
-                // The keys typed in this window go to its drawing.
-                app.keyboard(&ctx);
-                if let Some(cmd) = app.pending_command.take() {
-                    if !crate::ui::menus::run_command(app, &ctx, &cmd) {
-                        app.status =
-                            crate::i18n::trf("status.command_unavailable", &[("name", &tr(&cmd))]);
+                if !bitmap_layer_footer_effects::style_holds_focus(app, &ctx) {
+                    // The keys typed in this window go to its drawing.
+                    app.keyboard(&ctx);
+                    if let Some(cmd) = app.pending_command.take() {
+                        if !crate::ui::menus::run_command(app, &ctx, &cmd) {
+                            app.status = crate::i18n::trf(
+                                "status.command_unavailable",
+                                &[("name", &tr(&cmd))],
+                            );
+                        }
                     }
                 }
                 crate::ui::drawing_window(app, ui, full);
@@ -459,6 +463,73 @@ mod tests {
             image.rgba.iter().skip(3).step_by(4).any(|a| *a > 0),
             "a drawn pointer, not the blank one"
         );
+    }
+
+    #[test]
+    fn bitmap_layer_footer_style_owns_keys_in_a_detached_drawing() {
+        use crate::app::EditorKind;
+        use egui::{Event, Key, Modifiers, RawInput};
+        use image::{Rgba, RgbaImage};
+
+        let ctx = crate::theme::ui_context();
+        let mut app = App::headless();
+        let mut state = crate::new_document::NewDocState::from_settings(
+            &app.settings.new_document,
+            app.peek_untitled_name(),
+        );
+        state.editor = EditorKind::Bitmap;
+        state.bitmap_white_background = false;
+        crate::new_document::create(&mut app, &state);
+        assert!(
+            app.insert_bitmap_picture(RgbaImage::from_pixel(4, 4, Rgba([220, 0, 0, 255])), None)
+        );
+        let picture = app.selection[0];
+        let revision = app.engine.revision();
+        let bitmap = app.active_doc;
+        let size = Vec2::new(1100.0, 760.0);
+        detach(&mut app, bitmap, None, size);
+        let drawing = app.detached[0].clone();
+        let viewport = drawing.viewport();
+        let draw = |app: &mut App, events| {
+            let mut input = RawInput {
+                viewport_id: viewport,
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, size)),
+                events,
+                ..Default::default()
+            };
+            input.viewports.entry(viewport).or_default().parent = Some(ViewportId::ROOT);
+            let mut output = ctx.run_ui(input, |ui| window(app, ui, drawing.key));
+            output.textures_delta.clear();
+            output
+        };
+        let keys = |key: Key, modifiers: Modifiers| {
+            [true, false]
+                .map(|pressed| Event::Key {
+                    key,
+                    physical_key: None,
+                    pressed,
+                    repeat: false,
+                    modifiers,
+                })
+                .to_vec()
+        };
+
+        bitmap_layer_footer_effects::open_style(&app, &ctx);
+        draw(&mut app, Vec::new());
+        let output = draw(&mut app, keys(Key::Z, Modifiers::COMMAND));
+        let title = tr("bitmap.layers.style_title");
+        assert!(output.shapes.iter().any(|shape| {
+            matches!(&shape.shape, egui::Shape::Text(text) if text.galley.text() == title)
+        }));
+        assert!(bitmap_layer_footer_effects::style_holds_focus(&app, &ctx));
+        assert_eq!(app.engine.revision(), revision);
+        assert!(app.doc().find_shape(picture).is_some());
+
+        draw(&mut app, keys(Key::Escape, Modifiers::NONE));
+        assert!(!bitmap_layer_footer_effects::style_holds_focus(&app, &ctx));
+        draw(&mut app, Vec::new());
+        draw(&mut app, keys(Key::Z, Modifiers::COMMAND));
+        assert!(app.doc().find_shape(picture).is_none());
     }
 
     /// Drawn with the main window (embedded here, as a test's egui does):

@@ -1038,6 +1038,7 @@ pub fn page_to_psd(doc: &Document, page_index: usize, dpi: f64) -> Option<Vec<u8
         height: h,
         view,
         preview: None,
+        bitmap_override: None,
         wireframe: false,
         simulate_overprints: false,
         complex_effects: true,

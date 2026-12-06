@@ -2018,37 +2018,67 @@ mod android_pickers {
     }
 }
 
-/// Files dropped on the window this frame: `then` runs with each one's
-/// path, at once natively, on a later frame in a browser (where the bytes
-/// are read first and kept under `/upload/<name>` like a picked file).
+/// Give each dropped file its own upload path while keeping its file name.
+#[cfg(any(target_arch = "wasm32", test))]
+fn store_dropped_upload(original: &Path, bytes: Vec<u8>) -> PathBuf {
+    thread_local! {
+        static NEXT_FILE: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+    }
+    let number = NEXT_FILE.with(|next| next.replace(next.get().wrapping_add(1)));
+    let path = PathBuf::from("/upload/dropped")
+        .join(number.to_string())
+        .join(original.file_name().unwrap_or_default());
+    store(&path, bytes);
+    path
+}
+
+/// Run `then` with the paths of the files dropped this frame. Runs at once
+/// natively, or on a later frame in a browser after the files have been read.
 pub fn take_dropped(
     ctx: &egui::Context,
     app: &mut App,
-    then: impl FnOnce(&mut App, PathBuf) + Clone + 'static,
+    then: impl FnOnce(&mut App, Vec<PathBuf>) + 'static,
 ) {
     let dropped = ctx.input(|i| i.raw.dropped_files.clone());
-    for file in dropped {
-        #[cfg(not(target_arch = "wasm32"))]
-        then.clone()(app, file.path().to_path_buf());
-        #[cfg(target_arch = "wasm32")]
-        {
-            let _ = &app;
-            let then = then.clone();
-            wasm_bindgen_futures::spawn_local(async move {
+    #[cfg(not(target_arch = "wasm32"))]
+    then(
+        app,
+        dropped
+            .iter()
+            .map(|file| file.path().to_path_buf())
+            .collect(),
+    );
+    #[cfg(target_arch = "wasm32")]
+    {
+        let _ = app;
+        wasm_bindgen_futures::spawn_local(async move {
+            let mut paths = Vec::new();
+            for file in dropped {
                 match file.bytes_async().await {
-                    Ok(bytes) => {
-                        let name = file.path().file_name().unwrap_or_default();
-                        let path = PathBuf::from("/upload").join(name);
-                        store(&path, bytes);
-                        let job: Job = Box::new(then);
-                        FINISHED.with(|f| f.borrow_mut().push((job, path)));
-                        crate::web::request_repaint();
-                    }
+                    Ok(bytes) => paths.push(store_dropped_upload(file.path(), bytes)),
                     Err(e) => log::warn!("{}: {e}", file.path().display()),
                 }
-            });
-        }
+            }
+            finish_web_picks(paths, then);
+        });
     }
+}
+
+/// One job for the batch, with the same retention rules as a single upload.
+#[cfg(any(target_arch = "wasm32", test))]
+fn finish_web_picks(paths: Vec<PathBuf>, then: impl FnOnce(&mut App, Vec<PathBuf>) + 'static) {
+    let Some(first) = paths.first().cloned() else {
+        return;
+    };
+    let job: Job = Box::new(move |app, _| {
+        for path in paths.iter().skip(1) {
+            linger(path.clone());
+        }
+        then(app, paths);
+    });
+    FINISHED.with(|f| f.borrow_mut().push((job, first)));
+    #[cfg(target_arch = "wasm32")]
+    crate::web::request_repaint();
 }
 
 /// The path picked for `key` by [`Dialog::pick_into`], once.
@@ -2448,21 +2478,7 @@ impl Dialog {
                 store(&path, handle.read().await);
                 paths.push(path);
             }
-            if paths.is_empty() {
-                return;
-            }
-            // One job for them all, under the first path; the others are
-            // forgotten once it ran.
-            let first = paths[0].clone();
-            let job: Job = Box::new(move |app: &mut App, _| {
-                let rest = paths.clone();
-                then(app, paths);
-                for p in rest.into_iter().skip(1) {
-                    linger(p);
-                }
-            });
-            FINISHED.with(|f| f.borrow_mut().push((job, first)));
-            crate::web::request_repaint();
+            finish_web_picks(paths, then);
         });
     }
 
@@ -3063,6 +3079,39 @@ mod tests {
         run_finished(&mut app, &egui::Context::default());
         assert_eq!(app.status, "got /upload/t.txt");
         assert!(STORE.with(|s| s.borrow().get(&path).is_none()));
+    }
+
+    #[test]
+    fn dropped_web_files_with_the_same_name_keep_both_uploads() {
+        let mut app = App::headless();
+        let first = store_dropped_upload(Path::new("map.svg"), b"first".to_vec());
+        let second = store_dropped_upload(Path::new("map.svg"), b"second".to_vec());
+        let paths = vec![first, second];
+        finish_web_picks(paths.clone(), |_, delivered| {
+            let [first, second] = delivered.as_slice() else {
+                panic!("both dropped files must reach the job");
+            };
+            assert_ne!(first, second);
+            for path in &delivered {
+                assert_eq!(
+                    path.file_name().and_then(|name| name.to_str()),
+                    Some("map.svg")
+                );
+            }
+            STORE.with(|files| {
+                let files = files.borrow();
+                assert_eq!(
+                    files.get(first).map(Vec::as_slice),
+                    Some(b"first".as_slice())
+                );
+                assert_eq!(
+                    files.get(second).map(Vec::as_slice),
+                    Some(b"second".as_slice())
+                );
+            });
+        });
+        run_finished(&mut app, &egui::Context::default());
+        assert!(STORE.with(|files| paths.iter().all(|path| !files.borrow().contains_key(path))));
     }
 
     /// An upload File > Import still reads on a later frame (the file

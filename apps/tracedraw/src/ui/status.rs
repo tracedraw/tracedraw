@@ -384,6 +384,10 @@ fn outline_text(app: &App, stroke: &Option<tracedraw_core::Stroke>) -> String {
 }
 
 pub fn status_bar(app: &mut App, ui: &mut Ui) {
+    if app.editor == crate::app::EditorKind::Bitmap {
+        super::bitmap_workspace::status_bar(app, ui);
+        return;
+    }
     if app.pixel_edit.is_some() {
         crate::ui::pixel_mode::status_bar(app, ui);
         return;
@@ -988,7 +992,7 @@ pub fn draw_swatch(painter: &egui::Painter, r: Rect, color: Option<Color32>) {
 
 /// A sun (`sun`) or a crescent moon in `r`, in the icon colour; `behind`
 /// is the colour under it (cut out of the moon).
-fn theme_icon(painter: &egui::Painter, r: Rect, sun: bool, behind: Color32) {
+pub(super) fn theme_icon(painter: &egui::Painter, r: Rect, sun: bool, behind: Color32) {
     let c = r.center();
     let rad = r.width().min(r.height()) / 2.0;
     let color = Tokens::icon();

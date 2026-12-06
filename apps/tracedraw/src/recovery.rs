@@ -98,15 +98,16 @@ impl Session {
         &self.marker.backups
     }
 
-    /// Delete a backup this session wrote (its drawing was saved or
-    /// closed) and check in without it.
+    /// Delete a backup this session wrote, even before it has been listed.
     pub fn forget(&mut self, name: &str, now: u64) {
-        if !self.marker.backups.iter().any(|b| b == name) {
-            return;
-        }
-        let _ = crate::files::remove(self.dir.join(name));
+        let path = self.dir.join(name);
+        let _ = crate::files::remove(&path);
+        remove_empty_folders(&path, &self.dir);
+        let before = self.marker.backups.len();
         self.marker.backups.retain(|b| b != name);
-        self.write(now);
+        if self.marker.backups.len() != before {
+            self.write(now);
+        }
     }
 
     /// Check in when due (or at once the first time). Returns true when

@@ -5580,7 +5580,6 @@ pub(crate) mod tests {
     /// (#3557); a name still wins.
     #[test]
     fn a_bitmap_row_shows_its_colour_mode() {
-        crate::i18n::set_language("en");
         let png = {
             let mut pm = tiny_skia::Pixmap::new(1, 1).expect("pixmap");
             pm.fill(tiny_skia::Color::WHITE);
@@ -5596,11 +5595,13 @@ pub(crate) mod tests {
                 fx: None,
             },
         );
-        assert_eq!(object_label(&s), "Bitmap 1 x 1 px (RGB)");
-        s.cmyk_bitmap = true;
-        assert_eq!(object_label(&s), "Bitmap 1 x 1 px (CMYK)");
-        s.name = Some("Photo".into());
-        assert_eq!(object_label(&s), "Photo");
+        crate::i18n::with_thread_language("en", || {
+            assert_eq!(object_label(&s), "Bitmap 1 x 1 px (RGB)");
+            s.cmyk_bitmap = true;
+            assert_eq!(object_label(&s), "Bitmap 1 x 1 px (CMYK)");
+            s.name = Some("Photo".into());
+            assert_eq!(object_label(&s), "Photo");
+        });
     }
 
     /// Each object's row has its own eye and padlock: a click hides or

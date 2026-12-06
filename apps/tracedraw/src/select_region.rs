@@ -24,7 +24,7 @@ impl Region<'_> {
         }
     }
 
-    fn bounds(&self) -> Rect {
+    pub(crate) fn bounds(&self) -> Rect {
         match self {
             Region::Rect(r) => *r,
             Region::Polygon(pts) => pts

@@ -1,6 +1,7 @@
 //! Pointer and keyboard handling on the canvas, per tool.
 
-use crate::app::{App, CurveInProgress, Drag, Handle};
+use crate::app::{App, CurveInProgress, Drag, EditorKind, Handle};
+use crate::bitmap_paint_bounds::{self, AlphaBounds};
 
 /// How near the drawing window's edge (interface points) a drag starts
 /// scrolling the view (#2051).
@@ -46,12 +47,34 @@ pub enum PenEdit {
     Segment(tracedraw_core::ShapeId, usize, f64),
 }
 use crate::tools::Tool;
+use crate::ui::bitmap_layer_actions::BLANK_LAYER_KEY;
 use egui::{Key, Modifiers, PointerButton, Response};
 use tracedraw_core::{
     document::ShapeKind,
     geometry::{Affine, Point, Rect, Shape as _, Vec2},
     Command, Fill, ShapeId,
 };
+
+#[derive(Clone, Copy, Default)]
+struct BitmapMovePress {
+    document: (u64, u64),
+    revision: u64,
+    at: egui::Pos2,
+    picture: Option<ShapeId>,
+}
+
+impl BitmapMovePress {
+    fn belongs_to(self, app: &App) -> bool {
+        self.document == (app.engine.instance(), app.page.raw())
+    }
+
+    fn cached_picture(self, app: &App) -> Option<ShapeId> {
+        self.picture
+            .filter(|_| self.revision == app.engine.revision())
+    }
+}
+
+type BitmapMoveClick = ((u64, u64), f64, egui::Pos2);
 
 /// How far out of the selection box the rotate and skew arrows' centres
 /// stand (rotate mode), interface points.
@@ -719,7 +742,7 @@ impl App {
                     continue;
                 }
             }
-            if skip(s.id) {
+            if skip(s.id) || self.is_bitmap_background(s) {
                 continue;
             }
             // The cheap reject first, from boxes measured once per change
@@ -814,14 +837,47 @@ impl App {
             .filter(|l| l.visible && !l.locked && self.layer_in_reach(l.id))
             .flat_map(|l| l.shapes.iter().rev())
             .filter(|s| !s.locked && s.visible && !self.outside_clip_edit(s.id))
+            .filter(|s| !self.is_clear_bitmap_layer(s) && !self.is_bitmap_background(s))
             .find_map(|s| {
                 if Some(s.id) == hit {
                     hit
+                } else if let Some(bounds) = s.shadow.and_then(|_| self.bitmap_paint_bounds(s)) {
+                    let mut paint = s.clone();
+                    if let ShapeKind::Bitmap { rect, .. } = &mut paint.kind {
+                        *rect = bounds;
+                    }
+                    crate::shadow_tool::shadow_covers(&paint, p).then_some(s.id)
                 } else {
                     crate::shadow_tool::shadow_covers(s, p).then_some(s.id)
                 }
             })
             .or(hit)
+    }
+
+    pub(crate) fn is_clear_bitmap_layer(&self, shape: &tracedraw_core::Shape) -> bool {
+        self.editor == EditorKind::Bitmap
+            && (crate::ui::bitmap_layer_folders::is_folder(shape)
+                || tracedraw_render::is_bitmap_adjustment(shape)
+                || (matches!(shape.kind, ShapeKind::Bitmap { .. })
+                    && shape.data.iter().any(|(key, _)| key == BLANK_LAYER_KEY)))
+    }
+
+    pub(crate) fn bitmap_paint_bounds(&self, shape: &tracedraw_core::Shape) -> Option<Rect> {
+        if self.editor == EditorKind::Bitmap {
+            bitmap_paint_bounds::local_bounds(shape)
+        } else {
+            None
+        }
+    }
+
+    pub(crate) fn bitmap_selection_bounds(&self, shape: &tracedraw_core::Shape) -> AlphaBounds<Rect> {
+        if self.editor != EditorKind::Bitmap {
+            return AlphaBounds::Original;
+        }
+        self.bitmap_paint_bounds(shape).map_or_else(
+            || bitmap_paint_bounds::picture_bounds(shape),
+            AlphaBounds::Trimmed,
+        )
     }
 
     /// `s` (in page space) is under `p` within `tol` page units: text,
@@ -840,6 +896,27 @@ impl App {
     /// its box, so a file nesting symbols in themselves cannot recurse
     /// for ever.
     fn shape_hit_in(&self, s: &tracedraw_core::Shape, p: Point, tol: f64, depth: usize) -> bool {
+        if self.is_clear_bitmap_layer(s) {
+            return false;
+        }
+        if let (EditorKind::Bitmap, ShapeKind::Bitmap { rect, .. }) = (self.editor, &s.kind) {
+            // The full rectangle can reject this point without scanning the
+            // picture's alpha. The local tolerance follows turned edges.
+            let reach = tol + outline_reach(s, s.transform);
+            if !s.has_live_effects()
+                && !s.transform.transform_rect_bbox(*rect).inflate(reach, reach).contains(p)
+                && !bitmap_paint_bounds::hits(*rect, s.transform, p, tol)
+            {
+                return false;
+            }
+        }
+        match self.bitmap_selection_bounds(s) {
+            AlphaBounds::Empty => return false,
+            AlphaBounds::Trimmed(bounds) => {
+                return bitmap_paint_bounds::hits(bounds, s.transform, p, tol);
+            }
+            AlphaBounds::Original => {}
+        }
         if let Some(own) = self.without_edited_symmetry(s) {
             return self.shape_hit_in(&own, p, tol, depth);
         }
@@ -1232,6 +1309,15 @@ impl App {
     /// guideline can still be taken anywhere else along it (#4651). The
     /// rotation handles of a guideline in rotate mode win over everything.
     pub fn guide_wins_press(&self, p: Point) -> bool {
+        // A bitmap page with no guides can use the picture already found at the press.
+        if self.editor == EditorKind::Bitmap
+            && self.guide_rotate.is_none()
+            && (!self.show_guides
+                || (self.doc().master_guides.is_empty()
+                    && self.doc().page(self.page).is_ok_and(|page| page.guides.is_empty())))
+        {
+            return false;
+        }
         // Only the rotation handles and centre win: elsewhere a guideline
         // in rotate mode is picked like any other, so a line lying on it
         // can still be clicked (#4651: once the guideline showed its
@@ -1468,6 +1554,39 @@ impl App {
         let fill_counts = |s: &tracedraw_core::Shape| {
             all_filled || (!matches!(s.fill, Fill::None) && (fill_open || !s.kind.is_open_curve()))
         };
+        let bitmap_region = (self.editor == EditorKind::Bitmap).then(|| region.bounds());
+        let candidate = |s: &tracedraw_core::Shape| {
+            if self.is_clear_bitmap_layer(s) || self.is_bitmap_background(s) {
+                return None;
+            }
+            if let (Some(region_bounds), ShapeKind::Bitmap { rect, .. }) = (bitmap_region, &s.kind)
+            {
+                if !s.has_live_effects()
+                    && !region_bounds.overlaps(s.transform.transform_rect_bbox(*rect))
+                {
+                    return None;
+                }
+            }
+            let rect = match self.bitmap_selection_bounds(s) {
+                AlphaBounds::Empty => return None,
+                AlphaBounds::Original => return Some(s.clone()),
+                AlphaBounds::Trimmed(rect) => rect,
+            };
+            // A filled rectangle gives the marquee the turned or
+            // skewed outline of the pixels without changing the shape.
+            let mut paint = tracedraw_core::Shape::new(
+                s.id,
+                ShapeKind::Rect {
+                    rect,
+                    radius: 0.0,
+                    corners: None,
+                },
+            );
+            paint.transform = s.transform;
+            paint.fill = Fill::Solid(tracedraw_core::Color::BLACK);
+            paint.stroke = None;
+            Some(paint)
+        };
         let before = self.selection.clone();
         let mut ids = before.clone();
         // Editing a symmetry group: its members are taken, not the group.
@@ -1492,8 +1611,10 @@ impl App {
             .filter(|_| focused.is_none())
         {
             match &members {
-                Some((g, inside)) if s.id == *g => candidates.extend(inside.iter().cloned()),
-                _ => candidates.push(s.clone()),
+                Some((g, inside)) if s.id == *g => {
+                    candidates.extend(inside.iter().filter_map(&candidate));
+                }
+                _ => candidates.extend(candidate(s)),
             }
         }
         for i in crate::select_region::taken(region, &candidates, touching, &fill_counts) {
@@ -1582,22 +1703,27 @@ impl App {
     /// The handles of one side stand at least [`HANDLE_GAP`] points
     /// apart, however thin the box is on screen.
     pub fn handle_positions(&self, b: Rect) -> [(Handle, egui::Pos2); 8] {
-        let off = if self.rotate_mode {
-            ROTATE_HANDLE_OFFSET
+        let r = if self.editor == crate::app::EditorKind::Bitmap {
+            self.bitmap_object_handle_rect(b)
         } else {
-            self.handle_offset()
+            let off = if self.rotate_mode {
+                ROTATE_HANDLE_OFFSET
+            } else {
+                self.handle_offset()
+            };
+            let mut r = self.view.rect_to_screen(b).expand(off);
+            // A straight line, or anything as thin on screen: the three
+            // handles of a side stay apart, a gap between each, instead of
+            // lying on top of each other (#3523).
+            let min = 2.0 * (self.handle_size() + HANDLE_GAP);
+            if r.width() < min {
+                r = r.expand2(egui::vec2((min - r.width()) / 2.0, 0.0));
+            }
+            if r.height() < min {
+                r = r.expand2(egui::vec2(0.0, (min - r.height()) / 2.0));
+            }
+            r
         };
-        let mut r = self.view.rect_to_screen(b).expand(off);
-        // A straight line, or anything as thin on screen: the three
-        // handles of a side stay apart, a gap between each, instead of
-        // lying on top of each other (#3523).
-        let min = 2.0 * (self.handle_size() + HANDLE_GAP);
-        if r.width() < min {
-            r = r.expand2(egui::vec2((min - r.width()) / 2.0, 0.0));
-        }
-        if r.height() < min {
-            r = r.expand2(egui::vec2(0.0, (min - r.height()) / 2.0));
-        }
         [
             (Handle::NW, r.left_top()),
             (Handle::N, r.center_top()),
@@ -1690,7 +1816,8 @@ impl App {
 
     /// The pointer is on the centre of rotation (rotate mode).
     pub fn pivot_at(&self, screen: egui::Pos2) -> bool {
-        self.rotate_mode
+        self.shows_bitmap_object_handles()
+            && self.rotate_mode
             && self
                 .rotation_center()
                 .is_some_and(|c| self.view.to_screen(c).distance(screen) <= PIVOT_PX)
@@ -1700,7 +1827,8 @@ impl App {
     /// rotate mode): a drag there moves the selection, a click toggles the
     /// rotate and skew handles.
     pub fn center_mark_at(&self, screen: egui::Pos2) -> bool {
-        !self.rotate_mode
+        self.shows_bitmap_object_handles()
+            && !self.rotate_mode
             && matches!(self.tool, Tool::Pick | Tool::FreeformPick)
             && self
                 .selection_bounds()
@@ -1714,7 +1842,10 @@ impl App {
     /// of rotation (#933).
     pub(crate) fn grab_turn_point(&self, p: Point) -> Option<Point> {
         use crate::snap_points::SnapMode;
-        if !self.rotate_mode || !matches!(self.tool, Tool::Pick | Tool::FreeformPick) {
+        if !self.shows_bitmap_object_handles()
+            || !self.rotate_mode
+            || !matches!(self.tool, Tool::Pick | Tool::FreeformPick)
+        {
             return None;
         }
         let t = self.selection_hover_target(p)?;
@@ -1751,6 +1882,9 @@ impl App {
     }
 
     pub(crate) fn start_move(&mut self, p: Point) {
+        if self.bitmap_selection_is_locked(crate::bitmap_layer_locks::Lock::Position) {
+            return;
+        }
         // A text fitted to a path slides along it instead.
         if self.fitted_text().is_some() {
             self.drag = Drag::AlongPath {
@@ -1761,11 +1895,17 @@ impl App {
         }
         self.drop_colour = None;
         self.drop_colour_target = None;
+        self.bitmap_move_detached = (false, false);
         self.drag = Drag::Move {
             start: p,
             last: p,
             total: Vec2::ZERO,
-            start_bounds: self.selection_bounds().unwrap_or(Rect::ZERO),
+            start_bounds: if self.editor == EditorKind::Bitmap {
+                self.bitmap_transform_bounds()
+            } else {
+                self.selection_bounds()
+            }
+            .unwrap_or(Rect::ZERO),
             source: self.selection_snap_source(p),
             start_geometry: None,
         };
@@ -1847,6 +1987,33 @@ impl App {
             || (matches!(self.drag, Drag::Scale { .. }) && self.tool.resizes_by_handles())
     }
 
+    pub(crate) fn bitmap_object_drag_active(&self) -> bool {
+        self.bitmap_object_mode()
+            && matches!(
+                self.drag,
+                Drag::Move { .. } | Drag::Scale { .. } | Drag::Rotate { .. } | Drag::Skew { .. }
+            )
+    }
+
+    /// Discard the preview so a later release cannot transform a new selection.
+    pub(crate) fn cancel_bitmap_object_drag(&mut self) -> bool {
+        if !self.bitmap_object_drag_active() {
+            return false;
+        }
+        self.drag = Drag::None;
+        self.drag_copy = false;
+        self.ctrl_copy = false;
+        self.drop_frame = None;
+        self.drop_keys = (false, false);
+        self.drop_new_frame = false;
+        self.drop_colour = None;
+        self.drop_colour_target = None;
+        self.snap_mark.set(None);
+        self.clear_live_guides();
+        self.end_page_drag_group();
+        true
+    }
+
     /// [`App::copy_dimension_label`] when a move from `start` by `total`
     /// is let go as a copy and began on the selected dimension's label.
     fn label_copy_on_release(&mut self, start: Point, total: Vec2) -> bool {
@@ -1880,7 +2047,11 @@ impl App {
         {
             return;
         }
-        self.transform_selection(t);
+        if self.bitmap_object_mode() {
+            self.commit_bitmap_object_transform(t);
+        } else {
+            self.transform_selection(t);
+        }
     }
 
     /// The pointer moved in this frame (a move and a release can come in
@@ -2213,6 +2384,14 @@ impl App {
     }
 
     pub(crate) fn handle_at(&self, screen: egui::Pos2) -> Option<Handle> {
+        if self.editor == crate::app::EditorKind::Bitmap {
+            return self.bitmap_move_scale_handle_at(screen);
+        }
+        if !self.shows_bitmap_object_handles()
+            || self.bitmap_selection_is_locked(crate::bitmap_layer_locks::Lock::Position)
+        {
+            return None;
+        }
         // A drop shadow chosen on its own shows its box, not the object's
         // handles (#2545).
         if self.picked_shadow().is_some() {
@@ -2230,10 +2409,377 @@ impl App {
             .map(|(h, _)| *h)
     }
 
+    /// egui can report neither a click nor a drag when both button
+    /// transitions arrive in one frame. Keep that gesture on the canvas.
+    fn bitmap_brush_press(response: &Response) -> Option<(egui::Pos2, Option<egui::Pos2>)> {
+        if !response.enabled() {
+            return None;
+        }
+        let (from, to) = response.ctx.input(|i| {
+            if !i.pointer.primary_pressed() {
+                return None;
+            }
+            if response.is_pointer_button_down_on() && i.pointer.primary_down() {
+                return i.pointer.press_origin().map(|at| (at, None));
+            }
+            if !i.pointer.primary_released() || !response.hovered() {
+                return None;
+            }
+            let mut buttons = i.events.iter().rev().filter_map(|event| match *event {
+                egui::Event::PointerButton {
+                    pos,
+                    button: PointerButton::Primary,
+                    pressed,
+                    ..
+                } => Some((pos, pressed)),
+                _ => None,
+            });
+            match (buttons.next(), buttons.next()) {
+                (Some((to, false)), Some((from, true))) => Some((from, Some(to))),
+                _ => None,
+            }
+        })?;
+        let on_canvas = |pos| {
+            response.interact_rect.contains(pos)
+                && response.ctx.layer_id_at(pos).is_none_or(|id| id == response.layer_id)
+        };
+        (on_canvas(from) && to.is_none_or(on_canvas)).then_some((from, to))
+    }
+
+    fn bitmap_primary_button(response: &Response, pressed: bool) -> Option<egui::Pos2> {
+        response.ctx.input(|input| {
+            input.events.iter().rev().find_map(|event| match *event {
+                egui::Event::PointerButton {
+                    pos,
+                    button: PointerButton::Primary,
+                    pressed: event_pressed,
+                    ..
+                } if event_pressed == pressed => Some(pos),
+                _ => None,
+            })
+        })
+    }
+
+    fn bitmap_move_press_id(response: &Response) -> egui::Id {
+        response.id.with("bitmap_move_press")
+    }
+
+    fn bitmap_move_released_before_drag(&mut self, response: &Response, mods: Modifiers) -> bool {
+        let (pressed, released, down, solo) = response.ctx.input(|i| {
+            let p = &i.pointer;
+            (
+                p.primary_pressed(),
+                p.primary_released(),
+                p.primary_down(),
+                !p.secondary_down() && !p.middle_down(),
+            )
+        });
+        if !pressed && !released {
+            return false;
+        }
+        let id = Self::bitmap_move_press_id(response);
+        let saved = response.ctx.data_mut(|data| data.remove_temp::<BitmapMovePress>(id));
+        // The pointer can already be outside the canvas in the frame of
+        // the press. Determine ownership at the actual button position.
+        let press = if pressed && solo && response.enabled() {
+            Self::bitmap_primary_button(response, true)
+                .filter(|&pos| {
+                    response.interact_rect.contains(pos)
+                        && response.ctx.layer_id_at(pos).is_none_or(|id| id == response.layer_id)
+                })
+                .map(|at| {
+                    // Resolve the picture while the button goes down. The first motion can
+                    // use this hit even when it has already crossed another picture.
+                    let picture = if mods.is_none()
+                        && self.import_placing.is_none()
+                        && matches!(self.drag, Drag::None)
+                        && self.bitmap_move_body_at(at)
+                    {
+                        self.press_target(self.view.to_page(at), false).filter(|&id| {
+                            self.doc()
+                                .find_shape(id)
+                                .is_some_and(|shape| matches!(shape.kind, ShapeKind::Bitmap { .. }))
+                        })
+                    } else {
+                        None
+                    };
+                    BitmapMovePress {
+                        document: (self.engine.instance(), self.page.raw()),
+                        revision: self.engine.revision(),
+                        at,
+                        picture,
+                    }
+                })
+        } else {
+            None
+        };
+        if down {
+            if let Some(press) = press {
+                response.ctx.data_mut(|data| data.insert_temp(id, press));
+            }
+            return false;
+        }
+        if !released
+            || !solo
+            || mods.alt
+            || self.import_placing.is_some()
+            || !matches!(self.drag, Drag::None)
+        {
+            return false;
+        }
+        // A press, movement and release can be delivered before egui has
+        // reported a drag. Use the actual release event to finish it once.
+        let origin = if pressed {
+            press
+        } else {
+            saved.filter(|press| press.belongs_to(self))
+        };
+        let Some((press, to)) = origin.zip(Self::bitmap_primary_button(response, false)) else {
+            return false;
+        };
+        let from = press.at;
+        if !Self::bitmap_move_crossed_threshold(response, from, to)
+            || !self.bitmap_move_body_at(from)
+        {
+            return false;
+        }
+        let start = self.view.to_page(from);
+        let cached_hit = mods.is_none() && press.cached_picture(self).is_some();
+        if !cached_hit && !self.center_mark_at(from) && self.press_target(start, mods.ctrl).is_none()
+        {
+            return false;
+        }
+        let target = self.view.to_page(to);
+        self.pointer_screen = Some(to);
+        self.pointer_page = Some(target);
+        response.ctx.data_mut(|data| {
+            data.remove::<BitmapMoveClick>(Self::bitmap_move_click_id(response));
+        });
+        self.pick_input(response, target, to, mods, Some(press));
+        self.end_drag();
+        true
+    }
+
+    fn bitmap_move_click_id(response: &Response) -> egui::Id {
+        response.id.with("bitmap_move_click")
+    }
+
+    fn bitmap_move_double_click(&self, response: &Response, mods: Modifiers) -> bool {
+        if !response.ctx.input(|i| i.pointer.primary_released()) {
+            return false;
+        }
+        // A one-pixel bitmap move can still be a click to egui. Only count
+        // releases the canvas actually used as clicks for text editing.
+        let id = Self::bitmap_move_click_id(response);
+        let previous = response.ctx.data_mut(|data| data.remove_temp::<BitmapMoveClick>(id));
+        if !response.clicked_by(PointerButton::Primary)
+            || !matches!(self.drag, Drag::None)
+            || !mods.is_none()
+            || self.import_placing.is_some()
+        {
+            return false;
+        }
+        let Some(at) = response.interact_pointer_pos() else {
+            return false;
+        };
+        let document = (self.engine.instance(), self.page.raw());
+        let now = response.ctx.input(|i| i.time);
+        let double = previous.is_some_and(|(previous_document, time, pos)| {
+            previous_document == document
+                && response.ctx.options(|options| {
+                    let input = &options.input_options;
+                    now - time < input.max_double_click_delay
+                        && pos.distance_sq(at) < input.max_click_dist.powi(2)
+                })
+        });
+        if !double {
+            response
+                .ctx
+                .data_mut(|data| data.insert_temp(id, (document, now, at)));
+        }
+        double
+    }
+
+    /// Bitmap tools share the drawing's screen-to-page mapping.
+    fn bitmap_canvas_input(
+        &mut self,
+        response: &Response,
+        pointer: Option<Point>,
+        mods: Modifiers,
+    ) -> bool {
+        use crate::pixel_edit::PixelTool;
+        if self.bitmap_parameters_open() {
+            return true;
+        }
+        let tool = self
+            .pixel_edit
+            .as_ref()
+            .map_or(PixelTool::Move, |edit| edit.tool);
+        let space = response.ctx.input(|i| i.key_down(Key::Space))
+            && !response.ctx.egui_wants_keyboard_input();
+        if response.dragged_by(PointerButton::Middle) || space || tool == PixelTool::Pan {
+            let dragging = response.dragged_by(PointerButton::Middle)
+                || response.dragged_by(PointerButton::Primary);
+            if dragging {
+                self.pan_drag(response.drag_delta(), &response.ctx);
+            }
+            if response.hovered() || dragging {
+                response.ctx.set_cursor_icon(if dragging {
+                    egui::CursorIcon::Grabbing
+                } else {
+                    egui::CursorIcon::Grab
+                });
+            }
+            return true;
+        }
+        if tool == PixelTool::Zoom {
+            if response.hovered() {
+                response.ctx.set_cursor_icon(egui::CursorIcon::ZoomIn);
+            }
+            if response.drag_started_by(PointerButton::Primary) {
+                if let Some(origin) = response.ctx.input(|i| i.pointer.press_origin()) {
+                    let start = self.view.to_page(origin);
+                    self.drag = Drag::ZoomBox { start, current: start };
+                }
+            }
+            if response.dragged_by(PointerButton::Primary)
+                || response.drag_stopped_by(PointerButton::Primary)
+            {
+                if let (Drag::ZoomBox { current, .. }, Some(at)) =
+                    (&mut self.drag, response.interact_pointer_pos())
+                {
+                    *current = self.view.to_page(at);
+                }
+                if response.drag_stopped_by(PointerButton::Primary) {
+                    self.end_drag();
+                }
+            }
+            if response.clicked() || response.secondary_clicked() {
+                if let Some(at) = response.interact_pointer_pos() {
+                    let out = mods.alt || response.secondary_clicked();
+                    self.zoom_tool_click(at, if out { 0.5 } else { 2.0 });
+                }
+            }
+            return true;
+        }
+        if self.bitmap_object_transform_input(response) {
+            return true;
+        }
+        if crate::bitmap_shape::pointer(self, response) {
+            return true;
+        }
+        let held = response.dragged_by(PointerButton::Primary)
+            || response.drag_stopped_by(PointerButton::Primary);
+        let drag_pointer = || {
+            response
+                .interact_pointer_pos()
+                .or(self.pointer_screen)
+                .map(|p| self.view.to_page(p))
+        };
+        let pixel_move = tool == PixelTool::Move
+            && self.pixel_edit.as_ref().is_some_and(|edit| edit.move_drag.is_some());
+        let pointer = if pixel_move && held {
+            drag_pointer().or(pointer)
+        } else {
+            pointer.or_else(|| held.then(drag_pointer).flatten())
+        };
+        let allowed = |app: &Self, p| {
+            pixel_move || !app.masks_outside_page() || app.page_rect().contains(p)
+        };
+        if tool == PixelTool::Move {
+            if self.bitmap_object_mode() && self.bitmap_move_released_before_drag(response, mods) {
+                return true;
+            }
+            if self.bitmap_move_double_click(response, mods)
+                && pointer.filter(|at| allowed(self, *at)).is_some_and(|at| {
+                    crate::bitmap_text_input::edit_at(self, &response.ctx, at, false)
+                })
+            {
+                return true;
+            }
+            if self.bitmap_object_mode() {
+                return false;
+            }
+        }
+        let canvas_brush = self
+            .pixel_edit
+            .as_ref()
+            .is_some_and(|pe| pe.uses_canvas_brush_press());
+        let (brush_press, quick_release) = if canvas_brush {
+            Self::bitmap_brush_press(response).map_or((None, None), |(from, to)| {
+                (Some(self.view.to_page(from)), to.map(|p| self.view.to_page(p)))
+            })
+        } else {
+            (None, None)
+        };
+        let brush_press = brush_press.filter(|p| allowed(self, *p));
+        let pointer = quick_release
+            .or(pointer)
+            .or(brush_press)
+            .filter(|p| allowed(self, *p));
+        if tool == PixelTool::Text {
+            crate::bitmap_text_input::pointer(self, response, pointer, mods.shift);
+            return true;
+        }
+        let pressed = if canvas_brush {
+            brush_press.is_some()
+        } else {
+            response.contains_pointer() && response.ctx.input(|i| i.pointer.primary_pressed())
+        };
+        let started = response.drag_started_by(PointerButton::Primary);
+        let clicked = response.clicked_by(PointerButton::Primary);
+        let origin = brush_press.or_else(|| {
+            (pressed || started)
+                .then(|| response.ctx.input(|i| i.pointer.press_origin()))
+                .flatten()
+                .map(|p| self.view.to_page(p))
+        });
+        let at = origin.or(pointer).filter(|p| allowed(self, *p));
+        let outside_picture = (pressed || started || clicked) && self.pixel_edit.as_ref().is_some_and(|pe| {
+            pe.edits_document_picture() && at.is_some_and(|p| !pe.contains_page_point(p))
+        });
+        if self.bitmap_object_mode() || (outside_picture && tool != PixelTool::Move) {
+            if response.hovered() {
+                response.ctx.set_cursor_icon(egui::CursorIcon::Crosshair);
+            }
+            if !(pressed || clicked || started) {
+                return true;
+            }
+            let Some(at) = at else {
+                return true;
+            };
+            let creates_pixels = matches!(tool,
+                PixelTool::Brush | PixelTool::Sprayer | PixelTool::Shape
+                | PixelTool::Fill | PixelTool::Gradient
+            );
+            let ready = if let Some(id) = self.pick_at(at) {
+                self.pixel_edit.as_ref().is_some_and(|pe| pe.edits_document_picture() && pe.shape == id)
+                    || self.open_bitmap_pixel_target(id)
+            } else if creates_pixels && (started || clicked || brush_press.is_some()) {
+                self.begin_bitmap_drawing(at, tool)
+            } else {
+                if !creates_pixels && (started || clicked) {
+                    self.status = crate::i18n::tr("aigen.select_bitmap");
+                }
+                false
+            };
+            if !ready {
+                return true;
+            }
+        }
+        self.pixel_edit_input(response, pointer, mods, brush_press);
+        true
+    }
+
     pub fn canvas_input(&mut self, response: &Response, mods: Modifiers) {
         self.snap_mark.set(None);
         self.clear_live_guides();
-        self.pointer_screen = response.ctx.pointer_latest_pos();
+        let bitmap_drop = if self.bitmap_object_mode() && matches!(self.drag, Drag::Move { .. }) {
+            Self::bitmap_primary_button(response, false)
+        } else {
+            None
+        };
+        self.pointer_screen = bitmap_drop.or_else(|| response.ctx.pointer_latest_pos());
         self.edge_scroll(response);
         // egui ends a drag when the right button of a right click goes up
         // and then hovers nothing while the left one is held: the
@@ -2244,7 +2790,7 @@ impl App {
         // drag of the held left button any more and hovers nothing (#1923).
         // A drag taken past the window's edge goes on with the pointer
         // while the view scrolls (#2051).
-        let hover = response.hover_pos().or_else(|| {
+        let hover = bitmap_drop.or_else(|| response.hover_pos()).or_else(|| {
             let held = response.ctx.input(|i| i.pointer.primary_down());
             let boxing = matches!(self.drag, Drag::Box { .. })
                 || self.drag_goes_past_edge()
@@ -2285,22 +2831,31 @@ impl App {
             if response.ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
                 crate::ui::color_picker::finish_pick(&response.ctx, None);
             } else if let (true, Some(p)) = (response.clicked(), pointer) {
-                let c = self
-                    .sample_color_at(p, false)
-                    .or_else(|| self.sample_color_at(p, true))
-                    .unwrap_or(tracedraw_core::Color::WHITE);
-                crate::ui::color_picker::finish_pick(&response.ctx, Some(c));
+                let color = if self.editor == crate::app::EditorKind::Bitmap {
+                    self.bitmap_color_at(&response.ctx, p)
+                } else {
+                    Some(
+                        self.sample_color_at(p, false)
+                            .or_else(|| self.sample_color_at(p, true))
+                            .unwrap_or(tracedraw_core::Color::WHITE),
+                    )
+                };
+                crate::ui::color_picker::finish_pick(&response.ctx, color);
             }
             return;
         }
+        if self.editor == crate::app::EditorKind::Bitmap {
+            if self.bitmap_canvas_input(response, pointer, mods) {
+                return;
+            }
         // A picture edited in place takes the pointer; the middle button
         // still pans there, as everywhere (#3855).
-        if self.pixel_edit.is_some() {
+        } else if self.pixel_edit.is_some() {
             if response.dragged_by(PointerButton::Middle) {
                 self.pan_drag(response.drag_delta(), &response.ctx);
                 return;
             }
-            self.pixel_edit_input(response, pointer, mods);
+            self.pixel_edit_input(response, pointer, mods, None);
             return;
         }
         if self.node_drag_with_right(response) {
@@ -2311,7 +2866,20 @@ impl App {
             self.selection_drag_input(response, hover, mods);
             return;
         }
-        let Some(p) = pointer else {
+        let hover = hover.or_else(|| {
+            if self.bitmap_object_mode()
+                && matches!(self.drag, Drag::None)
+                && (response.drag_started_by(PointerButton::Primary)
+                    || self.bitmap_move_origin_before_drag(response).is_some())
+            {
+                let at = self.pointer_screen?;
+                self.pointer_page = Some(self.view.to_page(at));
+                Some(at)
+            } else {
+                None
+            }
+        });
+        let Some(p) = self.pointer_page else {
             let up = !response.ctx.input(|i| i.pointer.primary_down());
             let boxing = matches!(self.drag, Drag::Box { .. });
             let released = (self.transforming() || boxing) && up;
@@ -2399,10 +2967,10 @@ impl App {
                 self.pick_drag_to(p, mods);
                 self.stamp_on_space(response);
             } else {
-                // The last move can come in the frame of the release: it
-                // counts, or the change ended where the frame before had
-                // it (#4462).
-                if self.pointer_moved_this_frame(response) {
+                // The last move can come in the frame of the release. A
+                // bitmap move also uses the release position when it comes
+                // without a separate pointer move event.
+                if bitmap_drop.is_some() || self.pointer_moved_this_frame(response) {
                     self.pick_drag_to(p, mods);
                 }
                 self.end_drag();
@@ -2588,7 +3156,7 @@ impl App {
             return;
         }
         match self.tool {
-            Tool::Pick | Tool::FreeformPick => self.pick_input(response, p, screen, mods),
+            Tool::Pick | Tool::FreeformPick => self.pick_input(response, p, screen, mods, None),
             Tool::Shape => {
                 if !self.envelope_input(response, p) && !self.effect_node_input(response, p) {
                     self.shape_input(response, p, mods)
@@ -2897,11 +3465,51 @@ impl App {
         }
     }
 
-    fn pick_input(&mut self, response: &Response, p: Point, screen: egui::Pos2, mods: Modifiers) {
+    fn bitmap_move_crossed_threshold(response: &Response, from: egui::Pos2, at: egui::Pos2) -> bool {
+        // Half a device pixel admits the first full pixel even when the
+        // window scale rounds its logical coordinates in opposite directions.
+        let threshold = 0.5 / response.ctx.pixels_per_point();
+        from.distance_sq(at) >= threshold * threshold
+    }
+
+    fn bitmap_move_origin_before_drag(&self, response: &Response) -> Option<BitmapMovePress> {
+        if response.dragged_by(PointerButton::Primary) || !response.enabled() {
+            return None;
+        }
+        let at = response.ctx.input(|i| {
+            let p = &i.pointer;
+            if !p.primary_down() || p.secondary_down() || p.middle_down() {
+                return None;
+            }
+            p.latest_pos()
+        })?;
+        let press = response.ctx.data_mut(|data| {
+            data.get_temp::<BitmapMovePress>(Self::bitmap_move_press_id(response))
+        })?;
+        (press.belongs_to(self) && Self::bitmap_move_crossed_threshold(response, press.at, at))
+            .then_some(press)
+    }
+
+    fn bitmap_move_body_at(&self, from: egui::Pos2) -> bool {
+        self.handle_at(from).is_none()
+            && !self.pivot_at(from)
+            && self.bitmap_move_rotation_center_at(from).is_none()
+    }
+
+    fn pick_input(
+        &mut self,
+        response: &Response,
+        p: Point,
+        screen: egui::Pos2,
+        mods: Modifiers,
+        released_move: Option<BitmapMovePress>,
+    ) {
+        let vector = self.editor == EditorKind::Vector;
+        let clicked = released_move.is_none() && response.clicked_by(PointerButton::Primary);
         // Ctrl+click on a table chooses the cell under the pointer, and
         // with a cell chosen Shift+click adds another; any other click
         // lets the cells go (#2434).
-        if response.clicked_by(PointerButton::Primary) {
+        if clicked {
             use crate::table_tool::CellPick;
             let chosen = self.table_edit.is_some();
             let how = if mods.command || mods.ctrl {
@@ -2928,9 +3536,7 @@ impl App {
         }
         // A press on a frame's flow tab: where its text flows on is the
         // next click (#371).
-        if response.clicked_by(PointerButton::Primary)
-            || response.drag_started_by(PointerButton::Primary)
-        {
+        if clicked || response.drag_started_by(PointerButton::Primary) {
             // A handle comes first: the tab never takes a drag of one.
             // A drag from the tab ends where the text flows.
             let from_tab = response.drag_started_by(PointerButton::Primary);
@@ -2959,7 +3565,26 @@ impl App {
                 self.snap_mark.set(Some(t));
             }
         }
-        if response.drag_started_by(PointerButton::Primary) {
+        let early_move = released_move.or_else(|| {
+            if vector || mods.alt || !matches!(self.drag, Drag::None) {
+                return None;
+            }
+            self.bitmap_move_origin_before_drag(response)
+                .filter(|press| self.bitmap_move_body_at(press.at))
+        });
+        if response.drag_started_by(PointerButton::Primary) || early_move.is_some() {
+            let press = if !vector && released_move.is_none() {
+                response.ctx.data_mut(|data| {
+                    data.remove_temp::<BitmapMovePress>(Self::bitmap_move_press_id(response))
+                })
+            } else {
+                released_move
+            };
+            if press.is_some_and(|press| !press.belongs_to(self)) {
+                return;
+            }
+            let screen = early_move.map_or(screen, |press| press.at);
+            let p = early_move.map_or(p, |press| self.view.to_page(press.at));
             self.drag_copy = false;
             // Editing a symmetry: its mirror lines move or turn.
             if self.symmetry_edit.is_some() && self.symmetry_press(p) {
@@ -2986,7 +3611,12 @@ impl App {
                 return;
             }
             if let Some(h) = self.handle_at(screen) {
-                let b = self.selection_bounds().unwrap_or(Rect::ZERO);
+                let b = if self.editor == crate::app::EditorKind::Bitmap {
+                    self.bitmap_transform_bounds()
+                } else {
+                    self.selection_bounds()
+                }
+                .unwrap_or(Rect::ZERO);
                 if self.rotate_mode {
                     if h.is_corner() {
                         let c = self.rotation_center().unwrap_or(b.center());
@@ -3019,6 +3649,22 @@ impl App {
                 }
                 return;
             }
+            if let Some(center) = self.bitmap_move_rotation_center_at(screen) {
+                let offset = p - center;
+                let angle = offset.atan2();
+                self.drag = Drag::Rotate {
+                    center,
+                    start_angle: angle,
+                    current_angle: angle,
+                    grab: None,
+                    start_radius: offset.hypot(),
+                    scale: 1.0,
+                };
+                if let Some(now) = self.pointer_page {
+                    self.pick_drag_to(now, mods);
+                }
+                return;
+            }
             // Rotate mode: a node of the selection (a midpoint, a quadrant)
             // turns it about the centre of rotation, carried onto other
             // objects' points and edges (#933).
@@ -3028,6 +3674,15 @@ impl App {
             // The centre mark moves the selection, whatever lies under it.
             if self.center_mark_at(screen) && !mods.shift {
                 self.start_move(p);
+                if !vector {
+                    if early_move.is_some() && released_move.is_none() && self.transforming() {
+                        response.ctx.set_dragged_id(response.id);
+                    }
+                    if let Some(now) = self.pointer_page {
+                        self.note_drop_keys(&response.ctx);
+                        self.pick_drag_to(now, mods);
+                    }
+                }
                 return;
             }
             // Guidelines lie above the layers: one over an object that is
@@ -3052,7 +3707,9 @@ impl App {
             let hit = if mods.alt {
                 None
             } else {
-                self.press_target(p, mods.ctrl)
+                press.filter(|press| mods.is_none() && press.at == screen)
+                    .and_then(|press| press.cached_picture(self))
+                    .or_else(|| self.press_target(p, mods.ctrl))
             };
             match hit {
                 Some(id) => {
@@ -3079,6 +3736,9 @@ impl App {
                     }
                     self.start_move(p);
                 }
+                // A short movement over empty canvas still waits for the
+                // normal marquee threshold.
+                None if early_move.is_some() => return,
                 None => {
                     if !mods.shift {
                         self.select(Vec::new());
@@ -3104,21 +3764,35 @@ impl App {
         // The frame of the release counts its move too (#4462).
         let last_move = response.drag_stopped_by(PointerButton::Primary)
             && self.pointer_moved_this_frame(response);
-        if response.dragged_by(PointerButton::Primary) || last_move {
+        let moving_early = early_move.is_some() && matches!(self.drag, Drag::Move { .. });
+        if moving_early && released_move.is_none() {
+            response.ctx.set_dragged_id(response.id);
+        }
+        if response.dragged_by(PointerButton::Primary) || last_move || moving_early {
             if matches!(self.drag, Drag::NodeMove { .. }) {
                 self.node_move_to(p, mods);
                 if !last_move {
                     return;
                 }
             } else {
+                // The press position picks the object on the first frame.
+                // Move the bitmap selection to the current pointer position.
+                let at = if !vector && matches!(self.drag, Drag::Move { .. }) {
+                    self.pointer_page.unwrap_or(p)
+                } else {
+                    p
+                };
                 self.note_drop_keys(&response.ctx);
-                self.pick_drag_to(p, mods);
+                self.pick_drag_to(at, mods);
             }
         }
         self.stamp_on_space(response);
-        if response.clicked_by(PointerButton::Primary) {
-            // A click on the centre of rotation keeps rotate mode.
-            if self.handle_at(screen).is_some() || self.pivot_at(screen) {
+        if clicked {
+            // A click on a transform control keeps the selection.
+            if self.handle_at(screen).is_some()
+                || self.pivot_at(screen)
+                || self.bitmap_move_rotation_center_at(screen).is_some()
+            {
                 return;
             }
             // Editing a symmetry: a click on a mirror line shows or hides
@@ -3128,7 +3802,9 @@ impl App {
             }
             // A click on the centre mark: like a click on the selection.
             if self.center_mark_at(screen) && !mods.shift && !mods.alt {
-                self.toggle_rotate_mode();
+                if vector {
+                    self.toggle_rotate_mode();
+                }
                 return;
             }
             // A guideline over an object takes the click as it takes the
@@ -3144,7 +3820,7 @@ impl App {
                 // on it. The click took the guideline and the double click
                 // further down was never reached, so it only selected the
                 // guideline (#3008).
-                if response.double_clicked_by(PointerButton::Primary) && !mods.shift {
+                if vector && response.double_clicked_by(PointerButton::Primary) && !mods.shift {
                     if let Some(i) = self.pick_guide_at(p) {
                         self.open_guide_properties(i);
                     }
@@ -3250,9 +3926,10 @@ impl App {
                     } else if whole.iter().all(|w| self.selection.contains(w))
                         && !(whole.len() == 1 && self.selection_is_whole_blend())
                     {
-                        // A click on what is selected: toggle the rotate and
-                        // skew handles.
-                        self.toggle_rotate_mode();
+                        // The vector Pick tool switches to rotate and skew handles.
+                        if vector {
+                            self.toggle_rotate_mode();
+                        }
                     } else {
                         self.select(whole);
                     }
@@ -3260,7 +3937,7 @@ impl App {
                 None => self.select(Vec::new()),
             }
         }
-        if response.double_clicked_by(PointerButton::Primary) {
+        if vector && response.double_clicked_by(PointerButton::Primary) {
             // The centre of rotation goes back to the middle.
             if self.pivot_at(screen) {
                 self.reset_pivot();
@@ -3510,8 +4187,31 @@ impl App {
                     Some(false) => d.x = 0.0,
                     None => {}
                 }
-                let mut t =
-                    self.snap_move_from(*source, *start_bounds, d, start_geometry.as_deref());
+                // Let each axis leave the press freely, including when a guide sits a few
+                // pixels to one side. Once it leaves the snap radius, it can snap back.
+                let (snap_x, snap_y) = if self.bitmap_object_mode() {
+                    let tolerance = self.snap_tolerance();
+                    self.bitmap_move_detached.0 |= d.x.abs() > tolerance;
+                    self.bitmap_move_detached.1 |= d.y.abs() > tolerance;
+                    self.bitmap_move_detached
+                } else {
+                    (true, true)
+                };
+                let mut t = d;
+                if snap_x || snap_y {
+                    let snapped =
+                        self.snap_move_from(*source, *start_bounds, d, start_geometry.as_deref());
+                    if snap_x {
+                        t.x = snapped.x;
+                    }
+                    if snap_y {
+                        t.y = snapped.y;
+                    }
+                    if t != snapped {
+                        self.snap_mark.set(None);
+                        self.clear_live_guides();
+                    }
+                }
                 match axis {
                     Some(true) => t.y = 0.0,
                     Some(false) => t.x = 0.0,
@@ -3562,7 +4262,11 @@ impl App {
                 }
                 // Over a clip frame that is not being moved: a drop
                 // target (W adds to it, K replaces its contents).
-                self.drop_frame = self.frame_under_pointer(p);
+                self.drop_frame = if self.bitmap_selection_is_locked(crate::bitmap_layer_locks::Lock::Page) {
+                    None
+                } else {
+                    self.frame_under_pointer(p)
+                };
                 // With Alt (Alt+Shift) held: the object that would take
                 // the fill (outline), looked for only then.
                 self.drop_colour_target = if self.drop_colour.is_some() {
@@ -5248,6 +5952,7 @@ impl App {
             | Drag::RulerOrigin { .. }
             | Drag::Node { .. }
             | Drag::KindNode { .. }
+            | Drag::BitmapShape { .. }
             | Drag::CornerWidget(_)
             | Drag::FitPathHandle(_)
             | Drag::Handle { .. }
@@ -5683,6 +6388,15 @@ impl App {
             return;
         }
         let dialog_open = !matches!(self.dialog, crate::ui::dialogs::Dialog::None);
+        // The adjustment panel cancels its drag before Esc deselects the layer.
+        if !dialog_open
+            && self.editor == crate::app::EditorKind::Bitmap
+            && ctx.input(|input| input.key_pressed(Key::Escape))
+            && matches!(self.selection.as_slice(), [shape]
+                if crate::bitmap_layer_appearance::adjustment_draft(ctx, self, *shape).is_some())
+        {
+            return;
+        }
         // Table cell typing has priority while a cell is active (not
         // behind a dialog, which owns the keyboard, nor while a field has
         // the keyboard: a font size typed into the property bar went into
@@ -5693,6 +6407,13 @@ impl App {
             && matches!(self.tool, Tool::Table | Tool::Text)
             && self.table_keyboard(ctx)
         {
+            return;
+        }
+        // The selection parameters take Enter and Escape before the drawing.
+        if !dialog_open && self.bitmap_parameters_open() {
+            return;
+        }
+        if !dialog_open && crate::bitmap_text_input::keyboard(self, ctx) {
             return;
         }
         // A picture edited in place has the keys while no field has them.
@@ -7076,6 +7797,148 @@ pub(crate) fn rotate_drag_scale(shift: bool, start_radius: f64, radius: f64) -> 
         return 1.0;
     }
     (radius / start_radius).max(0.01)
+}
+
+#[cfg(test)]
+mod bitmap_picking_tests {
+    use super::*;
+    use crate::pixel_edit::PixelTool;
+    use crate::select_region::Region;
+
+    fn put_bitmap(app: &mut App, rect: Rect, color: [u8; 4], blank: bool) -> ShapeId {
+        let layer = app.active_layer().expect("test layer");
+        let id = app.engine.new_shape_id();
+        let pixels = image::RgbaImage::from_pixel(8, 8, image::Rgba(color));
+        let png = crate::bitmap_fx::encode(&pixels).expect("test bitmap");
+        let mut shape = tracedraw_core::Shape::new(
+            id,
+            ShapeKind::Bitmap {
+                rect,
+                width_px: 8,
+                height_px: 8,
+                png: png.into(),
+                fx: None,
+            },
+        );
+        shape.stroke = None;
+        if blank {
+            shape.data.push((BLANK_LAYER_KEY.into(), "1".into()));
+        }
+        app.run(Command::AddShape { layer, shape });
+        id
+    }
+
+    #[test]
+    fn the_standalone_canvas_picks_through_clear_layers() {
+        let mut app = App::headless();
+        let page = app.page_rect();
+        let bounds = Rect::new(16.0, 16.0, 45.0, 45.0);
+        let photo = put_bitmap(&mut app, bounds, [150, 60, 20, 255], false);
+        let clear = put_bitmap(&mut app, page, [0, 0, 0, 0], true);
+        assert_eq!(app.pick_at(bounds.center()), Some(clear));
+
+        app.open_bitmap_editor();
+        assert_eq!(app.pick_at(bounds.center()), Some(photo));
+        assert_eq!(app.press_target(bounds.center(), false), Some(photo));
+        assert_eq!(app.pick_at(page.center()), None);
+        for (region, touching) in [(page.inflate(2.0, 2.0), false), (bounds, true)] {
+            app.select(Vec::new());
+            app.select_in_region(Region::Rect(region), touching, false);
+            assert_eq!(app.selection, [photo]);
+        }
+    }
+
+    #[test]
+    fn a_fully_transparent_import_can_be_selected_from_the_list() {
+        let mut app = App::headless();
+        let bounds = Rect::new(16.0, 16.0, 45.0, 45.0);
+        let photo = put_bitmap(&mut app, bounds, [150, 60, 20, 255], false);
+        let clear = put_bitmap(&mut app, bounds, [0, 0, 0, 0], false);
+        assert_eq!(app.pick_at(bounds.center()), Some(clear));
+
+        app.open_bitmap_editor();
+        assert_eq!(app.pick_at(bounds.center()), Some(photo));
+        assert_eq!(app.press_target(bounds.center(), false), Some(photo));
+        for touching in [false, true] {
+            app.select_in_region(Region::Rect(bounds.inflate(1.0, 1.0)), touching, false);
+            assert_eq!(app.selection, [photo]);
+            app.select(Vec::new());
+        }
+        app.select(vec![clear]);
+        assert_eq!(app.selection, [clear]);
+        assert_eq!(app.selection_bounds(), Some(bounds));
+    }
+
+    #[test]
+    fn a_clear_layer_selected_from_the_list_can_be_painted() {
+        let mut app = App::headless();
+        app.open_bitmap_editor();
+        app.bitmap_show_transform_controls = true;
+        let page = app.page_rect();
+        let photo_rect = Rect::new(16.0, 16.0, 45.0, 45.0);
+        let photo_at = photo_rect.center();
+        let photo = put_bitmap(&mut app, photo_rect, [150, 60, 20, 255], false);
+        let clear = put_bitmap(&mut app, page, [0, 0, 0, 0], true);
+        app.select(vec![clear]);
+        app.choose_bitmap_tool(PixelTool::Brush);
+        assert!(!app.bitmap_object_mode());
+        let edit = app.pixel_edit.as_mut().expect("clear bitmap layer");
+        assert_eq!(edit.shape, clear);
+        let ink_at = edit.to_page(3.5, 3.5);
+        let ink_bounds = Rect::from_points(edit.to_page(3.0, 4.0), edit.to_page(4.0, 3.0));
+        assert!(edit.apply(false, |image| {
+            image.img.put_pixel(3, 3, image::Rgba([55, 80, 215, 255]));
+            Some([3, 3, 4, 4])
+        }));
+        app.choose_bitmap_tool(PixelTool::Move);
+        assert!(app.bitmap_object_mode());
+        assert_eq!(app.pick_at(ink_at), Some(clear));
+        assert_eq!(app.pick_at(photo_at), Some(photo));
+        app.select(Vec::new());
+        app.select_in_region(Region::Rect(photo_rect.inflate(1.0, 1.0)), true, false);
+        assert_eq!(app.selection, [photo]);
+        let ink_region = Rect::from_center_size(ink_at, (35.0, 45.0));
+        app.select(Vec::new());
+        app.select_in_region(Region::Rect(ink_region), false, false);
+        assert_eq!(app.selection, [clear]);
+        assert_eq!(app.selection_bounds(), Some(ink_bounds));
+        let (handle, at) = app.handle_positions(ink_bounds)[0];
+        assert_eq!(app.handle_at(at), Some(handle));
+
+        let moved = Affine::translate((60.0, -30.0)) * Affine::rotate(0.2);
+        let moved_bounds = moved.transform_rect_bbox(ink_bounds);
+        let shape = app.doc().find_shape(clear).expect("painted layer");
+        let outline = crate::canvas::transform_outline_paths(&app, shape, moved);
+        assert_eq!(outline.first().map(kurbo::Shape::bounding_box), Some(moved_bounds));
+        app.run(Command::TransformShapes {
+            shapes: vec![clear],
+            transform: moved,
+        });
+        assert_eq!(app.selection_bounds(), Some(moved_bounds));
+        assert_eq!(app.pick_at(moved * ink_at), Some(clear));
+        assert_eq!(app.pick_at(ink_at), None);
+        assert_eq!(app.pick_at(photo_at), Some(photo));
+
+        app.choose_bitmap_tool(PixelTool::Brush);
+        let edit = app.pixel_edit.as_mut().expect("reopened bitmap layer");
+        assert_eq!(edit.shape, clear);
+        assert_eq!(edit.size_px, (8, 8));
+        let new_ink_at = edit.to_page(5.5, 3.5);
+        assert!(edit.apply(false, |image| {
+            image.img.put_pixel(5, 3, image::Rgba([55, 80, 215, 255]));
+            Some([5, 3, 6, 4])
+        }));
+        app.choose_bitmap_tool(PixelTool::Move);
+        assert_eq!(app.pick_at(new_ink_at), Some(clear));
+        app.undo();
+        assert_eq!(app.pick_at(new_ink_at), None);
+        assert_eq!(app.pick_at(moved * ink_at), Some(clear));
+        app.undo();
+        assert_eq!(app.pick_at(ink_at), Some(clear));
+        app.undo();
+        assert_eq!(app.pick_at(ink_at), None);
+        assert_eq!(app.pick_at(photo_at), Some(photo));
+    }
 }
 
 #[cfg(test)]

@@ -75,8 +75,8 @@ fn read_windows_picture() -> Result<Option<image::RgbaImage>, String> {
 }
 
 #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
-fn read_native_paste(mark: Option<Mark>) -> Result<PreparedPaste, String> {
-    read_stable_snapshot(|seq| read_native_paste_once(seq, mark), change_count)
+fn read_native_paste(mark: Option<Mark>, for_bitmap: bool) -> Result<PreparedPaste, String> {
+    read_stable_snapshot(|seq| read_native_paste_once(seq, mark, for_bitmap), change_count)
 }
 
 #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
@@ -99,7 +99,11 @@ fn read_stable_snapshot<T>(
 }
 
 #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
-fn read_native_paste_once(seq: Option<u32>, mark: Option<Mark>) -> Result<PreparedPaste, String> {
+fn read_native_paste_once(
+    seq: Option<u32>,
+    mark: Option<Mark>,
+    for_bitmap: bool,
+) -> Result<PreparedPaste, String> {
     let (text_offered, files_offered) = x11_offers_text_and_files().unwrap_or((true, true));
     let mut content = with_clipboard(|cb| {
         let text = if text_offered {
@@ -124,7 +128,7 @@ fn read_native_paste_once(seq: Option<u32>, mark: Option<Mark>) -> Result<Prepar
     })
     .ok_or_else(|| "the system clipboard is unavailable".to_string())??;
     content.vector = read_vector();
-    prepare_paste_content(content, seq, mark, read_native_image)
+    prepare_paste_content(content, seq, mark, for_bitmap, read_native_image)
 }
 
 #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
@@ -132,6 +136,7 @@ fn prepare_paste_content(
     mut content: ClipboardContent,
     seq: Option<u32>,
     mark: Option<Mark>,
+    for_bitmap: bool,
     read_image: impl FnOnce() -> Result<Option<image::RgbaImage>, String>,
 ) -> Result<PreparedPaste, String> {
     if mark.is_some_and(|m| m.still_holds(seq, &content.text, &content.files, || None))
@@ -173,7 +178,13 @@ fn prepare_paste_content(
         content
             .image
             .take()
-            .map(crate::ops::PreparedImage::encode)
+            .map(|image| {
+                if for_bitmap {
+                    crate::ops::PreparedImage::encode_for_bitmap(image)
+                } else {
+                    crate::ops::PreparedImage::encode(image)
+                }
+            })
             .transpose()
     });
     Ok(PreparedPaste::External { content, image })
@@ -850,6 +861,8 @@ pub struct PastedFile {
     pub bytes: Vec<u8>,
 }
 
+type PasteTarget = (u64, tracedraw_core::PageId);
+
 /// What a browser handed over for one paste, read in the background: the
 /// files of a paste event (Ctrl+V), or what the clipboard API read for
 /// Edit > Paste (#1403).
@@ -864,6 +877,40 @@ pub struct Handed {
     pub refused: bool,
     /// Where the pasted objects go (the page's context menu), page space.
     pub at: Option<Point>,
+    /// The drawing and page where the browser began reading this paste.
+    pub(crate) target: Option<PasteTarget>,
+    /// Whether this paste opens a new document-level layer.
+    pub(crate) bitmap_layer: bool,
+    /// A contents-view paste must return to the same open picture.
+    pub(crate) bitmap_contents: Option<ShapeId>,
+}
+
+#[cfg(any(target_arch = "wasm32", test))]
+impl Handed {
+    pub(crate) fn for_menu(app: &App, at: Option<Point>, bitmap_layer: bool) -> Self {
+        Self {
+            from_menu: true,
+            at,
+            target: Some((app.engine.instance(), app.page)),
+            bitmap_layer,
+            bitmap_contents: if bitmap_layer {
+                None
+            } else {
+                app.bitmap_contents_picture()
+            },
+            ..Self::default()
+        }
+    }
+
+    pub(crate) fn for_browser_event(text: Option<String>) -> Option<Self> {
+        let target = BROWSER_PASTE_TARGET.with(|target| target.get())?;
+        expect_handed();
+        Some(Self {
+            text,
+            target: Some(target),
+            ..Self::default()
+        })
+    }
 }
 
 thread_local! {
@@ -871,8 +918,11 @@ thread_local! {
     static HANDED: std::cell::RefCell<Vec<Handed>> = const { std::cell::RefCell::new(Vec::new()) };
     /// Pastes being read in the background.
     static AWAITED: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+    /// The drawing last shown when a browser paste event arrives between frames.
+    #[cfg(any(target_arch = "wasm32", test))]
+    static BROWSER_PASTE_TARGET: std::cell::Cell<Option<PasteTarget>> = const { std::cell::Cell::new(None) };
     /// Destination captured by the shortcut before a browser's files arrive.
-    static AWAITED_AT: std::cell::Cell<Option<Option<Point>>> = const { std::cell::Cell::new(None) };
+    static AWAITED_AT: std::cell::Cell<Option<(PasteTarget, Option<Point>)>> = const { std::cell::Cell::new(None) };
 }
 
 /// A paste is being read in the background: the paste shortcut of this
@@ -1280,11 +1330,7 @@ impl App {
     /// where it cannot be read, the copy here is pasted (#1403).
     pub fn paste_any_at(&mut self, at: Option<Point>) {
         #[cfg(target_arch = "wasm32")]
-        if crate::web::read_clipboard(Handed {
-            from_menu: true,
-            at,
-            ..Default::default()
-        }) {
+        if crate::web::read_clipboard(Handed::for_menu(self, at, false)) {
             return;
         }
         self.paste_with_event_text_at(None, at);
@@ -1388,6 +1434,56 @@ impl App {
         }
     }
 
+    /// Paste a copy made here in the standalone bitmap workspace, with its
+    /// object properties intact, while the clipboard still holds that copy.
+    pub(crate) fn paste_matching_bitmap_objects(
+        &mut self,
+        content: &ClipboardContent,
+        seq: Option<u32>,
+        at: Option<Point>,
+    ) -> bool {
+        self.paste_matching_bitmap_objects_into(content, seq, at, false)
+    }
+
+    fn paste_matching_bitmap_objects_into(
+        &mut self,
+        content: &ClipboardContent,
+        seq: Option<u32>,
+        at: Option<Point>,
+        bitmap_layer: bool,
+    ) -> bool {
+        if (!bitmap_layer && !self.bitmap_object_mode())
+            || !self.clipboard.as_ref().is_some_and(|cb| {
+                crate::ui::bitmap_layer_folders::clipboard::can_paste(&cb.shapes)
+                    && (!content.is_empty() || (seq.is_some() && cb.system.seq.is_some()))
+                    && cb.system.still_holds(seq, &content.text, &content.files, || {
+                        content.image.as_ref().map(image_sample)
+                    })
+            })
+        {
+            return false;
+        }
+        if bitmap_layer {
+            self.prepare_handed_bitmap_layer();
+        }
+        let before = self.selection.clone();
+        self.paste();
+        self.move_pasted_to(&before, at);
+        true
+    }
+
+    fn prepare_handed_bitmap_layer(&mut self) {
+        if !self.bitmap_object_mode() {
+            self.finish_bitmap_workspace_edit();
+            self.ensure_bitmap_editor();
+        }
+    }
+
+    #[cfg(any(target_arch = "wasm32", test))]
+    fn remember_browser_paste_target(&self) {
+        BROWSER_PASTE_TARGET.with(|target| target.set(Some((self.engine.instance(), self.page))));
+    }
+
     /// The pastes a browser handed over since the last frame (#1403):
     /// pictures and files of a paste event, and what Edit > Paste read
     /// from the clipboard. Called once per frame.
@@ -1396,17 +1492,30 @@ impl App {
         for h in handed {
             self.paste_handed(h);
         }
+        #[cfg(target_arch = "wasm32")]
+        self.remember_browser_paste_target();
     }
 
     /// Paste what a browser handed over: a picture alone as a bitmap,
     /// other files imported, text as for a paste here.
     pub fn paste_handed(&mut self, mut h: Handed) {
+        let bitmap_layer = h.bitmap_layer;
+        let current = (self.engine.instance(), self.page);
         if !h.from_menu {
-            let awaited_at = AWAITED_AT.with(|at| at.take()).flatten();
+            let awaited_at = AWAITED_AT
+                .with(|pending| pending.take())
+                .filter(|(target, _)| *target == current)
+                .and_then(|(_, at)| at);
             h.at = h.at.or(awaited_at);
         }
+        if h.target.is_some_and(|target| target != current)
+            || h.bitmap_contents
+                .is_some_and(|picture| self.bitmap_contents_picture() != Some(picture))
+        {
+            return;
+        }
         let before = self.selection.clone();
-        if self.editing_text() {
+        if !bitmap_layer && self.editing_text() {
             // Into the text at the caret; pictures do not go into text.
             if h.from_menu {
                 self.text_paste_text(h.text.filter(|t| !t.is_empty()));
@@ -1417,6 +1526,41 @@ impl App {
             self.status = tr("status.clipboard_refused");
         }
         let image = lone_picture(&h.files);
+        if self.editor == crate::app::EditorKind::Bitmap {
+            if h.files.is_empty() {
+                let content = ClipboardContent {
+                    text: h.text.take().filter(|text| !text.is_empty()),
+                    ..Default::default()
+                };
+                let paste_to_page = bitmap_layer || !self.bitmap_contents_open();
+                if self.paste_matching_bitmap_objects_into(&content, None, h.at, paste_to_page) {
+                    return;
+                }
+            }
+            let mut insert = |image| {
+                if bitmap_layer {
+                    self.prepare_handed_bitmap_layer();
+                }
+                self.insert_bitmap_picture(image, h.at)
+            };
+            let mut pasted = false;
+            if let Some(image) = image {
+                pasted = insert(image);
+            } else {
+                for file in &h.files {
+                    if let Ok(image) = crate::files::decode_picture(&file.bytes)
+                        .map_err(|error| error.to_string())
+                        .and_then(crate::files::rgba8_of)
+                    {
+                        pasted |= insert(image);
+                    }
+                }
+            }
+            if !pasted && !h.refused {
+                self.status = tr("pixel.status.nothing_to_paste");
+            }
+            return;
+        }
         let mut stored = Vec::new();
         if image.is_none() {
             for (i, f) in h.files.iter().enumerate() {
@@ -1480,7 +1624,7 @@ impl App {
         if handed_awaited() {
             AWAITED_AT.with(|pending| {
                 if pending.get().is_none() {
-                    pending.set(Some(at));
+                    pending.set(Some(((self.engine.instance(), self.page), at)));
                 }
             });
             return;
@@ -1503,7 +1647,8 @@ impl App {
                 return;
             }
             let mark = self.clipboard.as_ref().map(|cb| cb.system);
-            self.start_clipboard_paste(at, move || read_native_paste(mark));
+            let for_bitmap = self.editor == crate::app::EditorKind::Bitmap;
+            self.start_clipboard_paste(at, move || read_native_paste(mark, for_bitmap));
         }
         #[cfg(any(target_arch = "wasm32", target_os = "android"))]
         {
@@ -2605,6 +2750,251 @@ mod tests {
             .is_some_and(|s| matches!(s.kind, ShapeKind::Bitmap { .. }))
     }
 
+    fn copied_bitmap(content: &ClipboardContent, seq: Option<u32>) -> (App, ShapeId) {
+        let mut app = App::headless();
+        app.open_bitmap_editor();
+        let img = picture().image.expect("picture");
+        assert!(app.insert_bitmap_picture(img, None));
+        let id = app.selection[0];
+        app.run(Command::SetShapeName {
+            shape: id,
+            name: Some("Layered picture".into()),
+        });
+        app.copy();
+        app.clipboard.as_mut().expect("internal copy").system = content.mark(seq);
+        (app, id)
+    }
+
+    #[test]
+    fn bitmap_cut_objects_paste_with_the_matching_clipboard_sequence() {
+        let empty = ClipboardContent::default();
+        let (mut app, original) = copied_bitmap(&empty, Some(23));
+        app.delete_selection();
+        assert!(app.doc().find_shape(original).is_none());
+        let at = Point::new(45.0, 73.0);
+        let n = shape_count(&app);
+        assert!(!app.paste_matching_bitmap_objects(&empty, Some(24), Some(at)));
+        assert_eq!(shape_count(&app), n);
+        assert!(app.paste_matching_bitmap_objects(&empty, Some(23), Some(at)));
+        assert_eq!(shape_count(&app), n + 1);
+        assert!(is_bitmap(&app));
+        let pasted = app.doc().find_shape(app.selection[0]).expect("pasted object");
+        assert_ne!(pasted.id, original);
+        assert_eq!(pasted.name.as_deref(), Some("Layered picture"));
+        assert!((pasted.bounds().center() - at).hypot() < 1e-6);
+    }
+
+    #[test]
+    fn bitmap_browser_copy_pastes_as_a_page_layer_while_painting() {
+        let system = svg_text();
+        let (mut app, original) = copied_bitmap(&system, None);
+        app.choose_bitmap_tool(crate::pixel_edit::PixelTool::Brush);
+        assert!(!app.bitmap_object_mode());
+        assert!(!app.bitmap_contents_open());
+        let before = shape_count(&app);
+
+        app.paste_handed(Handed {
+            text: system.text,
+            ..Default::default()
+        });
+
+        assert!(app.bitmap_object_mode());
+        assert_eq!(shape_count(&app), before + 1);
+        let pasted = app.doc().find_shape(app.selection[0]).expect("pasted object");
+        assert_ne!(pasted.id, original);
+        assert_eq!(pasted.name.as_deref(), Some("Layered picture"));
+        let pasted = pasted.id;
+        app.undo();
+        assert!(app.doc().find_shape(pasted).is_none());
+        assert!(app.doc().find_shape(original).is_some());
+    }
+
+    #[test]
+    fn bitmap_browser_paste_distinguishes_an_internal_copy_from_external_pixels() {
+        let system = svg_text();
+        let (mut app, original) = copied_bitmap(&system, None);
+        app.paste_handed(Handed {
+            text: system.text.clone(),
+            from_menu: true,
+            ..Default::default()
+        });
+        let pasted = app.doc().find_shape(app.selection[0]).expect("pasted object");
+        assert_ne!(pasted.id, original);
+        assert_eq!(pasted.name.as_deref(), Some("Layered picture"));
+
+        let n = shape_count(&app);
+        app.paste_handed(Handed {
+            text: system.text,
+            files: vec![png_file("external.png")],
+            from_menu: true,
+            ..Default::default()
+        });
+        assert_eq!(shape_count(&app), n + 1);
+        assert!(is_bitmap(&app));
+        let external = app.doc().find_shape(app.selection[0]).expect("external image");
+        assert_ne!(external.name.as_deref(), Some("Layered picture"));
+    }
+
+    #[test]
+    fn browser_bitmap_layer_paste_ignores_a_stale_page_or_drawing() {
+        let mut app = App::headless();
+        app.open_bitmap_editor();
+        let from = (app.engine.instance(), app.page);
+        let handed = Handed {
+            files: vec![png_file("new-layer.png")],
+            ..Handed::for_menu(&app, None, true)
+        };
+
+        app.add_page();
+        assert_ne!(app.page, from.1);
+        app.paste_handed(handed.clone());
+        assert_eq!(shape_count(&app), 0);
+
+        app.new_document();
+        app.open_bitmap_editor();
+        assert_ne!(app.engine.instance(), from.0);
+        app.paste_handed(handed);
+        assert_eq!(shape_count(&app), 0);
+    }
+
+    #[test]
+    fn browser_bitmap_paste_stays_on_its_source_page_and_drawing() {
+        let mut app = App::headless();
+        let vector = app.active_doc;
+        app.new_document();
+        app.open_bitmap_editor();
+        let bitmap = app.active_doc;
+        let handed = Handed {
+            files: vec![png_file("picture.png")],
+            ..Handed::for_menu(&app, None, false)
+        };
+
+        app.add_page();
+        app.paste_handed(handed.clone());
+        assert_eq!(shape_count(&app), 0);
+
+        app.switch_document(vector);
+        app.paste_handed(handed.clone());
+        assert_eq!(shape_count(&app), 0);
+
+        app.switch_document(bitmap);
+        app.goto_page(0);
+        app.paste_handed(handed);
+        assert_eq!(shape_count(&app), 1);
+        assert!(is_bitmap(&app));
+    }
+
+    #[test]
+    fn browser_vector_paste_stays_on_its_source_page_and_drawing() {
+        let mut app = App::headless();
+        let vector = app.active_doc;
+        let at = Point::new(30.0, 40.0);
+        let mut menu = Handed::for_menu(&app, Some(at), false);
+        menu.files.push(png_file("menu.png"));
+
+        let clipboard_event = || {
+            let mut event = Handed::for_browser_event(None).expect("a drawing was shown");
+            event.files.push(png_file("paste.png"));
+            event
+        };
+        app.remember_browser_paste_target();
+        let event = clipboard_event();
+        app.add_page();
+        app.paste_handed(menu.clone());
+        hand_over(event);
+        app.take_handed_pastes();
+        assert_eq!(shape_count(&app), 0);
+
+        app.goto_page(0);
+        app.remember_browser_paste_target();
+        let event = clipboard_event();
+        app.new_document();
+        app.open_bitmap_editor();
+        app.paste_handed(menu.clone());
+        hand_over(event);
+        app.take_handed_pastes();
+        assert_eq!(shape_count(&app), 0);
+
+        app.switch_document(vector);
+        app.paste_handed(menu);
+        assert_eq!(shape_count(&app), 1);
+        assert!(is_bitmap(&app));
+
+        // The read can finish before egui delivers the keyboard shortcut.
+        // On the original page the shortcut still sets the paste position.
+        app.remember_browser_paste_target();
+        hand_over(clipboard_event());
+        let at = Point::new(70.0, 80.0);
+        app.paste_with_event_text_at(None, Some(at));
+        app.take_handed_pastes();
+        assert_eq!(shape_count(&app), 2);
+        assert!(is_bitmap(&app));
+        let bounds = app.selection_bounds().expect("the pasted bitmap is selected");
+        assert!((bounds.center() - at).hypot() < 1e-6);
+    }
+
+    #[test]
+    fn browser_bitmap_contents_paste_stays_with_the_open_picture() {
+        let mut app = App::headless();
+        app.open_bitmap_editor();
+        assert!(app.insert_bitmap_picture(image::RgbaImage::new(8, 8), None));
+        let original = app.selection[0];
+        assert!(app.open_bitmap_pixel_target(original));
+        let edit = app.pixel_edit.as_mut().expect("picture edit");
+        edit.open_bitmap_contents();
+        let before = edit.pi.layers.len();
+        let handed = Handed {
+            files: vec![png_file("contents.png")],
+            ..Handed::for_menu(&app, None, false)
+        };
+
+        app.paste_handed(handed.clone());
+        assert_eq!(app.bitmap_contents_picture(), Some(original));
+        assert_eq!(shape_count(&app), 1);
+        let edit = app.pixel_edit.as_ref().expect("picture edit");
+        assert_eq!(edit.pi.layers.len(), before + 1);
+
+        app.finish_bitmap_workspace_edit();
+        app.ensure_bitmap_editor();
+        app.paste_handed(handed);
+        assert_eq!(shape_count(&app), 1);
+        assert!(app.bitmap_object_mode());
+    }
+
+    #[test]
+    fn browser_bitmap_layer_paste_commits_a_live_session_and_adds_an_independent_picture() {
+        use crate::pixel_edit::PixelTool;
+
+        let mut app = App::headless();
+        app.open_bitmap_editor();
+        assert!(app.insert_bitmap_picture(image::RgbaImage::new(4, 3), None));
+        let original = app.selection[0];
+        let handed = Handed {
+            files: vec![png_file("new-layer.png")],
+            ..Handed::for_menu(&app, None, true)
+        };
+        app.choose_bitmap_tool(PixelTool::Brush);
+        let edit = app.pixel_edit.as_mut().expect("picture edit while waiting");
+        assert_eq!(edit.shape, original);
+        let ink = image::Rgba([10, 20, 30, 255]);
+        assert!(edit.apply(false, |pixels| {
+            pixels.img.put_pixel(0, 0, ink);
+            Some([0, 0, 1, 1])
+        }));
+
+        app.paste_handed(handed);
+        assert!(app.bitmap_object_mode());
+        assert_eq!(shape_count(&app), 2);
+        assert_ne!(app.selection, [original]);
+        assert!(is_bitmap(&app));
+        let stored = app.doc().find_shape(original).expect("original picture");
+        let ShapeKind::Bitmap { png, .. } = &stored.kind else {
+            panic!("original is a bitmap");
+        };
+        let pixels = crate::bitmap_fx::decode(png).expect("stored pixels");
+        assert_eq!(*pixels.get_pixel(0, 0), ink);
+    }
+
     #[test]
     fn the_copy_here_is_pasted_while_the_system_clipboard_still_holds_it() {
         let mut app = copied(&svg_text());
@@ -3322,6 +3712,7 @@ mod tests {
             },
             None,
             None,
+            false,
             || panic!("valid vector data never reads its bitmap fallback"),
         );
         assert!(matches!(prepared, Ok(PreparedPaste::Vector(_))));
@@ -3358,6 +3749,7 @@ mod tests {
                 },
                 None,
                 None,
+                false,
                 || Ok(picture().image),
             );
             assert!(matches!(prepared, Ok(PreparedPaste::External { .. })), "{text:?}");
@@ -3383,6 +3775,7 @@ mod tests {
             },
             None,
             None,
+            false,
             || Ok(picture().image),
         )
         .unwrap_or_else(|e| panic!("{e}"));
@@ -3397,9 +3790,53 @@ mod tests {
                     "RGBA data does not cross the handoff"
                 );
                 assert!(image.png.starts_with(b"\x89PNG"));
+                assert!(image.paint_bounds.is_none());
             }
             _ => panic!("the malformed vector's picture was lost"),
         }
+    }
+
+    #[test]
+    #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+    fn bitmap_clipboard_worker_hands_off_prepared_paint_bounds() {
+        use crate::bitmap_paint_bounds::{self, AlphaBounds};
+
+        let mut app = App::headless();
+        app.open_bitmap_editor();
+        let center = app.page_rect().center();
+        let send = pending_paste(&mut app, Some(center));
+        std::thread::spawn(move || {
+            let prepared =
+                prepare_paste_content(ClipboardContent::default(), None, None, true, || {
+                    let mut pixels = image::RgbaImage::new(12, 8);
+                    pixels.put_pixel(3, 2, image::Rgba([0, 0, 0, 1]));
+                    pixels.put_pixel(8, 5, image::Rgba([0, 0, 0, 255]));
+                    Ok(Some(pixels))
+                });
+            assert!(matches!(
+                &prepared,
+                Ok(PreparedPaste::External { image: Ok(Some(image)), .. })
+                    if matches!(image.paint_bounds, Some(AlphaBounds::Trimmed([3, 2, 9, 6])))
+            ));
+            send.send(prepared)
+                .unwrap_or_else(|_| panic!("paste receiver"));
+        })
+        .join()
+        .expect("clipboard worker");
+        assert!(!app.poll_clipboard_paste());
+        let [picture] = app.selection.as_slice() else {
+            panic!("a pasted picture is selected");
+        };
+        let shape = app.doc().find_shape(*picture).expect("pasted picture");
+        let ShapeKind::Bitmap { rect, .. } = &shape.kind else {
+            panic!("pasted layer is a bitmap");
+        };
+        let bounds = bitmap_paint_bounds::picture_bounds(shape)
+            .trimmed()
+            .expect("trimmed bounds");
+        assert!((bounds.center() - center).hypot() < 1e-6);
+        assert!((bounds.width() - rect.width() / 2.0).abs() < 1e-6);
+        assert!((bounds.height() - rect.height() / 2.0).abs() < 1e-6);
     }
 
     #[test]

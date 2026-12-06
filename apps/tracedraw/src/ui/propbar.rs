@@ -1667,7 +1667,13 @@ pub(crate) fn distance(
 
 /// A page size field: in the ruler unit as printed, not through the
 /// drawing scale.
-fn paper_distance(ui: &mut Ui, app: &App, mm: f64, width: f32, step: Option<f64>) -> Option<f64> {
+pub(super) fn paper_distance(
+    ui: &mut Ui,
+    app: &App,
+    mm: f64,
+    width: f32,
+    step: Option<f64>,
+) -> Option<f64> {
     distance_in(ui, app, mm, width, step, app.units.mm())
 }
 

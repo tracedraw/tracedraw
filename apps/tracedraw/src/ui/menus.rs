@@ -10,6 +10,8 @@ use egui::Ui;
 use tracedraw_core::document::ShapeKind;
 
 const MENU_WIDTH: f32 = 250.0;
+const COMPACT_MENU: &str = "compact_menu";
+const COMPACT_SHORTCUT_GAP: f32 = 16.0;
 /// Menu rows: 26 px tall, a 30 px grey gutter
 /// for icons and check marks, labels from 38 px, shortcuts right-aligned
 /// 28 px from the edge, 13 px text.
@@ -51,6 +53,33 @@ pub(crate) fn menu_popup_style(style: &mut egui::Style) {
 pub(crate) fn body<R>(ui: &mut Ui, add: impl FnOnce(&mut Ui) -> R) -> R {
     let limit = screen_body_limit(ui);
     body_within(ui, limit, add)
+}
+
+pub(super) fn compact_body<R>(ui: &mut Ui, add: impl FnOnce(&mut Ui) -> R) -> R {
+    // A submenu's default layout fills the area. Measure its rows in a
+    // separate layout so the area can shrink to the widest one.
+    ui.scope_builder(
+        egui::UiBuilder::new()
+            .id_salt((COMPACT_MENU, crate::i18n::language()))
+            .layout(egui::Layout::top_down(egui::Align::Min))
+            .ui_stack_info(egui::UiStackInfo::default().with_tag(COMPACT_MENU)),
+        |ui| body(ui, add),
+    )
+    .inner
+}
+
+fn is_compact_menu(ui: &Ui) -> bool {
+    ui.stack()
+        .iter()
+        .any(|stack| stack.tags().contains(COMPACT_MENU))
+}
+
+fn minimum_row_width(compact: bool) -> f32 {
+    if compact {
+        LABEL_X + SHORTCUT_PAD
+    } else {
+        MENU_WIDTH
+    }
 }
 
 /// The tallest a menu body may be anywhere in the window: the window's
@@ -147,10 +176,16 @@ fn menu_row_at(
     mark: Mark,
     label_x: f32,
 ) -> (egui::Response, egui::layers::ShapeIdx) {
-    // Fixed width like a native menu; longer translations widen their row.
     // Arabic labels: their words from right to left (#5151).
     let seen = tracedraw_text::seen_word_order(label);
     let shown = seen.as_deref().unwrap_or(label);
+    // The widest translation and its shortcut can widen the menu.
+    let compact = is_compact_menu(ui);
+    let shortcut_gap = if compact {
+        COMPACT_SHORTCUT_GAP
+    } else {
+        32.0
+    };
     let needed = ui.fonts_mut(|f| {
         let l = f
             .layout_no_wrap(
@@ -169,12 +204,14 @@ fn menu_row_at(
                 crate::theme::Tokens::text(),
             )
             .size()
-            .x + 32.0
+            .x + shortcut_gap
         };
         label_x + l + s + SHORTCUT_PAD
     });
     // As wide as the widest row (remembered by `body` from the last frame).
-    let width = MENU_WIDTH.max(needed).max(ui.min_rect().width());
+    let width = minimum_row_width(compact)
+        .max(needed)
+        .max(ui.min_rect().width());
     let (rect, resp) = ui.allocate_exact_size(
         egui::vec2(width, ROW_HEIGHT),
         if enabled {
@@ -308,7 +345,7 @@ pub(crate) fn sep(ui: &mut Ui) {
 
 /// Draws a separator after filtering has found its following visible row.
 pub(crate) fn paint_separator(ui: &mut Ui) {
-    let width = ui.min_rect().width().max(MENU_WIDTH);
+    let width = ui.min_rect().width().max(minimum_row_width(is_compact_menu(ui)));
     let (rect, _) =
         ui.allocate_exact_size(egui::vec2(width, SEPARATOR_HEIGHT), egui::Sense::hover());
     let y = rect.center().y.round() - 0.5;
@@ -1275,6 +1312,11 @@ pub(crate) fn sub<R>(ui: &mut Ui, key: &str, add: impl FnOnce(&mut Ui) -> R) {
     let _ = sub_row(ui, key, add);
 }
 
+/// A submenu whose panel follows the content width.
+pub(crate) fn sub_compact<R>(ui: &mut Ui, key: &str, add: impl FnOnce(&mut Ui) -> R) {
+    let _ = sub_row_dynamic(ui, key, false, SubmenuWidth::Compact, add);
+}
+
 /// A submenu whose dynamic target list can keep its static branch available.
 pub(crate) fn sub_dynamic<R>(
     ui: &mut Ui,
@@ -1282,18 +1324,24 @@ pub(crate) fn sub_dynamic<R>(
     has_dynamic_items: bool,
     add: impl FnOnce(&mut Ui) -> R,
 ) {
-    let _ = sub_row_dynamic(ui, key, has_dynamic_items, add);
+    let _ = sub_row_dynamic(ui, key, has_dynamic_items, SubmenuWidth::Standard, add);
 }
 
 /// [`sub`], returning the row when it was drawn.
 fn sub_row<R>(ui: &mut Ui, key: &str, add: impl FnOnce(&mut Ui) -> R) -> Option<egui::Response> {
-    sub_row_dynamic(ui, key, false, add)
+    sub_row_dynamic(ui, key, false, SubmenuWidth::Standard, add)
+}
+
+enum SubmenuWidth {
+    Standard,
+    Compact,
 }
 
 fn sub_row_dynamic<R>(
     ui: &mut Ui,
     key: &str,
     has_dynamic_items: bool,
+    width: SubmenuWidth,
     add: impl FnOnce(&mut Ui) -> R,
 ) -> Option<egui::Response> {
     let add = |ui: &mut Ui| {
@@ -1346,9 +1394,12 @@ fn sub_row_dynamic<R>(
     if !view.intersects(resp.rect) || !(open || pointer_in_view) {
         return Some(resp);
     }
-    egui::containers::menu::SubMenu::new().show(ui, &resp, |ui| {
-        ui.set_min_width(MENU_WIDTH);
-        body(ui, add)
+    egui::containers::menu::SubMenu::new().show(ui, &resp, |ui| match width {
+        SubmenuWidth::Standard => {
+            ui.set_min_width(MENU_WIDTH);
+            body(ui, add)
+        }
+        SubmenuWidth::Compact => compact_body(ui, add),
     });
     Some(resp)
 }
@@ -3260,6 +3311,108 @@ mod tests {
                 .filter_map(|l| m.area_rect(l.id))
                 .collect()
         })
+    }
+
+    #[test]
+    fn bitmap_submenus_fit_check_rows_separators_and_shortcuts() {
+        crate::i18n::with_thread_language("en", || {
+            for (title_index, branch, item_key, shortcut) in [
+                (
+                    8,
+                    "menu.window.toolbars",
+                    "menu.window.toolbar_property_bar",
+                    "",
+                ),
+                (3, "pixel.menu.rotate", "pixel.turn_left", "Ctrl+Shift+R"),
+            ] {
+                let mut app = App::headless();
+                app.open_bitmap_editor();
+                let ctx = crate::theme::ui_context();
+                ctx.all_styles_mut(|style| style.animation_time = 0.0);
+                let mut frame = |events| {
+                    ROW_IDS.with(|rows| rows.borrow_mut().clear());
+                    let input = egui::RawInput {
+                        screen_rect: Some(egui::Rect::from_min_size(
+                            egui::Pos2::ZERO,
+                            egui::vec2(1400.0, 900.0),
+                        )),
+                        events,
+                        ..Default::default()
+                    };
+                    let mut out = ctx.run_ui(input, |ui| {
+                        crate::ui::bitmap_menu::menu_bar(&mut app, ui);
+                    });
+                    out.textures_delta.clear();
+                    out.shapes
+                };
+                let row_id = |key: &str| {
+                    ROW_IDS.with(|rows| {
+                        rows.borrow()
+                            .iter()
+                            .rfind(|(row, _)| row == key)
+                            .map(|(_, id)| *id)
+                            .unwrap_or_else(|| panic!("menu row {key}"))
+                    })
+                };
+                frame(Vec::new());
+                let at = ctx.data(|d| {
+                    let (titles, _) = d
+                        .get_temp::<(Vec<egui::Rect>, usize)>(egui::Id::new(MENU_BAR_LAYOUT))
+                        .expect("bitmap menu titles");
+                    titles[title_index].center()
+                });
+                let pointer = |pressed| egui::Event::PointerButton {
+                    pos: at,
+                    button: egui::PointerButton::Primary,
+                    pressed,
+                    modifiers: egui::Modifiers::NONE,
+                };
+                frame(vec![egui::Event::PointerMoved(at), pointer(true)]);
+                frame(vec![pointer(false)]);
+                frame(Vec::new());
+                let trigger = ctx.read_response(row_id(branch)).expect("submenu trigger");
+                frame(vec![egui::Event::PointerMoved(trigger.rect.center())]);
+                for _ in 0..3 {
+                    frame(Vec::new());
+                }
+                let shapes = frame(Vec::new());
+                let popup_id = egui::containers::menu::SubMenu::id_from_widget_id(trigger.id);
+                let popup = ctx.memory(|m| m.area_rect(popup_id)).expect("submenu area");
+                let text_rect = |label: &str| {
+                    shapes
+                        .iter()
+                        .find_map(|clipped| {
+                            let egui::Shape::Text(text) = &clipped.shape else {
+                                return None;
+                            };
+                            let rect = egui::Rect::from_min_size(text.pos, text.galley.size());
+                            (text.galley.text() == label && popup.contains_rect(rect)).then_some(rect)
+                        })
+                        .unwrap_or_else(|| panic!("{branch}: missing {label:?} inside {popup:?}"))
+                };
+                let label = text_rect(&tr(item_key));
+                if shortcut.is_empty() {
+                    assert!(popup.width() < MENU_WIDTH, "{branch} {popup:?}");
+                    assert!(
+                        shapes.iter().any(|shape| {
+                            matches!(&shape.shape, egui::Shape::Rect(rect)
+                                if rect.fill == Tokens::border() && rect.rect.height() == 1.0
+                                    && popup.contains_rect(rect.rect)
+                                    && (popup.right() - rect.rect.right()).abs() < 4.0)
+                        }),
+                        "{branch}: the separator spans the menu body"
+                    );
+                } else {
+                    let keys = text_rect(shortcut);
+                    let gap = keys.left() - label.right();
+                    assert!(
+                        (COMPACT_SHORTCUT_GAP - 1.0..COMPACT_SHORTCUT_GAP + 3.0).contains(&gap),
+                        "{branch} {gap}"
+                    );
+                    assert!((popup.right() - keys.right() - SHORTCUT_PAD).abs() < 4.0);
+                }
+            }
+        });
     }
 
     /// The Object menu opened with Alt and its access key in a window
@@ -7128,7 +7281,7 @@ mod empty_context_submenu_tests {
         let mut drawn = false;
         let mut output = context.run_ui(Default::default(), |ui| {
             let _scope = Scope::new(preferences, scene);
-            drawn = sub_row_dynamic(ui, key, dynamic, |_| ()).is_some();
+            drawn = sub_row_dynamic(ui, key, dynamic, SubmenuWidth::Standard, |_| ()).is_some();
         });
         output.textures_delta.clear();
         drawn

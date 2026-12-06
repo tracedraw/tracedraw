@@ -121,6 +121,16 @@ scale is the whole drawing's (#3450,
   resolution as in the other views. The rendered area is capped at 8192
   pixels a side; past that the screen-resolution render is used.
 
+### Bitmap workspace
+
+At high zoom, the active page's composited pixels appear as sharp blocks.
+Each block represents one pixel at the document resolution. By default,
+the pixel grid appears once a document pixel spans more than five physical
+screen pixels. Lines cover the page, including its checkerboard where pixels
+are transparent. They follow the document pixel boundaries as
+you pan or zoom and stop at the page edges. View > Pixel Grid toggles only
+the lines.
+
 ## Guidelines
 
 - Guidelines run across the window, dashed by default, in their own

@@ -1,11 +1,12 @@
 //! Standard toolbar and the context-sensitive property bar.
 
 use crate::ui::btn_icons::IconUi;
-use crate::app::App;
+use crate::app::{App, EditorKind};
 use crate::i18n::{tr, trf};
 use crate::theme::Tokens;
 use crate::tools::Tool;
 use crate::ui::icons;
+use crate::ui::pixel_cmds::PixelCmd;
 use crate::ui::tips::RichTip;
 use egui::{Ui, Vec2};
 use tracedraw_core::{document::ShapeKind, geometry::Rect, Fill};
@@ -53,7 +54,7 @@ fn std_frame(ui: &Ui, rect: egui::Rect, hovered: bool, pressed: bool) {
 /// never been saved) and pale once it is saved: it
 /// looked the same whether the drawing was saved or not (#2640).
 pub(crate) fn save_button_lit(app: &App) -> bool {
-    app.engine.is_dirty() || app.file.is_none()
+    app.active_document_dirty() || app.file.is_none()
 }
 
 /// A standard toolbar button; `pressed` draws it pushed in (toggles).
@@ -315,7 +316,7 @@ fn zoom_box(app: &mut App, ui: &mut Ui, id: &str, width: f32) {
 }
 
 pub fn standard_toolbar(app: &mut App, ui: &mut Ui) {
-    if app.pixel_edit.is_some() {
+    if app.editor == EditorKind::Vector && app.pixel_edit.is_some() {
         crate::ui::pixel_mode::standard_bar(app, ui);
         return;
     }
@@ -448,6 +449,24 @@ fn std_pic_button(
     resp
 }
 
+fn bitmap_edit_button(
+    app: &mut App,
+    ui: &mut Ui,
+    command: PixelCmd,
+    action: icons::Action,
+    key: &str,
+) {
+    let text = crate::bitmap_text_input::toolbar_command_enabled(app, command);
+    let enabled = app.drawing_shown() && text.unwrap_or_else(|| command.enabled(app));
+    if std_button(ui, action, &tip(key), enabled, false).clicked() {
+        if text.is_some() {
+            crate::bitmap_text_input::run_toolbar_command(app, ui.ctx(), command);
+        } else {
+            command.run(app);
+        }
+    }
+}
+
 /// A button of the Standard or Zoom toolbar (see `bar_items.rs`): a
 /// built-in one by its id, a menu command by its key, a tool by
 /// "tool:" and its id. `bar` keeps the lists of a button on both bars
@@ -457,6 +476,28 @@ pub(crate) fn draw_item(app: &mut App, ui: &mut Ui, bar: &str, id: &str) {
     // Screen, even with drawings open behind it).
     let doc = app.drawing_shown();
     let has = doc && !app.selection.is_empty();
+    let bitmap = app.editor == EditorKind::Bitmap;
+    let id = if bitmap && id.starts_with("menu.") {
+        let Some(id) = super::bar_items::button_for_command(id) else {
+            return;
+        };
+        id
+    } else {
+        id
+    };
+    if bitmap {
+        let edit = match id {
+            "cut" => Some((PixelCmd::Cut, icons::Action::Cut, "toolbar.cut")),
+            "copy" => Some((PixelCmd::Copy, icons::Action::Copy, "toolbar.copy")),
+            "paste" => Some((PixelCmd::Paste, icons::Action::Paste, "toolbar.paste")),
+            "delete" => Some((PixelCmd::Delete, icons::Action::Delete, "toolbar.delete")),
+            _ => None,
+        };
+        if let Some((command, action, key)) = edit {
+            bitmap_edit_button(app, ui, command, action, key);
+            return;
+        }
+    }
     match id {
         crate::ui::bar_items::SEP => std_sep(ui),
         "new" => {
@@ -611,7 +652,9 @@ pub(crate) fn draw_item(app: &mut App, ui: &mut Ui, bar: &str, id: &str) {
         // Undo and Redo, each with the list of steps behind its arrow.
         "undo" | "redo" => {
             let undo = id == "undo";
-            let steps: Vec<String> = if doc {
+            let steps: Vec<String> = if doc
+                && (!bitmap || (app.bitmap_object_mode() && !app.bitmap_free_transform_active()))
+            {
                 let (u, r) = app.engine.history_labels();
                 let s = if undo { u } else { r };
                 s.iter().rev().map(|s| s.to_string()).collect()
@@ -623,7 +666,10 @@ pub(crate) fn draw_item(app: &mut App, ui: &mut Ui, bar: &str, id: &str) {
             } else {
                 (icons::Action::Redo, "toolbar.redo")
             };
-            if std_button(ui, action, &tip(key), !steps.is_empty(), false).clicked() {
+            if bitmap {
+                let command = if undo { PixelCmd::Undo } else { PixelCmd::Redo };
+                bitmap_edit_button(app, ui, command, action, key);
+            } else if std_button(ui, action, &tip(key), !steps.is_empty(), false).clicked() {
                 if undo {
                     app.undo();
                 } else {
@@ -658,7 +704,11 @@ pub(crate) fn draw_item(app: &mut App, ui: &mut Ui, bar: &str, id: &str) {
             )
             .clicked()
             {
-                app.import();
+                if bitmap {
+                    app.import_bitmap_pictures();
+                } else {
+                    app.import();
+                }
             }
         }
         "export" => {
@@ -771,7 +821,7 @@ pub(crate) fn draw_item(app: &mut App, ui: &mut Ui, bar: &str, id: &str) {
                 .show(|ui| crate::ui::menus::options_items(app, ui));
         }
         "launch" => launch_button(app, ui, bar),
-        "ai" => ai_button(app, ui),
+        "ai" if !bitmap => ai_button(app, ui),
         "zoom_in" | "zoom_out" => {
             let zoom_in = id == "zoom_in";
             let (pic, key) = if zoom_in {
@@ -843,13 +893,14 @@ pub(crate) fn draw_item(app: &mut App, ui: &mut Ui, bar: &str, id: &str) {
                 app.zoom_to_page_height();
             }
         }
-        _ => {
+        _ if !bitmap => {
             if let Some(t) = crate::ui::bar_items::tool_of(id) {
                 tool_item(app, ui, t);
             } else if id.starts_with("menu.") {
                 command_item(app, ui, id);
             }
         }
+        _ => {}
     }
 }
 
@@ -1001,7 +1052,10 @@ fn launch_button(app: &mut App, ui: &mut Ui, bar: &str) {
                 app.dialog = crate::ui::dialogs::Dialog::FontManager(Default::default());
                 ui.close();
             }
-            if crate::ui::tracecut::shown(app) && ui.ibutton("menu.tools.tracecut").clicked() {
+            if app.editor == EditorKind::Vector
+                && crate::ui::tracecut::shown(app)
+                && ui.ibutton("menu.tools.tracecut").clicked()
+            {
                 app.open_tracecut();
                 ui.close();
             }
@@ -1643,6 +1697,10 @@ fn unit_value(ui: &mut Ui, app: &App, label: &str, mm: &mut f64, speed: f64) -> 
 }
 
 pub fn property_bar(app: &mut App, ui: &mut Ui) {
+    if app.editor == EditorKind::Bitmap {
+        super::bitmap_workspace::property_bar(app, ui);
+        return;
+    }
     if app.pixel_edit.is_some() {
         crate::ui::pixel_mode::property_bar(app, ui);
         return;

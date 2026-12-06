@@ -527,6 +527,8 @@ pub enum BoxHandle {
     Move,
     /// The round handle above the box, or just outside a corner: turns.
     Rotate,
+    /// Just outside a standalone bitmap corner: the signed corner is kept for the cursor.
+    RotateCorner(i8, i8),
     /// A corner or the middle of a side: -1, 0 or 1 across and down.
     Scale(i8, i8),
 }
@@ -618,6 +620,39 @@ pub fn box_hit(b: Dirty, p: &Placement, x: f32, y: f32, grab: f32, above: f32) -
     BoxHandle::Move
 }
 
+/// Hit a standalone bitmap transform control, or the interior of its box.
+pub(crate) fn bitmap_box_hit(
+    b: Dirty,
+    p: &Placement,
+    (x, y): (f32, f32),
+    grab: f32,
+) -> Option<BoxHandle> {
+    let scale = scale_handles(b, p)
+        .into_iter()
+        .map(|(handle, (sx, sy))| (handle, (sx - x).hypot(sy - y)))
+        .filter(|(_, distance)| *distance <= grab)
+        .min_by(|(_, a), (_, b)| a.total_cmp(b));
+    if let Some((handle, _)) = scale {
+        return Some(handle);
+    }
+    let (hx, hy) = half(b, p);
+    let (u, v) = to_frame(b, p, x, y);
+    let (dx, dy) = (u.abs() - hx, v.abs() - hy);
+    if dx <= 0.0 && dy <= 0.0 {
+        return Some(BoxHandle::Move);
+    }
+    bitmap_corner_rotation_hit(dx, dy, grab).then(|| {
+        let sign = |offset: f32| if offset.is_sign_negative() { -1 } else { 1 };
+        BoxHandle::RotateCorner(sign(u), sign(v))
+    })
+}
+
+/// The rotation area extends a short way past the box along each corner.
+pub(crate) fn bitmap_corner_rotation_hit(dx: f32, dy: f32, grab: f32) -> bool {
+    let reach = grab * 3.0;
+    (dx > 0.0 || dy > 0.0) && dx.abs() <= reach && dy.abs() <= reach
+}
+
 /// The placement after a drag of handle `h` from `from` to `to` that
 /// began on `start`: moves go by whole pixels; `keep` keeps the width
 /// to the height on a corner; `snap` turns in steps of 15 degrees.
@@ -636,7 +671,7 @@ pub fn drag_box(
             p.dx = (start.dx + to.0 - from.0).round();
             p.dy = (start.dy + to.1 - from.1).round();
         }
-        BoxHandle::Rotate => {
+        BoxHandle::Rotate | BoxHandle::RotateCorner(..) => {
             let (c, _, _) = frame(b, start);
             let a0 = (from.1 - c.1).atan2(from.0 - c.0);
             let a1 = (to.1 - c.1).atan2(to.0 - c.0);
@@ -691,6 +726,22 @@ mod tests {
 
     fn pic(w: u32, h: u32, c: [u8; 4]) -> PixelImage {
         PixelImage::new(RgbaImage::from_pixel(w, h, Rgba(c)))
+    }
+
+    #[test]
+    fn standalone_bitmap_box_rotates_only_outside_its_corners() {
+        let b = [10, 10, 40, 30];
+        let p = Placement::default();
+        assert_eq!(bitmap_box_hit(b, &p, (25.0, 5.0), 2.0), None);
+        assert_eq!(box_hit(b, &p, 25.0, 5.0, 2.0, 5.0), BoxHandle::Rotate);
+        assert_eq!(
+            bitmap_box_hit(b, &p, (25.0, 10.0), 2.0),
+            Some(BoxHandle::Scale(0, -1))
+        );
+        assert_eq!(
+            bitmap_box_hit(b, &p, (43.0, 7.0), 2.0),
+            Some(BoxHandle::RotateCorner(1, -1))
+        );
     }
 
     #[test]

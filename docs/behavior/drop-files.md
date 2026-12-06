@@ -6,7 +6,7 @@ import, with no dialog.
 
 ## What a drop does
 
-Where the files are let go decides for every file let go together:
+The Vector editor and the Welcome Screen use the following drop rules.
 
 | Let go over | The file | Result |
 |---|---|---|
@@ -17,6 +17,23 @@ Where the files are let go decides for every file let go together:
 | the same | a picture (`.png`, `.jpg`, `.jpeg`, `.bmp`, `.gif`, `.webp`, `.tif`, `.tiff`) or a script filter's format | a new drawing with the last used new-document settings, the file imported in the middle of its page |
 | anywhere | anything else | nothing; the status bar says the file cannot be opened or imported |
 
+### Bitmap editor
+
+Drop a picture on the canvas to place it at the pointer, including outside
+the page. A picture dropped elsewhere in the window is placed in the view.
+
+Drop a supported drawing on the canvas to rasterize its first page into an
+independent bitmap layer in the current document. This includes SVG and
+compressed SVG, TraceDraw drawings, CDR and related formats, PDF, AI and
+PostScript, Windows metafiles, DXF, and plotter files. The layer keeps the
+source page size and transparency. Its centre is at the release point, even
+outside the page, or at the centre of the view when the pointer position is
+unknown. Each drawing file gets its own undo step.
+
+Drop a drawing on the toolbar, document tabs, or other controls around the
+canvas to open it separately. If the canvas cannot read a file, the status
+bar shows the error and the current bitmap document stays active.
+
 The place decides the same way on every platform (#1142). A system drag
 sends the window no pointer moves, so: on Windows the cursor's place is
 read from the system; on Linux the patched windowing layer turns each
@@ -25,8 +42,8 @@ data device, into a cursor move over the window, and on
 macOS each `draggingEntered:`, `draggingUpdated:` and
 `performDragOperation:`; in the browser the patched eframe turns each
 `dragover` and the `drop` into a pointer move (`vendor/README.md`).
-Should the place still be missing, a picture is imported into the drawing
-shown, and a drawing, which could go either way (`.cdr`, `.svg`,
+If the place is missing in the Vector editor, a picture is imported into the
+drawing shown, and a drawing, which could go either way (`.cdr`, `.svg`,
 `.tdraw`...), is asked about in a small window in the middle: "Import into
 the drawing", "Open in its own tab" or Cancel (Esc).
 On a native Wayland window (#1142) the patched windowing layer takes
@@ -41,11 +58,11 @@ outside the drawing window, so a drawing opens. Only local `file:`
 addresses are taken.
 
 Several files dropped on the Welcome Screen open side by side, one tab
-each. An import into the drawing keeps its size and is centred at the
+each. An import into the Vector editor keeps its size and is centred at the
 drop point in page coordinates, using the current zoom and pan. If the
 pointer position is unknown, the import is centred in the view.
-File > Import's placement option (Options > Global > File Formats) is
-not used for drops.
+File > Import's placement option (Options > Global > File Formats)
+applies to that menu.
 
 ## Pictures dragged out of other programs (#2349)
 
@@ -67,8 +84,8 @@ picture comes in without a name and without a link to that file
 A 3 px accent frame over a light accent tint goes round where the files
 would land: the drawing window when they would be imported there, the
 whole window otherwise. In its middle a label says what a drop would do:
-"Drop to import into the drawing" or "Drop to open". Over the drawing
-window a file no import reads says "Drop to open" with the frame round the
+"Drop to import into the drawing" or "Drop to open". Over the Vector editor's
+drawing window a file no import reads says "Drop to open" with the frame round the
 whole window; in the browser, which names no files while they are dragged,
 the place alone decides
 (`drop_files::tests::the_hint_says_what_a_drop_there_does`). A `.tdraw`
@@ -106,22 +123,39 @@ The kept input now takes the latest list whole (#3058, patched eframe,
 The browser hands over the bytes, not a path: they are read in the
 background, kept under `/upload/<file name>` like a file picked in a
 dialog, and opened or imported on a later frame. An import into the
-drawing uses the page position from the drop frame.
+canvas uses the page position from the drop frame while the document
+and page that received the drop are still shown. Files that open in
+separate tabs can finish opening after a tab or page change.
 
 ## Checks
 
 - `drop_files::tests` drop real `.svg`, `.png` and unknown files through
-  egui's input: over the drawing window an import lands centred at the
-  release point after zooming and panning. One undo removes it. A PDF
-  that asks how to read it keeps its drop point. Over the menus the
-  `.svg` opens in a new
-  tab and the `.png` gets a new drawing; a drag's place reported as
-  pointer moves decides between import and open
-  (`the_place_of_a_drag_decides_on_every_platform`); with the pointer
-  unknown the `.png` is imported and the `.svg` is asked about, then
-  imported, opened or left as answered; without a drawing the `.svg` opens in a new tab and the `.png`
-  gets a new drawing with the picture centred on the page; two files on
-  the Welcome Screen give two tabs; an unknown file only sets the status.
+  egui's input. Over the Vector editor's canvas an import lands centred
+  at the release point after zooming and panning. One undo removes it.
+  A PDF that asks how to read it keeps its drop point. Over the menus,
+  the `.svg` opens in a new tab and the `.png` gets a new drawing. The
+  pointer position decides between import and open
+  (`the_place_of_a_drag_decides_on_every_platform`). With the pointer
+  unknown, the `.png` is imported and the `.svg` follows the choice to
+  import, open or cancel. With no drawing open, the `.svg` opens in a
+  new tab and the `.png` gets a new drawing with the picture centred on
+  the page. Two files on the Welcome Screen give two tabs. An unknown
+  file only sets the status.
+- `drop_files::tests::a_mixed_drop_keeps_both_images_on_the_bitmap_canvas`
+  checks that an SVG and a PNG dropped together land as bitmap layers
+  outside the page, keep the same editor, document and page active, and
+  undo separately.
+- `drop_files::tests::a_bitmap_canvas_drop_without_a_pointer_rasterizes_svg_at_its_original_size`
+  checks the source dimensions, transparent pixels, drawing colour and
+  placement at the centre of the view when the pointer is unknown.
+- `drop_files::tests::a_vector_dropped_on_the_bitmap_window_frame_opens_separately`
+  checks that an SVG dropped over the window frame opens as its own drawing.
+- `drop_files::tests::a_malformed_vector_dropped_on_the_bitmap_canvas_reports_an_error`
+  checks that a failed import displays a status and leaves the canvas and
+  active tab as they were.
+- `drop_files::tests::browser_bitmap_canvas_drop_ignores_stale_pages_and_tabs`
+  checks that a delayed SVG or PNG drop has no effect after switching pages
+  or tabs.
 - `winit_file_drop::tests` (the Wayland part of the patched windowing
   layer, `vendor/winit/src/file_drop.rs`): file manager lists with
   escapes, comments, other hosts and schemes; hover then drop sends the

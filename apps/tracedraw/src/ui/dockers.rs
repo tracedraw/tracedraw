@@ -309,11 +309,21 @@ pub fn tab_strip(app: &mut App, ui: &mut Ui, place: DockerPlace) {
                         if crate::ui::menus::check_pic(ui, tab.key(), "", open, pic) {
                             if open {
                                 app.close_docker(tab);
+                            } else if app.editor == crate::app::EditorKind::Bitmap
+                                && place == DockerPlace::Right
+                            {
+                                super::bitmap_workspace::open_docker(app, tab);
                             } else {
                                 open_from_list(app, tab, place);
                             }
                         }
                     };
+                    if app.editor == crate::app::EditorKind::Bitmap {
+                        for tab in super::bitmap_workspace::docker_tabs() {
+                            row(ui, app, tab);
+                        }
+                        return;
+                    }
                     for (i, group) in DockerTab::MENU_GROUPS.iter().enumerate() {
                         if i > 0 {
                             crate::ui::menus::sep(ui);
@@ -1441,7 +1451,7 @@ pub fn dockers(app: &mut App, ui: &mut Ui, place: DockerPlace) {
     let (_, front, _) = app.docker_column(place);
     let stacked = app
         .docker_below(place)
-        .filter(|_| !crate::ui::phone::phone());
+        .filter(|_| !crate::ui::phone::phone() || app.editor == crate::app::EditorKind::Bitmap);
     let (Some(below), Some(i)) = (stacked, place.column_index()) else {
         docker_part(app, ui, front, place);
         return;
@@ -1668,6 +1678,25 @@ fn docker_page(app: &mut App, ui: &mut Ui, tab: DockerTab) {
     // Objects keeps its New Layer and Delete bar under the tree.
     if tab == DockerTab::Objects {
         crate::ui::objects_docker::objects_docker(app, ui);
+        return;
+    }
+    if app.editor == crate::app::EditorKind::Bitmap && tab == DockerTab::Properties {
+        super::bitmap_layer_properties::show(ui, app);
+        return;
+    }
+    if app.editor == crate::app::EditorKind::Bitmap && DockerTab::PIXEL.contains(&tab) {
+        if tab == DockerTab::PixelLayers {
+            super::bitmap_layers::show(ui, app);
+        } else {
+            egui::ScrollArea::vertical()
+                .id_salt(("bitmap_panel_scroll", tab.key()))
+                .show(ui, |ui| {
+                    ui.set_max_width(ui.available_width());
+                    crate::ui::docker_form::begin_page(ui);
+                    super::bitmap_workspace::docker_body(app, ui, tab);
+                    crate::ui::docker_form::end_page(ui);
+                });
+        }
         return;
     }
     egui::ScrollArea::vertical()
@@ -6054,6 +6083,23 @@ pub fn kind_name(k: &ShapeKind) -> String {
 }
 
 fn undo_docker(app: &mut App, ui: &mut Ui) {
+    if app.editor == crate::app::EditorKind::Bitmap
+        && (!app.bitmap_object_mode() || app.bitmap_free_transform_active())
+    {
+        use crate::ui::pixel_cmds::PixelCmd;
+        ui.horizontal(|ui| {
+            for (command, key) in [(PixelCmd::Undo, "docker.undo"), (PixelCmd::Redo, "docker.redo")] {
+                if ui
+                    .add_enabled(command.enabled(app), crate::ui::btn_icons::Ib::new(key))
+                    .rich_tip(crate::ui::tips::keyed(key))
+                    .clicked()
+                {
+                    command.run(app);
+                }
+            }
+        });
+        return;
+    }
     let (undo, redo) = app.engine.history_labels();
     ui.label(
         egui::RichText::new(tr("docker.undo_hint"))

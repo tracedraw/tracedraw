@@ -553,6 +553,16 @@ pub fn open_picker(ctx: &egui::Context, id: Id, c: Color) {
     });
 }
 
+/// Dismiss the other colour picker when switching between paired swatches.
+pub(super) fn close_picker(ctx: &egui::Context, id: Id) {
+    ctx.data_mut(|d| {
+        d.remove::<Open>(id);
+        if d.get_temp::<PickRequest>(pick_request_id()).is_some_and(|request| request.id == id) {
+            d.remove::<PickRequest>(pick_request_id());
+        }
+    });
+}
+
 /// Picker `id` is open.
 #[cfg(test)]
 pub fn picker_open(ctx: &egui::Context, id: Id) -> bool {
@@ -568,7 +578,7 @@ pub fn picker_beside(ui: &mut Ui, id: Id, anchor: Rect, c: &mut Color) -> bool {
 }
 
 /// The popup of picker `id` beside `swatch`; `clicked` opens or closes it.
-fn picker_popup(ui: &mut Ui, id: Id, swatch: Rect, c: &mut Color, clicked: bool) -> bool {
+pub(super) fn picker_popup(ui: &mut Ui, id: Id, swatch: Rect, c: &mut Color, clicked: bool) -> bool {
     picker_popup_with(ui, id, swatch, c, clicked, None)
 }
 

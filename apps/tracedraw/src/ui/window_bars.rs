@@ -965,6 +965,93 @@ mod tests {
     use crate::app::App;
 
     #[test]
+    fn adding_a_bitmap_page_from_the_navigator_commits_the_previous_picture() {
+        use crate::pixel_edit::PixelTool;
+        use egui::{pos2, vec2, Event, Modifiers, PointerButton, Pos2, RawInput, Rect, Shape};
+        use image::{Rgba, RgbaImage};
+        use tracedraw_core::ShapeKind;
+
+        let ctx = crate::theme::ui_context();
+        let mut app = App::headless();
+        app.open_bitmap_editor();
+        let first = app.page;
+        let original = RgbaImage::from_pixel(4, 3, Rgba([130, 50, 20, 255]));
+        assert!(app.insert_bitmap_picture(original, None));
+        let first_picture = app.selection[0];
+        app.choose_bitmap_tool(PixelTool::Brush);
+        let edit = app.pixel_edit.as_mut().expect("the previous page's picture");
+        let ink = Rgba([35, 70, 180, 255]);
+        assert!(edit.apply(false, |pi| {
+            pi.img.put_pixel(0, 0, ink);
+            Some([0, 0, 1, 1])
+        }));
+
+        let draw = |app: &mut App, events| {
+            let input = RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(800.0, 60.0))),
+                events,
+                ..Default::default()
+            };
+            let mut out = ctx.run_ui(input, |ui| super::page_navigator(app, ui));
+            out.textures_delta.clear();
+            out.shapes
+        };
+        draw(&mut app, Vec::new());
+        let buttons: Vec<_> = draw(&mut app, Vec::new())
+            .iter()
+            .filter_map(|clipped| match &clipped.shape {
+                Shape::LineSegment { points, .. }
+                    if (points[1] - points[0] - vec2(5.0, 0.0)).length() < 0.01 =>
+                {
+                    let line = points[0].lerp(points[1], 0.5);
+                    Some(pos2(line.x, line.y - 0.5))
+                }
+                _ => None,
+            })
+            .collect();
+        assert_eq!(buttons.len(), 2, "the navigator has two add-page glyphs");
+        let at = buttons[1];
+        draw(&mut app, vec![Event::PointerMoved(at)]);
+        for pressed in [true, false] {
+            draw(
+                &mut app,
+                vec![Event::PointerButton {
+                    pos: at,
+                    button: PointerButton::Primary,
+                    pressed,
+                    modifiers: Modifiers::NONE,
+                }],
+            );
+        }
+        assert_eq!(app.doc().pages.len(), 2);
+        assert_ne!(app.page, first);
+        assert_eq!(app.doc().pages[0].id, first);
+        assert!(app.bitmap_object_mode());
+        assert!(app.selection.is_empty());
+
+        let original_pixel = |app: &App| {
+            let picture = app.doc().find_shape(first_picture).expect("the original picture");
+            let ShapeKind::Bitmap { png, .. } = &picture.kind else {
+                panic!("the original picture remains a bitmap");
+            };
+            *crate::bitmap_fx::decode(png).expect("committed PNG").get_pixel(0, 0)
+        };
+        assert_eq!(original_pixel(&app), ink);
+        let imported = RgbaImage::from_pixel(3, 2, Rgba([0, 180, 110, 255]));
+        assert!(app.insert_bitmap_picture(imported, None));
+        let imported_id = app.selection[0];
+        assert!(app.doc().page(app.page).unwrap().layers.iter().any(|layer| {
+            layer.shapes.iter().any(|shape| shape.id == imported_id)
+        }));
+
+        app.undo();
+        app.undo();
+        assert_eq!(app.doc().pages.len(), 1);
+        assert_eq!(app.page, first);
+        assert_eq!(original_pixel(&app), ink);
+    }
+
+    #[test]
     fn a_dragged_page_tab_lands_by_its_middle() {
         use super::{tab_drop_slot, tab_order};
         // Three other tabs 50 wide from x = 0.

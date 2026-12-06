@@ -474,6 +474,7 @@ impl App {
             }
         }
         self.github_remember(f);
+        self.commit_bitmap_workspace_for_file();
         self.flush_tracked_time();
         let bytes = tracedraw_text::fonts()
             .with_carried_fonts(self.engine.document())

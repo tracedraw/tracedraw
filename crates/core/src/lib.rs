@@ -9,6 +9,7 @@
 
 #![allow(clippy::should_implement_trait)]
 pub mod alpha_outline;
+pub mod bitmap_mask;
 pub mod bitmap_warp;
 pub mod bytes;
 pub mod color;
@@ -62,9 +63,10 @@ pub mod tiles;
 pub mod toc;
 pub mod workers;
 
+pub use bitmap_mask::BitmapMaskProperties;
 pub use bytes::SharedBytes;
 pub use color::Color;
-pub use command::Command;
+pub use command::{BitmapCanvasAnchor, BitmapCanvasExtension, BitmapResize, Command};
 pub use document::{
     bullet_numbers, default_tab_step, merge_equal_spans, normalized_tabs, set_default_tab_step,
     spans_apply, spans_char_count, spans_delete, spans_insert, spans_text, split_spans_at,
@@ -129,6 +131,12 @@ pub enum Error {
     NotText(ShapeId),
     #[error("a B-spline needs two finite control points or more")]
     BadSpline,
+    #[error("canvas size must be finite and positive")]
+    InvalidCanvasSize,
+    #[error("image size and resolution must be finite and positive")]
+    InvalidImageSize,
+    #[error("invalid resampled bitmap for object {0:?}")]
+    InvalidBitmapResize(ShapeId),
     #[error("a shape needs a finite outline and settings on a curve")]
     BadShape,
     #[error("selection size tolerance must be finite and non-negative")]

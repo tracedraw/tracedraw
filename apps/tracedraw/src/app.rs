@@ -24,6 +24,14 @@ pub enum FreeTransformMode {
     Skew,
 }
 
+/// The editor used by an open document tab.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum EditorKind {
+    #[default]
+    Vector,
+    Bitmap,
+}
+
 impl FreeTransformMode {
     pub const ALL: [FreeTransformMode; 4] = [
         FreeTransformMode::Rotation,
@@ -374,6 +382,10 @@ pub enum Drag {
         start: Point,
         current: Point,
         from_center: bool,
+    },
+    BitmapShape {
+        start: Point,
+        current: Point,
     },
     /// Base segment of a 3-point rectangle, ellipse or curve.
     ThreePointBase {
@@ -1078,11 +1090,52 @@ pub fn undo_memory() -> usize {
 struct AutoBackupJob {
     dir: PathBuf,
     thread: std::thread::JoinHandle<Vec<BackupWritten>>,
+    /// Revisions saved while this worker could still replace a backup file.
+    saves: Vec<(u64, u64)>,
 }
 
-/// An auto-backup's file name, the state of the drawing it holds (its
-/// engine's instance and revision) and how its write went.
-type BackupWritten = (String, (u64, u64), Result<(), String>);
+/// The document and any pending pixel edits represented by one backup.
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct BackupState {
+    engine: u64,
+    revision: u64,
+    bitmap: Option<(u64, u64)>,
+}
+
+impl BackupState {
+    fn covered_by(self, (engine, revision): (u64, u64)) -> bool {
+        // Pixel changes made after the save took its copy can share its engine revision.
+        self.engine == engine
+            && (self.revision < revision || (self.revision == revision && self.bitmap.is_none()))
+    }
+}
+
+struct DrawingBackup {
+    name: String,
+    state: BackupState,
+    document: std::sync::Arc<tracedraw_core::Document>,
+    edit: Option<crate::pixel_edit_app::BitmapBackup>,
+}
+
+impl DrawingBackup {
+    fn write(self, dir: &std::path::Path) -> BackupWritten {
+        let write = |doc: &tracedraw_core::Document| {
+            let carried = tracedraw_text::fonts().with_carried_fonts(doc);
+            write_backup(&dir.join(&self.name), &carried)
+        };
+        let result = match self.edit {
+            Some(edit) => edit
+                .document(&self.document)
+                .ok_or_else(|| "could not prepare bitmap recovery data".to_owned())
+                .and_then(|document| write(&document)),
+            None => write(&self.document),
+        };
+        (self.name, self.state, result)
+    }
+}
+
+/// The file, the drawing state it holds, and the result of its write.
+type BackupWritten = (String, BackupState, Result<(), String>);
 
 /// Write one auto-backup (`files::write_creating_with`: a `.part` file
 /// renamed when complete; the page's storage in a browser).
@@ -1152,6 +1205,10 @@ pub struct App {
     pub page: PageId,
     pub view: View,
     pub tool: Tool,
+    /// The editor used by the active document tab.
+    pub editor: EditorKind,
+    /// The vector tool and its one-shot zoom state while a bitmap tab is active.
+    pub(crate) vector_tools: Option<(Tool, Tool, bool)>,
     pub previous_tool: Tool,
     /// How many times a tool was chosen (the toolbox, its flyouts, the
     /// standard bar, a tool's key), the same one again too: the Hints
@@ -1896,9 +1953,23 @@ pub struct App {
     pub pixel_edit: Option<Box<crate::pixel_edit_app::PixelEdit>>,
     /// The brush settings of picture editing, kept between pictures.
     pub pixel_opts: crate::pixel_edit::BrushOpts,
+    /// Brush settings retained across standalone bitmap sessions.
+    pub(crate) bitmap_brush_opts: crate::pixel_edit::BrushOpts,
+    /// The last tools picked in the standalone bitmap toolbox groups.
+    pub(crate) bitmap_group_pick: Vec<crate::pixel_edit::PixelTool>,
+    /// Shape preferences for standalone bitmap sessions as they are opened.
+    pub(crate) bitmap_shape: crate::bitmap_shape::ShapeOptions,
+    pub(crate) bitmap_image_size_job: Option<crate::bitmap_image_size::ImageSizeJob>,
+    pub(crate) bitmap_show_transform_controls: bool,
+    /// Axes that have left the initial snap radius during a bitmap move.
+    pub(crate) bitmap_move_detached: (bool, bool),
+    pub(crate) bitmap_object_transform: Option<crate::bitmap_transform::ObjectTransform>,
+    pub(crate) bitmap_object_preview: std::cell::RefCell<crate::bitmap_object_preview::PreviewCache>,
     /// The layers of pictures edited inside, kept after Finish while the
     /// drawings are open (#4112).
     pub pixel_kept: crate::pixel_keep::KeptLayers,
+    /// Layers kept in standalone bitmap documents, by engine and picture.
+    pub(crate) bitmap_kept: crate::pixel_keep::BitmapKeptLayers,
     pub show_guides: bool,
     /// Selected guidelines of the active page (indices).
     pub selected_guides: Vec<usize>,
@@ -2066,6 +2137,10 @@ pub struct App {
     /// the page shows as it will print while every object stays editable
     /// (#615).
     pub mask_outside_page: bool,
+    /// Whether the standalone bitmap editor hides content outside its page.
+    pub(crate) bitmap_mask_outside_page: bool,
+    /// Whether the standalone bitmap editor shows its grid at high zoom.
+    pub(crate) show_bitmap_pixel_grid: bool,
     pub show_pixel_grid: bool,
     pub show_baseline_grid: bool,
     pub options_page: crate::ui::dialogs::OptionsPage,
@@ -2088,10 +2163,8 @@ pub struct App {
     pub last_auto_backup: Option<web_time::Instant>,
     /// The auto-backup being written on a thread of its own.
     auto_backup_job: Option<AutoBackupJob>,
-    /// The drawing state (engine instance and revision) each auto-backup
-    /// written holds, by file name: an unchanged drawing is not written
-    /// again.
-    backed_up: std::collections::HashMap<String, (u64, u64)>,
+    /// The state successfully written to each auto-backup file.
+    backed_up: std::collections::HashMap<(PathBuf, String), BackupState>,
     /// Linked bitmaps' files as last seen (`watch_linked_bitmaps`): the
     /// modification time of each, and when they were last looked at.
     pub linked_mtimes: std::collections::HashMap<ShapeId, std::time::SystemTime>,
@@ -3265,9 +3338,9 @@ pub const SELECTED_OUTLINE_POINTS: usize = 200_000;
 /// drawing's engine, its revision and the page, and the selection.
 #[derive(Debug, Clone)]
 pub struct SelectedCache {
-    /// The drawing, its revision, the page and the symmetry edited (its
-    /// copies are left out of the bounds while it is).
-    key: (u64, u64, tracedraw_core::PageId, Option<ShapeId>),
+    /// The drawing, revision, page, edited symmetry and editor kind.
+    /// Bounds follow the active editor's selection rules.
+    key: (u64, u64, tracedraw_core::PageId, Option<ShapeId>, EditorKind),
     selection: Vec<ShapeId>,
     shapes: std::rc::Rc<Vec<Shape>>,
     /// Their visual bounds, once asked for.
@@ -3665,6 +3738,7 @@ impl App {
     }
 
     fn build(open: Option<PathBuf>) -> Self {
+        tracedraw_render::set_bitmap_adjustment_effects(crate::fx::bitmap_adjustment_effects);
         let engine = Engine::default();
         let page = engine.document().pages[0].id;
         let mut app = App {
@@ -3672,6 +3746,8 @@ impl App {
             page,
             view: View::default(),
             tool: Tool::Pick,
+            editor: EditorKind::Vector,
+            vector_tools: None,
             previous_tool: Tool::Pick,
             tool_chosen: 0,
             zoom_one_shot: false,
@@ -3976,7 +4052,16 @@ impl App {
             symbol_live_doc: Default::default(),
             pixel_edit: None,
             pixel_opts: Default::default(),
+            bitmap_brush_opts: Default::default(),
+            bitmap_group_pick: Vec::new(),
+            bitmap_shape: Default::default(),
+            bitmap_image_size_job: None,
+            bitmap_show_transform_controls: false,
+            bitmap_move_detached: (false, false),
+            bitmap_object_transform: None,
+            bitmap_object_preview: Default::default(),
             pixel_kept: Default::default(),
+            bitmap_kept: Default::default(),
             show_guides: true,
             selected_guides: Vec::new(),
             edit_master_guides: true,
@@ -4042,6 +4127,8 @@ impl App {
             show_printable_area: false,
             printer_margins: Default::default(),
             mask_outside_page: false,
+            bitmap_mask_outside_page: false,
+            show_bitmap_pixel_grid: true,
             show_pixel_grid: true,
             show_baseline_grid: false,
             options_page: crate::ui::dialogs::OptionsPage::General,
@@ -5002,7 +5089,14 @@ impl App {
         // yet, `system` for System language), not the language shown: a
         // language that came from the installer or the system stays
         // free to follow them (docs/behavior/language.md).
-        self.settings.shown_bars = Some(self.shown_bars());
+        let mut shown_bars = self.shown_bars();
+        if self.editor == EditorKind::Bitmap {
+            if let Some((_, shown)) = self.pixel_edit.as_ref().and_then(|pe| pe.main_dockers.as_ref()) {
+                shown_bars.dockers = *shown;
+            }
+            crate::ui::bitmap_workspace::store_dockers(self);
+        }
+        self.settings.shown_bars = Some(shown_bars);
         self.settings.dockers = Some(self.main_docker_setup());
     }
 
@@ -5264,6 +5358,18 @@ impl App {
             grid_frequency: self.grid_frequency,
             multipage: self.multipage,
         }
+    }
+
+    /// Whether the active editor masks the content outside its page.
+    pub(crate) fn masks_outside_page(&self) -> bool {
+        match self.editor {
+            EditorKind::Bitmap => self.bitmap_mask_outside_page,
+            EditorKind::Vector => self.mask_outside_page,
+        }
+    }
+
+    pub(crate) fn canvas_complex_effects(&self) -> bool {
+        self.editor == EditorKind::Bitmap || self.rasterize_complex_effects
     }
 
     pub fn apply_view_prefs(&mut self, v: &crate::settings::ViewPrefs) {
@@ -6425,7 +6531,7 @@ impl App {
 
     pub fn document_title(&self) -> String {
         let name = self.document_name();
-        if self.engine.is_dirty() {
+        if self.active_document_dirty() {
             format!("{name}*")
         } else {
             name
@@ -6476,9 +6582,10 @@ impl App {
     /// File > Close: close the active drawing, asking to save unsaved
     /// changes first.
     pub fn close_document(&mut self) {
-        if !self.has_document() {
+        if !self.has_document() || self.vector_picture_flatten_pending() {
             return;
         }
+        self.commit_bitmap_workspace_for_file();
         // The drawing stays open in its other windows: nothing to ask.
         if self.engine.is_dirty() && !self.has_twin(self.active_doc) {
             self.dialog = crate::ui::dialogs::Dialog::ConfirmClose;
@@ -6490,6 +6597,7 @@ impl App {
         if !self.has_document() {
             tracedraw_render::clear_procedural_cache();
             self.pixel_kept.clear();
+            self.bitmap_kept.clear();
         }
     }
 
@@ -7023,6 +7131,7 @@ impl App {
             self.engine.revision(),
             self.page,
             self.symmetry_edit,
+            self.editor,
         );
         if let Ok(cache) = self.selected_cache.try_borrow() {
             if let Some(c) = cache.as_ref() {
@@ -7117,10 +7226,17 @@ impl App {
     /// contour...) included, a blend's steps not (they lie between its
     /// start and end objects, see [`Self::own_visual_bounds`]).
     pub fn selection_bounds(&self) -> Option<Rect> {
-        self.selected_bounds()
-            .iter()
-            .copied()
-            .reduce(|a, b| a.union(b))
+        let bounds = self.selected_bounds();
+        if self.editor == EditorKind::Bitmap {
+            return bounds
+                .iter()
+                .zip(self.selected_rc().iter())
+                .filter_map(|(&bounds, shape)| {
+                    (!self.is_clear_bitmap_layer(shape)).then_some(bounds)
+                })
+                .reduce(|a, b| a.union(b));
+        }
+        bounds.iter().copied().reduce(|a, b| a.union(b))
     }
 
     /// The boxes ([`Self::own_visual_bounds`]) of each of
@@ -7142,7 +7258,15 @@ impl App {
         let b = std::rc::Rc::new(
             shapes
                 .iter()
-                .map(|s| self.own_visual_bounds(s))
+                .map(|shape| {
+                    self.bitmap_selection_bounds(shape)
+                        .trimmed()
+                        .filter(|_| !shape.starts_linked_blend())
+                        .map_or_else(
+                            || self.own_visual_bounds(shape),
+                            |bounds| shape.transform.transform_rect_bbox(bounds),
+                        )
+                })
                 .collect::<Vec<_>>(),
         );
         if let Ok(cache) = self.selected_cache.try_borrow() {
@@ -7213,14 +7337,20 @@ impl App {
         let mut lines: Vec<Vec<Point>> = Vec::new();
         let mut count = 0usize;
         'shapes: for s in shapes.iter() {
+            if self.is_clear_bitmap_layer(s) {
+                continue;
+            }
             let mut line: Vec<Point> = Vec::new();
             let mut start = None;
             let mut done = Vec::new();
-            // A symbol instance: the symbol's outline, not its
-            // placeholder box (#3437).
-            let path = match self.with_symbols_drawn(s) {
-                Some(d) => d.page_path(),
-                None => s.page_path(),
+            let path = if let Some(bounds) = self.bitmap_selection_bounds(s).trimmed() {
+                s.transform * tracedraw_core::geometry::rect_path(bounds, 0.0)
+            } else {
+                // A symbol instance follows its symbol's outline (#3437).
+                match self.with_symbols_drawn(s) {
+                    Some(d) => d.page_path(),
+                    None => s.page_path(),
+                }
             };
             tracedraw_core::geometry::flatten(&path, tolerance, &mut |el| {
                 use tracedraw_core::geometry::PathEl;
@@ -7302,6 +7432,9 @@ impl App {
     /// The bounds of what `s` (in page space) draws, its live effects
     /// included; measured once per change of the drawing.
     pub fn visual_bounds(&self, s: &Shape) -> Rect {
+        if let Some(bounds) = self.bitmap_paint_bounds(s) {
+            return s.transform.transform_rect_bbox(bounds);
+        }
         // A symbol instance, or a group or clip frame holding one: the box
         // of what it draws, placed by the transforms above it (#1939, #3437).
         if let Some(drawn) = self.with_symbols_drawn(s) {
@@ -8760,7 +8893,13 @@ impl App {
     }
 
     pub fn delete_selection(&mut self) {
-        if self.selection.is_empty() {
+        if self.selection.is_empty() || self.bitmap_selection_has_background() {
+            return;
+        }
+        if self.editor == EditorKind::Bitmap
+            && crate::ui::bitmap_layer_folders::selected_folder(self).is_some()
+        {
+            crate::ui::bitmap_layer_folders::clipboard::delete_selection(self);
             return;
         }
         let mut shapes = std::mem::take(&mut self.selection);
@@ -8825,6 +8964,11 @@ impl App {
         if self.editing_text() {
             return self.text_selection_active();
         }
+        if self.editor == EditorKind::Bitmap
+            && crate::ui::bitmap_layer_folders::selected_folder(self).is_some()
+        {
+            return crate::ui::bitmap_layer_folders::clipboard::can_delete_selection(self);
+        }
         self.nodes_chosen() || !self.selected_guides.is_empty() || !self.selection.is_empty()
     }
 
@@ -8856,7 +9000,18 @@ impl App {
     }
 
     pub fn copy(&mut self) {
-        let shapes = self.selected_shapes();
+        let mut shapes = if self.editor == EditorKind::Bitmap {
+            crate::ui::bitmap_layer_folders::clipboard::copy_selection(self)
+        } else {
+            self.selected_shapes()
+        };
+        if self.editor == EditorKind::Bitmap {
+            for shape in &mut shapes {
+                if let Some(data) = crate::bitmap_layer_locks::data_without_background(shape) {
+                    shape.data = data;
+                }
+            }
+        }
         if !shapes.is_empty() {
             self.clipboard = Some(Clipboard {
                 shapes,
@@ -8874,6 +9029,15 @@ impl App {
     }
 
     pub fn cut(&mut self) {
+        if self.bitmap_selection_has_background() {
+            return;
+        }
+        if self.editor == EditorKind::Bitmap
+            && crate::ui::bitmap_layer_folders::selected_folder(self).is_some()
+            && !crate::ui::bitmap_layer_folders::clipboard::can_delete_selection(self)
+        {
+            return;
+        }
         // While a text is being edited: its selected characters (#1377).
         if self.editing_text() {
             self.text_cut();
@@ -8896,6 +9060,12 @@ impl App {
             self.paste_guides(&cb.guides);
             return;
         }
+        if self.editor == EditorKind::Vector
+            && cb.shapes.iter().any(tracedraw_render::is_bitmap_adjustment)
+        {
+            self.status = crate::i18n::tr("bitmap.layers.paste_adjustment");
+            return;
+        }
         let Some(layer) = self.active_layer() else {
             return;
         };
@@ -8912,6 +9082,10 @@ impl App {
             crate::symbol_paste::bring(&mut shape, &cb.symbols, &mut symbols);
             ids.push(id);
             copies.push(shape);
+        }
+        if self.editor == EditorKind::Bitmap {
+            crate::ui::bitmap_layer_folders::clipboard::remap(&mut copies);
+            crate::bitmap_layer_links::remap_pasted_groups(self, &mut copies);
         }
         // Symbols this drawing lacks come first, for the instances.
         for symbol in symbols.drain(had_symbols..) {
@@ -10022,10 +10196,16 @@ impl App {
     }
 
     pub fn transform_selection(&mut self, t: Affine) {
-        if self.selection.is_empty() {
+        if self.selection.is_empty()
+            || self.bitmap_selection_is_locked(crate::bitmap_layer_locks::Lock::Position)
+        {
             return;
         }
-        let shapes = self.selection.clone();
+        let mut shapes =
+            crate::bitmap_layer_links::transform_ids(self, &self.selection).into_owned();
+        if self.editor == EditorKind::Bitmap {
+            crate::ui::bitmap_layer_folders::include_hidden_children(self, &mut shapes);
+        }
         let pivot = self.moved_rotation_center();
         // What follows the transform (the contents of an unlocked
         // PowerClip put back, hinted objects snapped to the pixels, the
@@ -10112,6 +10292,9 @@ impl App {
     }
 
     pub fn undo(&mut self) {
+        if self.cancel_bitmap_object_drag() {
+            return;
+        }
         // While a curve is drawn, a step of it goes first.
         if self.curve_undo_step() {
             return;
@@ -10160,6 +10343,7 @@ impl App {
     }
 
     pub fn redo(&mut self) {
+        self.cancel_bitmap_object_drag();
         if self.curve_redo_step() {
             return;
         }
@@ -11217,6 +11401,7 @@ impl App {
     }
 
     fn save_with(&mut self, save_as: bool, progress: bool) {
+        self.commit_bitmap_workspace_for_file();
         // A drawing from GitHub saves back as a commit (Save As saves a
         // file as usual).
         if !save_as && self.remote.is_some() {
@@ -11284,6 +11469,7 @@ impl App {
         self.note_recorded_line(&crate::scripting::save_script_line(&path, false));
         // A save still being written ends first: two never write at once.
         self.wait_for_saving();
+        self.commit_bitmap_workspace_for_file();
         // Time counted for the active task goes into the file too.
         self.flush_tracked_time();
         // Mesh fills a `.cdr` file gets as one colour each: the status
@@ -11366,12 +11552,12 @@ impl App {
                     .map_err(std::io::Error::other)
             })
             .map_err(|e| e.to_string());
-            return self.saved_to(path, result);
+            return self.finish_immediate_save(path, result);
         };
         self.backup_before_save(&path);
         let result = bytes.and_then(|b| crate::files::write(&path, b).map_err(|e| e.to_string()));
         let saved = result.is_ok();
-        self.saved_to(path, result);
+        self.finish_immediate_save(path, result);
         if saved && meshes > 0 {
             self.status = format!(
                 "{} {}",
@@ -11457,6 +11643,9 @@ impl App {
     }
 
     fn finish_saving(&mut self, job: crate::saving::Saving, result: Result<(), String>) {
+        if result.is_ok() {
+            self.retire_saved_backups(job.state);
+        }
         // Another drawing is the active one now: the file is written,
         // and that is all there is to say here.
         if self.engine.instance() != job.state.0 {
@@ -11476,6 +11665,13 @@ impl App {
         if saved && changed_since {
             self.engine.mark_unsaved();
         }
+    }
+
+    fn finish_immediate_save(&mut self, path: PathBuf, result: Result<(), String>) {
+        if result.is_ok() {
+            self.retire_saved_backups((self.engine.instance(), self.engine.revision()));
+        }
+        self.saved_to(path, result);
     }
 
     /// After writing the drawing to `path`: its state, the status line and
@@ -11553,36 +11749,23 @@ impl App {
         if crate::files::WEB {
             return self.write_backups_now(&dir);
         }
-        // Copies of the drawings (pictures are shared, not copied) go to
-        // a thread that writes them as they are made, so the window does
-        // not stop while a large drawing is written.
-        let fonts = tracedraw_text::fonts();
-        let jobs: Vec<(String, (u64, u64), tracedraw_core::Document)> = self
-            .backups_due(false)
-            .into_iter()
-            .map(|(slot, name, state)| {
-                let doc = fonts
-                    .with_carried_fonts(self.slot_document(slot))
-                    .into_owned();
-                (name, state, doc)
-            })
-            .collect();
+        // Hand the worker the document and pixel revisions that were current at this tick.
+        let jobs = self.backups_due(&dir);
         if jobs.is_empty() {
             return false;
         }
         let to = dir.clone();
         let thread = std::thread::Builder::new()
             .name("auto-backup".into())
-            .spawn(move || {
-                jobs.into_iter()
-                    .map(|(name, state, doc)| {
-                        let written = write_backup(&to.join(&name), &doc);
-                        (name, state, written)
-                    })
-                    .collect()
-            });
+            .spawn(move || jobs.into_iter().map(|backup| backup.write(&to)).collect());
         match thread {
-            Ok(thread) => self.auto_backup_job = Some(AutoBackupJob { dir, thread }),
+            Ok(thread) => {
+                self.auto_backup_job = Some(AutoBackupJob {
+                    dir,
+                    thread,
+                    saves: Vec::new(),
+                });
+            }
             Err(e) => log::warn!("auto-backup not started: {e}"),
         }
         false
@@ -11601,41 +11784,93 @@ impl App {
             .or_else(App::auto_backup_dir_default)
     }
 
-    /// The open drawing in `slot` (`None`: the active one).
-    fn slot_document(&self, slot: Option<usize>) -> &tracedraw_core::Document {
-        match slot.and_then(|i| self.docs.get(i)) {
-            Some(d) => d.engine.document(),
-            None => self.doc(),
-        }
-    }
-
     /// True while a drawing has unsaved changes.
     pub fn has_unsaved(&self) -> bool {
-        (self.has_document() && self.engine.is_dirty())
-            || self
-                .docs
-                .iter()
-                .enumerate()
-                .any(|(i, d)| i != self.active_doc && d.engine.is_dirty())
+        (self.has_document() && self.active_document_dirty())
+            || self.docs.iter().any(|slot| slot.holds && slot.has_unsaved_changes())
     }
 
-    /// The drawings with unsaved changes (`None`: the active one) with
-    /// their backup's file name and their state; with `all` false only
-    /// those whose last backup holds another state (or that have none).
-    fn backups_due(&self, all: bool) -> Vec<(Option<usize>, String, (u64, u64))> {
+    /// Each drawing that can still be recovered, including a parked edit.
+    fn backup_sources(
+        &self,
+    ) -> impl Iterator<Item = (usize, &Engine, Option<&crate::pixel_edit_app::PixelEdit>, BackupState)>
+    {
+        self.docs.iter().enumerate().filter_map(move |(i, slot)| {
+            let (engine, edit) = if i == self.active_doc {
+                (&self.engine, self.pixel_edit.as_deref())
+            } else if slot.holds {
+                (&slot.engine, slot.parked_bitmap.as_deref())
+            } else {
+                return None;
+            };
+            let bitmap = edit.and_then(|edit| edit.bitmap_backup_revision());
+            let state = BackupState {
+                engine: engine.instance(),
+                revision: engine.revision(),
+                bitmap,
+            };
+            (engine.is_dirty() || bitmap.is_some()).then_some((i, engine, edit, state))
+        })
+    }
+
+    /// Collect changed revisions and retire recovery files for drawings now clean or closed.
+    fn backups_due(&mut self, dir: &std::path::Path) -> Vec<DrawingBackup> {
+        let sources: Vec<_> = self.backup_sources().collect();
+        let dirty: std::collections::HashSet<_> =
+            sources.iter().map(|(_, _, _, state)| state.engine).collect();
+        // A backup keeps its name while the drawing is dirty, even when a
+        // same-named tab closes, is saved, or changes position in the tab bar.
+        let previous: std::collections::HashMap<_, _> = self
+            .backed_up
+            .iter()
+            .filter_map(|((folder, name), state)| {
+                (folder == dir && dirty.contains(&state.engine)).then_some((state.engine, name))
+            })
+            .collect();
+        let mut reserved: std::collections::HashSet<_> =
+            previous.values().map(|name| name.to_lowercase()).collect();
         let mut out = Vec::new();
-        if self.has_document() && self.engine.is_dirty() {
-            let state = (self.engine.instance(), self.engine.revision());
-            out.push((None, self.backup_file(None), state));
-        }
-        for (i, slot) in self.docs.iter().enumerate() {
-            if i != self.active_doc && slot.engine.is_dirty() {
-                let state = (slot.engine.instance(), slot.engine.revision());
-                out.push((Some(i), self.backup_file(Some(i)), state));
+        let mut keep = std::collections::HashSet::new();
+        for (i, engine, edit, state) in sources {
+            let name = previous.get(&state.engine).map_or_else(
+                || {
+                    let name = self.backup_file((i != self.active_doc).then_some(i));
+                    if reserved.insert(name.to_lowercase()) {
+                        return name;
+                    }
+                    let stem = name.trim_end_matches(".tdraw");
+                    let mut number = 2;
+                    loop {
+                        let candidate = format!("{stem} ({number}).tdraw");
+                        if reserved.insert(candidate.to_lowercase()) {
+                            return candidate;
+                        }
+                        number += 1;
+                    }
+                },
+                |name| (*name).clone(),
+            );
+            keep.insert(name.clone());
+            if self.backed_up.get(&(dir.to_path_buf(), name.clone())) != Some(&state) {
+                out.push(DrawingBackup {
+                    name,
+                    state,
+                    document: engine.shared_document(),
+                    edit: edit.and_then(|edit| edit.bitmap_backup_snapshot()),
+                });
             }
         }
-        if !all {
-            out.retain(|(_, name, state)| self.backed_up.get(name) != Some(state));
+        if let Some(session) = self.session.as_mut().filter(|session| session.dir() == dir) {
+            let gone: Vec<_> = session
+                .backups()
+                .iter()
+                .filter(|name| !keep.contains(*name))
+                .cloned()
+                .collect();
+            for name in gone {
+                session.forget(&name, crate::recovery::now_secs());
+                self.backed_up.remove(&(dir.to_path_buf(), name));
+            }
         }
         out
     }
@@ -11656,36 +11891,91 @@ impl App {
     /// Write the due auto-backups at once, on this thread. True when one
     /// was saved.
     fn write_backups_now(&mut self, dir: &std::path::Path) -> bool {
-        let fonts = tracedraw_text::fonts();
         let written: Vec<BackupWritten> = self
-            .backups_due(false)
+            .backups_due(dir)
             .into_iter()
-            .map(|(slot, name, state)| {
-                let doc = fonts.with_carried_fonts(self.slot_document(slot));
-                let result = write_backup(&dir.join(&name), &doc);
-                (name, state, result)
-            })
+            .map(|backup| backup.write(dir))
             .collect();
-        self.record_backups(dir, written)
+        self.record_backups(dir, written, &[])
     }
 
     /// Note the auto-backups written into `dir` in this session's records.
     /// True when one was saved.
-    fn record_backups(&mut self, dir: &std::path::Path, written: Vec<BackupWritten>) -> bool {
+    fn record_backups(
+        &mut self,
+        dir: &std::path::Path,
+        written: Vec<BackupWritten>,
+        saves: &[(u64, u64)],
+    ) -> bool {
+        let dirty: std::collections::HashSet<_> = self
+            .backup_sources()
+            .map(|(_, _, _, state)| state.engine)
+            .collect();
+        let now = crate::recovery::now_secs();
         let mut saved = false;
         for (name, state, result) in written {
+            let file = (dir.to_path_buf(), name);
+            let name = &file.1;
+            let session = self.session.as_mut();
             match result {
-                Ok(()) => {
+                // A newer edit can still use this revision as a recovery point.
+                Ok(())
+                    if dirty.contains(&state.engine)
+                        && !saves.iter().any(|&save| state.covered_by(save)) =>
+                {
                     saved = true;
-                    self.backed_up.insert(name.clone(), state);
-                    if let Some(s) = self.session.as_mut().filter(|s| s.dir() == dir) {
-                        s.wrote(&name, crate::recovery::now_secs());
+                    if let Some(s) = session.filter(|s| s.dir() == dir) {
+                        s.wrote(name, now);
                     }
+                    self.backed_up.insert(file, state);
+                }
+                Ok(()) => {
+                    Self::remove_backup_file(session, dir, name, now);
+                    self.backed_up.remove(&file);
                 }
                 Err(e) => log::warn!("auto-backup {name} failed: {e}"),
             }
         }
         saved
+    }
+
+    /// A live backup worker may be replacing the same file with newer edits.
+    fn retire_saved_backups(&mut self, state: (u64, u64)) {
+        if let Some(job) = self.auto_backup_job.as_mut() {
+            job.saves.push(state);
+        } else {
+            self.remove_saved_backups(&[state]);
+        }
+    }
+
+    fn remove_saved_backups(&mut self, saves: &[(u64, u64)]) {
+        if saves.is_empty() {
+            return;
+        }
+        let now = crate::recovery::now_secs();
+        let session = &mut self.session;
+        self.backed_up.retain(|(dir, name), state| {
+            if !saves.iter().any(|&save| state.covered_by(save)) {
+                return true;
+            }
+            Self::remove_backup_file(session.as_mut(), dir, name, now);
+            false
+        });
+    }
+
+    fn remove_backup_file(
+        session: Option<&mut crate::recovery::Session>,
+        dir: &std::path::Path,
+        name: &str,
+        now: u64,
+    ) {
+        if let Some(s) = session.filter(|s| s.dir() == dir) {
+            s.forget(name, now);
+        } else {
+            let path = dir.join(name);
+            let _ = crate::files::remove(&path);
+            crate::recovery::remove_empty_folders(&path, dir);
+        }
     }
 
     /// Back up at once, without waiting for the auto-backup's minutes:
@@ -11702,25 +11992,7 @@ impl App {
             return false;
         };
         self.finish_auto_backup(true);
-        let saved = self.write_backups_now(&dir);
-        let keep: Vec<String> = self
-            .backups_due(true)
-            .into_iter()
-            .map(|(_, name, _)| name)
-            .collect();
-        if let Some(s) = self.session.as_mut() {
-            let gone: Vec<String> = s
-                .backups()
-                .iter()
-                .filter(|b| !keep.contains(b))
-                .cloned()
-                .collect();
-            for name in gone {
-                s.forget(&name, crate::recovery::now_secs());
-                self.backed_up.remove(&name);
-            }
-        }
-        saved
+        self.write_backups_now(&dir)
     }
 
     /// The auto-backup being written, when it is done (or at once with
@@ -11738,11 +12010,15 @@ impl App {
         let Some(job) = self.auto_backup_job.take() else {
             return false;
         };
-        let Ok(results) = job.thread.join() else {
-            log::warn!("auto-backup stopped");
-            return false;
+        let saved = match job.thread.join() {
+            Ok(results) => self.record_backups(&job.dir, results, &job.saves),
+            Err(_) => {
+                log::warn!("auto-backup stopped");
+                false
+            }
         };
-        self.record_backups(&job.dir, results)
+        self.remove_saved_backups(&job.saves);
+        saved
     }
 
     /// Session recovery, called every frame with the time in seconds: on
@@ -12082,6 +12358,7 @@ impl App {
     }
 
     fn export_asking(&mut self, show_options: bool) {
+        self.commit_bitmap_workspace_for_file();
         use crate::ui::dialogs::{
             choose_export_file, export_with_file_dialog, Dialog, EXPORT_FILE_FIRST,
         };
@@ -12266,6 +12543,7 @@ impl App {
     /// File > Print (Ctrl+P, the toolbar button): the Print dialog,
     /// starting with the choices of Options > Global > Printing.
     pub fn print(&mut self) {
+        self.commit_bitmap_workspace_for_file();
         let mut st = self.settings.printing.state();
         // The drawing's own bleed, when it has one, is the bleed limit.
         let bleed = self.doc().metadata.bleed;
@@ -12447,6 +12725,7 @@ impl App {
     /// File > Print Preview: the sheets for the given print settings, or
     /// for those of Options > Global > Printing.
     pub fn print_preview(&mut self, st: Option<crate::ui::dialogs::PrintState>) {
+        self.commit_bitmap_workspace_for_file();
         let mut st = st.unwrap_or_else(|| self.settings.printing.state());
         // The printers, for the preview's printer choice (#792): the list
         // read last at once, the system's read again off the interface's
@@ -13338,6 +13617,7 @@ impl App {
     /// the last time, and OK writes it. In the browser and on Android the
     /// settings come first (see `EXPORT_FILE_FIRST`).
     pub fn publish_pdf(&mut self) {
+        self.commit_bitmap_workspace_for_file();
         let st = crate::ui::publish_pdf::PublishState::new(self);
         if !crate::ui::dialogs::EXPORT_FILE_FIRST {
             self.dialog = crate::ui::dialogs::Dialog::PublishPdf(Box::new(st));
@@ -13353,6 +13633,7 @@ impl App {
     /// The Publish to PDF dialog at once, its file chosen in it: the
     /// Export dialog's PDF Settings button, which has its file.
     pub fn publish_pdf_dialog(&mut self) {
+        self.commit_bitmap_workspace_for_file();
         self.dialog = crate::ui::dialogs::Dialog::PublishPdf(Box::new(
             crate::ui::publish_pdf::PublishState::new(self),
         ));
@@ -13423,7 +13704,7 @@ impl App {
                 if let Some(v) = self.doc().saved_view.filter(|v| v.is_valid(pages)) {
                     if let Some(id) = self.doc().pages.get(v.page).map(|p| p.id) {
                         if self.multipage {
-                            self.multipage_activate(id);
+                            self.multipage_activate_in_window(id, false);
                         } else if id != self.page {
                             self.page = id;
                             self.view.fit(self.fit_rect(), canvas);
@@ -13557,8 +13838,18 @@ impl App {
         self.view.zoom_at(anchor, target / self.view.zoom);
     }
 
+    /// Write pixel edits back before a page change or a command that can
+    /// copy or remove their layer. The caller restores the bitmap tools
+    /// after the destination page is current.
+    pub(crate) fn finish_bitmap_page_edit(&mut self) {
+        if self.editor == EditorKind::Bitmap {
+            self.finish_bitmap_workspace_edit();
+        }
+    }
+
     pub fn add_page(&mut self) {
         let size = self.page_size();
+        self.finish_bitmap_page_edit();
         self.run(self.localized_page(size));
         if let Some(p) = self.doc().pages.last() {
             self.page = p.id;
@@ -13566,6 +13857,7 @@ impl App {
         self.selection.clear();
         self.selected_layers.clear();
         self.fit_pending = true;
+        self.ensure_bitmap_editor();
     }
 
     /// The document navigator's insert buttons: a page like the current
@@ -13576,6 +13868,7 @@ impl App {
         let Command::AddPage { name, size, layer } = self.localized_page(size) else {
             return;
         };
+        self.finish_bitmap_page_edit();
         let old: Vec<PageId> = self.doc().pages.iter().map(|p| p.id).collect();
         self.run(Command::InsertPage {
             at: if after { idx + 1 } else { idx },
@@ -13591,17 +13884,20 @@ impl App {
             .map(|p| p.id)
             .find(|id| !old.contains(id))
         else {
+            self.ensure_bitmap_editor();
             return;
         };
         self.page = new;
         self.selection.clear();
         self.selected_layers.clear();
         self.fit_pending = true;
+        self.ensure_bitmap_editor();
     }
 
     /// Duplicate the current page before or after it, with its layers
     /// only or with their contents too; the copy becomes the current page.
     pub fn duplicate_page(&mut self, before: bool, contents: bool) {
+        self.finish_bitmap_page_edit();
         let page = self.page;
         let old: Vec<_> = self.doc().pages.iter().map(|p| p.id).collect();
         let originals = self.page_shapes(page);
@@ -13624,6 +13920,7 @@ impl App {
         if let Some(i) = new {
             self.goto_page(i);
         }
+        self.ensure_bitmap_editor();
     }
 
     /// The objects on the layers of `page`, bottom layer first.
@@ -13705,6 +14002,9 @@ impl App {
     }
 
     pub fn delete_page(&mut self) {
+        if self.doc().pages.len() > 1 {
+            self.finish_bitmap_page_edit();
+        }
         let page = self.page;
         let flow = self.flow_around_deleted_pages(&[page]);
         let revision = self.engine.revision();
@@ -13718,6 +14018,7 @@ impl App {
         self.selection.clear();
         self.selected_layers.clear();
         self.fit_pending = true;
+        self.ensure_bitmap_editor();
     }
 
     /// Page > Delete Page: the pages from index `a` to `b` (0 = the
@@ -13730,6 +14031,13 @@ impl App {
             return;
         }
         let b = b.min(n - 1);
+        let next = ids
+            .get(b + 1)
+            .or_else(|| a.checked_sub(1).and_then(|i| ids.get(i)))
+            .copied();
+        if next.is_some_and(|page| page != self.page) {
+            self.finish_bitmap_page_edit();
+        }
         let cmds: Vec<Command> = ids[a..=b]
             .iter()
             .map(|&page| Command::DeletePage { page })
@@ -13737,19 +14045,18 @@ impl App {
         let flow = self.flow_around_deleted_pages(&ids[a..=b]);
         if let Err(e) = self.engine.run_batch("Delete Page", &cmds) {
             self.status = e.to_string();
+            self.ensure_bitmap_editor();
             return;
         }
         self.amend_flow("Delete Page", flow);
         self.renumber_default_pages();
-        let next = ids
-            .get(b + 1)
-            .or_else(|| a.checked_sub(1).and_then(|i| ids.get(i)));
-        if let Some(&p) = next {
+        if let Some(p) = next {
             self.page = p;
         }
         self.selection.clear();
         self.selected_layers.clear();
         self.fit_pending = true;
+        self.ensure_bitmap_editor();
     }
 
     /// The commands that keep the text of linked frame chains running
@@ -13791,35 +14098,34 @@ impl App {
     }
 
     pub fn goto_page(&mut self, idx: usize) {
+        let Some(new) = self.doc().pages.get(idx).map(|p| p.id) else {
+            return;
+        };
         // A page on the desktop already (the Multipage View, the other
         // page of a spread of facing pages) becomes current where it is.
-        let id = self.doc().pages.get(idx).map(|p| p.id);
         if self.multipage
-            || id.is_some_and(|id| {
-                id != self.page && self.shown_pages().iter().any(|(p, _)| *p == id)
-            })
+            || (new != self.page && self.shown_pages().iter().any(|(p, _)| *p == new))
         {
-            if let Some(id) = id {
-                self.multipage_activate(id);
-                // A page gone to that is not on screen comes into view
-                // at the same zoom (#4241): before, the view stayed and
-                // the page gone to could be out of sight.
-                if self.multipage && self.page == id && !self.page_on_screen() {
-                    self.centre_page_at_zoom();
-                }
+            self.multipage_activate(new);
+            // A page gone to that is not on screen comes into view
+            // at the same zoom (#4241): before, the view stayed and
+            // the page gone to could be out of sight.
+            if self.multipage && self.page == new && !self.page_on_screen() {
+                self.centre_page_at_zoom();
             }
             return;
         }
-        let Some(new) = id else {
-            return;
-        };
         // The zoom stays: the page is shown where it was left, else
         // centred in the window, always at the zoom in use; it was
         // fitted to the window each time (#3434), and each page came
         // back at the zoom it was left at, so the zoom kept changing
         // from page to page (#4241).
-        let restricted = new != self.page && self.prepare_range_page_change(idx);
-        if new != self.page {
+        let changed_page = new != self.page;
+        if changed_page {
+            self.finish_bitmap_page_edit();
+        }
+        let restricted = changed_page && self.prepare_range_page_change(idx);
+        if changed_page {
             self.page_views.insert(self.page, self.view);
         }
         // With facing pages the spread is what stays in place (#5121):
@@ -13831,6 +14137,9 @@ impl App {
         self.selected_layers.clear();
         if restricted {
             self.sync_layer_ranges(None);
+        }
+        if changed_page {
+            self.ensure_bitmap_editor();
         }
         // The same part of the page at the same zoom, the view kept where
         // it was from the page's centre (#4538: it was kept from the top
@@ -15683,6 +15992,56 @@ mod tests {
         assert_eq!(app.page, ids[2], "the page before them");
     }
 
+    #[test]
+    fn changing_bitmap_pages_commits_edits_and_imports_into_the_new_page() {
+        let mut app = App::headless();
+        let mut state = crate::new_document::NewDocState::from_settings(
+            &app.settings.new_document,
+            app.peek_untitled_name(),
+        );
+        state.editor = EditorKind::Bitmap;
+        state.settings.pages = 2;
+        crate::new_document::create(&mut app, &state);
+        let first = app.page;
+        let second = app.doc().pages[1].id;
+
+        let original = image::RgbaImage::from_pixel(2, 2, image::Rgba([120, 0, 0, 255]));
+        assert!(app.insert_bitmap_picture(original, None));
+        let first_picture = app.selection[0];
+        assert!(app.open_bitmap_pixel_target(first_picture));
+        app.pixel_edit
+            .as_mut()
+            .expect("the first page's picture")
+            .open_bitmap_contents();
+        let color = image::Rgba([0, 90, 170, 255]);
+        let layer = image::RgbaImage::from_pixel(2, 2, color);
+        assert!(app.insert_bitmap_picture(layer.clone(), None));
+
+        app.goto_page(1);
+        assert_eq!(app.page, second);
+        assert_eq!(app.editor, EditorKind::Bitmap);
+        assert!(app.bitmap_object_mode());
+        assert!(app.selection.is_empty());
+        assert!(app.insert_bitmap_picture(layer, None));
+        let second_picture = app.selection[0];
+        assert!(app
+            .page_shapes(second)
+            .iter()
+            .any(|s| s.id == second_picture && s.visible));
+        assert!(!app
+            .page_shapes(first)
+            .iter()
+            .any(|s| s.id == second_picture));
+
+        app.goto_page(0);
+        assert_eq!(app.page, first);
+        assert!(app.bitmap_object_mode());
+        assert!(app.open_bitmap_pixel_target(first_picture));
+        let edit = app.pixel_edit.as_ref().expect("the first page's picture");
+        assert_eq!(edit.pi.layers.len(), 2);
+        assert_eq!(*edit.pi.img.get_pixel(0, 0), color);
+    }
+
     /// Undo of Insert Page while the new page is shown, and Redo of
     /// Delete Page: the page now at its place is current, so drawing goes
     /// on. The view stayed on the page taken away, and a rectangle drawn
@@ -16446,6 +16805,319 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    #[test]
+    fn bitmap_backups_follow_the_edited_drawing_and_write_each_revision_once() {
+        use image::{Rgba, RgbaImage};
+
+        let dir = std::env::temp_dir().join(format!(
+            "tracedraw-pixel-backup-{}",
+            crate::recovery::new_id()
+        ));
+        let mut app = App::headless();
+        app.settings.backup.auto_dir = Some(dir.clone());
+        app.settings.backup.minutes = 1;
+        app.session_tick(crate::recovery::now_secs());
+        let vector = app.active_doc;
+        let mut state = crate::new_document::NewDocState::from_settings(
+            &app.settings.new_document,
+            "Painted picture".into(),
+        );
+        state.editor = EditorKind::Bitmap;
+        crate::new_document::create(&mut app, &state);
+        let bitmap = app.active_doc;
+        let base = Rgba([74, 37, 18, 255]);
+        let first = Rgba([31, 170, 95, 255]);
+        let second = Rgba([85, 40, 202, 255]);
+        assert!(app.insert_bitmap_picture(RgbaImage::from_pixel(2, 2, base), None));
+        let picture = app.selection[0];
+        app.engine.mark_saved();
+        assert!(app.open_bitmap_pixel_target(picture));
+        let paint = |app: &mut App, color| {
+            let edit = app.pixel_edit.as_mut().expect("editable picture");
+            assert!(edit.apply(false, |pi| {
+                pi.img.put_pixel(0, 0, color);
+                Some([0, 0, 1, 1])
+            }));
+        };
+        let path = dir.join(app.backup_file(None));
+        let saved_pixel = || {
+            let bytes = std::fs::read(&path).expect("bitmap backup");
+            let drawing = tracedraw_core::Document::from_tdraw_bytes(&bytes).expect("drawing");
+            let shape = drawing.find_shape(picture).expect("original picture");
+            let ShapeKind::Bitmap { png, .. } = &shape.kind else {
+                panic!("the backup must contain the picture");
+            };
+            *crate::bitmap_fx::decode(png).expect("PNG").get_pixel(0, 0)
+        };
+        let start = web_time::Instant::now();
+        assert!(!app.auto_backup_tick(start));
+        paint(&mut app, first);
+        app.switch_document(vector);
+        assert!(app.has_unsaved());
+        assert!(!app.auto_backup_tick(start + std::time::Duration::from_secs(61)));
+
+        // Edit again while the periodic write of the parked picture is in flight.
+        app.switch_document(bitmap);
+        paint(&mut app, second);
+        assert!(app.finish_auto_backup(true));
+        assert_eq!(saved_pixel(), first);
+        assert!(app.backup_now());
+        assert_eq!(saved_pixel(), second);
+        app.switch_document(vector);
+        assert!(!app.backup_now(), "parking does not change the image");
+        app.switch_document(bitmap);
+        assert!(!app.backup_now(), "resuming does not change the image");
+        assert!(!app.engine.is_dirty());
+        let edit = app.pixel_edit.as_mut().expect("resumed picture");
+        edit.undo();
+        assert_eq!(*edit.pi.img.get_pixel(0, 0), first);
+        assert!(app.backup_now());
+        assert_eq!(saved_pixel(), first);
+        app.pixel_edit.as_mut().expect("editable picture").undo();
+        assert!(!app.has_unsaved());
+        app.switch_document(vector);
+        assert!(!app.auto_backup_tick(start + std::time::Duration::from_secs(122)));
+        assert!(!path.exists(), "an undone stroke must leave the recovery list");
+        assert!(app.session.as_ref().expect("backup session").backups().is_empty());
+        app.end_session();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn saving_a_bitmap_drawing_retires_only_the_backups_it_covers() {
+        use image::{Rgba, RgbaImage};
+
+        for (backup_finishes_first, backup_captures_new_edit) in
+            [(true, false), (false, false), (false, true)]
+        {
+            let dir = std::env::temp_dir().join(format!(
+                "tracedraw-bitmap-save-race-{}",
+                crate::recovery::new_id()
+            ));
+            let backups = dir.join("backups");
+            let mut app = App::headless();
+            app.save_on_worker = true;
+            app.settings.backup.auto = true;
+            app.settings.backup.before_save = false;
+            app.settings.backup.auto_dir = Some(backups.clone());
+            app.settings.backup.minutes = 1;
+            app.session_tick(crate::recovery::now_secs());
+            let start = web_time::Instant::now();
+            assert!(!app.auto_backup_tick(start));
+            let due = start + std::time::Duration::from_secs(61);
+            let mut state = crate::new_document::NewDocState::from_settings(
+                &app.settings.new_document,
+                "painting".into(),
+            );
+            state.editor = EditorKind::Bitmap;
+            crate::new_document::create(&mut app, &state);
+            assert!(app.insert_bitmap_picture(
+                RgbaImage::from_pixel(2, 2, Rgba([74, 37, 18, 255])),
+                None,
+            ));
+            let picture = app.selection[0];
+            let paint = |app: &mut App, color| {
+                assert!(app.open_bitmap_pixel_target(picture));
+                let edit = app.pixel_edit.as_mut().expect("editable picture");
+                assert!(edit.apply(false, |pi| {
+                    pi.img.put_pixel(0, 0, color);
+                    Some([0, 0, 1, 1])
+                }));
+            };
+            let file_pixel = |path: &std::path::Path| {
+                let bytes = std::fs::read(path).expect("drawing file");
+                let doc = tracedraw_core::Document::from_tdraw_bytes(&bytes).expect("drawing");
+                let shape = doc.find_shape(picture).expect("original picture");
+                let ShapeKind::Bitmap { png, .. } = &shape.kind else {
+                    panic!("the drawing must contain the picture");
+                };
+                *crate::bitmap_fx::decode(png).expect("PNG").get_pixel(0, 0)
+            };
+            let first = Rgba([31, 170, 95, 255]);
+            let second = Rgba([85, 40, 202, 255]);
+            paint(&mut app, first);
+            let backup_path = backups.join(app.backup_file(None));
+            if backup_captures_new_edit {
+                assert!(app.backup_now());
+                assert_eq!(file_pixel(&backup_path), first);
+            } else {
+                assert!(!app.auto_backup_tick(due));
+                assert!(app.auto_backup_job.is_some());
+            }
+
+            let saved = dir.join("painting.tdraw");
+            let file = std::fs::File::create(&saved).expect("file for the background save");
+            file.set_len(crate::saving::BACKGROUND_FROM).expect("large file");
+            drop(file);
+            app.save_to_showing_progress(saved.clone());
+            assert!(app.saving.is_some());
+            paint(&mut app, second);
+            if backup_captures_new_edit {
+                assert!(!app.auto_backup_tick(due));
+                assert!(app.auto_backup_job.is_some());
+            }
+            if backup_finishes_first {
+                assert!(app.finish_auto_backup(true));
+                assert_eq!(file_pixel(&backup_path), first);
+            }
+            app.wait_for_saving();
+            assert_eq!(file_pixel(&saved), first);
+            assert!(app.has_unsaved());
+            assert_eq!(app.finish_auto_backup(true), backup_captures_new_edit);
+            if backup_captures_new_edit {
+                assert!(!app.backup_now(), "the newer edit is already backed up");
+            } else {
+                assert!(!backup_path.exists(), "the older copy was retired");
+                assert!(app.session.as_ref().expect("session").backups().is_empty());
+                assert!(app.backup_now(), "the newer edit still needs a backup");
+            }
+            assert_eq!(file_pixel(&backup_path), second);
+            app.end_session();
+            drop(app);
+            let _ = std::fs::remove_dir_all(&dir);
+        }
+    }
+
+    #[test]
+    fn a_finished_bitmap_backup_is_removed_if_its_drawing_became_clean_or_closed() {
+        use crate::ui::pixel_cmds::PixelCmd;
+        use image::{Rgba, RgbaImage};
+
+        for action in ["save", "close", "undo"] {
+            let dir = std::env::temp_dir().join(format!(
+                "tracedraw-obsolete-bitmap-backup-{}",
+                crate::recovery::new_id()
+            ));
+            let backups = dir.join("backups");
+            let mut app = App::headless();
+            app.settings.backup.auto = true;
+            app.settings.backup.auto_dir = Some(backups.clone());
+            app.settings.backup.minutes = 1;
+            app.session_tick(crate::recovery::now_secs());
+            let vector = app.active_doc;
+            let mut state = crate::new_document::NewDocState::from_settings(
+                &app.settings.new_document,
+                "Painted picture".into(),
+            );
+            state.editor = EditorKind::Bitmap;
+            crate::new_document::create(&mut app, &state);
+            let bitmap = app.active_doc;
+            let base = RgbaImage::from_pixel(2, 2, Rgba([74, 37, 18, 255]));
+            assert!(app.insert_bitmap_picture(base, None));
+            let picture = app.selection[0];
+            app.engine.mark_saved();
+            assert!(app.open_bitmap_pixel_target(picture));
+            let paint = |app: &mut App, color| {
+                let edit = app.pixel_edit.as_mut().expect("editable picture");
+                assert!(edit.apply(false, |pi| {
+                    pi.img.put_pixel(0, 0, color);
+                    Some([0, 0, 1, 1])
+                }));
+            };
+            let start = web_time::Instant::now();
+            assert!(!app.auto_backup_tick(start));
+            let name = app.backup_file(None);
+            let path = backups.join(&name);
+            paint(&mut app, Rgba([31, 170, 95, 255]));
+            if action == "undo" {
+                assert!(app.backup_now(), "there is a previously registered backup");
+                paint(&mut app, Rgba([85, 40, 202, 255]));
+            }
+            app.switch_document(vector);
+            assert!(!app.auto_backup_tick(start + std::time::Duration::from_secs(61)));
+            assert!(app.auto_backup_job.is_some());
+
+            // Change the drawing after the snapshot was taken and before its result is collected.
+            app.switch_document(bitmap);
+            match action {
+                "save" => {
+                    let saved = dir.join("painting.tdraw");
+                    app.save_to(saved.clone());
+                    assert!(saved.is_file());
+                }
+                "close" => app.close_active_document(),
+                "undo" => {
+                    PixelCmd::Undo.run(&mut app);
+                    PixelCmd::Undo.run(&mut app);
+                    app.switch_document(vector);
+                }
+                _ => unreachable!(),
+            }
+            assert!(!app.has_unsaved(), "{action}");
+            assert!(!app.finish_auto_backup(true), "{action}");
+            assert!(!path.exists(), "{action}");
+            assert!(
+                !app.backed_up.contains_key(&(backups.clone(), name)),
+                "{action}"
+            );
+            let after_crash = crate::recovery::now_secs() + crate::recovery::STALE_SECS;
+            let found = crate::recovery::find(&backups, after_crash, None);
+            assert!(
+                found.iter().all(|session| session.backups.is_empty()),
+                "{action}"
+            );
+            app.end_session();
+            drop(app);
+            let _ = std::fs::remove_dir_all(&dir);
+        }
+    }
+
+    #[test]
+    fn leaving_with_a_parked_bitmap_draft_recovers_its_layers() {
+        use crate::new_document::{NewDocSettings, NewDocState};
+        use crate::pixel_edit::PixelTool;
+        use image::{Rgba, RgbaImage};
+
+        let dir = std::env::temp_dir().join(format!(
+            "tracedraw-draft-backup-{}",
+            crate::recovery::new_id()
+        ));
+        let now = crate::recovery::now_secs();
+        let mut app = App::headless();
+        app.settings.backup.auto_dir = Some(dir.clone());
+        app.session_tick(now);
+        let vector = app.active_doc;
+        let mut settings = NewDocSettings::default();
+        settings.values.width_mm = 4.0;
+        settings.values.height_mm = 4.0;
+        let mut state = NewDocState::from_settings(&settings, "Painted layers".into());
+        state.editor = EditorKind::Bitmap;
+        crate::new_document::create(&mut app, &state);
+        app.engine.mark_saved();
+        assert!(app.begin_bitmap_drawing(app.page_rect().center(), PixelTool::Brush));
+        let edit = app.pixel_edit.as_mut().expect("editable draft");
+        let picture = edit.shape;
+        let under = Rgba([150, 23, 41, 255]);
+        let over = Rgba([47, 89, 221, 255]);
+        assert!(edit.apply(true, |pi| {
+            let (w, h) = pi.img.dimensions();
+            pi.img.put_pixel(0, 0, under);
+            pi.insert_layer("Overlay", RgbaImage::from_pixel(w, h, over));
+            pi.layers.last_mut()?.opacity = 0.5;
+            Some([0, 0, w, h])
+        }));
+        app.switch_document(vector);
+        app.leave_session();
+
+        let found = crate::recovery::find(&dir, now + 1, None);
+        assert_eq!(found.iter().map(|s| s.backups.len()).sum::<usize>(), 1);
+        let mut next = App::headless();
+        next.recover(&found);
+        assert_eq!(next.editor, EditorKind::Bitmap);
+        assert!(next.open_bitmap_pixel_target(picture));
+        let pi = &next.pixel_edit.as_ref().expect("recovered picture").pi;
+        assert_eq!(pi.layers.len(), 2);
+        assert_eq!(pi.active, 1);
+        assert_eq!(pi.layers[1].name, "Overlay");
+        assert_eq!(pi.layers[1].opacity, 0.5);
+        assert_eq!(
+            *pi.layer_pixels(0).expect("base layer").get_pixel(0, 0),
+            under
+        );
+        assert_eq!(*pi.img.get_pixel(0, 0), over);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     /// A dialog open at the start (the browser version's first notes, a
     /// tip) does not drop the offer: it waits until that dialog closes
     /// (#1395).
@@ -16620,6 +17292,43 @@ mod tests {
         widths.sort_by(f64::total_cmp);
         assert_eq!(widths, vec![10.0, 20.0], "both drawings came back");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn saving_a_same_named_drawing_keeps_the_other_recovery_file() {
+        let dir = std::env::temp_dir().join(format!(
+            "tracedraw-same-name-backup-{}",
+            crate::recovery::new_id()
+        ));
+        let mut app = App::headless();
+        app.settings.backup.auto_dir = Some(dir.clone());
+        app.session_tick(crate::recovery::now_secs());
+        let open = |app: &mut App, folder: &str, width: f64| {
+            let file = PathBuf::from(format!("/nowhere/{folder}/logo.tdraw"));
+            app.open_document(tracedraw_core::Document::default(), Some(file));
+            rect_shape(app, Rect::new(0.0, 0.0, width, 10.0), true);
+            app.active_doc
+        };
+        let first = open(&mut app, "one", 10.0);
+        let second = open(&mut app, "two", 20.0);
+        assert!(app.backup_now());
+        let second_name = app.backup_file(None);
+        let second_path = dir.join(&second_name);
+        let bytes = std::fs::read(&second_path).expect("second drawing's backup");
+
+        app.switch_document(first);
+        app.engine.mark_saved();
+        assert!(app.backups_due(&dir).is_empty());
+        assert_eq!(std::fs::read(&second_path).ok(), Some(bytes));
+
+        app.switch_document(second);
+        open(&mut app, "three", 30.0);
+        assert!(app.backup_now());
+        let session = app.session.as_ref().expect("backup session");
+        assert_eq!(session.backups().len(), 2);
+        assert!(session.backups().contains(&second_name));
+        assert!(second_path.exists());
+        app.end_session();
     }
 
     #[test]
@@ -16905,6 +17614,79 @@ mod tests {
             .sum();
         assert!(n >= 1, "{}", app.status);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn bitmap_print_includes_a_draft_stroke_on_the_current_page() {
+        use crate::new_document::{NewDocSettings, NewDocState};
+        use crate::pixel_edit::PixelTool;
+        use crate::ui::dialogs::Dialog;
+
+        for preview in [false, true] {
+            let mut app = App::headless();
+            let mut settings = NewDocSettings::default();
+            settings.pages = 2;
+            settings.values.width_mm = 20.0;
+            settings.values.height_mm = 30.0;
+            settings.values.dpi = 72.0;
+            let mut state = NewDocState::from_settings(&settings, "Print bitmap".into());
+            state.editor = EditorKind::Bitmap;
+            state.bitmap_white_background = true;
+            crate::new_document::create(&mut app, &state);
+            app.goto_page(1);
+            let page = app.page;
+            let artboard = app.page_rect();
+            assert!(app.begin_bitmap_drawing(artboard.center(), PixelTool::Brush));
+            let ink = image::Rgba([40, 90, 190, 255]);
+            let edit = app.pixel_edit.as_mut().expect("draft stroke");
+            assert!(edit.apply(false, |pi| {
+                pi.img.put_pixel(0, 0, ink);
+                Some([0, 0, 1, 1])
+            }));
+            let stroke = edit.shape;
+            assert!(app.doc().find_shape(stroke).is_none());
+
+            app.settings.printing = Default::default();
+            let (_tx, rx) = std::sync::mpsc::channel();
+            app.printer_fetch = Some(rx);
+            let mut print = if preview {
+                app.print_preview(None);
+                app.print_preview
+                    .as_ref()
+                    .expect("print preview")
+                    .st
+                    .clone()
+            } else {
+                app.print();
+                let Dialog::Print(st) = &app.dialog else {
+                    panic!("print dialog");
+                };
+                st.clone()
+            };
+            assert_eq!(app.page, page);
+            assert!(app.bitmap_object_mode());
+            assert!(app.doc().find_shape(stroke).is_some());
+
+            print.range = 1;
+            assert_eq!(crate::export::printed_pages(&app, &print), vec![1]);
+            let sheets = crate::export::print_sheets(&app, &print);
+            assert_eq!(sheets.pages.len(), 1);
+            let sheet = &sheets.pages[0];
+            assert_eq!(sheet.size, Size::new(20.0, 30.0));
+            let ShapeKind::ClipFrame { frame, contents } = &sheet.layers[0].shapes[0].kind else {
+                panic!("page clip frame");
+            };
+            assert_eq!(frame.bounds(), artboard);
+            let [background, printed_stroke] = contents.as_slice() else {
+                panic!("printed background and stroke");
+            };
+            assert!(crate::bitmap_layer_locks::is_background(background));
+            let ShapeKind::Bitmap { png, .. } = &printed_stroke.kind else {
+                panic!("printed bitmap stroke");
+            };
+            let pixels = crate::bitmap_fx::decode(png).expect("pixels");
+            assert_eq!(*pixels.get_pixel(0, 0), ink);
+        }
     }
 
     #[test]

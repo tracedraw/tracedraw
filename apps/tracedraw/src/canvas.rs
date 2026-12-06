@@ -2,6 +2,7 @@
 //! the egui painter. Good enough for alpha; a real renderer comes later.
 
 use crate::app::{App, Drag, Handle};
+use crate::pixel_channel_view::BitmapChannel;
 use crate::theme::Tokens;
 use crate::tools::Tool;
 use crate::view::View;
@@ -169,6 +170,20 @@ pub fn page_screen_rect(app: &App) -> ERect {
     ERect::from_min_max(r.min.round(), r.max.round())
 }
 
+/// The RGB bitmap canvas shows transparency beneath the document pixels.
+pub(crate) fn paint_page_paper(app: &App, painter: &Painter, paper: ERect, channel: BitmapChannel) {
+    if app.editor == crate::app::EditorKind::Bitmap && channel == BitmapChannel::Rgb {
+        crate::ui::before_after::checkerboard_with_gray(painter, paper, 204);
+    } else {
+        let color = if channel == BitmapChannel::Alpha {
+            Color32::BLACK
+        } else {
+            Tokens::PAGE
+        };
+        painter.rect_filled(paper, 0.0, color);
+    }
+}
+
 /// Where the page's shadow lies under a paper on screen, as Options set
 /// it (#3078): the paper moved by the shadow's offset.
 pub fn page_shadow_rect(app: &App, paper: ERect) -> ERect {
@@ -261,37 +276,158 @@ pub fn on_page_frame(app: &App, s: Pos2) -> bool {
 /// every side (#4291).
 const CANVAS_MARGIN_POINTS: f32 = 24.0;
 
+#[derive(Clone, Copy, Default)]
+struct BitmapPagePreview<'a> {
+    channel: BitmapChannel,
+    stack: Option<&'a crate::pixel_edit_app::BitmapRenderStack>,
+    composite: Option<&'a crate::pixel_edit_app::BitmapPageImage>,
+    transformed_picture: Option<(&'a crate::bitmap_object_preview::PicturePreview, Affine)>,
+    move_layers: Option<&'a crate::bitmap_object_preview::PictureLayers>,
+    composite_transform: bool,
+    /// Paint these cached layers while the precise document pixels are being sampled.
+    fallback: Option<&'a BitmapPagePreview<'a>>,
+    show_edit: bool,
+}
+
+/// A paused gesture gets the exact pixel preview even while the button stays down.
+pub(crate) fn bitmap_transform_rested(ctx: &egui::Context) -> bool {
+    const REST: f32 = 0.08;
+    let remaining = ctx.input(|input| {
+        if input.pointer.primary_down() {
+            REST - input.pointer.time_since_last_movement()
+        } else {
+            0.0
+        }
+    });
+    if remaining > 0.0 {
+        ctx.request_repaint_after(std::time::Duration::from_secs_f32(remaining));
+        false
+    } else {
+        true
+    }
+}
+
 pub fn draw_canvas(app: &App, painter: &Painter, rect: ERect) {
     let view = &app.view;
-    let preview = match &app.drag {
+    let bitmap_objects = app.bitmap_object_mode();
+    let object_transform = app.bitmap_object_transform_preview();
+    let preview = object_transform.or_else(|| match &app.drag {
         Drag::Move { total, .. } if total.hypot() > 0.0 => Some(Affine::translate(*total)),
         d @ (Drag::Scale { .. } | Drag::Rotate { .. } | Drag::Skew { .. }) => {
             app.preview_transform_of(d)
         }
         _ => None,
-    };
-    // While the selection is moved, scaled, turned or slanted, the
-    // objects stay where they are and their outline shows where they
-    // would go; the handles wait for the release. With Show objects
-    // while transforming on (Options > Display, #3569), the objects
-    // themselves are drawn there too.
-    let live = preview.filter(|_| app.settings.live_transform_preview);
+    });
+    // Bitmap layers follow the pointer. Vector previews use the
+    // Show objects while transforming option (Options > Display, #3569).
+    let live = preview.filter(|_| bitmap_objects || app.settings.live_transform_preview);
     LIVE_PREVIEW_SHOWN.with(|c| c.set(false));
-    draw_page(app, painter, rect, live);
-    crate::pixel_edit_app::draw(app, painter);
+    let channel = app.bitmap_channel(painter.ctx());
+    let bitmap_stack = app.bitmap_render_stack(channel);
+    let detailed_bitmap = bitmap_grid_zoom(app, painter);
+    let bitmap_preview = crate::bitmap_layer_appearance::preview_document(
+        painter.ctx(),
+        app,
+        bitmap_stack.as_deref(),
+    )
+    .or_else(|| {
+        let stack = bitmap_stack.as_deref()?;
+        let edit = app.pixel_edit.as_ref()?;
+        // At pixel magnification, transformed pictures use the page's sampling.
+        // Keep lifted pixels live even when the pixel grid is visible.
+        let resampled = detailed_bitmap
+            || (bitmap_device_zoom(app, painter) >= 1.0
+                && edit.needs_bitmap_resampling(app.document_dpi()));
+        if stack.needs_full_composite
+            || channel != BitmapChannel::Rgb
+            || stack.needs_composited_placement(edit)
+            || (resampled && !stack.uses_lifted_pixels(edit))
+        {
+            stack.preview_document(painter.ctx(), app.engine.shared_document(), edit)
+        } else {
+            None
+        }
+    });
+    let free_transform = app.bitmap_object_transform.is_some();
+    let picture_view = bitmap_objects
+        && (free_transform || !detailed_bitmap || !app.show_bitmap_pixel_grid)
+        && bitmap_stack.is_none()
+        && bitmap_preview.is_none();
+    let move_layers = (picture_view && matches!(app.drag, Drag::None | Drag::Move { .. }))
+        .then(|| app.bitmap_move_layers(painter.ctx(), channel, rect))
+        .flatten();
+    let prepare_picture = picture_view && move_layers.is_none() && (live.is_some() || free_transform);
+    let object_picture = app.preview_bitmap_object(painter.ctx(), channel, prepare_picture);
+    // A mixed page needs separate surfaces above and below the picture.
+    // Prepare them when the handles appear so the first motion reuses them.
+    let transformed_picture = object_picture
+        .as_deref()
+        .zip(live.or_else(|| free_transform.then_some(Affine::IDENTITY)));
+    let pixel_overlay = bitmap_stack.is_none() && bitmap_preview.is_none() && !bitmap_objects;
+    let without_picture = pixel_overlay.then(|| app.pixel_edit_doc()).flatten();
+    let layers = BitmapPagePreview {
+        channel,
+        stack: bitmap_stack
+            .as_deref()
+            .or_else(|| transformed_picture.map(|(picture, _)| &picture.stack)),
+        composite: bitmap_preview.as_ref(),
+        transformed_picture,
+        move_layers: move_layers.as_deref(),
+        composite_transform: free_transform && move_layers.is_none() && transformed_picture.is_none(),
+        show_edit: true,
+        ..Default::default()
+    };
+    // While a handle moves, the texture and the handles follow the same affine.
+    // At 100% and above, resample onto the document grid when the pointer rests.
+    let has_preview = move_layers.is_some() || object_picture.is_some();
+    // Warm a split stack once before resting on the precise page texture.
+    let split_ready = object_picture
+        .as_ref()
+        .is_none_or(|p| p.stack.below_raster.borrow().render_count() > 0);
+    let ready = free_transform
+        && has_preview
+        && (live.is_some() || split_ready)
+        && bitmap_device_zoom(app, painter) >= 1.0
+        && bitmap_transform_rested(painter.ctx());
+    let shown = if ready {
+        BitmapPagePreview {
+            channel,
+            fallback: Some(&layers),
+            show_edit: true,
+            ..Default::default()
+        }
+    } else {
+        layers
+    };
+    draw_page(app, painter, rect, live, without_picture.as_deref(), shown);
+    if pixel_overlay {
+        if app.editor == crate::app::EditorKind::Bitmap && app.masks_outside_page() {
+            let clip = app.view.rect_to_screen(app.page_rect()).intersect(rect);
+            if clip.is_positive() {
+                crate::pixel_edit_app::draw(app, &painter.with_clip_rect(clip));
+            }
+        } else {
+            crate::pixel_edit_app::draw(app, painter);
+        }
+    }
     let doc: &Document = app.doc();
     draw_text_frames(app, painter, preview);
 
-    // The objects drawn where the drag takes them: a dashed frame stays
-    // at the selection's box as it was, to judge the change by (#3949).
-    if live.is_some() {
-        draw_start_frame(app, painter);
-    }
-    // Selection.
-    match preview {
-        Some(_) if !shows_transform_outline(app, LIVE_PREVIEW_SHOWN.with(|c| c.get())) => {}
-        Some(t) => draw_transform_outline(app, painter, t),
-        None => draw_selection(app, painter, None),
+    if !app.draw_bitmap_object_transform(painter)
+        && !preview.is_some_and(|transform| app.draw_bitmap_move_preview(painter, transform))
+    {
+        // In the vector editor, a dashed frame marks the selection's
+        // original bounds during a live preview (#3949).
+        if live.is_some() && !bitmap_objects {
+            draw_start_frame(app, painter);
+        }
+        match preview {
+            // The bitmap workspace draws only its own transform controls.
+            Some(_) if bitmap_objects => {}
+            Some(_) if !shows_transform_outline(app, LIVE_PREVIEW_SHOWN.with(|c| c.get())) => {}
+            Some(t) => draw_transform_outline(app, painter, t),
+            None => draw_selection(app, painter, None),
+        }
     }
     draw_table_cells(app, painter);
     draw_chosen_live_fill(app, painter);
@@ -399,6 +535,22 @@ pub fn draw_canvas(app: &App, painter: &Painter, rect: ERect) {
     draw_import_tag(app, painter);
     // Rubber bands and in-progress tools.
     match &app.drag {
+        Drag::BitmapShape { start, current } => {
+            if let Some(bounds) = crate::bitmap_shape::bounds(app, *start, *current) {
+                let painter = if app.masks_outside_page() {
+                    painter.with_clip_rect(painter.clip_rect().intersect(page_screen_rect(app)))
+                } else {
+                    painter.clone()
+                };
+                if app.bitmap_shape_options().kind == crate::bitmap_shape::BitmapShape::Rect {
+                    haloed_rect(&painter, view.rect_to_screen(bounds), Tokens::SELECTION);
+                } else if let Some(path) = crate::bitmap_shape::preview(app, *start, *current) {
+                    for (points, closed) in flatten(&path, view) {
+                        haloed_polyline(&painter, &points, closed, Tokens::SELECTION);
+                    }
+                }
+            }
+        }
         Drag::Box {
             start,
             current,
@@ -958,31 +1110,46 @@ fn paint_border_and_bleed(app: &App, painter: &Painter, paper: ERect, shown: Rec
 /// The window's background, the page with its shadow and border, bleed
 /// and printable area, the grids, and the objects rendered (`preview`
 /// moves the selection while it is dragged).
-fn draw_page(app: &App, painter: &Painter, rect: ERect, preview: Option<Affine>) {
+fn draw_page(
+    app: &App,
+    painter: &Painter,
+    rect: ERect,
+    preview: Option<Affine>,
+    without_picture: Option<&Document>,
+    BitmapPagePreview {
+        channel,
+        stack: bitmap_stack,
+        composite: bitmap_preview,
+        transformed_picture,
+        move_layers,
+        composite_transform,
+        fallback,
+        show_edit,
+    }: BitmapPagePreview<'_>,
+) {
     let view = &app.view;
     let clean_sheet = app.symbol_clean_sheet();
-    painter.rect_filled(
-        rect,
-        0.0,
-        if clean_sheet {
-            Tokens::PAGE
-        } else {
-            app.desktop_color()
-        },
-    );
+    // The moving bitmap is drawn separately over a stable page render.
+    let layer_movement = move_layers.and(preview);
+    let preview = preview.filter(|_| transformed_picture.is_none() && move_layers.is_none());
     // Objects, rasterized with tiny-skia into a texture; the live drag preview
     // is applied to the selection during the render. Rendered before the
     // other pages of the Multipage View so their renders know the time
     // this one took (#903); painted after the page and its grids.
     let started = web_time::Instant::now();
-    let renders_before = app.raster.borrow().render_count();
+    let split_below = bitmap_stack.filter(|stack| !std::ptr::eq(stack.below.as_ref(), app.doc()));
+    let page_raster = match (bitmap_preview, bitmap_stack, split_below) {
+        (Some(_), Some(stack), _) => &stack.preview_raster,
+        (_, _, Some(stack)) => &stack.below_raster,
+        _ => &app.raster,
+    };
+    let renders_before = page_raster.borrow().render_count();
     // Editing a symmetry with Show full preview off: drawn without its
     // copies (the canvas outlines them in red); a revision of its own so
     // the picture is not taken for the full one.
     let without_copies = app.symmetry_without_copies();
-    // A picture edited in place: the page without it, its pixels drawn
-    // over the page as they are edited.
-    let without_picture = app.pixel_edit_doc();
+    let editing_picture =
+        bitmap_preview.is_some() || split_below.is_some() || without_picture.is_some();
     // View > Separations: the page as one ink prints it.
     let one_ink = app.separation_view_doc();
     // A symbol edited in place: its other instances follow each change
@@ -990,7 +1157,8 @@ fn draw_page(app: &App, painter: &Painter, rect: ERect, preview: Option<Affine>)
     let symbol_live = app.symbol_in_place_doc();
     // Text being typed in place (#3904): the page beneath it stays at its
     // clean revision while the edited text shape draws as a small overlay.
-    let text_bg = if without_picture.is_none()
+    let text_bg = if channel == BitmapChannel::Rgb
+        && !editing_picture
         && without_copies.is_none()
         && one_ink.is_none()
         && symbol_live.is_none()
@@ -1005,28 +1173,31 @@ fn draw_page(app: &App, painter: &Painter, rect: ERect, preview: Option<Affine>)
     let doc: &Document = text_bg
         .as_ref()
         .and_then(|(d, _)| d.as_deref())
-        .or(without_picture.as_deref())
+        .or(bitmap_preview.map(|image| image.document.as_ref()))
+        .or(bitmap_stack.map(|stack| stack.below.as_ref()))
+        .or(without_picture)
         .or(without_copies.as_deref())
         .or(one_ink.as_deref())
         .or(symbol_live.as_deref())
         .unwrap_or(app.doc());
     // Nodes being dragged: the drawing as it was before the drag, its
     // picture already made, until the button is released (#1259).
-    let revision = text_bg
-        .as_ref()
-        .map(|(_, r)| *r)
-        .or_else(|| app.node_drag_revision())
-        .unwrap_or_else(|| app.engine.revision())
+    let revision = bitmap_preview
+        .map(|image| image.revision)
+        .or_else(|| split_below.map(|stack| stack.page_revision()))
+        .unwrap_or_else(|| {
+            text_bg
+                .as_ref()
+                .map(|(_, r)| *r)
+                .or_else(|| app.node_drag_revision())
+                .unwrap_or_else(|| app.engine.revision())
+        })
         ^ if without_copies.is_some() {
             1u64 << 62
         } else {
             0
         }
-        ^ if without_picture.is_some() {
-            1u64 << 61
-        } else {
-            0
-        }
+        ^ if editing_picture { 1u64 << 61 } else { 0 }
         ^ if symbol_live.is_some() {
             1u64 << 59
         } else {
@@ -1041,8 +1212,8 @@ fn draw_page(app: &App, painter: &Painter, rect: ERect, preview: Option<Affine>)
     // text fitted to a path stays on it, its letters scaled on release
     // (#2962).
     let preview_ids = preview.map(|t| {
-        let ids: Vec<_> = app
-            .selection
+        let selection = crate::bitmap_layer_links::transform_ids(app, &app.selection);
+        let ids: Vec<_> = selection
             .iter()
             .copied()
             .filter(|id| {
@@ -1061,17 +1232,21 @@ fn draw_page(app: &App, painter: &Painter, rect: ERect, preview: Option<Affine>)
     if shares {
         if let Some((r, d)) = app.page_snapshot.borrow().as_ref() {
             if *r == revision {
-                app.raster.borrow_mut().snapshot = Some(d.clone());
+                page_raster.borrow_mut().snapshot = Some(d.clone());
             }
         }
     }
     // The drawing as it stands is shared with the render for nothing:
     // no copy of it on the window's thread at each change (#3440).
     #[cfg(not(target_arch = "wasm32"))]
-    if let Some((Some(hidden), _)) = &text_bg {
-        app.raster.borrow_mut().snapshot = Some(hidden.clone());
+    if let Some(preview) = bitmap_preview {
+        page_raster.borrow_mut().snapshot = Some(preview.document.clone());
+    } else if let Some(stack) = bitmap_stack {
+        page_raster.borrow_mut().snapshot = Some(stack.below.clone());
+    } else if let Some((Some(hidden), _)) = &text_bg {
+        page_raster.borrow_mut().snapshot = Some(hidden.clone());
     } else if revision == app.engine.revision() && std::ptr::eq(doc, app.engine.document()) {
-        app.raster.borrow_mut().snapshot = Some(app.engine.shared_document());
+        page_raster.borrow_mut().snapshot = Some(app.engine.shared_document());
     }
     // Shadows blurred on the graphics card when Options asks (the same
     // pixels as on the CPU, so nothing drawn needs drawing again).
@@ -1094,7 +1269,15 @@ fn draw_page(app: &App, painter: &Painter, rect: ERect, preview: Option<Affine>)
         app.raster.borrow_mut().invalidate();
     }
     {
-        let mut raster = app.raster.borrow_mut();
+        let mut raster = page_raster.borrow_mut();
+        raster.set_bitmap_channel((app.editor == crate::app::EditorKind::Bitmap).then_some(channel));
+        if show_edit
+            && bitmap_preview.is_some()
+            && bitmap_stack.is_some_and(|stack| stack.resume_preview.replace(false))
+        {
+            raster.resume_bitmap_preview(revision);
+        }
+        raster.bitmap_override = bitmap_preview.and_then(|image| image.pixels.clone());
         raster.light_zoom = app.settings.light_zoom;
         // The picture reaches a little past the canvas: the edge a short
         // pan uncovers is sharp at once, not the small backdrop (#4291).
@@ -1117,40 +1300,107 @@ fn draw_page(app: &App, painter: &Painter, rect: ERect, preview: Option<Affine>)
         // at the same view the picture was drawn for.
         raster.zoom_target = app.zoom_glide.target_view();
     }
+    let bitmap = app.editor == crate::app::EditorKind::Bitmap;
+    let bitmap_pixels = bitmap && bitmap_device_zoom(app, painter) >= 1.0;
+    let pixel_dpi = (bitmap_pixels || app.view_mode == crate::app::ViewMode::Pixels)
+        .then(|| app.document_dpi());
     let asked = preview_ids.clone();
-    let main = app.raster.borrow_mut().texture(
-        painter.ctx(),
-        doc,
-        app.page,
-        view,
-        rect,
-        preview_ids,
-        revision,
-        app.wireframe,
-        app.simulate_overprints,
-        app.rasterize_complex_effects,
-        app.proof_colors,
-        app.render_focus(),
-        (app.view_mode == crate::app::ViewMode::Pixels).then(|| app.document_dpi()),
-    );
-    let main_rendered = app.raster.borrow().render_count() != renders_before;
+    if show_edit && bitmap && std::ptr::eq(page_raster, &app.raster) {
+        let selection = composite_transform
+            .then(|| crate::bitmap_layer_links::transform_ids(app, &app.selection));
+        page_raster.borrow_mut().set_bitmap_transform_preview(
+            app.page,
+            app.bitmap_object_transform.is_some(),
+            move_layers.is_some(),
+            revision,
+            selection.as_deref(),
+        );
+    }
+    let main = if layer_movement.is_none() {
+        page_raster.borrow_mut().texture(
+            painter.ctx(),
+            doc,
+            app.page,
+            view,
+            rect,
+            preview_ids,
+            revision,
+            app.wireframe,
+            app.simulate_overprints,
+            app.canvas_complex_effects(),
+            app.proof_colors,
+            app.render_focus(),
+            pixel_dpi,
+        )
+    } else {
+        None
+    };
+    let displayed_current_page = bitmap
+        && main.is_some_and(|(texture, _)| {
+            page_raster.borrow().shows_plain_page(texture, app.page, revision)
+        });
+    if let Some(fallback) = fallback {
+        let current = asked.as_ref().map_or(displayed_current_page, |(ids, affine)| {
+            main.is_some() && page_raster.borrow().shows_preview(app.page, revision, ids, *affine)
+        });
+        if !current {
+            page_raster.borrow_mut().snapshot = None;
+            draw_page(app, painter, rect, preview, without_picture, *fallback);
+            return;
+        }
+    }
+    if show_edit
+        && bitmap
+        && bitmap_stack.is_none()
+        && !editing_picture
+        && preview.is_none()
+        && layer_movement.is_none()
+    {
+        if let Some((picture, affine)) =
+            app.committed_bitmap_object_preview(channel, displayed_current_page)
+        {
+            // Collect or start the regular page render above, but keep
+            // showing the final preview until that render can take over.
+            page_raster.borrow_mut().snapshot = None;
+            draw_page(
+                app,
+                painter,
+                rect,
+                None,
+                None,
+                BitmapPagePreview {
+                    channel,
+                    stack: Some(&picture.stack),
+                    transformed_picture: Some((&picture, affine)),
+                    show_edit,
+                    ..Default::default()
+                },
+            );
+            return;
+        }
+    }
+    let shown_layers = move_layers.filter(|_| !displayed_current_page);
+    let main = main.filter(|_| shown_layers.is_none());
+    let main_rendered = page_raster.borrow().render_count() != renders_before;
     LIVE_PREVIEW_SHOWN.with(|c| {
-        c.set(asked.is_some_and(|(ids, t)| {
-            app.raster
-                .borrow()
-                .shows_preview(app.page, revision, &ids, t)
-        }))
+        c.set(
+            layer_movement.is_some() || transformed_picture.is_some()
+                || asked.is_some_and(|(ids, t)| {
+                    page_raster.borrow().shows_preview(app.page, revision, &ids, t)
+                }),
+        )
     });
     // The whole page drawn small, with what is drawn beside it (#2354),
     // for where the picture does not reach while the view moves (#2048).
     // Not while something is previewed or only part of the drawing
     // shows: the backdrop is the drawing as it stands.
     #[cfg(not(target_arch = "wasm32"))]
-    let backdrop = if preview.is_none()
+    let backdrop = if shown_layers.is_none() && preview.is_none()
         && app.render_focus().is_none()
         && app.view_mode != crate::app::ViewMode::Pixels
+        && !bitmap_pixels
     {
-        app.raster.borrow_mut().backdrop(
+        page_raster.borrow_mut().backdrop(
             painter.ctx(),
             doc,
             app.page,
@@ -1160,15 +1410,16 @@ fn draw_page(app: &App, painter: &Painter, rect: ERect, preview: Option<Affine>)
             revision,
             app.wireframe,
             app.simulate_overprints,
-            app.rasterize_complex_effects,
+            app.canvas_complex_effects(),
             app.proof_colors,
         )
     } else {
         None
     };
+    page_raster.borrow_mut().bitmap_override = None;
     #[cfg(not(target_arch = "wasm32"))]
     {
-        let mut raster = app.raster.borrow_mut();
+        let mut raster = page_raster.borrow_mut();
         raster.snapshot = None;
         if shares {
             if let Some((r, d)) = raster.kept_copy().filter(|(r, _)| *r == revision) {
@@ -1179,13 +1430,22 @@ fn draw_page(app: &App, painter: &Painter, rect: ERect, preview: Option<Affine>)
             }
         }
     }
+    painter.rect_filled(
+        rect,
+        0.0,
+        if clean_sheet {
+            Tokens::PAGE
+        } else {
+            app.desktop_color()
+        },
+    );
     // The pages beside the current one (the Multipage View, a spread of
     // facing pages): their shadows and paper now, their objects over
     // the current page's paper below, so what they hold across the
     // spine shows on it (#1972).
     let others = !clean_sheet && app.shows_other_pages();
 
-    // Page: a flat grey shadow offset right and down, the white page, a
+    // Page: a flat grey shadow offset right and down, the paper, a
     // one-pixel grey border (pixel-aligned so it stays crisp). While
     // Autofit Page's popup is open the page shows at the size it would
     // take, around the drawing (#594, #604). While a symbol is edited on
@@ -1202,7 +1462,7 @@ fn draw_page(app: &App, painter: &Painter, rect: ERect, preview: Option<Affine>)
         if others {
             crate::multipage::draw_other_papers(app, painter, rect);
         }
-        painter.rect_filled(paper, 0.0, Tokens::PAGE);
+        paint_page_paper(app, painter, paper, channel);
         paint_border_and_bleed(app, painter, paper, shown, false);
     } else if let Some(origin) = app.symbol_edit_origin() {
         let o = view.to_screen(origin).round();
@@ -1235,7 +1495,9 @@ fn draw_page(app: &App, painter: &Painter, rect: ERect, preview: Option<Affine>)
         // see-through object showed twice as dark there until the whole
         // picture came (#3639).
         #[cfg(not(target_arch = "wasm32"))]
-        let incoming = app.raster.borrow().incoming(view, painter.ctx().pixels_per_point());
+        let incoming = page_raster
+            .borrow()
+            .incoming(view, painter.ctx().pixels_per_point());
         #[cfg(not(target_arch = "wasm32"))]
         let covered: &[ERect] = incoming.as_ref().map_or(&[], |i| &i.2);
         #[cfg(target_arch = "wasm32")]
@@ -1268,11 +1530,76 @@ fn draw_page(app: &App, painter: &Painter, rect: ERect, preview: Option<Affine>)
             painter.image(bands, bands_at, full, Color32::WHITE);
         }
         crate::multipage::paint_over_current_page(painter, paper, &over_page);
-        app.paint_edited_text_overlay(painter, rect);
+        if channel == BitmapChannel::Rgb {
+            app.paint_edited_text_overlay(painter, rect);
+        }
+    }
+    if let Some(layers) = shown_layers {
+        layers.paint(app, painter, layer_movement);
+    }
+    let complete_composite = bitmap_stack.is_none() || bitmap_preview.is_some();
+    let paint_bitmap_grid = || {
+        let paper_color = if channel == BitmapChannel::Alpha {
+            Color32::BLACK
+        } else {
+            Tokens::PAGE
+        };
+        if clean_sheet || !app.show_bitmap_pixel_grid || !bitmap_grid_zoom(app, painter) {
+            return;
+        }
+        let clip = paper.intersect(rect).intersect(painter.clip_rect());
+        if !clip.is_positive() {
+            return;
+        }
+        let painter = painter.with_clip_rect(clip);
+        let painted = complete_composite && main.is_some_and(|(tex, at)| {
+            at.contains_rect(clip) && page_raster.borrow_mut().paint_bitmap_grid(
+                &painter, app.page, tex, at, paper_color,
+            )
+        });
+        if !painted {
+            let origin = view.rect_to_screen(app.page_rect()).left_top();
+            let step = f64::from(view.zoom) / (app.document_dpi() / 25.4);
+            crate::bitmap_pixel_grid::paint_paper(&painter, origin, step, paper_color);
+        }
+    };
+    if complete_composite {
+        paint_bitmap_grid();
+    }
+    if let Some(stack) = bitmap_stack.filter(|_| show_edit || bitmap_preview.is_none()) {
+        let draw_above = || {
+            draw_bitmap_foreground(app, painter, rect, stack);
+            paint_bitmap_grid();
+        };
+        let clip = if app.masks_outside_page() {
+            view.rect_to_screen(app.page_rect()).intersect(rect)
+        } else {
+            rect
+        };
+        if clip.is_positive() {
+            let clipped = painter.with_clip_rect(clip);
+            if let Some((picture, affine)) = transformed_picture {
+                picture.paint(app, &clipped, affine);
+                draw_above();
+            } else {
+                crate::pixel_edit_app::draw_in_bitmap_stack(
+                    app,
+                    &clipped,
+                    stack.tint,
+                    bitmap_preview.is_none(),
+                    show_edit,
+                    draw_above,
+                );
+            }
+        } else {
+            if bitmap_preview.is_none() {
+                draw_above();
+            }
+        }
     }
     // A contour or shadow being dragged: the object alone, small, until
     // the page's picture shows the drag's latest state (D#4226).
-    let shown_rev = app.raster.borrow().shown_revision();
+    let shown_rev = page_raster.borrow().shown_revision();
     crate::effect_drag_preview::paint(app, painter, revision, shown_rev);
     if app.show_grid && grid_over {
         draw_grid(app, painter, rect);
@@ -1294,16 +1621,59 @@ fn draw_page(app: &App, painter: &Painter, rect: ERect, preview: Option<Affine>)
         // asks (#4527).
         paint_border_and_bleed(app, painter, paper, shown, true);
         draw_page_margins(app, painter);
-        if app.mask_outside_page {
+        if app.masks_outside_page() {
             mask_outside_pages(app, painter, rect, paper);
         }
     }
-    draw_pixel_grid(app, painter, rect);
+    if app.editor == crate::app::EditorKind::Vector {
+        draw_pixel_grid(app, painter, rect);
+    }
     draw_empty_clip_frames(app, painter);
     draw_edited_clip_frame(app, painter);
     draw_symbol_in_place_box(app, painter);
     crate::cut_tools::paint_grid_preview(app, painter);
     crate::dialog_preview::paint(app, painter);
+}
+
+/// Draw the page objects above the picture being edited, with no paper
+/// fill. Pixel changes keep the foreground's render revision fixed.
+fn draw_bitmap_foreground(
+    app: &App,
+    painter: &Painter,
+    rect: ERect,
+    stack: &crate::pixel_edit_app::BitmapRenderStack,
+) {
+    let Some(doc) = &stack.above else {
+        return;
+    };
+    let mut raster = stack.above_raster.borrow_mut();
+    raster.set_bitmap_channel(Some(BitmapChannel::Rgb));
+    raster.snapshot = Some(doc.clone());
+    raster.follows_zoom = true;
+    raster.light_zoom = app.settings.light_zoom;
+    raster.zoom_target = app.zoom_glide.target_view();
+    let shown = raster.texture(
+        painter.ctx(),
+        doc,
+        app.page,
+        &app.view,
+        rect,
+        None,
+        stack.page_revision(),
+        app.wireframe,
+        app.simulate_overprints,
+        app.canvas_complex_effects(),
+        app.proof_colors,
+        app.render_focus(),
+        (bitmap_device_zoom(app, painter) >= 1.0
+            || app.view_mode == crate::app::ViewMode::Pixels)
+            .then(|| app.document_dpi()),
+    );
+    raster.snapshot = None;
+    if let Some((tex, at)) = shown {
+        let uv = ERect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0));
+        painter.image(tex, at, uv, Color32::WHITE);
+    }
 }
 
 /// The part of the page a fill or an outline colour dragged in a colour
@@ -1399,15 +1769,19 @@ fn holds_a_symbol(s: &tracedraw_core::Shape) -> bool {
 /// page stand out, as the reference program shows it (#615).
 pub(crate) const OUTSIDE_PAGE_DARK: Color32 = Color32::from_gray(0x22);
 
-/// The colour of Mask Outside Page: the desktop colour, or
-/// [`OUTSIDE_PAGE_DARK`] when the desktop is as light as the paper, so
-/// the page never melts into what surrounds it.
+/// The bitmap workspace keeps its desktop colour when outside content is
+/// hidden. Vector drawings use [`OUTSIDE_PAGE_DARK`] on a light desktop
+/// so the page stands out from its surroundings.
 pub(crate) fn outside_page_mask_color(app: &App) -> Color32 {
-    let d = app.desktop_color();
-    if d.r() >= 0xE0 && d.g() >= 0xE0 && d.b() >= 0xE0 {
+    let d = app.desktop_color().to_opaque();
+    if app.editor == crate::app::EditorKind::Vector
+        && d.r() >= 0xE0
+        && d.g() >= 0xE0
+        && d.b() >= 0xE0
+    {
         OUTSIDE_PAGE_DARK
     } else {
-        d.to_opaque()
+        d
     }
 }
 
@@ -1535,13 +1909,42 @@ pub(crate) fn outside(area: ERect, holes: &[ERect]) -> Vec<ERect> {
 /// or Tile): its page, grids and objects as its view shows them, and its
 /// guidelines; nothing of the editing going on in the active window.
 pub fn draw_parked(app: &App, painter: &Painter, rect: ERect) {
-    draw_page(app, painter, rect, None);
+    let edit = app.pixel_edit.as_deref().filter(|edit| edit.changed);
+    let stack = edit.and_then(|_| app.bitmap_page_stack(true));
+    // Native pictures keep their live textures between windows. Effects
+    // and transformed pictures at pixel magnification reuse the composite.
+    let composite = stack
+        .as_ref()
+        .zip(edit)
+        .filter(|(stack, edit)| {
+            stack.needs_full_composite
+                || (bitmap_device_zoom(app, painter) >= 1.0
+                    && edit.needs_bitmap_resampling(app.document_dpi()))
+        })
+        .and_then(|(stack, edit)| {
+            #[cfg(not(target_arch = "wasm32"))]
+            {
+                stack.parked_preview_document(painter.ctx(), app.engine.shared_document(), edit)
+            }
+            #[cfg(target_arch = "wasm32")]
+            {
+                stack.preview_document(painter.ctx(), app.engine.shared_document(), edit)
+            }
+        });
+    let preview = BitmapPagePreview {
+        stack: stack
+            .as_deref()
+            .filter(|stack| !stack.needs_full_composite || composite.is_some()),
+        composite: composite.as_ref(),
+        ..Default::default()
+    };
+    draw_page(app, painter, rect, None, None, preview);
     draw_text_frames(app, painter, None);
     draw_guides(app, painter, rect);
 }
 
 /// Liang-Barsky clip of a screen segment against a rectangle.
-fn clip_segment(a: Pos2, b: Pos2, r: ERect) -> Option<(Pos2, Pos2)> {
+pub(crate) fn clip_segment(a: Pos2, b: Pos2, r: ERect) -> Option<(Pos2, Pos2)> {
     let (dx, dy) = (b.x - a.x, b.y - a.y);
     let mut t0 = 0.0f32;
     let mut t1 = 1.0f32;
@@ -2365,7 +2768,11 @@ fn draw_grid_handles(app: &App, painter: &Painter) {
     for (h, at) in app.grid_handles() {
         let q = view.to_screen(at);
         let held = matches!(&app.drag, Drag::GridHandle { handle, .. } if *handle == h);
-        let fill = if held { Tokens::SELECTION } else { Color32::WHITE };
+        let fill = if held {
+            Tokens::SELECTION
+        } else {
+            Color32::WHITE
+        };
         match h {
             GridHandle::GapX | GridHandle::GapY => {
                 painter.circle_filled(q, 4.5, fill);
@@ -2421,7 +2828,11 @@ fn draw_grid_axis_controls(app: &App, painter: &Painter) {
         painter.line_segment([o, q - u * 9.0], EStroke::new(1.6, color));
         let tip = q - u * 5.0;
         painter.add(egui::Shape::convex_polygon(
-            vec![tip + u * 1.0, tip - u * 8.0 + n * 4.5, tip - u * 8.0 - n * 4.5],
+            vec![
+                tip + u * 1.0,
+                tip - u * 8.0 + n * 4.5,
+                tip - u * 8.0 - n * 4.5,
+            ],
             color,
             EStroke::new(1.0, Color32::WHITE),
         ));
@@ -2477,7 +2888,11 @@ fn draw_blend_controls(app: &App, painter: &Painter) {
     };
     let view = &app.view;
     let (a, z) = (view.to_screen(c.start), view.to_screen(c.end));
-    let line: Vec<egui::Pos2> = c.line_points().into_iter().map(|q| view.to_screen(q)).collect();
+    let line: Vec<egui::Pos2> = c
+        .line_points()
+        .into_iter()
+        .map(|q| view.to_screen(q))
+        .collect();
     haloed_polyline(painter, &line, false, Tokens::SELECTION);
     let n = screen_normal(a, z);
     if (z - a).length() >= 14.0 {
@@ -2896,6 +3311,12 @@ pub fn draw_transform_outline(app: &App, painter: &Painter, t: Affine) {
 /// not the one beneath it (#3569). A symmetry out of edit mode goes
 /// whole: its copies too, also those of one inside a group.
 pub fn transform_outline_paths(app: &App, s: &tracedraw_core::Shape, t: Affine) -> Vec<BezPath> {
+    if app.is_clear_bitmap_layer(s) {
+        return Vec::new();
+    }
+    if let Some(bounds) = app.bitmap_selection_bounds(s).trimmed() {
+        return vec![t * s.transform * tracedraw_core::geometry::rect_path(bounds, 0.0)];
+    }
     // A symbol instance, alone or inside groups, shows its symbol's
     // objects, not the stand-in square an instance has without its
     // symbol table (#4474).
@@ -3135,6 +3556,9 @@ fn draw_clip_frame_outline(app: &App, painter: &Painter, preview: Option<Affine>
 }
 
 fn draw_selection(app: &App, painter: &Painter, preview: Option<Affine>) {
+    if !app.shows_bitmap_object_handles() {
+        return;
+    }
     let shapes = app.selected_rc();
     if shapes.is_empty() {
         return;
@@ -3142,15 +3566,28 @@ fn draw_selection(app: &App, painter: &Painter, preview: Option<Affine>) {
     let view = &app.view;
     // What the objects draw (live effects included), moved by the
     // transform being previewed.
-    let bounds = app
-        .selected_bounds()
-        .iter()
-        .map(|&b| match preview {
-            Some(t) => t.transform_rect_bbox(b),
-            None => b,
-        })
-        .reduce(|a, b| a.union(b))
-        .unwrap_or(Rect::ZERO);
+    let bounds = if let Some(t) = preview {
+        app.selected_bounds()
+            .iter()
+            .zip(shapes.iter())
+            .filter(|(_, s)| !app.is_clear_bitmap_layer(s))
+            .map(|(&b, s)| {
+                app.bitmap_selection_bounds(s).trimmed().map_or_else(
+                    || t.transform_rect_bbox(b),
+                    |local| (t * s.transform).transform_rect_bbox(local),
+                )
+            })
+            .reduce(|a, b| a.union(b))
+    } else {
+        app.selection_bounds()
+    };
+    let Some(bounds) = bounds else {
+        return;
+    };
+    if app.editor == crate::app::EditorKind::Bitmap {
+        app.draw_bitmap_move_controls(painter, bounds);
+        return;
+    }
     let r = view.rect_to_screen(bounds);
 
     if app.tool == Tool::Shape {
@@ -3283,7 +3720,7 @@ fn draw_selection(app: &App, painter: &Painter, preview: Option<Affine>) {
     // that define its outline are visible. For multiple shapes retain the
     // first-node marks used to tell the objects apart (#1145).
     if matches!(app.tool, Tool::Pick | Tool::FreeformPick) {
-        for p in pick_node_marks(&shapes, app.settings.nodes.mark_every_node) {
+        for p in pick_node_marks(app, &shapes) {
             let p = view.to_screen(match preview {
                 Some(t) => t * p,
                 None => p,
@@ -3321,9 +3758,10 @@ const PICK_NODE_MARKS_MAX: usize = 1000;
 /// space: [`pick_node_marks_every`] when Options > Nodes and Handles >
 /// "Mark every node of one selected object" is on (#3258), else
 /// [`pick_node_marks_first`], as before.
-pub(crate) fn pick_node_marks(shapes: &[tracedraw_core::Shape], every: bool) -> Vec<Point> {
-    if every {
-        pick_node_marks_every(shapes)
+fn pick_node_marks(app: &App, shapes: &[tracedraw_core::Shape]) -> Vec<Point> {
+    let shapes = shapes.iter().filter(|s| !app.is_clear_bitmap_layer(s));
+    if app.settings.nodes.mark_every_node {
+        pick_node_marks_every_with(shapes, |shape| app.bitmap_selection_bounds(shape).trimmed())
     } else {
         pick_node_marks_first(shapes)
     }
@@ -3334,9 +3772,17 @@ pub(crate) fn pick_node_marks(shapes: &[tracedraw_core::Shape], every: bool) -> 
 /// frames use their frame's nodes, without marking their contents. Groups,
 /// texts and other objects without nodes show none; selections with more
 /// than [`PICK_NODE_MARKS_MAX`] marks show none.
+#[cfg(test)]
 pub(crate) fn pick_node_marks_every(shapes: &[tracedraw_core::Shape]) -> Vec<Point> {
+    pick_node_marks_every_with(shapes.iter(), |_| None)
+}
+
+fn pick_node_marks_every_with<'a>(
+    shapes: impl Iterator<Item = &'a tracedraw_core::Shape> + Clone,
+    paint_bounds: impl Fn(&tracedraw_core::Shape) -> Option<Rect>,
+) -> Vec<Point> {
     let mut out = Vec::new();
-    let limit = if shapes.len() == 1 {
+    let limit = if shapes.clone().take(2).count() == 1 {
         PICK_NODE_MARKS_MAX + 1
     } else {
         1
@@ -3367,6 +3813,7 @@ pub(crate) fn pick_node_marks_every(shapes: &[tracedraw_core::Shape]) -> Vec<Poi
                 );
             }
             ShapeKind::Bitmap { rect, .. } => {
+                let rect = paint_bounds(s).unwrap_or(*rect);
                 out.extend(
                     [
                         Point::new(rect.x0, rect.y1),
@@ -3399,7 +3846,9 @@ pub(crate) fn pick_node_marks_every(shapes: &[tracedraw_core::Shape]) -> Vec<Poi
 /// of a rectangle (its first corner), an ellipse (its start), a polygon
 /// or a B-spline. Groups, texts, pictures and other objects show none;
 /// nor does a selection of more than [`PICK_NODE_MARKS_MAX`] subpaths.
-pub(crate) fn pick_node_marks_first(shapes: &[tracedraw_core::Shape]) -> Vec<Point> {
+pub(crate) fn pick_node_marks_first<'a>(
+    shapes: impl IntoIterator<Item = &'a tracedraw_core::Shape>,
+) -> Vec<Point> {
     let mut out = Vec::new();
     for s in shapes {
         match &s.kind {
@@ -3719,8 +4168,16 @@ fn draw_edited_clip_frame(app: &App, painter: &Painter) {
         if closed {
             pts.push(pts[0]);
         }
-        painter.add(egui::Shape::line(pts.clone(), EStroke::new(3.0, Color32::WHITE)));
-        painter.extend(egui::Shape::dashed_line(&pts, EStroke::new(1.5, orange), 6.0, 4.0));
+        painter.add(egui::Shape::line(
+            pts.clone(),
+            EStroke::new(3.0, Color32::WHITE),
+        ));
+        painter.extend(egui::Shape::dashed_line(
+            &pts,
+            EStroke::new(1.5, orange),
+            6.0,
+            4.0,
+        ));
     }
 }
 
@@ -3762,7 +4219,11 @@ pub(crate) struct CanvasMarkers {
 }
 
 impl App {
-    pub(crate) fn for_canvas_marker(&self, text: bool, mut visit: impl FnMut(&tracedraw_core::Shape)) {
+    pub(crate) fn for_canvas_marker(
+        &self,
+        text: bool,
+        mut visit: impl FnMut(&tracedraw_core::Shape),
+    ) {
         let Ok(page) = self.doc().page(self.page) else {
             return;
         };
@@ -3775,7 +4236,11 @@ impl App {
             for (layer, l) in page.layers.iter().enumerate().filter(|(_, l)| l.visible) {
                 for (i, s) in l.shapes.iter().enumerate().filter(|(_, s)| s.visible) {
                     match &s.kind {
-                        ShapeKind::Text { frame: Some(_), on_path: None, .. } => {
+                        ShapeKind::Text {
+                            frame: Some(_),
+                            on_path: None,
+                            ..
+                        } => {
                             index.text.push((layer, i));
                         }
                         ShapeKind::ClipFrame { contents, .. } if contents.is_empty() => {
@@ -4248,6 +4713,15 @@ pub fn screen_px_per_doc_px(app: &App) -> f64 {
     app.view.zoom as f64 * 25.4 / app.document_dpi().max(1.0)
 }
 
+fn bitmap_device_zoom(app: &App, painter: &Painter) -> f64 {
+    f64::from(app.view.zoom * painter.ctx().pixels_per_point()) / (app.document_dpi() / 25.4)
+}
+
+fn bitmap_grid_zoom(app: &App, painter: &Painter) -> bool {
+    app.editor == crate::app::EditorKind::Bitmap
+        && bitmap_device_zoom(app, painter) > crate::bitmap_pixel_grid::MIN_DEVICE_ZOOM
+}
+
 /// The pixel grid: one cell per document pixel, aligned with the page's
 /// bottom-left corner, in the Pixels view (or with pixel rulers) once a
 /// document pixel spans 8 screen pixels.
@@ -4388,7 +4862,11 @@ fn direction_node_marker(
 pub(crate) fn direction_triangle(p: Pos2, size: f32, d: egui::Vec2) -> [Pos2; 3] {
     let h = size / 2.0;
     let n = egui::vec2(-d.y, d.x);
-    [p + d * h * 1.1, p - d * h * 0.8 + n * h, p - d * h * 0.8 - n * h]
+    [
+        p + d * h * 1.1,
+        p - d * h * 0.8 + n * h,
+        p - d * h * 0.8 - n * h,
+    ]
 }
 
 /// The first node of a subpath: a triangle standing on its base, `size`
@@ -4787,7 +5265,8 @@ fn draw_nodes(app: &App, painter: &Painter) {
                         let tip = view.to_screen(p + out);
                         let dir = (tip - c).normalized();
                         if dir.is_finite() {
-                            let at = c + dir * (prefs.pick_px() * crate::kind_nodes::EDGE_HANDLE_OUT) as f32;
+                            let at = c + dir
+                                * (prefs.pick_px() * crate::kind_nodes::EDGE_HANDLE_OUT) as f32;
                             for (w, col) in [(3.5, Color32::WHITE), (1.5, main)] {
                                 painter.add(egui::Shape::line(
                                     edge_handle_arc(at, dir, size),
@@ -5117,7 +5596,11 @@ fn angled_guide_on_screen(
     let mid = view.to_page(rect.center());
     let at = o + d * (mid - o).dot(d);
     let reach = (rect.width().hypot(rect.height()) / view.zoom.max(1e-6)) as f64 + 1.0;
-    clip_segment(view.to_screen(at - d * reach), view.to_screen(at + d * reach), rect)
+    clip_segment(
+        view.to_screen(at - d * reach),
+        view.to_screen(at + d * reach),
+        rect,
+    )
 }
 
 /// One guideline across the drawing window.
@@ -5859,12 +6342,17 @@ pub fn draw_effect_nodes(app: &App, painter: &Painter) {
             painter.add(egui::Shape::line(pts, egui::Stroke::new(1.0, blue)));
         }
         // The mesh envelope's grid lines, bent as the mesh bends them.
-        let mesh_env = s.effects.iter().enumerate().rev().find_map(|(at, e)| match e {
-            tracedraw_core::live::Effect::MeshEnvelope { cols, rows, points } => {
-                Some((at, *cols, *rows, points))
-            }
-            _ => None,
-        });
+        let mesh_env = s
+            .effects
+            .iter()
+            .enumerate()
+            .rev()
+            .find_map(|(at, e)| match e {
+                tracedraw_core::live::Effect::MeshEnvelope { cols, rows, points } => {
+                    Some((at, *cols, *rows, points))
+                }
+                _ => None,
+            });
         if let Some((at, cols, rows, points)) = mesh_env {
             use tracedraw_core::geometry::Point;
             let b = tracedraw_core::live::warp_box(s, at);
@@ -6044,10 +6532,11 @@ mod node_look_tests {
         let mut prefs = crate::settings::NodePrefs::default();
         assert_eq!(node_type_color(&prefs, NodeType::Cusp), None);
         prefs.color_by_type = true;
-        let colors: Vec<Option<Color32>> = [NodeType::Cusp, NodeType::Smooth, NodeType::Symmetrical]
-            .into_iter()
-            .map(|k| node_type_color(&prefs, k))
-            .collect();
+        let colors: Vec<Option<Color32>> =
+            [NodeType::Cusp, NodeType::Smooth, NodeType::Symmetrical]
+                .into_iter()
+                .map(|k| node_type_color(&prefs, k))
+                .collect();
         let [r, g, b] = prefs.smooth_rgb;
         assert_eq!(colors[1], Some(Color32::from_rgb(r, g, b)));
         assert!(colors[0] != colors[1] && colors[1] != colors[2] && colors[0] != colors[2]);
@@ -6290,6 +6779,1198 @@ mod tests {
         assert!(now * 3 < before, "{now:?} vs {before:?}");
     }
 
+    #[test]
+    fn clear_bitmap_layers_keep_the_panel_selection_without_canvas_marks_or_handles() {
+        use crate::ui::bitmap_layer_actions::BLANK_LAYER_KEY;
+        use tracedraw_core::Command;
+
+        let ctx = crate::theme::ui_context();
+        let canvas = ERect::from_min_size(Pos2::ZERO, egui::vec2(900.0, 900.0));
+        let mut app = App::headless();
+        app.open_bitmap_editor();
+        app.bitmap_show_transform_controls = true;
+        app.settings.nodes.mark_every_node = true;
+        app.view = View {
+            zoom: 2.0,
+            origin: Pos2::new(100.0, 750.0),
+        };
+
+        let page = app.page_rect();
+        let handle = app.handle_positions(page)[0].1;
+        let kind = |rect, rgba| {
+            let image = image::RgbaImage::from_pixel(4, 4, image::Rgba(rgba));
+            ShapeKind::Bitmap {
+                rect,
+                width_px: 4,
+                height_px: 4,
+                png: crate::bitmap_fx::encode(&image)
+                    .expect("test bitmap")
+                    .into(),
+                fx: None,
+            }
+        };
+        let clear = app
+            .new_shape_styled(kind(page, [0, 0, 0, 0]), |shape| shape.stroke = None)
+            .expect("clear layer");
+        app.run(Command::SetObjectData {
+            shape: clear,
+            data: vec![(BLANK_LAYER_KEY.into(), "1".into())],
+        });
+        let draw = |app: &App| {
+            let input = egui::RawInput {
+                screen_rect: Some(canvas),
+                ..Default::default()
+            };
+            let mut out = ctx.run_ui(input, |ui| draw_selection(app, ui.painter(), None));
+            out.textures_delta.clear();
+            out.shapes
+        };
+
+        app.select(vec![clear]);
+        assert_eq!(app.selection, [clear]);
+        assert_eq!(app.selected_bounds().as_slice(), [page]);
+        assert_eq!(app.selection_bounds(), None);
+        assert!(app.handle_at(handle).is_none());
+        assert!(app.selected_outlines().is_empty());
+        assert!(draw(&app).is_empty());
+        let clear_shape = app.doc().find_shape(clear).expect("clear bitmap");
+        assert!(transform_outline_paths(&app, clear_shape, Affine::IDENTITY).is_empty());
+
+        let photo = Rect::new(65.0, 90.0, 90.0, 125.0);
+        let picture = app
+            .new_shape_styled(kind(photo, [15, 20, 65, 255]), |shape| shape.stroke = None)
+            .expect("photo");
+        app.select(vec![picture]);
+        let photo_marks = app.selected_outlines();
+        let photo_selection = draw(&app);
+        assert!(!photo_selection.is_empty());
+
+        app.select(vec![clear, picture]);
+        assert_eq!(app.selection, [clear, picture]);
+        assert_eq!(app.selected_bounds().as_slice(), [page, photo]);
+        assert_eq!(app.selection_bounds(), Some(photo));
+        assert!(app.handle_at(handle).is_none());
+        assert_eq!(app.selected_outlines(), photo_marks);
+        assert_eq!(draw(&app), photo_selection);
+
+        app.editor = crate::app::EditorKind::Vector;
+        app.select(vec![clear]);
+        assert_eq!(app.selection_bounds(), Some(page));
+        let vector_handle = app.handle_positions(page)[0].1;
+        assert!(app.handle_at(vector_handle).is_some());
+        assert!(!draw(&app).is_empty());
+    }
+
+    #[test]
+    fn a_parked_window_draws_its_picture_while_another_picture_is_edited() {
+        use crate::soft_canvas::{rasterise, Textures};
+        use tracedraw_core::Size;
+
+        let ctx = crate::theme::ui_context();
+        let mut app = App::headless();
+        let size = Size::new(80.0, 60.0);
+        let at = Point::new(25.0, 25.0);
+        let place = |app: &mut App, rgba| {
+            let image = image::RgbaImage::from_pixel(20, 20, image::Rgba(rgba));
+            let prepared = crate::ops::PreparedImage::encode(image).expect("test picture");
+            let layer = app.active_layer().expect("picture layer");
+            app.place_prepared_image(prepared, None, Some((25.4, 25.4)), at, layer)
+                .expect("placed picture")
+        };
+        let area = ERect::from_min_size(Pos2::ZERO, egui::vec2(160.0, 120.0));
+        let view = View {
+            zoom: 2.0,
+            origin: Pos2::new(0.0, 120.0),
+        };
+
+        app.open_document(Document::new("Parked", size), None);
+        let parked = app.active_doc;
+        app.view = view;
+        let parked_id = place(&mut app, [230, 40, 80, 255]);
+        app.open_document(Document::new("Active", size), None);
+        app.open_bitmap_editor();
+        let active_id = place(&mut app, [30, 60, 220, 255]);
+        assert_eq!(parked_id, active_id, "shape ids are local to each drawing");
+        assert!(app.open_bitmap_pixel_target(active_id));
+        let active_engine = app.engine.instance();
+        app.proof_colors = false;
+
+        let holder = app.peek(parked);
+        assert_ne!(app.engine.instance(), active_engine);
+        let mut textures = Textures::default();
+        let frame = rasterise(&ctx, &mut textures, 160, 120, 1.0, |painter| {
+            draw_parked(&app, painter, area);
+        });
+        app.end_peek(parked, holder);
+        assert_eq!(app.engine.instance(), active_engine);
+        assert_eq!(
+            app.pixel_edit.as_ref().expect("active session").shape,
+            active_id
+        );
+        let pos = view.to_screen(at);
+        let px = frame.px[pos.y as usize * frame.w + pos.x as usize];
+        for (shown, expected) in px.into_iter().zip([230, 40, 80, 255]) {
+            assert!(
+                ((shown * 255.0).round() as u8).abs_diff(expected) <= 2,
+                "{px:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn parked_bitmap_pictures_and_drafts_draw_their_own_pixels_and_resume_their_overlays() {
+        use crate::pixel_edit::PixelTool;
+        use crate::soft_canvas::{rasterise, Canvas, Textures};
+        use image::{GrayImage, Luma, Rgba, RgbaImage};
+        use std::ops::Range;
+
+        let ctx = crate::theme::ui_context();
+        let area = ERect::from_min_size(Pos2::ZERO, egui::vec2(128.0, 96.0));
+        let mut app = App::headless();
+        app.canvas_rect = area;
+        app.show_grid = false;
+        app.show_page_shadow = false;
+        app.proof_colors = false;
+        app.bitmap_mask_outside_page = true;
+        let open = |app: &mut App, title: &str| {
+            let mut doc = Document::new(title, tracedraw_core::Size::new(64.0, 48.0));
+            doc.metadata.resolution_dpi = 50.8;
+            let (key, value) = crate::documents::BITMAP_EDITOR_DATA;
+            doc.data.push((key.into(), value.into()));
+            app.open_document(doc, None);
+            app.fit_pending = false;
+            app.view = View {
+                zoom: 2.0,
+                origin: Pos2::new(0.0, 96.0),
+            };
+            app.active_doc
+        };
+        let paint = |app: &mut App, rgba| {
+            let edit = app.pixel_edit.as_mut().expect("editable pixels");
+            let (w, h) = edit.pi.img.dimensions();
+            assert!(edit.apply(true, |pi| {
+                pi.img.pixels_mut().for_each(|pixel| *pixel = Rgba(rgba));
+                Some([0, 0, w, h])
+            }));
+            edit.set_selection(Some(GrayImage::from_fn(w, h, |x, _| {
+                Luma([if x >= w / 2 { 255 } else { 0 }])
+            })));
+            edit.opts.size = w as f32 / 16.0;
+            edit.shape
+        };
+        let center = Point::new(32.0, 24.0);
+        let picture = open(&mut app, "Picture");
+        let draft = open(&mut app, "Draft");
+        let green = [34, 170, 92, 255];
+        let red = [206, 47, 86, 255];
+        let upper = [67, 95, 219, 255];
+        assert!(app.begin_bitmap_drawing(center, PixelTool::Brush));
+        let draft_id = paint(&mut app, green);
+        // Leave space for the draft's selected region beside an upper object.
+        app.run(tracedraw_core::Command::AddLayer {
+            page: app.page,
+            name: "Upper".into(),
+        });
+        app.new_shape_styled(
+            ShapeKind::rect_with_corners(Rect::new(49.0, 9.0, 61.0, 38.0), Default::default()),
+            |shape| {
+                shape.fill = tracedraw_core::Fill::Solid(Color::rgb8(upper[0], upper[1], upper[2]));
+                shape.stroke = None;
+            },
+        )
+        .expect("upper object");
+        let draft_stack = app.bitmap_page_stack(true).expect("draft stack");
+        app.set_bitmap_channel(&ctx, BitmapChannel::Blue);
+
+        app.switch_document(picture);
+        let base = RgbaImage::from_pixel(64, 48, Rgba([30, 40, 200, 255]));
+        let prepared = crate::ops::PreparedImage::encode(base).expect("base image");
+        let layer = app.active_layer().expect("drawing layer");
+        let picture_id = app
+            .place_prepared_image(prepared, None, Some((25.4, 25.4)), center, layer)
+            .expect("picture");
+        assert_eq!(picture_id, draft_id, "shape ids repeat between drawings");
+        assert!(app.open_bitmap_pixel_target(picture_id));
+        app.set_bitmap_pixel_tool(PixelTool::Brush);
+        paint(&mut app, red);
+        app.set_bitmap_channel(&ctx, BitmapChannel::Red);
+        app.pointer_page = Some(Point::new(42.0, 24.0));
+
+        let mut textures = Textures::default();
+        let mut render = |app: &mut App, parked: Option<usize>| {
+            rasterise(&ctx, &mut textures, 128, 96, 1.0, |painter| {
+                if let Some(tab) = parked {
+                    let id = egui::Id::new("parked_bitmap_test");
+                    let ui = egui::Ui::new(
+                        ctx.clone(),
+                        id,
+                        egui::UiBuilder::new()
+                            .max_rect(area)
+                            .layer_id(painter.layer_id()),
+                    );
+                    crate::ui::windows::paint_parked(app, &ui, tab, area);
+                } else {
+                    draw_canvas(app, painter, area);
+                }
+            })
+        };
+        let different = |frame: &Canvas, rgba: [u8; 4], xs: Range<usize>, ys: Range<usize>| {
+            ys.flat_map(|y| &frame.px[y * frame.w + xs.start..y * frame.w + xs.end])
+                .filter(|pixel| {
+                    pixel
+                        .iter()
+                        .zip(rgba)
+                        .any(|(&v, expected)| ((v * 255.0).round() as u8).abs_diff(expected) > 2)
+                })
+                .count()
+        };
+        for (tab, color, active_color) in [(draft, green, red), (picture, red, green)] {
+            let active = app.engine.instance();
+            let parked = render(&mut app, Some(tab));
+            assert_eq!(
+                different(&parked, color, 36..94, 24..72),
+                0,
+                "parked pixels of tab {tab}"
+            );
+            if tab == draft {
+                assert_eq!(different(&parked, upper, 104..117, 27..66), 0);
+                assert_eq!(draft_stack.preview_raster.borrow().render_count(), 0);
+            }
+            assert_eq!(app.engine.instance(), active);
+            assert_eq!(
+                app.pixel_edit
+                    .as_ref()
+                    .expect("active session")
+                    .pi
+                    .img
+                    .get_pixel(0, 0)
+                    .0,
+                active_color
+            );
+
+            app.switch_document(tab);
+            app.set_bitmap_channel(&ctx, BitmapChannel::Rgb);
+            let resumed = render(&mut app, None);
+            assert_eq!(
+                different(&resumed, color, 38..51, 34..55),
+                0,
+                "resumed pixels"
+            );
+            assert!(
+                different(&resumed, color, 61..67, 24..72) > 10,
+                "selection outline"
+            );
+            assert!(
+                different(&resumed, color, 77..91, 40..56) > 8,
+                "brush cursor"
+            );
+            if tab == draft {
+                assert_eq!(different(&resumed, upper, 104..117, 27..66), 0);
+            }
+        }
+    }
+
+    #[test]
+    fn bitmap_transparency_checker_follows_each_visible_page() {
+        use crate::app::EditorKind;
+        use crate::new_document::{self, NewDocState};
+        use crate::soft_canvas::{rasterise, Canvas, Textures};
+        use tracedraw_core::Command;
+
+        let mut app = App::headless();
+        let ctx = crate::theme::ui_context();
+        let mut textures = Textures::default();
+        let area = ERect::from_min_size(Pos2::ZERO, egui::vec2(260.0, 144.0));
+        let mut draw = |app: &App| {
+            let deadline = web_time::Instant::now() + std::time::Duration::from_secs(5);
+            loop {
+                let frame = rasterise(&ctx, &mut textures, 260, 144, 1.0, |painter| {
+                    draw_canvas(app, painter, area);
+                });
+                if !app.raster.borrow().drawing()
+                    && app
+                        .page_rasters
+                        .borrow()
+                        .values()
+                        .all(|raster| raster.has_picture() && !raster.drawing())
+                {
+                    return frame;
+                }
+                assert!(web_time::Instant::now() < deadline, "canvas did not settle");
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+        };
+        let sample = |frame: &Canvas, pos: Pos2| {
+            frame.px[pos.y as usize * frame.w + pos.x as usize]
+                .map(|channel| (channel * 255.0).round() as u8)
+        };
+        let white = Color32::WHITE.to_array();
+        let gray = Color32::from_gray(204).to_array();
+        let verify = |app: &App, frame: &Canvas, dark, channel| {
+            assert_eq!(app.shown_pages().len(), 2);
+            for (id, page) in app.shown_pages() {
+                let origin = app.view.rect_to_screen(page).min.round();
+                let expected = if id == app.page && channel == BitmapChannel::Alpha {
+                    Color32::BLACK.to_array()
+                } else {
+                    dark
+                };
+                assert_eq!(sample(frame, origin + egui::vec2(12.0, 4.0)), expected);
+                assert_eq!(sample(frame, origin + egui::vec2(4.0, 12.0)), expected);
+                if channel == BitmapChannel::Rgb {
+                    assert_eq!(sample(frame, origin + egui::vec2(4.0, 4.0)), white);
+                    assert_eq!(sample(frame, origin + egui::vec2(20.0, 4.0)), white);
+                    assert_eq!(
+                        sample(frame, origin + egui::vec2(4.0, -4.0)),
+                        app.desktop_color().to_array()
+                    );
+                }
+            }
+        };
+        let mut state = NewDocState::from_settings(&app.settings.new_document, "Pages".into());
+        state.settings.pages = 2;
+        state.settings.values.width_mm = 24.0;
+        state.settings.values.height_mm = 20.0;
+        state.settings.values.dpi = 25.4;
+        let open = |app: &mut App, state: &NewDocState| {
+            new_document::create(app, state);
+            app.multipage = true;
+            app.canvas_rect = area;
+            app.view = View {
+                zoom: 2.0,
+                origin: Pos2::new(18.0, 76.0),
+            };
+            app.show_grid = false;
+            app.show_baseline_grid = false;
+            app.show_page_border = false;
+            app.show_page_shadow = false;
+            app.show_bitmap_pixel_grid = false;
+            app.proof_colors = false;
+        };
+        open(&mut app, &state);
+        verify(&app, &draw(&app), white, BitmapChannel::Rgb);
+        state.editor = EditorKind::Bitmap;
+        state.bitmap_white_background = false;
+        open(&mut app, &state);
+        verify(&app, &draw(&app), gray, BitmapChannel::Rgb);
+        app.view.zoom = 3.0;
+        app.view.pan(egui::vec2(5.0, 7.0));
+        verify(&app, &draw(&app), gray, BitmapChannel::Rgb);
+        app.set_bitmap_channel(&ctx, BitmapChannel::Alpha);
+        verify(&app, &draw(&app), gray, BitmapChannel::Alpha);
+
+        let output = tracedraw_render::render_page(
+            app.doc(),
+            app.page,
+            &tracedraw_render::RenderOptions {
+                width: 24,
+                height: 20,
+                view: tracedraw_render::ViewTransform {
+                    origin_y: 20.0,
+                    ..tracedraw_render::RenderOptions::default().view
+                },
+                paper: false,
+                ..Default::default()
+            },
+        )
+        .expect("render transparent page pixels");
+        assert!(output.data().iter().all(|value| *value == 0));
+
+        state.bitmap_white_background = true;
+        open(&mut app, &state);
+        app.set_bitmap_channel(&ctx, BitmapChannel::Rgb);
+        verify(&app, &draw(&app), white, BitmapChannel::Rgb);
+        let shapes = app
+            .doc()
+            .all_layers()
+            .flat_map(|layer| layer.shapes.iter().map(|shape| shape.id))
+            .collect();
+        app.run(Command::SetVisible {
+            shapes,
+            visible: false,
+        });
+        verify(&app, &draw(&app), gray, BitmapChannel::Rgb);
+    }
+
+    #[test]
+    fn an_opaque_bitmap_layer_mask_preserves_the_scaled_picture_sampling() {
+        use crate::pixel_channel_view::BitmapChannel;
+        use crate::soft_canvas::{rasterise, Canvas, Textures};
+        use image::{Rgba, RgbaImage};
+
+        let mut app = App::headless();
+        let mut doc = Document::new("Bitmap sampling", tracedraw_core::Size::new(40.0, 32.0));
+        doc.metadata.resolution_dpi = 25.4;
+        app.open_document(doc, None);
+        app.open_bitmap_editor();
+        app.proof_colors = false;
+        app.show_grid = false;
+        app.show_page_shadow = false;
+        app.show_bitmap_pixel_grid = false;
+        let area = ERect::from_min_size(Pos2::ZERO, egui::vec2(120.0, 96.0));
+        app.canvas_rect = area;
+        app.view = View {
+            zoom: 3.0,
+            origin: Pos2::new(0.0, 96.0),
+        };
+        app.fit_pending = false;
+        let image = RgbaImage::from_fn(2, 2, |x, _| {
+            Rgba(if x == 0 {
+                [240, 24, 16, 255]
+            } else {
+                [16, 24, 240, 255]
+            })
+        });
+        let source = crate::ops::PreparedImage::encode_for_bitmap(image).expect("test picture");
+        let layer = app.active_layer().expect("picture layer");
+        let id = app
+            .place_prepared_image(
+                source,
+                None,
+                Some((2.54, 2.54)),
+                Point::new(20.0, 16.0),
+                layer,
+            )
+            .expect("scaled picture");
+        app.select(Vec::new());
+
+        let ctx = crate::theme::ui_context();
+        let mut textures = Textures::default();
+        let mut draw = |app: &App| {
+            let deadline = web_time::Instant::now() + std::time::Duration::from_secs(5);
+            loop {
+                let frame = rasterise(&ctx, &mut textures, 120, 96, 1.0, |painter| {
+                    draw_canvas(app, painter, area);
+                });
+                let editing = app
+                    .bitmap_render_stack(BitmapChannel::Rgb)
+                    .is_some_and(|stack| {
+                        stack.below_raster.borrow().drawing()
+                            || stack.above_raster.borrow().drawing()
+                            || stack.preview_raster.borrow().drawing()
+                    });
+                if !app.raster.borrow().drawing() && !editing {
+                    break frame;
+                }
+                assert!(web_time::Instant::now() < deadline, "canvas did not settle");
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+        };
+        let pixel = |frame: &Canvas, x: usize| {
+            frame.px[48 * frame.w + x].map(|channel| (channel * 255.0).round() as u8)
+        };
+        let original = draw(&app);
+        let middle = pixel(&original, 59);
+        assert!(
+            middle[0] > 32 && middle[2] > 32,
+            "interpolated source pixels: {middle:?}"
+        );
+
+        assert!(app.open_bitmap_pixel_target(id));
+        let edit = app.pixel_edit.as_mut().expect("open bitmap");
+        assert!(edit.apply_all(true, |picture| {
+            picture.add_layer_mask().then_some([0, 0, 2, 2])
+        }));
+        edit.set_edit_layer_mask(true);
+        let masked = draw(&app);
+        app.finish_bitmap_workspace_edit();
+        app.select(Vec::new());
+        let saved = draw(&app);
+        for x in 48..73 {
+            assert_eq!(pixel(&masked, x), pixel(&original, x), "live mask at {x}");
+            assert_eq!(pixel(&saved, x), pixel(&original, x), "saved mask at {x}");
+        }
+    }
+
+    #[test]
+    fn the_bitmap_pixel_grid_tracks_the_page_in_device_pixels() {
+        use crate::app::{Units, ViewMode};
+        use crate::soft_canvas::{rasterise, Canvas, Textures};
+        use std::time::Duration;
+
+        let red = [232, 18, 36, 255];
+        let blue = [12, 68, 239, 255];
+        let image = image::RgbaImage::from_fn(4, 4, |x, y| {
+            image::Rgba(if x < 2 {
+                red
+            } else if y < 2 {
+                blue
+            } else {
+                [0; 4]
+            })
+        });
+        let mut app = App::headless();
+        let mut doc = Document::new("Pixel grid", tracedraw_core::Size::new(5.0, 4.25));
+        doc.metadata.resolution_dpi = 50.8;
+        app.open_document(doc, None);
+        app.open_bitmap_editor();
+        app.units = Units::Millimeters;
+        app.view_mode = ViewMode::Enhanced;
+        app.show_grid = false;
+        app.show_baseline_grid = false;
+        app.show_page_border = false;
+        app.show_page_shadow = false;
+        app.proof_colors = false;
+        app.settings.desktop_rgb = [211, 219, 229];
+        app.settings.desktop_custom = true;
+        app.bitmap_mask_outside_page = false;
+        assert!(app.show_bitmap_pixel_grid);
+
+        let ctx = crate::theme::ui_context();
+        let mut textures = Textures::default();
+        let area = ERect::from_min_size(Pos2::ZERO, egui::vec2(100.0, 80.0));
+        app.canvas_rect = area;
+        let large_view = View {
+            zoom: 16.0,
+            origin: Pos2::new(14.0, 74.0),
+        };
+        app.view = large_view;
+        let mut draw = |app: &App| {
+            let deadline = web_time::Instant::now() + Duration::from_secs(5);
+            loop {
+                let frame = rasterise(&ctx, &mut textures, 100, 80, 2.0, |painter| {
+                    draw_canvas(app, painter, area);
+                });
+                if !app.raster.borrow().drawing() {
+                    return frame;
+                }
+                assert!(web_time::Instant::now() < deadline, "canvas did not settle");
+                std::thread::sleep(Duration::from_millis(5));
+            }
+        };
+        let pixel = |frame: &Canvas, x: usize, y: usize| {
+            frame.px[y * frame.w + x].map(|channel| (channel * 255.0).round() as u8)
+        };
+        let desktop = app.desktop_color().to_array();
+        let blank = draw(&app);
+        // The page starts at (28, 12), with a 16-device-pixel step.
+        let checker = |x, y| {
+            let dark = ((x - 28) / 16 + (y - 12) / 16) % 2 != 0;
+            Color32::from_gray(if dark { 204 } else { 255 }).to_array()
+        };
+        for (x, y) in [(44, 20), (28, 20), (36, 12), (36, 28)] {
+            assert!(
+                pixel(&blank, x, y)[0] < checker(x, y)[0],
+                "the grid darkens the checker at ({x}, {y})"
+            );
+        }
+        for (x, y) in [(36, 20), (43, 20), (45, 20), (36, 27), (36, 29)] {
+            assert_eq!(
+                pixel(&blank, x, y),
+                checker(x, y),
+                "checker at ({x}, {y})"
+            );
+        }
+        for (x, y) in [(27, 28), (44, 11), (188, 28), (44, 148)] {
+            assert_eq!(
+                pixel(&blank, x, y),
+                desktop,
+                "outside the page at ({x}, {y})"
+            );
+        }
+
+        let prepared = crate::ops::PreparedImage::encode(image).expect("encode the bitmap");
+        let layer = app.active_layer().expect("active layer");
+        let picture = app.place_prepared_image(
+            prepared,
+            None,
+            Some((50.8, 50.8)),
+            Point::new(1.5, 2.75),
+            layer,
+        )
+        .expect("place the bitmap one document pixel from the top and left of the page");
+        app.select(Vec::new());
+        app.view = View {
+            zoom: 5.0,
+            origin: Pos2::new(14.0, 71.25),
+        };
+        let small = draw(&app);
+        app.show_bitmap_pixel_grid = false;
+        let small_hidden = draw(&app);
+        for x in 33..53 {
+            assert_eq!(
+                pixel(&small, x, 107),
+                pixel(&small_hidden, x, 107),
+                "no grid at five device pixels per cell"
+            );
+        }
+
+        app.view.zoom = 6.0;
+        app.view.origin.y = 71.5;
+        let without_grid_at_six = draw(&app);
+        app.show_bitmap_pixel_grid = true;
+        let with_grid_at_six = draw(&app);
+        assert_ne!(
+            pixel(&with_grid_at_six, 46, 101),
+            pixel(&without_grid_at_six, 46, 101),
+            "grid at six device pixels per cell"
+        );
+
+        // At 16 device pixels per cell the bitmap starts at (44, 28).
+        // Sample the red/blue boundary and the edge between the first two rows.
+        app.view = large_view;
+        app.show_bitmap_pixel_grid = false;
+        let hidden = draw(&app);
+        app.show_bitmap_pixel_grid = true;
+        let large = draw(&app);
+        if let Some(directory) = std::env::var_os("TRACEDRAW_BITMAP_GRID_SHOTS") {
+            let directory = std::path::Path::new(&directory);
+            for (name, frame) in [
+                ("blank", &blank),
+                ("threshold", &small),
+                ("grid", &large),
+                ("hidden", &hidden),
+            ] {
+                frame.save(
+                    &directory.join(format!("{name}.png")),
+                    (0, 0, frame.w, frame.h),
+                );
+            }
+        }
+
+        let (boundary_x, boundary_y) = (76, 44);
+        let (inside_red_x, inside_top_y) = (52, 36);
+        assert_eq!(pixel(&hidden, boundary_x - 1, inside_top_y), red);
+        assert_eq!(pixel(&hidden, boundary_x, inside_top_y), blue);
+        assert_eq!(pixel(&hidden, 100, 59), blue);
+        assert_eq!(pixel(&hidden, 100, 60), checker(100, 60));
+        let vertical: Vec<_> = (boundary_x - 2..=boundary_x + 2)
+            .filter(|&x| pixel(&large, x, inside_top_y) != pixel(&hidden, x, inside_top_y))
+            .collect();
+        let horizontal: Vec<_> = (boundary_y - 2..=boundary_y + 2)
+            .filter(|&y| pixel(&large, inside_red_x, y) != pixel(&hidden, inside_red_x, y))
+            .collect();
+        assert_eq!(vertical.len(), 1, "vertical device pixel: {vertical:?}");
+        assert_eq!(
+            horizontal.len(),
+            1,
+            "horizontal device pixel: {horizontal:?}"
+        );
+        let x = vertical[0];
+        let y = horizontal[0];
+        assert_eq!((x, y), (boundary_x, boundary_y));
+        assert_eq!(pixel(&large, inside_red_x, inside_top_y), red);
+        assert_eq!(pixel(&large, 84, inside_top_y), blue);
+        for (x, y) in [(92, 84), (100, 76), (124, 36), (132, 44)] {
+            assert_eq!(
+                pixel(&hidden, x, y),
+                checker(x, y),
+                "checker without the grid at ({x}, {y})"
+            );
+            assert_eq!(
+                pixel(&large, x, y),
+                pixel(&blank, x, y),
+                "page grid at ({x}, {y})"
+            );
+        }
+        assert_eq!(
+            pixel(&large, 100, 84),
+            checker(100, 84),
+            "transparent cell center"
+        );
+        assert_eq!(pixel(&large, 132, 36), checker(132, 36), "empty cell center");
+        assert_eq!(pixel(&large, x, 4), pixel(&hidden, x, 4));
+        assert_eq!(pixel(&large, 14, y), pixel(&hidden, 14, y));
+
+        let rendered = app.raster.borrow().render_count();
+        app.view.pan(egui::vec2(2.0, 1.5));
+        let moved = draw(&app);
+        assert_eq!(app.raster.borrow().render_count(), rendered);
+        assert_eq!(
+            pixel(&moved, x + 4, inside_top_y + 3),
+            pixel(&large, x, inside_top_y)
+        );
+        assert_eq!(
+            pixel(&moved, inside_red_x + 4, y + 3),
+            pixel(&large, inside_red_x, y)
+        );
+        assert_eq!(
+            pixel(&moved, x, inside_top_y + 3),
+            red,
+            "old vertical grid position"
+        );
+
+        app.view = large_view;
+        app.select(vec![picture]);
+        app.start_move(Point::new(1.5, 2.75));
+        let crate::app::Drag::Move { total, .. } = &mut app.drag else {
+            panic!("bitmap move");
+        };
+        // The picture moves one document pixel to the right. Its colored
+        // edges and their grid lines should still come from the composite.
+        *total = tracedraw_core::Vec2::new(0.5, 0.0);
+        let dragging = draw(&app);
+        assert_eq!(pixel(&dragging, x + 15, inside_top_y), red);
+        assert_eq!(
+            pixel(&dragging, x + 16, inside_top_y),
+            pixel(&large, x, inside_top_y)
+        );
+        assert_eq!(pixel(&dragging, x + 17, inside_top_y), blue);
+    }
+
+    #[test]
+    fn bitmap_pixel_edits_keep_the_objects_in_order_and_respect_opacity() {
+        use crate::soft_canvas::{rasterise, Canvas, Textures};
+        use tracedraw_core::Command;
+
+        let ctx = crate::theme::ui_context();
+        let mut app = App::headless();
+        app.open_bitmap_editor();
+        let page = app.page;
+        app.add_page();
+        let other_page = app.page;
+        app.goto_page(0);
+        assert_eq!(app.page, page);
+
+        let size = (160, 120);
+        let area = ERect::from_min_size(Pos2::ZERO, egui::vec2(size.0 as f32, size.1 as f32));
+        app.canvas_rect = area;
+        let view = View {
+            zoom: 2.0,
+            origin: Pos2::new(10.0, 112.0),
+        };
+        app.view = view;
+        app.proof_colors = false;
+        let place = |app: &mut App, at, rgba| {
+            let img = image::RgbaImage::from_pixel(40, 36, image::Rgba(rgba));
+            let prepared = crate::ops::PreparedImage::encode(img).expect("test picture");
+            let layer = app.active_layer().expect("active layer");
+            app.place_prepared_image(prepared, None, Some((25.4, 25.4)), at, layer)
+                .expect("placed")
+        };
+        let lower = place(&mut app, Point::new(26.0, 27.0), [240, 0, 0, 255]);
+        let active = place(&mut app, Point::new(29.0, 22.0), [0, 240, 0, 128]);
+        app.run(Command::AddLayer {
+            page,
+            name: "Upper".into(),
+        });
+        let upper = place(&mut app, Point::new(43.0, 23.0), [0, 0, 240, 255]);
+        for shape in [active, upper] {
+            app.run(Command::SetOpacity {
+                shapes: vec![shape],
+                opacity: 0.5,
+            });
+        }
+        assert!(app.open_bitmap_pixel_target(active));
+
+        let stack = app
+            .bitmap_render_stack(BitmapChannel::Rgb)
+            .expect("split page");
+        assert!(stack.below.find_shape(lower).is_some());
+        assert!(stack.below.find_shape(active).is_none());
+        assert!(stack.below.find_shape(upper).is_none());
+        let above = stack.above.as_ref().expect("upper objects");
+        assert!(above.find_shape(lower).is_none());
+        assert!(above.find_shape(active).is_none());
+        assert!(above.find_shape(upper).is_some());
+
+        let mut textures = Textures::default();
+        let mut draw = |app: &App| {
+            rasterise(&ctx, &mut textures, size.0, size.1, 1.0, |p| {
+                draw_canvas(app, p, area)
+            })
+        };
+        let assert_rgb = |frame: &Canvas, at: Point, expected: [u8; 3]| {
+            let pos = view.to_screen(at);
+            let color = frame.px[pos.y as usize * frame.w + pos.x as usize];
+            for (i, expected) in expected.into_iter().enumerate() {
+                let shown = (color[i] * 255.0).round() as u8;
+                assert!(
+                    shown.abs_diff(expected) <= 2,
+                    "channel {i} at {pos:?}: {shown} vs {expected}"
+                );
+            }
+        };
+        let separate = Point::new(17.37, 17.58);
+        let overlap = Point::new(35.18, 25.12);
+        let frame = draw(&app);
+        assert_rgb(&frame, separate, [180, 60, 0]);
+        assert_rgb(&frame, overlap, [90, 30, 120]);
+        let counts = || {
+            (
+                stack.below_raster.borrow().render_count(),
+                stack.above_raster.borrow().render_count(),
+            )
+        };
+        let original_counts = counts();
+
+        let edit = app.pixel_edit.as_mut().expect("active picture");
+        assert!(edit.apply(true, |pi| {
+            pi.img
+                .pixels_mut()
+                .for_each(|p| *p = image::Rgba([0, 0, 0, 128]));
+            Some([0, 0, pi.width(), pi.height()])
+        }));
+        let frame = draw(&app);
+        assert_rgb(&frame, separate, [180, 0, 0]);
+        assert_rgb(&frame, overlap, [90, 0, 120]);
+        assert!(std::rc::Rc::ptr_eq(
+            &stack,
+            &app.bitmap_render_stack(BitmapChannel::Rgb)
+                .expect("same stack")
+        ));
+        assert_eq!(counts(), original_counts);
+
+        app.run(Command::SetOpacity {
+            shapes: vec![upper],
+            opacity: 1.0,
+        });
+        let frame = draw(&app);
+        assert_rgb(&frame, separate, [180, 0, 0]);
+        assert_rgb(&frame, overlap, [0, 0, 240]);
+        assert!(!std::rc::Rc::ptr_eq(
+            &stack,
+            &app.bitmap_render_stack(BitmapChannel::Rgb)
+                .expect("updated stack")
+        ));
+
+        app.goto_page(1);
+        assert_eq!(app.page, other_page);
+        assert!(app.bitmap_render_stack(BitmapChannel::Rgb).is_none());
+        let next = place(&mut app, Point::new(27.0, 18.0), [90, 100, 110, 255]);
+        assert!(app.open_bitmap_pixel_target(next));
+        let other_stack = app
+            .bitmap_render_stack(BitmapChannel::Rgb)
+            .expect("second page");
+        assert!(!std::rc::Rc::ptr_eq(&stack, &other_stack));
+        assert!(other_stack.above.is_none());
+        assert!(
+            other_stack.below.find_shape(upper).is_some(),
+            "only the active page is split"
+        );
+    }
+
+    #[test]
+    fn bitmap_layer_modes_are_rendered_with_vector_effects_preview_off() {
+        use crate::bitmap_layer_appearance::{set_blend, BlendMode};
+        use crate::soft_canvas::{rasterise, Textures};
+
+        let ctx = crate::theme::ui_context();
+        let mut app = App::headless();
+        app.open_bitmap_editor();
+        app.rasterize_complex_effects = false;
+        app.proof_colors = false;
+        let area = ERect::from_min_size(Pos2::ZERO, egui::vec2(160.0, 120.0));
+        app.canvas_rect = area;
+        app.view = View {
+            zoom: 2.0,
+            origin: Pos2::new(10.0, 112.0),
+        };
+        let at = Point::new(30.0, 25.0);
+        let mut place = |rgba| {
+            let picture = image::RgbaImage::from_pixel(30, 30, image::Rgba(rgba));
+            let prepared = crate::ops::PreparedImage::encode(picture).expect("test picture");
+            let layer = app.active_layer().expect("picture layer");
+            app.place_prepared_image(prepared, None, Some((25.4, 25.4)), at, layer)
+                .expect("placed picture")
+        };
+        place([160, 80, 240, 255]);
+        let upper = place([128, 160, 64, 255]);
+        app.select(Vec::new());
+
+        let mut textures = Textures::default();
+        let pos = app.view.to_screen(at);
+        let mut sample = |app: &App| {
+            let frame = rasterise(&ctx, &mut textures, 160, 120, 1.0, |painter| {
+                draw_canvas(app, painter, area);
+            });
+            frame.px[pos.y as usize * frame.w + pos.x as usize]
+                .map(|channel| (channel * 255.0).round() as u8)
+        };
+        assert_eq!(sample(&app), [128, 160, 64, 255]);
+        for (mode, expected) in [
+            (BlendMode::Multiply, [80, 50, 60, 255]),
+            (BlendMode::Screen, [208, 190, 244, 255]),
+        ] {
+            assert!(set_blend(&mut app, upper, mode));
+            let shown = sample(&app);
+            assert!(
+                shown
+                    .into_iter()
+                    .zip(expected)
+                    .all(|(shown, expected)| shown.abs_diff(expected) <= 2),
+                "{mode:?}: {shown:?} vs {expected:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn bitmap_channels_follow_the_composite_and_live_pixels() {
+        use crate::soft_canvas::{rasterise, Canvas, Textures};
+
+        let ctx = crate::theme::ui_context();
+        let mut app = App::headless();
+        app.open_bitmap_editor();
+        app.bitmap_mask_outside_page = false;
+        app.proof_colors = false;
+        app.show_grid = false;
+        app.show_page_shadow = false;
+        let area = ERect::from_min_size(Pos2::ZERO, egui::vec2(160.0, 120.0));
+        let view = View {
+            zoom: 2.0,
+            origin: Pos2::new(10.0, 112.0),
+        };
+        app.canvas_rect = area;
+        app.view = view;
+        let place = |app: &mut App, x, rgba| {
+            let pixels = image::RgbaImage::from_pixel(30, 30, image::Rgba(rgba));
+            let picture = crate::ops::PreparedImage::encode(pixels).expect("test picture");
+            let layer = app.active_layer().expect("picture layer");
+            app.place_prepared_image(
+                picture,
+                None,
+                Some((25.4, 25.4)),
+                Point::new(x, 25.0),
+                layer,
+            )
+            .expect("placed picture")
+        };
+        let lower = place(&mut app, 24.0, [160, 80, 240, 255]);
+        place(&mut app, 34.0, [128, 160, 64, 128]);
+        app.select(Vec::new());
+
+        let mut textures = Textures::default();
+        let mut draw = |app: &App| {
+            rasterise(&ctx, &mut textures, 160, 120, 1.0, |painter| {
+                draw_canvas(app, painter, area);
+            })
+        };
+        let at = |frame: &Canvas, x| {
+            let pos = view.to_screen(Point::new(x, 25.0));
+            frame.px[pos.y as usize * frame.w + pos.x as usize]
+                .map(|channel| (channel * 255.0).round() as u8)
+        };
+        let assert_pixel = |shown: [u8; 4], expected: [u8; 4]| {
+            assert!(
+                shown
+                    .into_iter()
+                    .zip(expected)
+                    .all(|(shown, expected)| shown.abs_diff(expected) <= 2),
+                "{shown:?} vs {expected:?}"
+            );
+        };
+        let rgb = draw(&app);
+        let overlap = at(&rgb, 30.0);
+        assert_pixel(overlap, [144, 120, 152, 255]);
+        let revision = app.engine.revision();
+        for (channel, value) in [
+            (BitmapChannel::Red, overlap[0]),
+            (BitmapChannel::Green, overlap[1]),
+            (BitmapChannel::Blue, overlap[2]),
+        ] {
+            app.set_bitmap_channel(&ctx, channel);
+            assert_pixel(at(&draw(&app), 30.0), [value, value, value, 255]);
+        }
+        app.set_bitmap_channel(&ctx, BitmapChannel::Alpha);
+        let alpha = draw(&app);
+        assert_pixel(at(&alpha, 30.0), [255, 255, 255, 255]);
+        assert_pixel(at(&alpha, 44.0), [128, 128, 128, 255]);
+        assert_pixel(at(&alpha, 64.0), [0, 0, 0, 255]);
+        assert_eq!(at(&alpha, -2.0), at(&rgb, -2.0));
+        app.set_bitmap_channel(&ctx, BitmapChannel::Rgb);
+        assert_pixel(at(&draw(&app), 30.0), overlap);
+        assert_eq!(app.engine.revision(), revision);
+
+        assert!(app.open_bitmap_pixel_target(lower));
+        let stack = app
+            .bitmap_render_stack(BitmapChannel::Rgb)
+            .expect("active picture stack");
+        assert!(!stack.needs_full_composite);
+        app.set_bitmap_channel(&ctx, BitmapChannel::Blue);
+        assert_pixel(
+            at(&draw(&app), 30.0),
+            [overlap[2], overlap[2], overlap[2], 255],
+        );
+        let edit = app.pixel_edit.as_mut().expect("active picture");
+        assert!(edit.apply(true, |pi| {
+            pi.img
+                .pixels_mut()
+                .for_each(|p| *p = image::Rgba([0, 20, 200, 255]));
+            Some([0, 0, pi.width(), pi.height()])
+        }));
+        assert_pixel(at(&draw(&app), 30.0), [132, 132, 132, 255]);
+    }
+
+    #[test]
+    fn bitmap_blend_preview_matches_the_committed_page_composite() {
+        use crate::bitmap_layer_appearance::{self, BlendMode};
+        use crate::soft_canvas::{rasterise, Canvas, Textures};
+        use tracedraw_core::Command;
+
+        let mut app = App::headless();
+        app.open_bitmap_editor();
+        app.rasterize_complex_effects = false;
+        let page = app.page;
+        let size = (160, 120);
+        let area = ERect::from_min_size(Pos2::ZERO, egui::vec2(size.0 as f32, size.1 as f32));
+        let view = View {
+            zoom: 2.0,
+            origin: Pos2::new(10.0, 112.0),
+        };
+        app.canvas_rect = area;
+        app.view = view;
+        app.fit_pending = false;
+        app.anchor_view(area.min);
+        app.proof_colors = false;
+        let place = |app: &mut App, at, rgba| {
+            let image = image::RgbaImage::from_pixel(40, 36, image::Rgba(rgba));
+            let prepared = crate::ops::PreparedImage::encode(image).expect("test picture");
+            let layer = app.active_layer().expect("picture layer");
+            app.place_prepared_image(prepared, None, Some((25.4, 25.4)), at, layer)
+                .expect("placed picture")
+        };
+        let lower = place(&mut app, Point::new(26.0, 27.0), [220, 40, 20, 255]);
+        let active = place(&mut app, Point::new(29.0, 22.0), [20, 220, 40, 255]);
+        app.run(Command::AddLayer {
+            page,
+            name: "Upper".into(),
+        });
+        let upper = place(&mut app, Point::new(43.0, 23.0), [30, 50, 230, 255]);
+        assert!(bitmap_layer_appearance::set_blend(
+            &mut app,
+            active,
+            BlendMode::Multiply,
+        ));
+        assert!(bitmap_layer_appearance::apply(
+            &mut app,
+            active,
+            bitmap_layer_appearance::Change::Fill(0.45),
+        ));
+        assert!(bitmap_layer_appearance::set_blend(
+            &mut app,
+            upper,
+            BlendMode::Screen,
+        ));
+        assert!(app.open_bitmap_pixel_target(active));
+        let stack = app
+            .bitmap_render_stack(BitmapChannel::Rgb)
+            .expect("split page");
+        assert!(stack.needs_full_composite);
+
+        let source_document = app.engine.shared_document();
+        let ctx = crate::theme::ui_context();
+        let temporary = {
+            let edit = app.pixel_edit.as_mut().expect("active picture");
+            edit.preview = Some(image::RgbaImage::from_pixel(
+                edit.pi.width(),
+                edit.pi.height(),
+                image::Rgba([240, 20, 220, 255]),
+            ));
+            stack
+                .preview_document(&ctx, source_document.clone(), edit)
+                .expect("temporary image preview")
+        };
+        let restored = {
+            let edit = app.pixel_edit.as_mut().expect("active picture");
+            edit.preview = None;
+            stack
+                .preview_document(&ctx, source_document, edit)
+                .expect("restored image preview")
+        };
+        assert_ne!(temporary.revision, restored.revision);
+        let render = |image: crate::pixel_edit_app::BitmapPageImage| {
+            tracedraw_render::render_page(
+                &image.document,
+                page,
+                &tracedraw_render::RenderOptions {
+                    width: 150,
+                    height: 100,
+                    view: tracedraw_render::ViewTransform {
+                        zoom: 1.0,
+                        origin_x: 10.0,
+                        origin_y: 80.0,
+                        stretch_y: 1.0,
+                    },
+                    bitmap_override: image.pixels,
+                    ..Default::default()
+                },
+            )
+            .expect("page with live picture")
+        };
+        assert_ne!(
+            render(temporary).data(),
+            render(restored).data(),
+            "cancelling a temporary preview restores the edited picture"
+        );
+
+        let mut textures = Textures::default();
+        let mut draw = |app: &mut App, parked: Option<usize>| {
+            rasterise(&ctx, &mut textures, size.0, size.1, 1.0, |painter| {
+                if let Some(tab) = parked {
+                    let ui = egui::Ui::new(
+                        ctx.clone(),
+                        egui::Id::new("parked_blend_test"),
+                        egui::UiBuilder::new()
+                            .max_rect(area)
+                            .layer_id(painter.layer_id()),
+                    );
+                    crate::ui::windows::paint_parked(app, &ui, tab, area);
+                } else {
+                    draw_canvas(app, painter, area);
+                }
+            })
+        };
+        let overlap = Point::new(47.0, 36.0);
+        let sample = |frame: &Canvas| {
+            let pos = view.to_screen(overlap);
+            frame.px[pos.y as usize * frame.w + pos.x as usize]
+                .map(|channel| (channel * 255.0).round() as u8)
+        };
+        let before = sample(&draw(&mut app, None));
+        let edit = app.pixel_edit.as_mut().expect("active picture");
+        assert!(edit.apply(true, |pi| {
+            pi.img
+                .pixels_mut()
+                .for_each(|pixel| *pixel = image::Rgba([190, 30, 80, 255]));
+            Some([0, 0, pi.width(), pi.height()])
+        }));
+        #[cfg(not(target_arch = "wasm32"))]
+        let parked = {
+            use std::time::Duration;
+
+            let bitmap = app.active_doc;
+            app.new_document();
+            let other = app.active_doc;
+            let instance = app.engine.instance();
+            assert_eq!(
+                sample(&draw(&mut app, Some(bitmap))),
+                before,
+                "the first parked frame keeps the last complete composite"
+            );
+            let deadline = web_time::Instant::now() + Duration::from_secs(5);
+            let updated = loop {
+                let pixel = sample(&draw(&mut app, Some(bitmap)));
+                if pixel != before {
+                    break pixel;
+                }
+                assert!(
+                    web_time::Instant::now() < deadline,
+                    "parked preview did not update"
+                );
+                std::thread::sleep(Duration::from_millis(5));
+            };
+            assert_eq!(app.active_doc, other);
+            assert_eq!(app.engine.instance(), instance);
+            app.switch_document(bitmap);
+            updated
+        };
+        let live = sample(&draw(&mut app, None));
+        assert_ne!(
+            live, before,
+            "the changed pixels appear in the live preview"
+        );
+        #[cfg(not(target_arch = "wasm32"))]
+        assert_eq!(parked, live, "the parked window shows the active composite");
+
+        app.finish_pixel_edit_now();
+        assert!(app.pixel_edit.is_none());
+        let committed = sample(&draw(&mut app, None));
+        for (shown, expected) in live.into_iter().zip(committed) {
+            assert!(shown.abs_diff(expected) <= 2, "{live:?} vs {committed:?}");
+        }
+        assert!(app.doc().find_shape(lower).is_some());
+    }
+
     /// The colour drag fast path only takes what it can bound: a
     /// selection with a live effect renders as always, a plain one gives
     /// the selection's box widened by the antialiasing hair (#3559).
@@ -6450,20 +8131,40 @@ mod tests {
             (b.width() - 50.0).abs() < 1e-6 && (b.height() - 30.0).abs() < 1e-6,
             "{b:?}"
         );
-        assert!((b.x0 - 105.0).abs() < 1e-6 && (b.y0 - 10.0).abs() < 1e-6, "{b:?}");
-        let mut inner = Shape::new(ShapeId(902), ShapeKind::Group { children: vec![inst] });
+        assert!(
+            (b.x0 - 105.0).abs() < 1e-6 && (b.y0 - 10.0).abs() < 1e-6,
+            "{b:?}"
+        );
+        let mut inner = Shape::new(
+            ShapeId(902),
+            ShapeKind::Group {
+                children: vec![inst],
+            },
+        );
         inner.transform = Affine::translate((0.0, 20.0));
-        let mut outer = Shape::new(ShapeId(903), ShapeKind::Group { children: vec![inner] });
+        let mut outer = Shape::new(
+            ShapeId(903),
+            ShapeKind::Group {
+                children: vec![inner],
+            },
+        );
         outer.transform = Affine::translate((7.0, 0.0));
         let mut b = Rect::ZERO;
         for (i, p) in transform_outline_paths(&app, &outer, t).iter().enumerate() {
-            b = if i == 0 { p.bounding_box() } else { b.union(p.bounding_box()) };
+            b = if i == 0 {
+                p.bounding_box()
+            } else {
+                b.union(p.bounding_box())
+            };
         }
         assert!(
             (b.width() - 50.0).abs() < 1e-6 && (b.height() - 30.0).abs() < 1e-6,
             "{b:?}"
         );
-        assert!((b.x0 - 112.0).abs() < 1e-6 && (b.y0 - 30.0).abs() < 1e-6, "{b:?}");
+        assert!(
+            (b.x0 - 112.0).abs() < 1e-6 && (b.y0 - 30.0).abs() < 1e-6,
+            "{b:?}"
+        );
     }
 
     /// The drag outline of an object a perspective (or an envelope)
@@ -6539,7 +8240,10 @@ mod tests {
         assert!(!shows_transform_outline(&app, true));
         assert!(shows_transform_outline(&app, false));
         let old: crate::settings::Settings = serde_json::from_str("{}").expect("old settings");
-        assert!(old.transform_outline_over_objects, "on for settings saved before");
+        assert!(
+            old.transform_outline_over_objects,
+            "on for settings saved before"
+        );
     }
 
     /// Options > Display can hide the dashed outlines a selected clip
@@ -6665,16 +8369,15 @@ mod tests {
         assert_eq!(starts.len(), 2);
         for n in &starts {
             assert!(
-                marks.iter().any(|(q, _, st)| *st && (*q - n.pos).hypot() < 1e-9),
+                marks
+                    .iter()
+                    .any(|(q, _, st)| *st && (*q - n.pos).hypot() < 1e-9),
                 "a start mark on {:?}",
                 n.pos
             );
         }
         // The open part's last node, arriving straight down (y grows).
-        let end = marks
-            .iter()
-            .find(|(_, _, st)| !st)
-            .expect("an end mark");
+        let end = marks.iter().find(|(_, _, st)| !st).expect("an end mark");
         assert!((end.0 - tracedraw_core::geometry::Point::new(20.0, 10.0)).hypot() < 1e-9);
         assert!(all.iter().any(|n| (n.pos - end.0).hypot() < 1e-9));
         // The triangle: its tip ahead along the way, its base behind.
@@ -6820,7 +8523,10 @@ mod tests {
                 };
                 let seg = super::angled_guide_on_screen(&view, line, rect);
                 let (a, b) = seg.unwrap_or_else(|| panic!("zoom {zoom}, {along} mm: not drawn"));
-                assert!(a.distance(b) > 500.0, "zoom {zoom}, {along} mm: {a:?} {b:?}");
+                assert!(
+                    a.distance(b) > 500.0,
+                    "zoom {zoom}, {along} mm: {a:?} {b:?}"
+                );
             }
         }
     }

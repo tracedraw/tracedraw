@@ -5,7 +5,16 @@
 
 #![allow(clippy::field_reassign_with_default)]
 pub mod accel;
+mod bitmap_adjustment;
+pub use bitmap_adjustment::{
+    is_adjustment as is_bitmap_adjustment, set_bitmap_adjustment_effects, BITMAP_ADJUSTMENT_KEY,
+};
 pub mod bitmap_effects;
+mod bitmap_override;
+pub use bitmap_override::{bitmap_preview_pixels, BitmapOverride};
+mod bitmap_style_passes;
+pub use bitmap_style_passes::{BitmapStylePasses, BITMAP_STYLE_PASSES_CHUNK};
+pub mod color_lookup;
 pub mod halftone;
 mod drag_dest;
 mod image_cache;
@@ -337,6 +346,8 @@ pub struct RenderOptions {
     pub height: u32,
     pub view: ViewTransform,
     pub preview: Option<Preview>,
+    /// Live pixels of one bitmap in this rendering of the document.
+    pub bitmap_override: Option<std::sync::Arc<BitmapOverride>>,
     /// Draw outlines only (the Wireframe view).
     pub wireframe: bool,
     /// Show overprints (View > Simulate Overprints): a fill marked
@@ -387,6 +398,19 @@ fn paper_pixels(at: Rect) -> Rect {
     }
 }
 
+impl RenderOptions {
+    fn geometry_document<'a>(&self, doc: &'a Document) -> std::borrow::Cow<'a, Document> {
+        match self
+            .bitmap_override
+            .as_ref()
+            .and_then(|image| image.document_for_geometry(doc))
+        {
+            Some(drawing) => std::borrow::Cow::Owned(drawing),
+            None => std::borrow::Cow::Borrowed(doc),
+        }
+    }
+}
+
 impl Default for RenderOptions {
     fn default() -> Self {
         RenderOptions {
@@ -399,6 +423,7 @@ impl Default for RenderOptions {
                 stretch_y: 1.0,
             },
             preview: None,
+            bitmap_override: None,
             wireframe: false,
             simulate_overprints: false,
             complex_effects: true,
@@ -829,6 +854,8 @@ pub fn render_page_progressive_prepared(
         .map(|n| n.get())
         .unwrap_or(1)
         .min(16) as u32;
+    let drawing = opts.geometry_document(doc);
+    let doc = drawing.as_ref();
     let prepared = prepared.filter(|p| p.matches(doc, page) && opts.preview.is_none() && opts.focus.is_none());
     // The page's layers resolved once for every band of this view (#4594).
     let Ok(layers) = doc.layers_drawn_for_page(page) else {
@@ -945,6 +972,11 @@ fn render_page_until(
         return None;
     }
     let cancelled = || cancel.is_some_and(|c| c.load(std::sync::atomic::Ordering::Relaxed));
+    if cancelled() {
+        return None;
+    }
+    let drawing = opts.geometry_document(doc);
+    let doc = drawing.as_ref();
     #[cfg(not(target_arch = "wasm32"))]
     if let Some(p) = render_page_in_bands(doc, page, opts, cancel) {
         return (!cancelled()).then_some(p);
@@ -965,7 +997,7 @@ pub fn render_page_on_one_thread(
     if (opts.width.max(1) as u64) * (opts.height.max(1) as u64) > MAX_PIXELS {
         return None;
     }
-    render_page_whole(doc, page, opts, None)
+    render_page_whole(&opts.geometry_document(doc), page, opts, None)
 }
 
 /// [`render_page_on_one_thread`] that gives up, returning `None`, once
@@ -979,7 +1011,10 @@ pub fn render_page_on_one_thread_cancellable(
     if (opts.width.max(1) as u64) * (opts.height.max(1) as u64) > MAX_PIXELS {
         return None;
     }
-    render_page_whole(doc, page, opts, Some(cancel))
+    if cancel.load(std::sync::atomic::Ordering::Relaxed) {
+        return None;
+    }
+    render_page_whole(&opts.geometry_document(doc), page, opts, Some(cancel))
 }
 
 /// Rows `y0..y1` of the image `opts` describes, the same as those rows of
@@ -1001,6 +1036,8 @@ pub fn render_page_rows(
     if y1 <= y0 {
         return None;
     }
+    let drawing = opts.geometry_document(doc);
+    let doc = drawing.as_ref();
     let (lens, blur_mm) = page_reach(doc, page);
     let margin = if lens {
         h
@@ -1626,6 +1663,7 @@ fn render_page_whole_layers(
         flags,
         symbols: &doc.symbols,
         preview: opts.preview.as_ref(),
+        bitmap_override: opts.bitmap_override.as_deref(),
         bounds,
         origin: (0, 0),
         cancel,
@@ -1668,7 +1706,8 @@ fn render_page_whole_layers(
     // kept by an earlier frame of the same drag, and drawing starts at
     // that object (#4482, #4518); or, first, kept as this frame reaches
     // it.
-    let drag = if rest_hidden {
+    // A drag's saved background belongs to the committed pixels.
+    let drag = if rest_hidden || opts.bitmap_override.is_some() {
         None
     } else if opts.preview.is_some() {
         drag_dest::look(doc, page.id, opts, layers)
@@ -1813,7 +1852,7 @@ fn covering_picture(
                 .find(|(_, s)| s.visible)
                 .map(|(si, s)| (li, si, s))
         })?;
-    let ShapeKind::Bitmap { rect, fx: None, .. } = &shape.kind else {
+    let ShapeKind::Bitmap { rect, png, fx: None, .. } = &shape.kind else {
         return None;
     };
     let plain = shape.opacity >= 1.0
@@ -1829,7 +1868,7 @@ fn covering_picture(
         && !shape.bitmap_alpha_fill
         && !shape.overprint_fill
         && !shape.overprint_outline;
-    if !plain {
+    if !plain || bitmap_adjustment::is_adjustment(shape) || bitmap_style_passes::chunk(png).is_some() {
         return None;
     }
     // Every corner of the target inside the picture's box, which is a
@@ -1980,6 +2019,7 @@ struct Renderer<'a> {
     /// Objects drawn displaced (the live drag preview), on a layer or
     /// inside a group or a clip frame.
     preview: Option<&'a Preview>,
+    bitmap_override: Option<&'a BitmapOverride>,
     /// The page-space box of every object of the page, worked out once
     /// for a render in bands ([`page_bounds_cache`]): each band's
     /// culling asks every object's box, and without it all bands paid
@@ -1995,6 +2035,19 @@ struct Renderer<'a> {
 }
 
 impl Renderer<'_> {
+    fn bitmap_pixels(
+        &self,
+        shape: ShapeId,
+        png: &tracedraw_core::SharedBytes,
+        level: u32,
+        on_screen: bool,
+    ) -> Option<std::sync::Arc<Pixmap>> {
+        match self.bitmap_override.filter(|image| image.matches(shape, png)) {
+            Some(image) => image.level(level),
+            None => image_cache::decode_level_shown(png, level, on_screen),
+        }
+    }
+
     /// A renderer with the same settings drawing into another pixmap.
     fn sub<'b>(&self, pixmap: &'b mut Pixmap) -> Renderer<'b>
     where
@@ -2007,6 +2060,7 @@ impl Renderer<'_> {
             flags: self.flags,
             symbols: self.symbols,
             preview: self.preview,
+            bitmap_override: self.bitmap_override,
             bounds: self.bounds,
             origin: self.origin,
             cancel: self.cancel,
@@ -2316,11 +2370,22 @@ impl Renderer<'_> {
         {
             return;
         }
+        if bitmap_adjustment::is_adjustment(shape) {
+            if shape.visible && self.flags.complex_effects && !self.flags.wireframe {
+                self.draw_bitmap_adjustment(shape, parent);
+            }
+            return;
+        }
         // Bitmap effects on a vector object: its picture in its place.
         if let Some(pic) = shape.drawn_as().filter(|_| !self.flags.wireframe) {
             return self.draw_shape(&pic, parent);
         }
         if !shape.visible {
+            return;
+        }
+        if self.flags.complex_effects && !self.flags.wireframe
+            && self.draw_bitmap_style_passes(shape, parent)
+        {
             return;
         }
         // Tiny plain text on screen drawn as faint strips when Options
@@ -2847,7 +2912,7 @@ impl Renderer<'_> {
                 // Drawn much smaller than its pixels: from a reduced level
                 // of the picture near the size drawn (#853).
                 let level = bitmap_level(full);
-                if let Some(img) = image_cache::decode_level_shown(png, level, self.flags.draft) {
+                if let Some(img) = self.bitmap_pixels(shape.id, png, level, self.flags.draft) {
                     let m = if level == 0 {
                         full.as_coeffs()
                     } else {
@@ -2889,7 +2954,9 @@ impl Renderer<'_> {
                     let enlarged = m[0].hypot(m[1]).min(m[2].hypot(m[3])) > 1.0;
                     let quality = if level == 0
                         && enlarged
-                        && (png_is_black_white(png) || !self.flags.smooth_bitmaps)
+                        && (!self.flags.smooth_bitmaps
+                            || (!self.bitmap_override.is_some_and(|image| image.matches(shape.id, png))
+                                && png_is_black_white(png)))
                     {
                         tiny_skia::FilterQuality::Nearest
                     } else {
@@ -3214,7 +3281,7 @@ impl Renderer<'_> {
         }
         let probe = self.screen * transform * Affine::new([w, 0.0, 0.0, -h, rect.x0, rect.y1]);
         let level = bitmap_level(probe);
-        let Some(img) = image_cache::decode_level(png, level) else {
+        let Some(img) = self.bitmap_pixels(shape.id, png, level, false) else {
             return false;
         };
         // Greys from how light each pixel is, faded 60 % towards white
@@ -3332,7 +3399,7 @@ impl Renderer<'_> {
                 parent * shape.transform,
                 *rect,
                 (*width_px, *height_px),
-                png,
+                self.bitmap_pixels(shape.id, png, 0, false),
             ),
             _ => false,
         };
@@ -3605,9 +3672,9 @@ impl Renderer<'_> {
         transform: Affine,
         rect: Rect,
         (width_px, height_px): (u32, u32),
-        png: &[u8],
+        pixels: Option<std::sync::Arc<Pixmap>>,
     ) -> bool {
-        let Some(img) = image_cache::decode_level(png, 0) else {
+        let Some(img) = pixels else {
             return false;
         };
         let b = page_path.bounding_box();
@@ -5589,6 +5656,7 @@ impl Renderer<'_> {
                 },
                 symbols: self.symbols,
                 preview: None,
+                bitmap_override: self.bitmap_override,
                 bounds: None,
                 origin: (0, 0),
                 cancel: None,
@@ -7955,6 +8023,7 @@ pub fn render_bitmap_alpha_fill(shape: &Shape, parent: Affine) -> Option<Pixmap>
         flags: Flags::default(),
         symbols: &[],
         preview: None,
+        bitmap_override: None,
         bounds: None,
         origin: (0, 0),
         cancel: None,
@@ -7987,6 +8056,7 @@ pub fn render_fill_image(fill: &Fill, bounds: Rect, dpi: f64) -> Option<Pixmap> 
         flags: Flags::default(),
         symbols: &[],
         preview: None,
+        bitmap_override: None,
         bounds: None,
         origin: (0, 0),
         cancel: None,
@@ -8031,6 +8101,7 @@ pub fn render_fill_image_in(fill: &Fill, path: &BezPath, dpi: f64) -> Option<Pix
         flags: Flags::default(),
         symbols: &[],
         preview: None,
+        bitmap_override: None,
         bounds: None,
         origin: (0, 0),
         cancel: None,
@@ -8074,6 +8145,7 @@ pub fn render_pattern_cell(p: &tracedraw_core::Pattern, dpi: f64) -> Option<(Pix
         flags: Flags::default(),
         symbols: &[],
         preview: None,
+        bitmap_override: None,
         bounds: None,
         origin: (0, 0),
         cancel: None,
@@ -8295,6 +8367,7 @@ fn page_image_in(
             height: h,
             view,
             preview: None,
+            bitmap_override: opts.bitmap_override.clone(),
             wireframe: opts.wireframe,
             simulate_overprints: opts.simulate_overprints,
             complex_effects: opts.complex_effects,
@@ -9453,6 +9526,7 @@ mod tests {
                     flags: Flags::from_options(&opts),
                     symbols: &[],
                     preview: None,
+                    bitmap_override: None,
                     bounds: None,
                     origin: (0, 0),
                     cancel: None,
@@ -9474,6 +9548,7 @@ mod tests {
                 flags: Flags::from_options(&opts),
                 symbols: &[],
                 preview: None,
+                bitmap_override: None,
                 bounds: None,
                 origin: (0, 0),
                 cancel: None,
@@ -10243,18 +10318,23 @@ mod tests {
         assert_eq!(px(&pm, 10, 10), (255, 255, 255), "white stays white");
     }
 
-    #[test]
-    fn bitmap_effects_lens_runs_the_registered_effects_beneath_it() {
-        // A stand-in for the application's effects: "swap" swaps red and
-        // blue.
-        fn run(effects: &[tracedraw_core::BitmapEffect], _w: u32, _h: u32, rgba: &mut Vec<u8>) {
-            if effects.iter().any(|e| e.id == "swap") {
-                for px in rgba.chunks_mut(4) {
-                    px.swap(0, 2);
+    // A stand-in for the application's effects, shared by the lens and
+    // adjustment tests because the registrar is once per process.
+    const TEST_PIXEL_EFFECTS: PixelEffects = |effects, _, _, rgba| {
+        for effect in effects.iter().filter(|effect| effect.visible) {
+            for pixel in rgba.chunks_exact_mut(4) {
+                match effect.id.as_str() {
+                    "swap" => pixel.swap(0, 2),
+                    "force-opaque" => pixel[3] = 255,
+                    _ => (),
                 }
             }
         }
-        set_pixel_effects(run);
+    };
+
+    #[test]
+    fn bitmap_effects_lens_runs_the_registered_effects_beneath_it() {
+        set_pixel_effects(TEST_PIXEL_EFFECTS);
         let base = rect(1, Rect::new(0.0, 0.0, 100.0, 100.0), Color::rgb8(255, 0, 0));
         let mut lens = rect(2, Rect::new(25.0, 25.0, 75.0, 75.0), Color::WHITE);
         lens.effects.push(tracedraw_core::live::Effect::Lens(
@@ -10270,6 +10350,230 @@ mod tests {
         let pm = render_page_image(&doc, page, 25.4).unwrap();
         assert_eq!(px(&pm, 50, 50), (0, 0, 255));
         assert_eq!(px(&pm, 5, 5), (255, 0, 0));
+    }
+
+    fn bitmap_adjustment(rect: Rect, opacity: f64, alphas: &[u8]) -> Shape {
+        use tracedraw_core::live::{Effect, Lens};
+        let mut mask = Pixmap::new(alphas.len() as u32, 1).unwrap();
+        for (pixel, alpha) in mask.pixels_mut().iter_mut().zip(alphas.iter().copied()) {
+            *pixel = tiny_skia::ColorU8::from_rgba(255, 255, 255, alpha).premultiply();
+        }
+        let mut adjustment = Shape::new(
+            ShapeId(2),
+            ShapeKind::Bitmap {
+                rect,
+                width_px: mask.width(),
+                height_px: mask.height(),
+                png: mask.encode_png().unwrap().into(),
+                fx: None,
+            },
+        );
+        adjustment.opacity = opacity;
+        adjustment
+            .data
+            .push((BITMAP_ADJUSTMENT_KEY.into(), "1".into()));
+        adjustment.effects.push(Effect::Lens(Lens::Effects {
+            effects: ["swap", "force-opaque"]
+                .into_iter()
+                .map(|id| tracedraw_core::BitmapEffect {
+                    id: id.into(),
+                    params: Default::default(),
+                    visible: true,
+                })
+                .collect(),
+        }));
+        adjustment
+    }
+
+    fn bitmap_adjustment_render_options() -> RenderOptions {
+        RenderOptions {
+            width: 100,
+            height: 100,
+            view: ViewTransform {
+                origin_y: 100.0,
+                ..RenderOptions::default().view
+            },
+            ..RenderOptions::default()
+        }
+    }
+
+    #[test]
+    fn bitmap_adjustment_blends_only_masked_pixels_below_and_preserves_alpha() {
+        set_pixel_effects(TEST_PIXEL_EFFECTS);
+        let mut base = rect(1, Rect::new(0.0, 0.0, 60.0, 15.0), Color::rgb8(255, 0, 0));
+        base.opacity = 0.5;
+        let mut adjustment = bitmap_adjustment(Rect::new(0.0, 0.0, 3.0, 10.0), 0.5, &[255, 128, 0]);
+        adjustment.transform = Affine::translate((20.0, 10.0));
+        let top = rect(3, Rect::new(20.0, 10.0, 21.0, 12.0), Color::rgb8(0, 255, 0));
+        let (mut doc, page) = doc_with(vec![base, adjustment, top]);
+        doc.pages[0].background = None;
+        let composed = render_page(&doc, page, &bitmap_adjustment_render_options()).unwrap();
+        let pixel = |x, y| {
+            let p = composed.pixel(x, y).unwrap();
+            (p.red(), p.green(), p.blue(), p.alpha())
+        };
+        assert_eq!(
+            pixel(20, 87),
+            (64, 0, 64, 128),
+            "adjustment at half opacity"
+        );
+        assert_eq!(pixel(21, 87), (96, 0, 32, 128), "partially masked pixel");
+        assert_eq!(pixel(22, 87), (128, 0, 0, 128), "fully masked pixel");
+        assert_eq!(
+            pixel(19, 87),
+            (128, 0, 0, 128),
+            "outside the transformed mask"
+        );
+        assert_eq!(pixel(20, 83), (0, 0, 0, 0), "transparent under the mask");
+        assert_eq!(
+            pixel(20, 89),
+            (0, 255, 0, 255),
+            "object above the adjustment"
+        );
+    }
+
+    #[test]
+    fn bitmap_adjustment_combines_blend_mode_fill_opacity_and_mask() {
+        use tracedraw_core::live::{Effect, MergeMode};
+        set_pixel_effects(TEST_PIXEL_EFFECTS);
+        let mut base = rect(1, Rect::new(0.0, 0.0, 60.0, 15.0), Color::rgb8(255, 0, 0));
+        base.opacity = 0.5;
+        let mut adjustment = bitmap_adjustment(Rect::new(0.0, 0.0, 3.0, 10.0), 0.5, &[255, 128, 0]);
+        adjustment.transform = Affine::translate((20.0, 10.0));
+        adjustment.effects.extend([
+            Effect::Transparency {
+                mask: Fill::None,
+                merge: MergeMode::Multiply,
+                target: 2,
+            },
+            Effect::FillOpacity { opacity: 0.5 },
+        ]);
+        let (mut doc, page) = doc_with(vec![base, adjustment]);
+        doc.pages[0].background = None;
+        let composed = render_page(&doc, page, &bitmap_adjustment_render_options()).unwrap();
+        for (x, red) in [(20, 96), (21, 112), (22, 128)] {
+            let pixel = composed.pixel(x, 87).unwrap();
+            assert_eq!(
+                (pixel.red(), pixel.green(), pixel.blue(), pixel.alpha()),
+                (red, 0, 0, 128)
+            );
+        }
+        assert_eq!(composed.pixel(20, 83).unwrap().alpha(), 0);
+    }
+
+    #[test]
+    fn bitmap_color_lookup_adjusts_the_pixels_beneath_a_layer() {
+        use tracedraw_core::live::{Effect, Lens};
+        let mut base = rect(1, Rect::new(25.0, 25.0, 75.0, 75.0), Color::rgb8(255, 0, 0));
+        base.opacity = 0.5;
+        let mut adjustment = bitmap_adjustment(Rect::new(0.0, 0.0, 100.0, 100.0), 1.0, &[255]);
+        let cube = b"LUT_3D_SIZE 2\n0 0 0\n0 0 1\n0 1 0\n0 1 1\n1 0 0\n1 0 1\n1 1 0\n1 1 1\n";
+        adjustment.data.push((
+            color_lookup::DATA_KEY.into(),
+            color_lookup::encode_cube(cube).unwrap(),
+        ));
+        adjustment.effects = vec![Effect::Lens(Lens::Effects {
+            effects: vec![tracedraw_core::BitmapEffect {
+                id: color_lookup::EFFECT_ID.into(),
+                params: Default::default(),
+                visible: true,
+            }],
+        })];
+        let (mut doc, page) = doc_with(vec![base, adjustment]);
+        doc.pages[0].background = None;
+        let image = render_page(&doc, page, &bitmap_adjustment_render_options()).unwrap();
+        let pixel = image.pixel(50, 50).unwrap();
+        assert_eq!(
+            [pixel.red(), pixel.green(), pixel.blue(), pixel.alpha()],
+            [0, 0, 128, 128]
+        );
+        assert_eq!(image.pixel(20, 20).unwrap().alpha(), 0);
+    }
+
+    #[test]
+    fn bitmap_adjustment_mask_properties_change_canvas_and_export_pixels() {
+        use tracedraw_core::BitmapMaskProperties;
+
+        set_pixel_effects(TEST_PIXEL_EFFECTS);
+        let base = rect(1, Rect::new(0.0, 0.0, 12.0, 12.0), Color::rgb8(255, 0, 0));
+        let adjustment = bitmap_adjustment(
+            Rect::new(0.0, 0.0, 12.0, 12.0),
+            1.0,
+            &[0, 0, 0, 0, 0, 0, 255, 255, 255, 255, 255, 255],
+        );
+        let (mut doc, page) = doc_with(vec![base, adjustment]);
+        doc.pages[0].background = None;
+        doc.pages[0].size = tracedraw_core::Size::new(12.0, 12.0);
+        let opts = RenderOptions {
+            width: 12,
+            height: 12,
+            view: ViewTransform { origin_y: 12.0, ..RenderOptions::default().view },
+            ..RenderOptions::default()
+        };
+        let edit = |doc: &mut Document, options| {
+            let layer = doc.find_shape_mut(ShapeId(2)).unwrap();
+            BitmapMaskProperties::update_data(&mut layer.data, Some(options));
+        };
+        let draw = |doc: &Document| render_page(doc, page, &opts).unwrap();
+        let before = draw(&doc);
+        assert_eq!(px(&before, 1, 1), (255, 0, 0));
+        assert_eq!(px(&before, 10, 1), (0, 0, 255));
+
+        edit(&mut doc, BitmapMaskProperties { density: 50, inverted: true, ..Default::default() });
+        let adjusted = draw(&doc);
+        assert_eq!(px(&adjusted, 1, 1), (0, 0, 255));
+        assert_eq!(px(&adjusted, 10, 1), (128, 0, 127));
+        assert_eq!(render_page_export_image(&doc, page, 25.4).unwrap(), adjusted);
+
+        edit(&mut doc, BitmapMaskProperties { feather: 1, ..Default::default() });
+        let feathered = draw(&doc);
+        let (r, _, b) = px(&feathered, 5, 1);
+        assert!(r > 0 && b > 0);
+        assert_eq!(px(&feathered, 1, 1), (255, 0, 0));
+        assert_eq!(px(&feathered, 10, 1), (0, 0, 255));
+
+        edit(&mut doc, BitmapMaskProperties { enabled: false, ..Default::default() });
+        let disabled = draw(&doc);
+        assert_eq!(px(&disabled, 1, 1), (0, 0, 255));
+        assert_eq!(px(&disabled, 10, 1), (0, 0, 255));
+        BitmapMaskProperties::update_data(&mut doc.find_shape_mut(ShapeId(2)).unwrap().data, None);
+        assert_eq!(draw(&doc), disabled);
+        edit(&mut doc, BitmapMaskProperties::default());
+        assert_eq!(draw(&doc), before);
+    }
+
+    #[test]
+    fn bitmap_adjustment_uses_its_mask_pixels_only_when_enabled() {
+        set_pixel_effects(TEST_PIXEL_EFFECTS);
+        let base = rect(1, Rect::new(25.0, 25.0, 75.0, 75.0), Color::rgb8(255, 0, 0));
+        let mut adjustment = bitmap_adjustment(Rect::new(0.0, 0.0, 100.0, 100.0), 1.0, &[255]);
+        let opts = bitmap_adjustment_render_options();
+        let (mut doc, page) = doc_with(vec![base.clone(), adjustment.clone()]);
+        doc.pages[0].background = None;
+        let rendered = render_page(&doc, page, &opts).unwrap();
+        assert_eq!(px(&rendered, 50, 50), (0, 0, 255), "uniform mask");
+        assert_eq!(rendered.pixel(20, 20).unwrap().alpha(), 0);
+
+        let (mut plain, plain_page) = doc_with(vec![base]);
+        plain.pages[0].background = None;
+        for options in [
+            RenderOptions {
+                complex_effects: false,
+                ..opts.clone()
+            },
+            RenderOptions {
+                wireframe: true,
+                ..opts.clone()
+            },
+        ] {
+            let expected = render_page(&plain, plain_page, &options).unwrap();
+            assert_eq!(render_page(&doc, page, &options).unwrap(), expected);
+        }
+        adjustment.effects.clear();
+        let layer = &mut doc.pages[0].layers[0];
+        layer.shapes[1] = adjustment;
+        let expected = render_page(&plain, plain_page, &opts).unwrap();
+        assert_eq!(render_page(&doc, page, &opts).unwrap(), expected);
     }
 
     #[test]
@@ -14716,6 +15020,7 @@ mod culling_tests {
             flags: Flags::from_options(&opts),
             symbols: &[],
             preview: None,
+            bitmap_override: None,
             bounds: None,
             origin: (0, 0),
             cancel: None,
@@ -15046,6 +15351,7 @@ mod band_tests {
             flags: Flags::from_options(&opts),
             symbols: &doc.symbols,
             preview: None,
+            bitmap_override: None,
             bounds: None,
             origin: (0, 0),
             cancel: None,
@@ -15249,6 +15555,7 @@ mod band_tests {
             flags: Flags::from_options(&opts),
             symbols: &doc.symbols,
             preview: None,
+            bitmap_override: None,
             bounds: None,
             origin: (0, 0),
             cancel: None,

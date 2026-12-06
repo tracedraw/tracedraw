@@ -556,6 +556,46 @@ fn made_once(
     img
 }
 
+pub(super) fn decode_adjustment_mask(
+    png: &[u8],
+    level: u32,
+    properties: tracedraw_core::BitmapMaskProperties,
+) -> Option<Arc<Pixmap>> {
+    if !properties.enabled || properties.density == 0 {
+        static FULL: OnceLock<Option<Arc<Pixmap>>> = OnceLock::new();
+        return FULL.get_or_init(|| {
+            let mut image = Pixmap::new(1, 1)?;
+            image.data_mut().fill(255);
+            Some(Arc::new(image))
+        }).clone();
+    }
+    let budget = budget();
+    let level = level.min(MAX_LEVEL);
+    let radius = (f64::from(properties.feather) / f64::from(1_u32 << level)).round() as i32;
+    let mut hash = std::collections::hash_map::DefaultHasher::new();
+    ("bitmap adjustment mask", fingerprint(png), level, properties).hash(&mut hash);
+    made_once(hash.finish(), budget, || {
+        let image = decode_level_in(png, level, budget)?;
+        let alphas = image.pixels().iter().map(|pixel| pixel.alpha());
+        let mut output = Pixmap::new(image.width(), image.height())?;
+        let pixels = output.data_mut().chunks_exact_mut(4);
+        if radius > 0 && (image.width() > 1 || image.height() > 1) {
+            for (alpha, pixel) in alphas.zip(pixels) {
+                pixel.fill(alpha);
+            }
+            crate::box_blur(&mut output, radius);
+            for pixel in output.data_mut().chunks_exact_mut(4) {
+                pixel.fill(properties.alpha(pixel[3]));
+            }
+        } else {
+            for (alpha, pixel) in alphas.zip(pixels) {
+                pixel.fill(properties.alpha(alpha));
+            }
+        }
+        Some(Arc::new(output))
+    })
+}
+
 /// Deepest reduced level kept: 1/4096 of the picture's sides.
 pub(crate) const MAX_LEVEL: u32 = 12;
 

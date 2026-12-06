@@ -377,20 +377,21 @@ impl App {
         }
         let mut metadata = self.doc().metadata.clone();
         metadata.multipage_pages = range.to_string();
+        let page = metadata
+            .multipage_page_indices(count)
+            .filter(|chosen| !chosen.contains(&self.page_index()))
+            .and_then(|chosen| chosen.first().copied())
+            .and_then(|i| self.doc().pages.get(i).map(|page| page.id));
+        if page.is_some() {
+            self.finish_bitmap_page_edit();
+        }
         self.run(tracedraw_core::Command::SetMetadata { metadata });
         // The current page among the chosen ones, so they show together.
-        if let Some(chosen) = self.doc().metadata.multipage_page_indices(count) {
-            if !chosen.contains(&self.page_index()) {
-                if let Some(id) = chosen
-                    .first()
-                    .and_then(|i| self.doc().pages.get(*i))
-                    .map(|p| p.id)
-                {
-                    self.page = id;
-                    self.selection.clear();
-                    self.selected_layers.clear();
-                }
-            }
+        if let Some(page) = page {
+            self.page = page;
+            self.selection.clear();
+            self.selected_layers.clear();
+            self.ensure_bitmap_editor();
         }
         self.page_rasters.borrow_mut().clear();
         if self.multipage {
@@ -461,6 +462,12 @@ impl App {
     }
 
     pub fn multipage_activate(&mut self, page: PageId) {
+        self.multipage_activate_in_window(page, true);
+    }
+
+    /// Fitting a parked window may also set its page. That window does
+    /// not own the active pixel editing session.
+    pub(crate) fn multipage_activate_in_window(&mut self, page: PageId, active: bool) {
         if page == self.page {
             return;
         }
@@ -478,6 +485,9 @@ impl App {
             // shows while it is current; the page that was current stays
             // where it is on screen if it still shows, else the view fits.
             if self.multipage && self.doc().pages.iter().any(|p| p.id == page) {
+                if active {
+                    self.finish_bitmap_page_edit();
+                }
                 let before = self.page;
                 self.page = page;
                 self.swap_page_pictures(before, page);
@@ -491,12 +501,18 @@ impl App {
                 self.selection.clear();
                 self.focus.clear();
                 self.keep_picked_master_layer(index);
+                if active {
+                    self.ensure_bitmap_editor();
+                }
             }
             if restricted {
                 self.sync_layer_ranges(None);
             }
             return;
         };
+        if active {
+            self.finish_bitmap_page_edit();
+        }
         self.view.origin = self
             .view
             .to_screen(tracedraw_core::geometry::Point::new(r.x0, r.y0));
@@ -508,6 +524,9 @@ impl App {
         self.keep_picked_master_layer(index);
         if restricted {
             self.sync_layer_ranges(None);
+        }
+        if active {
+            self.ensure_bitmap_editor();
         }
     }
 
@@ -624,7 +643,10 @@ impl App {
         // page of their spread, or on a page of another spread, are that
         // page's. Since objects selected across the spine go back to
         // their page (#3817), this is how one goes to another page.
-        if !self.multipage || self.selection.is_empty() {
+        if !self.multipage
+            || self.selection.is_empty()
+            || self.bitmap_selection_is_locked(crate::bitmap_layer_locks::Lock::Page)
+        {
             return None;
         }
         let middle = self.selection_bounds()?.center() + total;
@@ -1068,7 +1090,12 @@ pub fn draw_other_papers(app: &App, painter: &Painter, rect: ERect) {
         }
     }
     for paper in &papers {
-        painter.rect_filled(*paper, 0.0, crate::theme::Tokens::PAGE);
+        crate::canvas::paint_page_paper(
+            app,
+            painter,
+            *paper,
+            crate::pixel_channel_view::BitmapChannel::Rgb,
+        );
     }
 }
 
@@ -1152,6 +1179,10 @@ pub fn draw_other_pages(
             let clip = area.intersect(rect);
             if clip.width() >= 1.0 && clip.height() >= 1.0 {
                 raster.follows_zoom = true;
+                raster.set_bitmap_channel(
+                    (app.editor == crate::app::EditorKind::Bitmap)
+                        .then_some(crate::pixel_channel_view::BitmapChannel::Rgb),
+                );
                 raster.defer = rendered && started.elapsed().as_secs_f64() > RENDER_BUDGET;
                 // A render on its thread takes the drawing shared by all
                 // the pages, copied once a change (the browser build draws
@@ -1182,7 +1213,7 @@ pub fn draw_other_pages(
                     app.engine.revision(),
                     app.wireframe,
                     app.simulate_overprints,
-                    app.rasterize_complex_effects,
+                    app.canvas_complex_effects(),
                     app.proof_colors,
                     None,
                     None,

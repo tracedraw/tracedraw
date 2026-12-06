@@ -60,6 +60,34 @@ l'[[newdoc.intent]]. Ils démarrent sur sRVB, le profil CMJN intégré, des
 niveaux de gris avec 20 % d'engraissement et colorimétrie relative. Voir
 [Gestion des couleurs](../color/color-management.md).
 
+## Taille de page dans un document bitmap {#bitmap-page-size}
+
+Choisissez [[pixel.menu.image > menu.layout.page_size]] pour modifier les
+limites de la page active. Comparez la taille actuelle et la nouvelle
+taille. Saisissez les dimensions en pixels, en pourcentage ou en unités
+physiques. Le mode relatif permet d’ajouter ou de soustraire des valeurs.
+Le point d’ancrage est au centre par défaut.
+Choisissez un bord ou un coin pour que le contenu reste aligné sur cette
+partie de la page.
+
+Le document conserve sa résolution et les calques gardent leurs pixels
+et leur échelle. En présence d’un calque d’arrière-plan, la couleur
+d’extension remplit l’espace ajouté sous le contenu. Sans ce calque, cet
+espace est transparent. Le contenu hors des nouvelles limites reste visible
+dans l’espace de travail lorsque le masque de page est désactivé.
+
+## Taille d’image dans un document bitmap {#bitmap-image-size}
+
+Choisissez [[pixel.menu.image > bitmap.image_size.title]] pour modifier
+les dimensions en pixels, la taille physique ou la résolution du
+document. La boîte de dialogue indique la taille estimée de l’image. La
+résolution s’exprime en pixels par pouce ou par centimètre. La page active
+détermine les facteurs d’échelle de toutes les
+pages et de leurs calques. Lorsque [[dialog.resample]] est activé, les
+calques pixellisés sont rééchantillonnés si leurs dimensions en pixels
+changent. Désactivez cette option pour conserver les pixels d’origine
+lorsque vous modifiez la taille physique et la résolution d’impression.
+
 ## Ignorer la boîte de dialogue {#skip}
 
 Cochez [[newdoc.dont_show]] pour créer de nouveaux dessins tout de suite, avec

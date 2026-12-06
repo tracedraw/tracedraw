@@ -11,6 +11,7 @@
 
 use image::{Rgba, RgbaImage};
 use serde::{Deserialize, Serialize};
+use std::borrow::Cow;
 use tracedraw_core::live::MergeMode;
 
 /// A shadow cast by the layer (behind it) or into it (inside its edge).
@@ -269,6 +270,69 @@ impl Default for GradientOverlay {
     }
 }
 
+/// Soft bands made by comparing opposite shifts of the layer's alpha.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Satin {
+    pub on: bool,
+    pub color: [u8; 3],
+    pub opacity: f32,
+    pub merge: MergeMode,
+    pub angle: f32,
+    pub distance: f32,
+    pub size: f32,
+    pub invert: bool,
+}
+
+impl Default for Satin {
+    fn default() -> Self {
+        Self {
+            on: false,
+            color: [0, 0, 0],
+            opacity: 0.5,
+            merge: MergeMode::Multiply,
+            angle: 30.0,
+            distance: 11.0,
+            size: 14.0,
+            invert: false,
+        }
+    }
+}
+
+/// A two-color checker pattern anchored to the picture's pixels.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct PatternOverlay {
+    pub on: bool,
+    pub first: [u8; 4],
+    pub second: [u8; 4],
+    pub tile: u32,
+    pub opacity: f32,
+    pub merge: MergeMode,
+}
+
+impl Default for PatternOverlay {
+    fn default() -> Self {
+        Self {
+            on: false,
+            first: [64, 64, 64, 255],
+            second: [224, 224, 224, 255],
+            tile: 32,
+            opacity: 1.0,
+            merge: MergeMode::Normal,
+        }
+    }
+}
+
+pub(crate) fn checker_color(x: u32, y: u32, tile: u32, first: [u8; 4], second: [u8; 4]) -> [u8; 4] {
+    let tile = tile.max(1);
+    if (x / tile).is_multiple_of(2) == (y / tile).is_multiple_of(2) {
+        first
+    } else {
+        second
+    }
+}
+
 /// A layer's styles. All off by default.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -282,8 +346,10 @@ pub struct LayerStyle {
     pub outer_glow: Glow,
     pub color_overlay: ColorOverlay,
     pub gradient_overlay: GradientOverlay,
+    pub pattern_overlay: PatternOverlay,
     pub inner_glow: Glow,
     pub inner_shadow: Shadow,
+    pub satin: Satin,
     pub bevel: Bevel,
     pub stroke: Outline,
 }
@@ -305,8 +371,10 @@ impl Default for LayerStyle {
             outer_glow: Glow::default(),
             color_overlay: ColorOverlay::default(),
             gradient_overlay: GradientOverlay::default(),
+            pattern_overlay: PatternOverlay::default(),
             inner_glow,
             inner_shadow,
+            satin: Satin::default(),
             bevel: Bevel::default(),
             stroke: Outline::default(),
         }
@@ -321,8 +389,10 @@ impl LayerStyle {
                 || self.outer_glow.on
                 || self.color_overlay.on
                 || self.gradient_overlay.on
+                || self.pattern_overlay.on
                 || self.inner_glow.on
                 || self.inner_shadow.on
+                || self.satin.on
                 || self.bevel.on
                 || self.stroke.on
                 || self.fill_opacity < 1.0)
@@ -335,8 +405,10 @@ impl LayerStyle {
             self.outer_glow.on,
             self.color_overlay.on,
             self.gradient_overlay.on,
+            self.pattern_overlay.on,
             self.inner_glow.on,
             self.inner_shadow.on,
+            self.satin.on,
             self.bevel.on,
             self.stroke.on,
         ]
@@ -361,6 +433,9 @@ impl LayerStyle {
         if self.inner_glow.on {
             r = r.max(self.inner_glow.size);
         }
+        if self.satin.on {
+            r = r.max(satin_distance(self.satin) + satin_size(self.satin));
+        }
         if self.bevel.on {
             r = r.max(self.bevel.size + self.bevel.soften);
         }
@@ -368,6 +443,44 @@ impl LayerStyle {
             r = r.max(self.stroke.size);
         }
         (r.max(0.0).ceil() as u32).saturating_add(3).min(2000)
+    }
+
+    /// Whether a rear effect needs to see the lower layers to show its blend mode.
+    pub(crate) fn has_bitmap_rear_blends(&self) -> bool {
+        let mixes = |color: [u8; 3], merge| {
+            merge != MergeMode::Normal
+                && (merge != MergeMode::Multiply || color != [0; 3])
+                && (merge != MergeMode::Screen || color != [255; 3])
+        };
+        let shadow = self.drop_shadow;
+        let glow = self.outer_glow;
+        let stroke = self.stroke;
+        let bevel = self.bevel;
+        self.on
+            && ((shadow.on && shadow.opacity > 0.0 && mixes(shadow.color, shadow.merge))
+                || (glow.on && glow.opacity > 0.0 && mixes(glow.color, glow.merge))
+                || (stroke.on
+                    && stroke.opacity > 0.0
+                    && stroke.size > 0.0
+                    && stroke.at != StrokeAt::Inside
+                    && mixes(stroke.color, stroke.merge))
+                || (bevel.on
+                    && bevel.style != BevelStyle::Inner
+                    && ((bevel.shadow_opacity > 0.0 && bevel.shadow != [0; 3])
+                        || (bevel.highlight_opacity > 0.0 && bevel.highlight != [255; 3]))))
+    }
+
+    /// Transparent padding used by inner effects at the picture boundary.
+    pub(crate) fn bitmap_edge_padding(&self) -> u32 {
+        let inner = self.inner_shadow.on
+            || self.inner_glow.on
+            || self.bevel.on
+            || (self.stroke.on && self.stroke.at != StrokeAt::Outside);
+        if self.on && inner {
+            self.reach()
+        } else {
+            0
+        }
     }
 }
 
@@ -458,63 +571,128 @@ fn box_line(src: &[f32], out: &mut [f32], r: usize) {
     }
 }
 
-/// A blur of about `size` pixels' reach (three box passes each way),
-/// the plane's edges carried on.
-pub fn blur(plane: &[f32], w: usize, h: usize, size: f32) -> Vec<f32> {
-    let r = (size / 3.0).round() as usize;
-    if r == 0 || w == 0 || h == 0 {
-        return plane.to_vec();
+/// Blur the supplied plane in place, extending its edges in each box pass.
+fn blur<const BITMAP: bool>(mut plane: Vec<f32>, w: usize, h: usize, size: f32) -> Vec<f32> {
+    let radii = if BITMAP {
+        // Distribute the integral radius so every pixel of reach is accounted for.
+        let radius = size.clamp(0.0, 2000.0).round() as usize;
+        [radius / 3, (radius + 1) / 3, radius.div_ceil(3)]
+    } else {
+        [(size / 3.0).round() as usize; 3]
+    };
+    if radii[2] == 0 || w == 0 || h == 0 {
+        return plane;
     }
-    let mut a = plane.to_vec();
     let mut line = vec![0.0f32; w.max(h)];
     let mut out = vec![0.0f32; w.max(h)];
-    for _ in 0..3 {
-        for y in 0..h {
-            box_line(&a[y * w..y * w + w], &mut out[..w], r);
-            a[y * w..y * w + w].copy_from_slice(&out[..w]);
+    for r in radii.into_iter().filter(|&radius| radius > 0) {
+        for row in plane.chunks_exact_mut(w) {
+            box_line(row, &mut out[..w], r);
+            row.copy_from_slice(&out[..w]);
         }
         for x in 0..w {
             for y in 0..h {
-                line[y] = a[y * w + x];
+                line[y] = plane[y * w + x];
             }
             box_line(&line[..h], &mut out[..h], r);
             for y in 0..h {
-                a[y * w + x] = out[y];
+                plane[y * w + x] = out[y];
             }
         }
     }
-    a
+    plane
+}
+
+/// Two separable box passes with fractional weights at the ends of each box.
+fn bitmap_smooth(mut plane: Vec<f32>, width: usize, height: usize, size: f32) -> Vec<f32> {
+    let size = size.clamp(0.0, 2000.0);
+    // A one-pixel glow still reaches its nearest neighbors.
+    let radius = if size < 2.0 {
+        size * 0.25
+    } else {
+        (size - 1.0) * 0.5
+    };
+    if radius == 0.0 || width == 0 || height == 0 {
+        return plane;
+    }
+    let whole = radius.floor() as isize;
+    let tail = radius.fract();
+    let scale = (2.0 * radius + 1.0).recip();
+    let mut sums = vec![0.0; width];
+    let mut rows = vec![0.0; plane.len()];
+    let clamp_y = |y: isize| y.clamp(0, height as isize - 1) as usize * width;
+    for _ in 0..2 {
+        for (src, dst) in plane.chunks_exact(width).zip(rows.chunks_exact_mut(width)) {
+            let at = |x: isize| src[x.clamp(0, width as isize - 1) as usize];
+            let mut sum: f32 = (-whole..=whole).map(at).sum();
+            for (x, value) in dst.iter_mut().enumerate() {
+                let x = x as isize;
+                let next = at(x + whole + 1);
+                *value = (sum + tail * (at(x - whole - 1) + next)) * scale;
+                sum += next - at(x - whole);
+            }
+        }
+        sums.fill(0.0);
+        for y in -whole..=whole {
+            let start = clamp_y(y);
+            for (sum, value) in sums.iter_mut().zip(&rows[start..start + width]) {
+                *sum += value;
+            }
+        }
+        for (y, dst) in plane.chunks_exact_mut(width).enumerate() {
+            let y = y as isize;
+            let before = clamp_y(y - whole - 1);
+            let remove = clamp_y(y - whole);
+            let add = clamp_y(y + whole + 1);
+            for (x, (value, sum)) in dst.iter_mut().zip(&mut sums).enumerate() {
+                let next = rows[add + x];
+                *value = (*sum + tail * (rows[before + x] + next)) * scale;
+                *sum += next - rows[remove + x];
+            }
+        }
+    }
+    plane
 }
 
 /// The plane grown by `by` pixels (round), soft at its new edge.
-pub fn spread(alpha: &[f32], w: usize, h: usize, by: f32) -> Vec<f32> {
-    if by <= 0.0 {
-        return alpha.to_vec();
+fn spread<const BITMAP: bool>(mut alpha: Vec<f32>, w: usize, h: usize, by: f32) -> Vec<f32> {
+    if by > 0.0 {
+        let distance = distance_to(w, h, |i| {
+            if BITMAP {
+                alpha[i] > 0.0
+            } else {
+                alpha[i] >= 0.5
+            }
+        });
+        for (value, distance) in alpha.iter_mut().zip(distance) {
+            *value = value.max((by + 1.0 - distance).clamp(0.0, 1.0));
+        }
     }
-    let d = distance_to(w, h, |i| alpha[i] >= 0.5);
     alpha
-        .iter()
-        .zip(d)
-        .map(|(a, d)| a.max((by + 1.0 - d).clamp(0.0, 1.0)))
-        .collect()
+}
+
+fn bitmap_glow(alpha: Vec<f32>, w: usize, h: usize, glow: Glow) -> Vec<f32> {
+    let solid = (glow.size * glow.spread.clamp(0.0, 1.0)).round();
+    let extended = spread::<true>(alpha, w, h, solid);
+    bitmap_smooth(extended, w, h, glow.size - solid)
 }
 
 /// The plane moved by (dx, dy) pixels (whole pixels), clear where it
 /// comes in.
 fn shifted(p: &[f32], w: usize, h: usize, dx: i64, dy: i64, fill: f32) -> Vec<f32> {
     let mut out = vec![fill; p.len()];
-    for y in 0..h as i64 {
-        let sy = y - dy;
-        if sy < 0 || sy >= h as i64 {
-            continue;
-        }
-        for x in 0..w as i64 {
-            let sx = x - dx;
-            if sx < 0 || sx >= w as i64 {
-                continue;
-            }
-            out[(y as usize) * w + x as usize] = p[(sy as usize) * w + sx as usize];
-        }
+    if dx.unsigned_abs() >= w as u64 || dy.unsigned_abs() >= h as u64 {
+        return out;
+    }
+    let shift_x = dx.unsigned_abs() as usize;
+    let shift_y = dy.unsigned_abs() as usize;
+    let (from_x, to_x) = if dx < 0 { (shift_x, 0) } else { (0, shift_x) };
+    let (from_y, to_y) = if dy < 0 { (shift_y, 0) } else { (0, shift_y) };
+    let count = w - shift_x;
+    for y in 0..h - shift_y {
+        let from = (from_y + y) * w + from_x;
+        let to = (to_y + y) * w + to_x;
+        out[to..to + count].copy_from_slice(&p[from..from + count]);
     }
     out
 }
@@ -527,10 +705,20 @@ fn fall(angle: f32, d: f32) -> (i64, i64) {
 
 /// A shadow's or glow's soft shape from `alpha`: spread solid, then the
 /// rest of the size blurred.
-fn soft(alpha: &[f32], w: usize, h: usize, size: f32, spread_share: f32) -> Vec<f32> {
+fn soft<const BITMAP: bool>(
+    alpha: Vec<f32>,
+    w: usize,
+    h: usize,
+    size: f32,
+    spread_share: f32,
+) -> Vec<f32> {
     let s = spread_share.clamp(0.0, 1.0);
-    let grown = spread(alpha, w, h, size * s);
-    blur(&grown, w, h, size * (1.0 - s))
+    blur::<BITMAP>(
+        spread::<BITMAP>(alpha, w, h, size * s),
+        w,
+        h,
+        size * (1.0 - s),
+    )
 }
 
 // ---------------------------------------------------------------------
@@ -567,6 +755,148 @@ fn put(target: &mut tiny_skia::Pixmap, img: &RgbaImage, merge: MergeMode) {
 /// so pass a part with [`LayerStyle::reach`] pixels of room round what
 /// is to be seen.
 pub fn render(src: &RgbaImage, style: &LayerStyle) -> RgbaImage {
+    render_at(src, style, (0, 0))
+}
+
+/// Render a region at its offset within the picture so patterns stay aligned.
+pub(crate) fn render_at(src: &RgbaImage, style: &LayerStyle, origin: (u32, u32)) -> RgbaImage {
+    render_legacy(src, style, origin, (0, 0))
+}
+
+pub(crate) type BitmapStylePasses = (Vec<(MergeMode, tiny_skia::Pixmap)>, tiny_skia::Pixmap);
+
+/// Render a whole bitmap and retain its rear effects when they blend with lower layers.
+pub(crate) fn render_bitmap_with_passes(
+    src: &RgbaImage,
+    style: &LayerStyle,
+) -> (RgbaImage, Option<BitmapStylePasses>) {
+    let (width, height) = src.dimensions();
+    if !style.shows() {
+        return (src.clone(), None);
+    }
+    if !style.has_bitmap_rear_blends() {
+        let (styled, (left, top)) = render_bitmap_at(src, style, (0, 0), (width, height));
+        let image = if styled.dimensions() == (width, height) {
+            styled
+        } else {
+            image::imageops::crop_imm(&styled, left, top, width, height).to_image()
+        };
+        return (image, None);
+    }
+    let (pixels, (left, top)) = bitmap_source_with_padding(src, style, (0, 0), (width, height));
+    let (Some(rect), Some(mut out)) = (
+        tiny_skia::IntRect::from_xywh(left as i32, top as i32, width, height),
+        tiny_skia::Pixmap::new(width, height),
+    ) else {
+        return (src.clone(), None);
+    };
+    let mut behind = Vec::new();
+    let Some(content) = render_bitmap_parts(
+        &pixels,
+        style,
+        (0, 0),
+        (left, top),
+        &mut BitmapRear::Capture(&mut behind),
+    ) else {
+        return (src.clone(), None);
+    };
+    let crop = |pixmap: tiny_skia::Pixmap| {
+        if pixmap.width() == width && pixmap.height() == height {
+            Some(pixmap)
+        } else {
+            pixmap.clone_rect(rect)
+        }
+    };
+    let Some(content) = crop(content) else {
+        return (src.clone(), None);
+    };
+    let behind: Vec<_> = behind
+        .into_iter()
+        .filter_map(|(merge, pixels)| crop(pixels).map(|pixels| (merge, pixels)))
+        .collect();
+    for (merge, pixels) in &behind {
+        tracedraw_render::composite_layer(&mut out, pixels, (0, 0), *merge);
+    }
+    tracedraw_render::composite_layer(&mut out, &content, (0, 0), MergeMode::Normal);
+    let passes = (!behind.is_empty()).then_some((behind, content));
+    (from_pixmap(&out), passes)
+}
+
+pub(crate) fn render_bitmap_at(
+    src: &RgbaImage,
+    style: &LayerStyle,
+    origin: (u32, u32),
+    image_size: (u32, u32),
+) -> (RgbaImage, (u32, u32)) {
+    let (src, offset) = bitmap_source_with_padding(src, style, origin, image_size);
+    if !style.shows() {
+        return (src.into_owned(), offset);
+    }
+    let Some(mut out) = tiny_skia::Pixmap::new(src.width(), src.height()) else {
+        return (src.into_owned(), offset);
+    };
+    let Some(front) = render_bitmap_parts(
+        &src,
+        style,
+        origin,
+        offset,
+        &mut BitmapRear::Flatten(&mut out),
+    ) else {
+        return (src.into_owned(), offset);
+    };
+    tracedraw_render::composite_layer(&mut out, &front, (0, 0), MergeMode::Normal);
+    (from_pixmap(&out), offset)
+}
+
+/// Give inner effects a transparent border at the actual image edges, even when
+/// the bitmap is fully opaque. Rectangles cut from the interior need no border.
+fn bitmap_source_with_padding<'a>(
+    src: &'a RgbaImage,
+    style: &LayerStyle,
+    origin: (u32, u32),
+    image_size: (u32, u32),
+) -> (Cow<'a, RgbaImage>, (u32, u32)) {
+    let pad = style.bitmap_edge_padding();
+    if pad == 0 {
+        return (Cow::Borrowed(src), (0, 0));
+    }
+    let (width, height) = src.dimensions();
+    let edge = |at_edge| if at_edge { pad } else { 0 };
+    let left = edge(origin.0 == 0);
+    let top = edge(origin.1 == 0);
+    let right = edge(origin.0 + width == image_size.0);
+    let bottom = edge(origin.1 + height == image_size.1);
+    if left + top + right + bottom == 0 {
+        return (Cow::Borrowed(src), (0, 0));
+    }
+    let mut padded = RgbaImage::new(width + left + right, height + top + bottom);
+    image::imageops::replace(&mut padded, src, i64::from(left), i64::from(top));
+    (Cow::Owned(padded), (left, top))
+}
+
+enum BitmapRear<'a> {
+    Flatten(&'a mut tiny_skia::Pixmap),
+    Capture(&'a mut Vec<(MergeMode, tiny_skia::Pixmap)>),
+}
+
+impl BitmapRear<'_> {
+    fn paint(&mut self, layer: Option<tiny_skia::Pixmap>, merge: MergeMode) {
+        let Some(layer) = layer else { return };
+        match self {
+            Self::Flatten(target) => {
+                tracedraw_render::composite_layer(target, &layer, (0, 0), merge)
+            }
+            Self::Capture(passes) => passes.push((merge, layer)),
+        }
+    }
+}
+
+fn render_legacy(
+    src: &RgbaImage,
+    style: &LayerStyle,
+    origin: (u32, u32),
+    padding: (u32, u32),
+) -> RgbaImage {
     if !style.shows() {
         return src.clone();
     }
@@ -583,30 +913,45 @@ pub fn render(src: &RgbaImage, style: &LayerStyle) -> RgbaImage {
     let ds = style.drop_shadow;
     if ds.on && ds.opacity > 0.0 {
         let (dx, dy) = fall(ds.angle, ds.distance);
-        let s = soft(&shifted(&alpha, w, h, dx, dy, 0.0), w, h, ds.size, ds.spread);
+        let s = soft::<false>(shifted(&alpha, w, h, dx, dy, 0.0), w, h, ds.size, ds.spread);
         put(&mut out, &colored(w, h, ds.color, &s, ds.opacity), ds.merge);
     }
     let og = style.outer_glow;
     if og.on && og.opacity > 0.0 {
-        let s = soft(&alpha, w, h, og.size, og.spread);
+        let s = soft::<false>(alpha.clone(), w, h, og.size, og.spread);
         put(&mut out, &colored(w, h, og.color, &s, og.opacity), og.merge);
     }
     // The layer's own pixels, coloured over by the overlays.
     let mut content = src.clone();
     let co = style.color_overlay;
     let go = style.gradient_overlay;
-    if co.on || go.on {
+    let po = style.pattern_overlay;
+    let satin = style.satin;
+    if co.on || go.on || po.on || satin.on {
         if let Some(mut pm) = to_pixmap(src) {
+            if satin.on && satin.opacity > 0.0 {
+                let cover = satin_cover::<false>(&alpha, w, h, satin);
+                put(
+                    &mut pm,
+                    &colored(w, h, satin.color, &cover, satin.opacity),
+                    satin.merge,
+                );
+            }
             if go.on {
-                let g = gradient_picture(src, &go);
+                let g = gradient_picture::<false>(src, &go);
                 put(&mut pm, &g, go.merge);
             }
             if co.on {
-                let mut c = RgbaImage::from_pixel(wu, hu, Rgba([co.color[0], co.color[1], co.color[2], 0]));
+                let mut c =
+                    RgbaImage::from_pixel(wu, hu, Rgba([co.color[0], co.color[1], co.color[2], 0]));
                 for (q, a) in c.pixels_mut().zip(&alpha) {
                     q[3] = (a * co.opacity.clamp(0.0, 1.0) * 255.0).round() as u8;
                 }
                 put(&mut pm, &c, co.merge);
+            }
+            if po.on && po.opacity > 0.0 {
+                let pattern = pattern_picture::<false>(src, po, origin, padding);
+                put(&mut pm, &pattern, po.merge);
             }
             content = from_pixmap(&pm);
             // The overlays keep the layer's see-through as it was.
@@ -626,76 +971,443 @@ pub fn render(src: &RgbaImage, style: &LayerStyle) -> RgbaImage {
     let ig = style.inner_glow;
     if ig.on && ig.opacity > 0.0 {
         let outside: Vec<f32> = alpha.iter().map(|a| 1.0 - a).collect();
-        let edge = soft(&outside, w, h, ig.size, ig.spread);
+        let edge = soft::<false>(outside, w, h, ig.size, ig.spread);
         let cover: Vec<f32> = match ig.source {
             GlowSource::Edge => edge.iter().zip(&alpha).map(|(e, a)| e * a).collect(),
-            GlowSource::Center => edge.iter().zip(&alpha).map(|(e, a)| (1.0 - e) * a).collect(),
+            GlowSource::Center => edge
+                .iter()
+                .zip(&alpha)
+                .map(|(e, a)| (1.0 - e) * a)
+                .collect(),
         };
-        put(&mut out, &colored(w, h, ig.color, &cover, ig.opacity), ig.merge);
+        put(
+            &mut out,
+            &colored(w, h, ig.color, &cover, ig.opacity),
+            ig.merge,
+        );
     }
     let is = style.inner_shadow;
     if is.on && is.opacity > 0.0 {
         let (dx, dy) = fall(is.angle, is.distance);
         let outside: Vec<f32> = alpha.iter().map(|a| 1.0 - a).collect();
-        let s = soft(&shifted(&outside, w, h, dx, dy, 1.0), w, h, is.size, is.spread);
+        let s = soft::<false>(
+            shifted(&outside, w, h, dx, dy, 1.0),
+            w,
+            h,
+            is.size,
+            is.spread,
+        );
         let cover: Vec<f32> = s.iter().zip(&alpha).map(|(s, a)| s * a).collect();
-        put(&mut out, &colored(w, h, is.color, &cover, is.opacity), is.merge);
+        put(
+            &mut out,
+            &colored(w, h, is.color, &cover, is.opacity),
+            is.merge,
+        );
     }
     if style.bevel.on {
-        let (light, dark) = bevel_shading(&alpha, w, h, &style.bevel);
+        let (light, dark) = bevel_shading::<false>(&alpha, w, h, &style.bevel);
         let b = style.bevel;
-        put(&mut out, &colored(w, h, b.shadow, &dark, b.shadow_opacity), MergeMode::Multiply);
-        put(&mut out, &colored(w, h, b.highlight, &light, b.highlight_opacity), MergeMode::Screen);
+        put(
+            &mut out,
+            &colored(w, h, b.shadow, &dark, b.shadow_opacity),
+            MergeMode::Multiply,
+        );
+        put(
+            &mut out,
+            &colored(w, h, b.highlight, &light, b.highlight_opacity),
+            MergeMode::Screen,
+        );
     }
     let st = style.stroke;
     if st.on && st.size > 0.0 && st.opacity > 0.0 {
         let cover = stroke_cover(&alpha, w, h, st.size, st.at);
-        put(&mut out, &colored(w, h, st.color, &cover, st.opacity), st.merge);
+        put(
+            &mut out,
+            &colored(w, h, st.color, &cover, st.opacity),
+            st.merge,
+        );
     }
     from_pixmap(&out)
+}
+
+/// When Fill fades, knock the exterior effect out of the content's shape.
+fn exterior_cover(coverage: Vec<f32>, alpha: &[f32], fill: f32) -> impl Iterator<Item = f32> + '_ {
+    let faded = 1.0 - fill.clamp(0.0, 1.0);
+    coverage
+        .into_iter()
+        .zip(alpha)
+        .map(move |(cover, a)| cover * (1.0 - a * faded))
+}
+
+/// Paint one color through a coverage plane into a premultiplied bitmap.
+fn bitmap_color(
+    (width, height): (u32, u32),
+    rgb: [u8; 3],
+    cover: impl IntoIterator<Item = f32>,
+    opacity: f32,
+) -> Option<tiny_skia::Pixmap> {
+    if opacity <= 0.0 {
+        return None;
+    }
+    let mut layer = tiny_skia::Pixmap::new(width, height)?;
+    let colors: [_; 256] = std::array::from_fn(|alpha| {
+        tiny_skia::ColorU8::from_rgba(rgb[0], rgb[1], rgb[2], alpha as u8).premultiply()
+    });
+    for (pixel, coverage) in layer.pixels_mut().iter_mut().zip(cover) {
+        let alpha = ((coverage * opacity).clamp(0.0, 1.0) * 255.0).round() as u8;
+        *pixel = colors[usize::from(alpha)];
+    }
+    Some(layer)
+}
+
+fn put_bitmap_color(
+    target: &mut tiny_skia::Pixmap,
+    rgb: [u8; 3],
+    cover: impl IntoIterator<Item = f32>,
+    opacity: f32,
+    merge: MergeMode,
+) {
+    let dimensions = (target.width(), target.height());
+    BitmapRear::Flatten(target).paint(bitmap_color(dimensions, rgb, cover, opacity), merge);
+}
+
+fn put_bitmap_side(
+    target: &mut tiny_skia::Pixmap,
+    rgb: [u8; 3],
+    cover: &[f32],
+    silhouette: &[f32],
+    inside: bool,
+    opacity: f32,
+    merge: MergeMode,
+) {
+    put_bitmap_color(
+        target,
+        rgb,
+        bitmap_side(cover, silhouette, inside),
+        opacity,
+        merge,
+    );
+}
+
+fn bitmap_side<'a>(
+    cover: &'a [f32],
+    silhouette: &'a [f32],
+    inside: bool,
+) -> impl Iterator<Item = f32> + 'a {
+    cover.iter().zip(silhouette).map(
+        move |(&value, &a)| {
+            if (a > 0.0) == inside {
+                value
+            } else {
+                0.0
+            }
+        },
+    )
+}
+
+fn render_bitmap_parts(
+    src: &RgbaImage,
+    style: &LayerStyle,
+    origin: (u32, u32),
+    padding: (u32, u32),
+    rear: &mut BitmapRear<'_>,
+) -> Option<tiny_skia::Pixmap> {
+    let dimensions = src.dimensions();
+    let (w, h) = (dimensions.0 as usize, dimensions.1 as usize);
+    if w == 0 || h == 0 {
+        return None;
+    }
+    let mut silhouette: Vec<f32> = src.pixels().map(|q| q[3] as f32 / 255.0).collect();
+    let shadow = style.drop_shadow;
+    if shadow.on && shadow.opacity > 0.0 {
+        let (dx, dy) = fall(shadow.angle, shadow.distance);
+        let shade = soft::<true>(
+            shifted(&silhouette, w, h, dx, dy, 0.0),
+            w,
+            h,
+            shadow.size,
+            shadow.spread,
+        );
+        let cover = exterior_cover(shade, &silhouette, style.fill_opacity);
+        rear.paint(
+            bitmap_color(dimensions, shadow.color, cover, shadow.opacity),
+            shadow.merge,
+        );
+    }
+    let glow = style.outer_glow;
+    if glow.on && glow.opacity > 0.0 {
+        let shade = bitmap_glow(silhouette.clone(), w, h, glow);
+        let cover = shade.into_iter().zip(&silhouette).map(|(cover, alpha)| {
+            if *alpha == 0.0 {
+                (cover * 2.0).clamp(0.0, 1.0)
+            } else {
+                0.0
+            }
+        });
+        rear.paint(
+            bitmap_color(dimensions, glow.color, cover, glow.opacity),
+            glow.merge,
+        );
+    }
+
+    // Measure the shape independently of its opacity and apply the actual
+    // alpha to the finished interior once. This preserves soft pixels while
+    // letting fill opacity hide the fill without hiding its effects.
+    let stroke = style.stroke;
+    let bevel = style.bevel;
+    let fill = style.fill_opacity.clamp(0.0, 1.0);
+    let has_stroke = stroke.on && stroke.size > 0.0 && stroke.opacity > 0.0;
+    let has_bevel = bevel.on && (bevel.shadow_opacity > 0.0 || bevel.highlight_opacity > 0.0);
+    let has_interior = (style.satin.on && style.satin.opacity > 0.0)
+        || (style.gradient_overlay.on && style.gradient_overlay.opacity > 0.0)
+        || (style.color_overlay.on && style.color_overlay.opacity > 0.0)
+        || (style.pattern_overlay.on && style.pattern_overlay.opacity > 0.0)
+        || (style.inner_glow.on && style.inner_glow.opacity > 0.0)
+        || (style.inner_shadow.on && style.inner_shadow.opacity > 0.0)
+        || (has_bevel && bevel.style != BevelStyle::Outer)
+        || (has_stroke && stroke.at != StrokeAt::Outside);
+    if has_stroke || has_bevel || has_interior {
+        for coverage in &mut silhouette {
+            *coverage = f32::from(u8::from(*coverage > 0.0));
+        }
+    }
+    let bevel_cover = has_bevel.then(|| bitmap_bevel_shading(&silhouette, w, h, &bevel));
+    let stroke_cover = has_stroke.then(|| stroke_cover(&silhouette, w, h, stroke.size, stroke.at));
+    if let Some(cover) = stroke_cover
+        .as_ref()
+        .filter(|_| stroke.at != StrokeAt::Inside)
+    {
+        let outside = bitmap_side(cover, &silhouette, false);
+        rear.paint(
+            bitmap_color(dimensions, stroke.color, outside, stroke.opacity),
+            stroke.merge,
+        );
+    }
+    if let Some((light, dark)) = bevel_cover
+        .as_ref()
+        .filter(|_| bevel.style != BevelStyle::Inner)
+    {
+        let dark = bitmap_side(dark, &silhouette, false);
+        let light = bitmap_side(light, &silhouette, false);
+        rear.paint(
+            bitmap_color(dimensions, bevel.shadow, dark, bevel.shadow_opacity),
+            MergeMode::Multiply,
+        );
+        rear.paint(
+            bitmap_color(dimensions, bevel.highlight, light, bevel.highlight_opacity),
+            MergeMode::Screen,
+        );
+    }
+    if has_interior {
+        let mut content = tiny_skia::Pixmap::new(src.width(), src.height())?;
+        let fill_alpha = (fill * 255.0).round() as u8;
+        for (pixel, source) in content.pixels_mut().iter_mut().zip(src.pixels()) {
+            *pixel = tiny_skia::ColorU8::from_rgba(source[0], source[1], source[2], fill_alpha)
+                .premultiply();
+        }
+        put_bitmap_interior(&mut content, src, style, &silhouette, origin, padding);
+        if let Some(cover) = stroke_cover
+            .as_ref()
+            .filter(|_| stroke.at != StrokeAt::Outside)
+        {
+            put_bitmap_side(
+                &mut content,
+                stroke.color,
+                cover,
+                &silhouette,
+                true,
+                stroke.opacity,
+                stroke.merge,
+            );
+        }
+        if let Some((light, dark)) = bevel_cover
+            .as_ref()
+            .filter(|_| bevel.style != BevelStyle::Outer)
+        {
+            put_bitmap_bevel(&mut content, [light, dark], &silhouette, true, bevel);
+        }
+        for (pixel, source) in content.data_mut().chunks_exact_mut(4).zip(src.pixels()) {
+            let alpha = u16::from(source[3]);
+            if alpha != 255 {
+                for channel in pixel {
+                    *channel = ((u16::from(*channel) * alpha + 127) / 255) as u8;
+                }
+            }
+        }
+        Some(content)
+    } else {
+        crate::pixel_edit::rgba_to_pixmap(src, fill)
+    }
+}
+
+fn put_bitmap_bevel(
+    target: &mut tiny_skia::Pixmap,
+    [light, dark]: [&[f32]; 2],
+    silhouette: &[f32],
+    inside: bool,
+    bevel: Bevel,
+) {
+    put_bitmap_side(
+        target,
+        bevel.shadow,
+        dark,
+        silhouette,
+        inside,
+        bevel.shadow_opacity,
+        MergeMode::Multiply,
+    );
+    put_bitmap_side(
+        target,
+        bevel.highlight,
+        light,
+        silhouette,
+        inside,
+        bevel.highlight_opacity,
+        MergeMode::Screen,
+    );
+}
+
+fn put_bitmap_interior(
+    content: &mut tiny_skia::Pixmap,
+    src: &RgbaImage,
+    style: &LayerStyle,
+    silhouette: &[f32],
+    origin: (u32, u32),
+    padding: (u32, u32),
+) {
+    let (w, h) = (src.width() as usize, src.height() as usize);
+    let pattern = style.pattern_overlay;
+    if pattern.on && pattern.opacity > 0.0 {
+        put(
+            content,
+            &pattern_picture::<true>(src, pattern, origin, padding),
+            pattern.merge,
+        );
+    }
+    let gradient = style.gradient_overlay;
+    if gradient.on && gradient.opacity > 0.0 {
+        put(
+            content,
+            &gradient_picture::<true>(src, &gradient),
+            gradient.merge,
+        );
+    }
+    let color = style.color_overlay;
+    if color.on && color.opacity > 0.0 {
+        put_bitmap_color(
+            content,
+            color.color,
+            silhouette.iter().copied(),
+            color.opacity.clamp(0.0, 1.0),
+            color.merge,
+        );
+    }
+    let satin = style.satin;
+    if satin.on && satin.opacity > 0.0 {
+        let cover = satin_cover::<true>(silhouette, w, h, satin);
+        put_bitmap_color(content, satin.color, cover, satin.opacity, satin.merge);
+    }
+    let glow = style.inner_glow;
+    if glow.on && glow.opacity > 0.0 {
+        let outside = silhouette.iter().map(|a| 1.0 - a).collect();
+        let edge = bitmap_glow(outside, w, h, glow);
+        let cover = edge.into_iter().map(|value| {
+            let intensity = match glow.source {
+                GlowSource::Edge => value,
+                GlowSource::Center => 1.0 - value,
+            };
+            (intensity * 2.0).clamp(0.0, 1.0)
+        });
+        put_bitmap_color(content, glow.color, cover, glow.opacity, glow.merge);
+    }
+    let shadow = style.inner_shadow;
+    if shadow.on && shadow.opacity > 0.0 {
+        let (dx, dy) = fall(shadow.angle, shadow.distance);
+        let outside: Vec<f32> = silhouette.iter().map(|a| 1.0 - a).collect();
+        let cover = soft::<true>(
+            shifted(&outside, w, h, dx, dy, 1.0),
+            w,
+            h,
+            shadow.size,
+            shadow.spread,
+        );
+        put_bitmap_color(content, shadow.color, cover, shadow.opacity, shadow.merge);
+    }
+}
+
+fn satin_distance(style: Satin) -> f32 {
+    style.distance.abs().min(250.0)
+}
+
+fn satin_size(style: Satin) -> f32 {
+    style.size.clamp(0.0, 250.0)
+}
+
+fn satin_cover<const BITMAP: bool>(
+    alpha: &[f32],
+    width: usize,
+    height: usize,
+    style: Satin,
+) -> Vec<f32> {
+    let (dx, dy) = fall(style.angle, satin_distance(style));
+    let mut difference = shifted(alpha, width, height, dx, dy, 0.0);
+    let opposite = shifted(alpha, width, height, -dx, -dy, 0.0);
+    for (value, opposite) in difference.iter_mut().zip(opposite) {
+        *value = (*value - opposite).abs();
+    }
+    let mut cover = blur::<BITMAP>(difference, width, height, satin_size(style));
+    for (value, alpha) in cover.iter_mut().zip(alpha) {
+        let shade = if style.invert { 1.0 - *value } else { *value };
+        *value = shade * alpha;
+    }
+    cover
 }
 
 /// How much an outline `size` pixels wide at `at` covers each pixel of a
 /// layer of see-through `alpha` (0 to 1).
 pub fn stroke_cover(alpha: &[f32], w: usize, h: usize, size: f32, at: StrokeAt) -> Vec<f32> {
-    let d_out = distance_to(w, h, |i| alpha[i] >= 0.5);
-    let d_in = distance_to(w, h, |i| alpha[i] < 0.5);
     let band = |d: f32, wide: f32| (wide + 1.0 - d).clamp(0.0, 1.0);
-    (0..w * h)
-        .map(|i| {
-            let a = alpha[i];
-            match at {
-                // Outside the edge only: as much as the layer leaves
-                // see-through.
-                StrokeAt::Outside => {
-                    if a >= 0.5 {
-                        1.0 - a
-                    } else {
-                        band(d_out[i], size)
-                    }
-                }
-                StrokeAt::Inside => {
-                    if a >= 0.5 {
-                        band(d_in[i], size) * a
-                    } else {
-                        0.0
-                    }
-                }
-                StrokeAt::Center => {
-                    let half = size / 2.0;
-                    if a >= 0.5 {
-                        band(d_in[i], half)
-                    } else {
-                        band(d_out[i], half)
-                    }
-                }
+    let mut coverage = match at {
+        StrokeAt::Inside => distance_to(w, h, |i| alpha[i] < 0.5),
+        StrokeAt::Outside | StrokeAt::Center => distance_to(w, h, |i| alpha[i] >= 0.5),
+    };
+    match at {
+        StrokeAt::Outside => {
+            // Outside the edge only: as much as the layer leaves see-through.
+            for (value, &a) in coverage.iter_mut().zip(alpha) {
+                *value = if a >= 0.5 {
+                    1.0 - a
+                } else {
+                    band(*value, size)
+                };
             }
-        })
-        .collect()
+        }
+        StrokeAt::Inside => {
+            for (value, &a) in coverage.iter_mut().zip(alpha) {
+                *value = if a >= 0.5 {
+                    band(*value, size) * a
+                } else {
+                    0.0
+                };
+            }
+        }
+        StrokeAt::Center => {
+            let d_in = distance_to(w, h, |i| alpha[i] < 0.5);
+            for ((value, &a), inside) in coverage.iter_mut().zip(alpha).zip(d_in) {
+                *value = band(if a >= 0.5 { inside } else { *value }, size / 2.0);
+            }
+        }
+    }
+    coverage
 }
 
 /// The light and the shade of a bevel on a layer of see-through `alpha`.
-fn bevel_shading(alpha: &[f32], w: usize, h: usize, b: &Bevel) -> (Vec<f32>, Vec<f32>) {
+fn bevel_shading<const BITMAP: bool>(
+    alpha: &[f32],
+    w: usize,
+    h: usize,
+    b: &Bevel,
+) -> (Vec<f32>, Vec<f32>) {
     let size = b.size.max(1.0);
     // The height: how far inside the edge each pixel is, up to the size
     // (outside the edge for an outer bevel), rounded by the softening.
@@ -725,7 +1437,8 @@ fn bevel_shading(alpha: &[f32], w: usize, h: usize, b: &Bevel) -> (Vec<f32>, Vec
             }
         })
         .collect();
-    let height = blur(&height, w, h, b.soften.max(1.0));
+    let soften = if BITMAP { b.soften } else { b.soften.max(1.0) };
+    let height = blur::<BITMAP>(height, w, h, soften);
     // Where the bevel shows.
     let shows = |i: usize| -> f32 {
         match b.style {
@@ -754,7 +1467,9 @@ fn bevel_shading(alpha: &[f32], w: usize, h: usize, b: &Bevel) -> (Vec<f32>, Vec
     let k = b.depth.clamp(0.1, 10.0) * size * if b.down { -1.0 } else { 1.0 };
     let mut lit = vec![0.0f32; w * h];
     let mut dark = vec![0.0f32; w * h];
-    let at = |x: i64, y: i64| height[(y.clamp(0, h as i64 - 1) as usize) * w + x.clamp(0, w as i64 - 1) as usize];
+    let at = |x: i64, y: i64| {
+        height[(y.clamp(0, h as i64 - 1) as usize) * w + x.clamp(0, w as i64 - 1) as usize]
+    };
     for y in 0..h {
         for x in 0..w {
             let i = y * w + x;
@@ -780,8 +1495,80 @@ fn bevel_shading(alpha: &[f32], w: usize, h: usize, b: &Bevel) -> (Vec<f32>, Vec
     (lit, dark)
 }
 
+/// Light the slope of a smoothed silhouette on each side of its edge.
+fn bitmap_bevel_shading(alpha: &[f32], w: usize, h: usize, bevel: &Bevel) -> (Vec<f32>, Vec<f32>) {
+    let two_sides = matches!(bevel.style, BevelStyle::Emboss | BevelStyle::Pillow);
+    let size = bevel.size.max(1.0) * if two_sides { 0.5 } else { 1.0 };
+    let height = bitmap_smooth(alpha.to_vec(), w, h, size + bevel.soften.max(0.0));
+    let (sin, cos) = bevel.angle.to_radians().sin_cos();
+    let (flat, sideways) = bevel.altitude.clamp(0.0, 90.0).to_radians().sin_cos();
+    let (lx, ly) = (cos * sideways, -sin * sideways);
+    let steepness = bevel.depth.clamp(0.1, 10.0) * size;
+    let highlight = (1.0 - flat).max(0.05).recip();
+    let shadow = flat.max(0.05).recip();
+    let mut lit = vec![0.0; alpha.len()];
+    let mut dark = vec![0.0; alpha.len()];
+    for (y, row) in height.chunks_exact(w).enumerate() {
+        let above = y.saturating_sub(1) * w;
+        let below = (y + 1).min(h - 1) * w;
+        for (x, _) in row.iter().enumerate() {
+            let index = y * w + x;
+            let inside = alpha[index] > 0.0;
+            let shows = match bevel.style {
+                BevelStyle::Inner => inside,
+                BevelStyle::Outer => !inside,
+                BevelStyle::Emboss | BevelStyle::Pillow => true,
+            };
+            if !shows {
+                continue;
+            }
+            let dx = row[(x + 1).min(w - 1)] - row[x.saturating_sub(1)];
+            let dy = height[below + x] - height[above + x];
+            if dx.abs() + dy.abs() < 1e-6 {
+                continue;
+            }
+            let pillow_outside = bevel.style == BevelStyle::Pillow && !inside;
+            let scale = if bevel.down ^ pillow_outside {
+                -steepness
+            } else {
+                steepness
+            };
+            let (nx, ny) = (-dx * scale, -dy * scale);
+            let dot = (nx * lx + ny * ly + flat) / (nx * nx + ny * ny + 1.0).sqrt();
+            lit[index] = ((dot - flat) * highlight).clamp(0.0, 1.0);
+            dark[index] = ((flat - dot) * shadow).clamp(0.0, 1.0);
+        }
+    }
+    (lit, dark)
+}
+
+fn pattern_picture<const BITMAP: bool>(
+    src: &RgbaImage,
+    po: PatternOverlay,
+    origin: (u32, u32),
+    padding: (u32, u32),
+) -> RgbaImage {
+    let opacity = po.opacity.clamp(0.0, 1.0);
+    RgbaImage::from_fn(src.width(), src.height(), |x, y| {
+        let mut color = checker_color(
+            origin.0 + x.saturating_sub(padding.0),
+            origin.1 + y.saturating_sub(padding.1),
+            po.tile,
+            po.first,
+            po.second,
+        );
+        let coverage = if BITMAP {
+            1.0
+        } else {
+            f32::from(src.get_pixel(x, y)[3]) / 255.0
+        };
+        color[3] = (f32::from(color[3]) * opacity * coverage).round() as u8;
+        Rgba(color)
+    })
+}
+
 /// The gradient overlay over the box of the layer's pixels.
-fn gradient_picture(src: &RgbaImage, g: &GradientOverlay) -> RgbaImage {
+fn gradient_picture<const BITMAP: bool>(src: &RgbaImage, g: &GradientOverlay) -> RgbaImage {
     let (w, h) = src.dimensions();
     // The box of what shows.
     let (mut x0, mut y0, mut x1, mut y1) = (w, h, 0u32, 0u32);
@@ -802,8 +1589,31 @@ fn gradient_picture(src: &RgbaImage, g: &GradientOverlay) -> RgbaImage {
     let (dx, dy) = (c, -s);
     // Half the box's extent along the direction.
     let half = (bw * dx.abs() + bh * dy.abs()) / 2.0 * g.scale.clamp(0.1, 1.5);
-    let radius = (bw.hypot(bh) / 2.0 * g.scale.clamp(0.1, 1.5)).max(1.0);
-    let (a, b) = if g.reverse { (g.to, g.from) } else { (g.from, g.to) };
+    let scale = g.scale.clamp(0.1, 1.5);
+    let radius = if BITMAP {
+        ((bw * dx).hypot(bh * dy) * scale / 2.0).max(f32::EPSILON)
+    } else {
+        (bw.hypot(bh) / 2.0 * scale).max(1.0)
+    };
+    let linear = (BITMAP && !g.radial).then(|| {
+        // The centerline reaches the bounds on whichever axis it meets first.
+        let span = (bw / dx.abs().max(1e-6)).min(bh / dy.abs().max(1e-6)) * scale;
+        let (ex, ey) = (dx * span / 2.0, dy * span / 2.0);
+        let snap = |p: f32| (p + 1e-4).floor();
+        let start = (snap(cx - ex), snap(cy - ey));
+        let (vx, vy) = (snap(cx + ex) - start.0, snap(cy + ey) - start.1);
+        let len_squared = vx * vx + vy * vy;
+        if len_squared > 0.0 {
+            (start, (vx / len_squared, vy / len_squared))
+        } else {
+            ((cx - ex, cy - ey), (dx / span, dy / span))
+        }
+    });
+    let (a, b) = if g.reverse {
+        (g.to, g.from)
+    } else {
+        (g.from, g.to)
+    };
     let mut out = RgbaImage::new(w, h);
     let op = g.opacity.clamp(0.0, 1.0);
     for (x, y, q) in out.enumerate_pixels_mut() {
@@ -814,11 +1624,14 @@ fn gradient_picture(src: &RgbaImage, g: &GradientOverlay) -> RgbaImage {
         let (px, py) = (x as f32 + 0.5 - cx, y as f32 + 0.5 - cy);
         let t = if g.radial {
             (px.hypot(py) / radius).clamp(0.0, 1.0)
+        } else if let Some(((ox, oy), (vx, vy))) = linear {
+            ((x as f32 - ox) * vx + (y as f32 - oy) * vy).clamp(0.0, 1.0)
         } else {
             ((px * dx + py * dy) / (2.0 * half.max(1.0)) + 0.5).clamp(0.0, 1.0)
         };
         let ch = |i: usize| (a[i] as f32 + (b[i] as f32 - a[i] as f32) * t).round() as u8;
-        let alpha = (ch(3) as f32 * op * sa as f32 / 255.0).round() as u8;
+        let coverage = if BITMAP { 255 } else { sa };
+        let alpha = (ch(3) as f32 * op * coverage as f32 / 255.0).round() as u8;
         *q = Rgba([ch(0), ch(1), ch(2), alpha]);
     }
     out
@@ -846,6 +1659,40 @@ mod tests {
         assert!((d[10 * w + 13] - 3.0).abs() < 1e-4);
         assert!((d[13 * w + 14] - 5.0).abs() < 1e-4);
         assert!((d[0] - (200.0f32).sqrt()).abs() < 1e-3);
+    }
+
+    #[test]
+    fn stroke_positions_preserve_soft_edge_coverage() {
+        let alpha = [0.0, 0.25, 0.5, 1.0, 1.0, 0.75, 0.0, 0.0];
+        for (position, expected) in [
+            (StrokeAt::Outside, [0.5, 1.0, 0.5, 0.0, 0.0, 0.25, 1.0, 0.5]),
+            (StrokeAt::Inside, [0.0, 0.0, 0.5, 0.5, 0.5, 0.75, 0.0, 0.0]),
+            (
+                StrokeAt::Center,
+                [0.0, 0.75, 0.75, 0.0, 0.0, 0.75, 0.75, 0.0],
+            ),
+        ] {
+            assert_eq!(
+                stroke_cover(&alpha, alpha.len(), 1, 1.5, position),
+                expected
+            );
+        }
+    }
+
+    #[test]
+    fn shifts_fill_uncovered_edges_and_copy_the_overlap() {
+        let plane = [1.0, 2.0, 3.0, 4.0, 5.0, 6.0];
+        let fill = -1.0;
+        assert_eq!(
+            shifted(&plane, 3, 2, 1, -1, fill),
+            [fill, 4.0, 5.0, fill, fill, fill]
+        );
+        assert_eq!(
+            shifted(&plane, 3, 2, -1, 1, fill),
+            [fill, fill, fill, 2.0, 3.0, fill]
+        );
+        assert_eq!(shifted(&plane, 3, 2, 0, 0, fill), plane);
+        assert_eq!(shifted(&plane, 3, 2, 3, 0, fill), [fill; 6]);
     }
 
     #[test]
@@ -950,5 +1797,211 @@ mod tests {
         let out = render(&src, &style);
         assert_eq!(out.get_pixel(20, 20)[3], 0);
         assert_eq!(out.get_pixel(8, 20)[3], 255);
+    }
+
+    fn render_bitmap(src: &RgbaImage, style: &LayerStyle) -> RgbaImage {
+        let (image, (x, y)) = render_bitmap_at(src, style, (0, 0), src.dimensions());
+        image::imageops::crop_imm(&image, x, y, src.width(), src.height()).to_image()
+    }
+
+    fn translucent_square(alpha: u8) -> RgbaImage {
+        let mut image = square(64, 16, 48);
+        for pixel in image.pixels_mut().filter(|pixel| pixel[3] > 0) {
+            pixel[3] = alpha;
+        }
+        image
+    }
+
+    #[test]
+    fn bitmap_interior_effects_preserve_alpha_and_change_the_edge() {
+        let glow = LayerStyle {
+            inner_glow: Glow {
+                on: true,
+                ..LayerStyle::default().inner_glow
+            },
+            ..LayerStyle::default()
+        };
+        let shadow = LayerStyle {
+            inner_shadow: Shadow {
+                on: true,
+                ..LayerStyle::default().inner_shadow
+            },
+            ..LayerStyle::default()
+        };
+        let bevel = LayerStyle {
+            bevel: Bevel {
+                on: true,
+                ..Bevel::default()
+            },
+            ..LayerStyle::default()
+        };
+        for alpha in [127, 128] {
+            let src = translucent_square(alpha);
+            let mut base = LayerStyle::default();
+            base.color_overlay.on = true;
+            base.color_overlay.opacity = 0.0;
+            let plain = render_bitmap(&src, &base);
+            for style in [glow, shadow, bevel] {
+                let out = render_bitmap(&src, &style);
+                assert_eq!(out.get_pixel(32, 32), plain.get_pixel(32, 32));
+                assert_ne!(out.get_pixel(17, 32), plain.get_pixel(17, 32));
+                assert!(out
+                    .pixels()
+                    .zip(src.pixels())
+                    .all(|(result, input)| result[3] == input[3]));
+            }
+        }
+    }
+
+    #[test]
+    fn bitmap_outside_effects_do_not_cover_translucent_interiors() {
+        let mut stroke = LayerStyle::default();
+        stroke.stroke.on = true;
+        stroke.stroke.size = 4.0;
+        let mut glow = LayerStyle::default();
+        glow.outer_glow.on = true;
+        glow.outer_glow.size = 5.0;
+        glow.outer_glow.spread = 1.0;
+        for style in [stroke, glow] {
+            for alpha in [127, 128] {
+                let src = translucent_square(alpha);
+                let out = render_bitmap(&src, &style);
+                assert!(out.get_pixel(13, 32)[3] > 0);
+                assert_eq!(out.get_pixel(16, 32)[3], alpha);
+                assert_eq!(out.get_pixel(32, 32)[3], alpha);
+            }
+        }
+    }
+
+    #[test]
+    fn bitmap_color_overlay_keeps_soft_alpha_when_the_fill_is_hidden() {
+        let src = translucent_square(80);
+        let mut style = LayerStyle::default();
+        style.color_overlay.on = true;
+        style.color_overlay.color = [0, 255, 0];
+        let shown = render_bitmap(&src, &style);
+        style.fill_opacity = 0.0;
+        let hidden = render_bitmap(&src, &style);
+        assert_eq!(shown, hidden);
+        assert_eq!(*hidden.get_pixel(32, 32), Rgba([0, 255, 0, 80]));
+        assert_eq!(hidden.get_pixel(10, 32)[3], 0);
+    }
+
+    #[test]
+    fn bitmap_glow_size_and_source_change_which_pixels_are_lit() {
+        let src = square(64, 16, 48);
+        let mut style = LayerStyle::default();
+        style.outer_glow.on = true;
+        style.outer_glow.size = 1.0;
+        style.outer_glow.opacity = 1.0;
+        let near = render_bitmap(&src, &style);
+        assert!(near.get_pixel(15, 32)[3] > 0);
+        assert_eq!(near.get_pixel(12, 32)[3], 0);
+        style.outer_glow.size = 8.0;
+        let wide = render_bitmap(&src, &style);
+        assert!(wide.get_pixel(12, 32)[3] > 0);
+
+        style.outer_glow.on = false;
+        style.inner_glow.on = true;
+        style.inner_glow.color = [0, 255, 0];
+        style.inner_glow.opacity = 1.0;
+        style.inner_glow.merge = MergeMode::Normal;
+        let edge = render_bitmap(&src, &style);
+        style.inner_glow.source = GlowSource::Center;
+        let center = render_bitmap(&src, &style);
+        assert_ne!(edge.get_pixel(16, 32), src.get_pixel(16, 32));
+        assert_eq!(edge.get_pixel(32, 32), src.get_pixel(32, 32));
+        assert_eq!(*center.get_pixel(32, 32), Rgba([0, 255, 0, 255]));
+    }
+
+    #[test]
+    fn bitmap_pillow_bevel_reverses_the_light_on_the_outer_slope() {
+        let src = square(64, 16, 48);
+        let alpha: Vec<_> = src.pixels().map(|p| f32::from(p[3]) / 255.0).collect();
+        let mut bevel = Bevel {
+            style: BevelStyle::Emboss,
+            angle: 0.0,
+            size: 8.0,
+            ..Bevel::default()
+        };
+        let (raised_light, raised_dark) = bitmap_bevel_shading(&alpha, 64, 64, &bevel);
+        bevel.style = BevelStyle::Pillow;
+        let (pressed_light, pressed_dark) = bitmap_bevel_shading(&alpha, 64, 64, &bevel);
+        let inside = 32 * 64 + 16;
+        let outside = 32 * 64 + 14;
+        assert_eq!(raised_dark[inside], pressed_dark[inside]);
+        assert!(raised_dark[outside] > 0.0);
+        assert_eq!(raised_light[outside], 0.0);
+        assert_eq!(pressed_dark[outside], 0.0);
+        assert!(pressed_light[outside] > 0.0);
+    }
+
+    #[test]
+    fn bitmap_effect_passes_blend_against_the_lower_layers() {
+        let src = square(64, 16, 48);
+        let mut style = LayerStyle::default();
+        style.drop_shadow.on = true;
+        style.drop_shadow.angle = 0.0;
+        style.drop_shadow.distance = 4.0;
+        style.drop_shadow.size = 0.0;
+        style.drop_shadow.color = [210, 39, 81];
+        style.drop_shadow.opacity = 1.0;
+        style.drop_shadow.merge = MergeMode::Multiply;
+        style.inner_glow.on = true;
+        let (flat, passes) = render_bitmap_with_passes(&src, &style);
+        let (behind, content) = passes.expect("colored drop shadow has its own pass");
+        assert_eq!(behind.len(), 1);
+        assert_eq!(behind[0].0, MergeMode::Multiply);
+        assert_eq!(content.width(), src.width());
+        assert_eq!(content.height(), src.height());
+        assert_eq!(flat, render_bitmap(&src, &style));
+
+        let mut isolated = tiny_skia::Pixmap::new(64, 64).unwrap();
+        let mut blended = tiny_skia::Pixmap::new(64, 64).unwrap();
+        blended.fill(tiny_skia::Color::from_rgba8(47, 124, 169, 255));
+        for target in [&mut isolated, &mut blended] {
+            for (mode, pass) in &behind {
+                tracedraw_render::composite_layer(target, pass, (0, 0), *mode);
+            }
+            tracedraw_render::composite_layer(target, &content, (0, 0), MergeMode::Normal);
+        }
+        assert_eq!(from_pixmap(&isolated), flat);
+        assert_eq!(*flat.get_pixel(13, 32), Rgba([210, 39, 81, 255]));
+        let pixel = *from_pixmap(&blended).get_pixel(13, 32);
+        assert!((37..=40).contains(&pixel[0]));
+        assert!((18..=20).contains(&pixel[1]));
+        assert!((53..=55).contains(&pixel[2]));
+    }
+
+    #[test]
+    fn bitmap_gradient_uses_the_centerline_in_the_selected_direction() {
+        let src = RgbaImage::from_pixel(240, 32, Rgba([180, 40, 60, 255]));
+        let mut style = LayerStyle::default();
+        style.gradient_overlay.on = true;
+        style.gradient_overlay.angle = 45.0;
+        let linear = render_bitmap(&src, &style);
+        assert_eq!(linear.get_pixel(104, 31)[0], 4);
+        assert_eq!(linear.get_pixel(136, 0)[0], 255);
+        style.gradient_overlay.radial = true;
+        style.gradient_overlay.angle = 90.0;
+        let radial = render_bitmap(&src, &style);
+        assert_eq!(radial.get_pixel(119, 0)[0], 247);
+    }
+
+    #[test]
+    fn bitmap_shadow_blur_respects_each_pixel_of_radius() {
+        let src = square(64, 16, 48);
+        let mut style = LayerStyle::default();
+        style.drop_shadow.on = true;
+        style.drop_shadow.distance = 0.0;
+        style.drop_shadow.opacity = 1.0;
+        style.drop_shadow.size = 2.0;
+        let narrow = render_bitmap(&src, &style);
+        style.drop_shadow.size = 4.0;
+        let wide = render_bitmap(&src, &style);
+        assert!(narrow.get_pixel(14, 32)[3] > 0);
+        assert_eq!(narrow.get_pixel(13, 32)[3], 0);
+        assert!(wide.get_pixel(12, 32)[3] > 0);
+        assert_eq!(wide.get_pixel(11, 32)[3], 0);
     }
 }

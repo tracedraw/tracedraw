@@ -378,6 +378,57 @@ mod tests {
     }
 
     #[test]
+    fn tiled_windows_switch_editor_kind_in_the_click_frame() {
+        use crate::app::EditorKind;
+        use egui::{Event, Modifiers, PointerButton, RawInput};
+
+        let ctx = crate::theme::ui_context();
+        let mut app = App::headless();
+        let vector = app.active_doc;
+        let mut state = crate::new_document::NewDocState::from_settings(
+            &app.settings.new_document,
+            "Bitmap".into(),
+        );
+        state.editor = EditorKind::Bitmap;
+        crate::new_document::create(&mut app, &state);
+        let bitmap = app.active_doc;
+        set_layout(&mut app, WindowLayout::TileVertical);
+
+        let draw = |app: &mut App, events| {
+            let input = RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(1440.0, 900.0))),
+                events,
+                ..Default::default()
+            };
+            let mut output = ctx.run_ui(input, |ui| crate::ui::root(app, ui));
+            output.textures_delta.clear();
+            output.platform_output.num_completed_passes
+        };
+        draw(&mut app, Vec::new());
+        draw(&mut app, Vec::new());
+
+        for (target, editor) in [(vector, EditorKind::Vector), (bitmap, EditorKind::Bitmap)] {
+            let response = ctx
+                .read_response(egui::Id::new(("document_window", target)))
+                .expect("the parked drawing is visible");
+            let at = response.interact_rect.center();
+            let button = |pressed| Event::PointerButton {
+                pos: at,
+                button: PointerButton::Primary,
+                pressed,
+                modifiers: Modifiers::NONE,
+            };
+            draw(&mut app, vec![Event::PointerMoved(at)]);
+            draw(&mut app, vec![button(true)]);
+            let passes = draw(&mut app, vec![button(false)]);
+
+            assert_eq!(app.active_doc, target);
+            assert_eq!(app.editor, editor);
+            assert_eq!(passes, 2);
+        }
+    }
+
+    #[test]
     fn the_view_stays_put_in_a_window_that_moves() {
         let mut app = App::headless();
         app.anchor_view(Pos2::new(100.0, 50.0));

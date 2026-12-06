@@ -17,7 +17,7 @@ use crate::ui::tips::RichTip;
 use egui::{Context, Ui};
 use serde::{Deserialize, Serialize};
 use tracedraw_core::geometry::Size;
-use tracedraw_core::Document;
+use tracedraw_core::{Command, Document, Engine, Rect, SharedBytes, Shape, ShapeKind};
 
 /// Built-in destination presets, in the order of the Preset list.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -259,6 +259,10 @@ impl NewDocSettings {
 pub struct NewDocState {
     pub name: String,
     pub settings: NewDocSettings,
+    /// The editor opened for this new canvas.
+    pub editor: crate::app::EditorKind,
+    /// New bitmap documents start with a white background unless set to transparent.
+    pub bitmap_white_background: bool,
     pub dont_show: bool,
     pub color_settings_open: bool,
     /// Typing a name for Save Preset (Some while the field is shown).
@@ -275,6 +279,8 @@ impl NewDocState {
         NewDocState {
             name,
             settings: settings.clone(),
+            editor: crate::app::EditorKind::Vector,
+            bitmap_white_background: true,
             dont_show: false,
             color_settings_open: settings.color_settings_open,
             saving_preset: None,
@@ -322,7 +328,7 @@ const LABEL_RIGHT: f32 = 190.0;
 const FIELD_X: f32 = 195.0;
 const WIDE: f32 = 231.0;
 const NUMBER_W: f32 = 100.0;
-const BODY_COLLAPSED: f32 = 474.0;
+const BODY_COLLAPSED: f32 = 507.0;
 const COLOR_ROWS: f32 = 4.0;
 
 /// Draw the dialog; `close` is set when it should go away.
@@ -344,7 +350,9 @@ pub fn new_document_dialog(app: &mut App, ctx: &Context, st: &mut NewDocState, c
     } else {
         0.0
     };
-    let height = chrome::TITLE_BAR + BODY_COLLAPSED + extra + saving;
+    let bitmap = st.editor == crate::app::EditorKind::Bitmap;
+    let background = if bitmap { ROW_PITCH } else { 0.0 };
+    let height = chrome::TITLE_BAR + BODY_COLLAPSED + extra + saving + background;
     let x_closed = chrome::dialog(
         ctx,
         "new_document_dialog",
@@ -358,6 +366,34 @@ pub fn new_document_dialog(app: &mut App, ctx: &Context, st: &mut NewDocState, c
             };
             let mut y = 39.0;
             chrome::heading(ui, at(14.0, 23.0), &tr("newdoc.general"));
+            // Editor type.
+            chrome::label_right(
+                ui,
+                body.left() + LABEL_RIGHT,
+                at(0.0, y + 14.0).y,
+                &tr("newdoc.editor"),
+            );
+            ui.scope_builder(
+                egui::UiBuilder::new().max_rect(field(FIELD_X, y, WIDE)),
+                |ui| {
+                    ui.horizontal_centered(|ui| {
+                        ui.spacing_mut().item_spacing.x = 16.0;
+                        ui.radio_value(
+                            &mut st.editor,
+                            crate::app::EditorKind::Vector,
+                            tr("newdoc.vector_editor"),
+                        )
+                        .rich_tip(tr("newdoc.vector_editor"));
+                        ui.radio_value(
+                            &mut st.editor,
+                            crate::app::EditorKind::Bitmap,
+                            tr("newdoc.bitmap_editor"),
+                        )
+                        .rich_tip(tr("newdoc.bitmap_editor"));
+                    });
+                },
+            );
+            y += ROW_PITCH;
             // Name.
             chrome::label_right(
                 ui,
@@ -474,7 +510,33 @@ pub fn new_document_dialog(app: &mut App, ctx: &Context, st: &mut NewDocState, c
                     });
                 },
             );
-            y += ROW_PITCH + 42.0;
+            y += ROW_PITCH;
+            if bitmap {
+                chrome::label_right(
+                    ui,
+                    body.left() + LABEL_RIGHT,
+                    at(0.0, y + 14.0).y,
+                    &tr("pixel.layer.background"),
+                );
+                ui.scope_builder(
+                    egui::UiBuilder::new().max_rect(field(FIELD_X, y, WIDE)),
+                    |ui| {
+                        ui.horizontal_centered(|ui| {
+                            ui.spacing_mut().item_spacing.x = 16.0;
+                            ui.radio_value(
+                                &mut st.bitmap_white_background,
+                                false,
+                                tr("fxo.transparent"),
+                            )
+                            .rich_tip(tr("fxo.transparent"));
+                            ui.radio_value(&mut st.bitmap_white_background, true, tr("fxo.white"))
+                                .rich_tip(tr("fxo.white"));
+                        });
+                    },
+                );
+                y += ROW_PITCH;
+            }
+            y += 42.0;
             chrome::heading(ui, at(14.0, y - 16.0), &tr("newdoc.dimensions"));
             dimensions(ui, st, body, y, &saved_sizes);
             y += 5.0 * ROW_PITCH + 26.0;
@@ -584,6 +646,13 @@ pub fn create(app: &mut App, st: &NewDocState) {
     doc.cmyk_profile = cmyk_profile_file(&st.settings.cmyk_profile, &found);
     app.settings.document_defaults.apply(&mut doc);
     crate::styles::start_with_library(&mut doc, &app.settings.object_style_library);
+    if st.editor == crate::app::EditorKind::Bitmap {
+        let (key, value) = crate::documents::BITMAP_EDITOR_DATA;
+        doc.data.push((key.into(), value.into()));
+        if st.bitmap_white_background {
+            doc = with_bitmap_backgrounds(doc, app.settings.default_dpi);
+        }
+    }
     // The name shown was the next Untitled-N: use it up.
     app.untitled_counter += 1;
     app.open_document(doc, None);
@@ -592,6 +661,57 @@ pub fn create(app: &mut App, st: &NewDocState) {
     if st.dont_show {
         app.settings.show_new_document_dialog = false;
     }
+}
+
+fn with_bitmap_backgrounds(doc: Document, default_dpi: f64) -> Document {
+    let Some(page) = doc.pages.first() else {
+        return doc;
+    };
+    // The new document dialog creates all pages at the same size.
+    let rect = Rect::from_origin_size((0.0, 0.0), page.size);
+    let dpi = if doc.metadata.resolution_dpi > 0.0 {
+        doc.metadata.resolution_dpi
+    } else {
+        default_dpi.max(1.0)
+    };
+    let (width_px, height_px, _) = crate::bitmap_paint_bounds::resolution(rect, dpi);
+    // Share one PNG across the pages and their cached renders.
+    let white = image::RgbaImage::from_pixel(width_px, height_px, image::Rgba([255; 4]));
+    let Some(png) = crate::bitmap_fx::encode(&white).map(SharedBytes::from) else {
+        log::warn!("Could not encode the new bitmap document background");
+        return doc;
+    };
+    let layers: Vec<_> = doc
+        .pages
+        .iter()
+        .filter_map(|page| page.layers.first().map(|layer| layer.id))
+        .collect();
+    let name = tr("pixel.layer.background");
+    let mut engine = Engine::new(doc);
+    let commands: Vec<_> = layers
+        .into_iter()
+        .map(|layer| {
+            let mut shape = Shape::new(
+                engine.new_shape_id(),
+                ShapeKind::Bitmap {
+                    rect,
+                    width_px,
+                    height_px,
+                    png: png.clone(),
+                    fx: None,
+                },
+            );
+            shape.stroke = None;
+            shape.name = Some(name.clone());
+            crate::bitmap_layer_locks::mark_background(&mut shape);
+            Command::AddShape { layer, shape }
+        })
+        .collect();
+    if let Err(error) = engine.run_batch("Create Object", &commands) {
+        log::warn!("Could not add the new bitmap document background: {error}");
+    }
+    // Seed the document before opening its tab, without an undo step.
+    engine.document().clone()
 }
 
 fn preset_row(ui: &mut Ui, st: &mut NewDocState, rect: egui::Rect, menu_at: egui::Pos2) {
@@ -1002,16 +1122,8 @@ fn orientation_button(
     let id = egui::Id::new(("newdoc_orientation", landscape));
     let resp = ui.interact(rect, id, egui::Sense::click());
     let painter = ui.painter();
-    if selected {
-        painter.rect(
-            rect,
-            0.0,
-            egui::Color32::WHITE,
-            egui::Stroke::new(1.0, crate::theme::Tokens::control_border()),
-            egui::StrokeKind::Inside,
-        );
-    } else if resp.hovered() {
-        painter.rect_filled(rect, 0.0, crate::theme::Tokens::tool_hover());
+    if let Some((fill, stroke)) = Tokens::icon_button(resp.hovered(), selected) {
+        painter.rect(rect, 0.0, fill, stroke, egui::StrokeKind::Inside);
     }
     let size = if landscape {
         egui::vec2(16.0, 12.0)
@@ -1022,7 +1134,7 @@ fn orientation_button(
     painter.rect_stroke(
         page,
         0.0,
-        egui::Stroke::new(1.0, egui::Color32::from_gray(40)),
+        egui::Stroke::new(1.0, Tokens::icon()),
         egui::StrokeKind::Inside,
     );
     resp
@@ -1031,6 +1143,72 @@ fn orientation_button(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn new_document_orientation_icons_follow_the_theme() {
+        use crate::theme::{set_theme, Theme};
+
+        for theme in [Theme::Light, Theme::Dark] {
+            set_theme(theme);
+            let ctx = Context::default();
+            let mut frame = ctx.run_ui(egui::RawInput::default(), |ui| {
+                let rect = egui::Rect::from_min_size(ui.max_rect().min, egui::Vec2::splat(28.0));
+                orientation_button(ui, rect, false, true);
+                orientation_button(ui, rect.translate(egui::vec2(33.0, 0.0)), true, false);
+            });
+            frame.textures_delta.clear();
+            let outlines: Vec<_> = frame
+                .shapes
+                .iter()
+                .filter_map(|clipped| match &clipped.shape {
+                    egui::Shape::Rect(rect)
+                        if rect.fill == egui::Color32::TRANSPARENT
+                            && rect.stroke.color == Tokens::icon() =>
+                    {
+                        Some(rect.rect.size())
+                    }
+                    _ => None,
+                })
+                .collect();
+            assert_eq!(outlines, [egui::vec2(10.0, 16.0), egui::vec2(16.0, 12.0)]);
+        }
+    }
+
+    #[test]
+    fn bitmap_new_document_editor_and_background_controls_have_tips() {
+        use crate::ui::tips;
+
+        let mut app = App::headless();
+        let mut st = NewDocState::from_settings(&NewDocSettings::default(), "Untitled".into());
+        st.editor = crate::app::EditorKind::Bitmap;
+        for language in ["en", "zh-CN"] {
+            crate::i18n::with_thread_language(language, || {
+                let ctx = crate::theme::ui_context();
+                let input = egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(1400.0, 900.0),
+                    )),
+                    ..Default::default()
+                };
+                let mut close = false;
+                tips::start_recording();
+                let mut out = ctx.run_ui(input, |ui| {
+                    new_document_dialog(&mut app, &ui.ctx().clone(), &mut st, &mut close)
+                });
+                out.textures_delta.clear();
+                let recorded = tips::recorded();
+                for key in [
+                    "newdoc.vector_editor",
+                    "newdoc.bitmap_editor",
+                    "fxo.transparent",
+                    "fxo.white",
+                ] {
+                    assert!(recorded.contains(&tr(key)), "missing {key} in {language}");
+                }
+            });
+        }
+    }
 
     /// Color settings opens as it was left, and the choice survives the
     /// settings file (#4058).
@@ -1216,5 +1394,257 @@ mod tests {
         app.request_new_document();
         assert_eq!(app.docs.len(), before + 2);
         assert!((app.page_size().width - 1920.0 * 25.4 / 72.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn new_canvas_defaults_to_the_vector_editor() {
+        let mut app = App::headless();
+        let state = NewDocState::from_settings(
+            &app.settings.new_document,
+            app.peek_untitled_name(),
+        );
+        assert_eq!(state.editor, crate::app::EditorKind::Vector);
+        create(&mut app, &state);
+        assert!(app.doc().all_layers().all(|layer| layer.shapes.is_empty()));
+    }
+
+    #[test]
+    fn transparent_bitmap_canvas_opens_the_standalone_editor_in_a_new_tab() {
+        let mut app = App::headless();
+        let before = app.docs.len();
+        let mut state = NewDocState::from_settings(
+            &app.settings.new_document,
+            app.peek_untitled_name(),
+        );
+        state.editor = crate::app::EditorKind::Bitmap;
+        state.bitmap_white_background = false;
+        create(&mut app, &state);
+        assert_eq!(app.docs.len(), before + 1);
+        assert_eq!(app.editor, crate::app::EditorKind::Bitmap);
+        assert!(app
+            .pixel_edit
+            .as_ref()
+            .is_some_and(|pe| pe.tool == crate::pixel_edit::PixelTool::Move));
+        assert!(app.bitmap_object_mode());
+        assert_eq!(app.tool, crate::tools::Tool::Pick);
+        assert!(app.selection.is_empty());
+        assert_eq!(app.pick_at(app.page_rect().center()), None);
+        assert!(app.engine.undo_label().is_none());
+        assert!(!app.engine.is_dirty());
+        assert!(app.doc().all_layers().all(|layer| layer.shapes.is_empty()));
+        assert_eq!(app.hit_test_to_read(app.page_rect().center()), None);
+    }
+
+    #[test]
+    fn new_bitmap_pages_share_default_white_background_pixels_and_save_their_locks() {
+        use crate::bitmap_layer_locks::{self as locks, Lock};
+
+        let mut app = App::headless();
+        let mut state = NewDocState::from_settings(&app.settings.new_document, "Layers".into());
+        state.editor = crate::app::EditorKind::Bitmap;
+        state.settings.pages = 3;
+        state.settings.values.width_mm = 20.0;
+        state.settings.values.height_mm = 30.0;
+        state.settings.values.dpi = 254.0;
+        create(&mut app, &state);
+        let (ids, pngs): (Vec<_>, Vec<_>) = app
+            .doc()
+            .pages
+            .iter()
+            .map(|page| {
+                let shapes: Vec<_> = page.layers.iter().flat_map(|layer| &layer.shapes).collect();
+                let [background] = shapes.as_slice() else {
+                    panic!("one initial background per page");
+                };
+                assert_eq!(
+                    background.name.as_deref(),
+                    Some(tr("pixel.layer.background").as_str())
+                );
+                assert!(locks::is_background(background));
+                assert!(locks::is_set(background, Lock::Position));
+                assert!(locks::is_set(background, Lock::Transparency));
+                assert!(!locks::is_set(background, Lock::Pixels));
+                let ShapeKind::Bitmap {
+                    rect,
+                    width_px,
+                    height_px,
+                    png,
+                    ..
+                } = &background.kind
+                else {
+                    panic!("background contains pixels");
+                };
+                assert_eq!(*rect, Rect::from_origin_size((0.0, 0.0), page.size));
+                assert_eq!((*width_px, *height_px), (200, 300));
+                (background.id, png.clone())
+            })
+            .unzip();
+        assert_eq!(ids.len(), 3);
+        assert_eq!(app.pick_at(app.page_rect().center()), None);
+        assert_eq!(app.hit_test_to_read(app.page_rect().center()), Some(ids[0]));
+        assert!(pngs
+            .windows(2)
+            .all(|pair| SharedBytes::ptr_eq(&pair[0], &pair[1])));
+        let pixels = crate::bitmap_fx::decode(&pngs[0]).expect("white background pixels");
+        assert_eq!(pixels.dimensions(), (200, 300));
+        assert!(pixels.pixels().all(|pixel| pixel.0 == [255; 4]));
+
+        let mut bytes = Vec::new();
+        app.doc()
+            .write_tdraw_version(&mut bytes, tracedraw_core::document::TDRAW_FORMAT_VERSION)
+            .expect("save a new bitmap document");
+        app.open_document(
+            Document::from_tdraw_bytes(&bytes).expect("load background layers"),
+            None,
+        );
+        assert_eq!(
+            app.doc()
+                .all_layers()
+                .flat_map(|layer| &layer.shapes)
+                .count(),
+            3
+        );
+        for id in ids {
+            let background = app.doc().find_shape(id).expect("existing background");
+            assert!(locks::is_background(background));
+            assert!(locks::is_set(background, Lock::Transparency));
+            assert!(locks::is_set(background, Lock::Position));
+        }
+    }
+
+    #[test]
+    fn new_bitmap_background_can_be_painted_and_unlocked_without_moving_the_page() {
+        use crate::bitmap_layer_locks::{self as locks, Lock};
+
+        let mut app = App::headless();
+        let mut state = NewDocState::from_settings(&app.settings.new_document, "Layers".into());
+        state.editor = crate::app::EditorKind::Bitmap;
+        state.bitmap_white_background = true;
+        state.settings.values.width_mm = 20.0;
+        state.settings.values.height_mm = 30.0;
+        state.settings.values.dpi = 72.0;
+        create(&mut app, &state);
+        let id = app.doc().pages[0].layers[0].shapes[0].id;
+        app.select(vec![id]);
+        app.nudge(tracedraw_core::Vec2::new(3.0, 3.0));
+        app.delete_selection();
+        let background = app
+            .doc()
+            .find_shape(id)
+            .expect("background cannot be deleted");
+        assert_eq!(background.transform, tracedraw_core::Affine::IDENTITY);
+
+        assert!(app.open_bitmap_pixel_target(id));
+        let edit = app.pixel_edit.as_mut().expect("background can be painted");
+        assert!(edit.apply(false, |pixels| {
+            pixels.img.put_pixel(1, 1, image::Rgba([81, 90, 72, 40]));
+            Some([1, 1, 2, 2])
+        }));
+        assert_eq!(edit.pi.img.get_pixel(1, 1).0, [81, 90, 72, 255]);
+        app.finish_bitmap_workspace_edit();
+        assert_eq!(app.pick_at(app.page_rect().center()), None);
+        assert!(locks::unlock_background(&mut app, id));
+        let shape = app.doc().find_shape(id).expect("unlocked layer");
+        assert!(!locks::is_background(shape));
+        assert!(!locks::is_set(shape, Lock::Position));
+        assert!(!locks::is_set(shape, Lock::Transparency));
+        assert_eq!(app.pick_at(app.page_rect().center()), Some(id));
+        app.undo();
+        assert!(app.doc().find_shape(id).is_some_and(locks::is_background));
+    }
+
+    #[test]
+    fn bitmap_background_copies_are_ordinary_layers() {
+        use crate::bitmap_layer_locks::{self as locks, Lock};
+        use crate::ui::pixel_cmds::PixelCmd;
+
+        let mut app = App::headless();
+        let mut state = NewDocState::from_settings(&app.settings.new_document, "Layers".into());
+        state.editor = crate::app::EditorKind::Bitmap;
+        state.bitmap_white_background = true;
+        state.settings.values.width_mm = 20.0;
+        state.settings.values.height_mm = 30.0;
+        state.settings.values.dpi = 72.0;
+        create(&mut app, &state);
+        let layer = app.active_layer().expect("page layer");
+        let background = app.doc().layer(layer).expect("page layer").shapes[0].id;
+        assert!(locks::set(&mut app, background, Lock::Pixels, true));
+        app.select(vec![background]);
+        assert!(PixelCmd::LayerDuplicate.enabled(&app));
+        assert!(!PixelCmd::LayerDelete.enabled(&app));
+        PixelCmd::LayerDuplicate.run(&mut app);
+        let [duplicate] = app.selection.as_slice() else {
+            panic!("selected duplicate");
+        };
+        let duplicate = *duplicate;
+
+        app.select(vec![background]);
+        app.copy();
+        app.paste();
+        let [pasted] = app.selection.as_slice() else {
+            panic!("selected pasted layer");
+        };
+        let pasted = *pasted;
+        let original = app
+            .doc()
+            .find_shape(background)
+            .expect("original background");
+        assert!(locks::is_background(original));
+        assert!(locks::is_set(original, Lock::Position));
+        assert!(locks::is_set(original, Lock::Transparency));
+        assert_eq!(
+            app.doc().locate(background).expect("background slot"),
+            (layer, 0)
+        );
+        for (offset, id) in [duplicate, pasted].into_iter().enumerate() {
+            let copy = app.doc().find_shape(id).expect("ordinary copy");
+            assert_eq!(copy.kind, original.kind);
+            assert!(!locks::is_background(copy));
+            assert!(!locks::is_set(copy, Lock::Position));
+            assert!(!locks::is_set(copy, Lock::Transparency));
+            assert!(locks::is_set(copy, Lock::Pixels));
+            assert_eq!(
+                app.doc().locate(id).expect("copy slot"),
+                (layer, offset + 1)
+            );
+        }
+        assert_eq!(app.pick_at(app.page_rect().center()), Some(pasted));
+        app.nudge(tracedraw_core::Vec2::new(2.0, 1.0));
+        let moved = app.doc().find_shape(pasted).expect("moved pasted layer");
+        assert_eq!(
+            moved.transform,
+            tracedraw_core::Affine::translate((2.0, 1.0))
+        );
+
+        assert!(locks::set(&mut app, duplicate, Lock::Position, true));
+        assert!(locks::set(&mut app, duplicate, Lock::Transparency, true));
+        app.select(vec![duplicate]);
+        app.copy();
+        app.paste();
+        let ordinary = app
+            .doc()
+            .find_shape(app.selection[0])
+            .expect("ordinary layer copy");
+        assert!(locks::is_set(ordinary, Lock::Position));
+        assert!(locks::is_set(ordinary, Lock::Transparency));
+    }
+
+    #[test]
+    fn switching_tabs_restores_the_bitmap_editor_mode() {
+        let mut app = App::headless();
+        let vector = app.active_doc;
+        let mut state = NewDocState::from_settings(
+            &app.settings.new_document,
+            app.peek_untitled_name(),
+        );
+        state.editor = crate::app::EditorKind::Bitmap;
+        create(&mut app, &state);
+        let bitmap = app.active_doc;
+        app.switch_document(vector);
+        assert_eq!(app.editor, crate::app::EditorKind::Vector);
+        assert!(app.pixel_edit.is_none());
+        app.switch_document(bitmap);
+        assert_eq!(app.editor, crate::app::EditorKind::Bitmap);
+        assert!(app.pixel_edit.is_some());
     }
 }

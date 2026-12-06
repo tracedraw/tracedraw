@@ -62,6 +62,33 @@ Abra [[newdoc.color_settings]] para elegir el [[newdoc.rgb_profile]], el
 grises con 20% de ganancia de punto y colorimétrico relativo. Vea
 [Gestión del color](../color/color-management.md).
 
+## Tamaño de página en documentos de mapa de bits {#bitmap-page-size}
+
+Elija [[pixel.menu.image > menu.layout.page_size]] para cambiar los límites
+de la página activa. Compare el tamaño actual con el nuevo. Introduzca el
+ancho y el alto en píxeles, porcentaje o unidades físicas. El modo relativo
+permite sumar o restar valores. El anclaje está en el centro por defecto. Elija un
+borde o una esquina para mantener el contenido alineado con esa parte de
+la página.
+
+El documento conserva su resolución y las capas mantienen sus píxeles y
+su escala. Si hay una capa de fondo, el color de extensión rellena la zona
+añadida debajo del contenido. En las páginas sin capa de fondo, la zona
+añadida es transparente. El contenido que queda fuera de los nuevos límites
+sigue en el área de trabajo y se ve al desactivar la máscara de página.
+
+## Tamaño de imagen en documentos de mapa de bits {#bitmap-image-size}
+
+Elija [[pixel.menu.image > bitmap.image_size.title]] para cambiar las
+dimensiones en píxeles, el tamaño físico o la resolución del documento. El
+cuadro muestra el tamaño estimado de la imagen. La resolución se puede
+introducir en píxeles por pulgada o por centímetro.
+La página activa determina los factores de escala de todas las páginas y
+sus capas. Con [[dialog.resample]] activado, las capas rasterizadas se
+vuelven a muestrear cuando cambian sus dimensiones en píxeles. Desactívelo
+para conservar los píxeles originales al cambiar el tamaño físico y la
+resolución de impresión.
+
 ## Omitir el cuadro de diálogo {#skip}
 
 Marque [[newdoc.dont_show]] para crear dibujos nuevos al momento, con los

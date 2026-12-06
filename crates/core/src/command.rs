@@ -6,12 +6,78 @@ use crate::document::{
     ColorStyle, Guide, Layer, MasterPage, MasterScope, Metadata, ObjectStyle, Page, Shadow, Shape, ShapeKind,
     Symbol,
 };
-use crate::geometry::{Affine, BezPath, PathEl, Size};
+use crate::geometry::{rect_path, Affine, BezPath, PathEl, Rect, Size, Vec2};
 use crate::id::{LayerId, PageId, ShapeId};
 use crate::style::{Fill, Stroke};
 use crate::Color;
 use crate::{Document, Error, PageRanges, Result};
 use serde::{Deserialize, Serialize};
+
+/// Resampled pixels and their metadata, prepared by the bitmap workspace.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct BitmapResize {
+    pub shape: ShapeId,
+    pub kind: ShapeKind,
+    pub data: Vec<(String, String)>,
+}
+
+/// A solid fill below the existing artwork in the area added to a bitmap page.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct BitmapCanvasExtension {
+    pub color: Color,
+    pub name: String,
+}
+
+/// The point on a bitmap canvas held in place while its bounds change.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum BitmapCanvasAnchor {
+    TopLeft,
+    Top,
+    TopRight,
+    Left,
+    #[default]
+    Center,
+    Right,
+    BottomLeft,
+    Bottom,
+    BottomRight,
+}
+
+impl BitmapCanvasAnchor {
+    /// Positions from left to right, starting on the top row.
+    pub const ALL: [Self; 9] = [
+        Self::TopLeft,
+        Self::Top,
+        Self::TopRight,
+        Self::Left,
+        Self::Center,
+        Self::Right,
+        Self::BottomLeft,
+        Self::Bottom,
+        Self::BottomRight,
+    ];
+
+    /// Translation in millimetres from the old canvas to the new one.
+    /// The document origin is bottom left and y increases toward the top.
+    pub fn offset(self, before: Size, after: Size) -> Vec2 {
+        let (x, y) = match self {
+            Self::TopLeft => (0.0, 1.0),
+            Self::Top => (0.5, 1.0),
+            Self::TopRight => (1.0, 1.0),
+            Self::Left => (0.0, 0.5),
+            Self::Center => (0.5, 0.5),
+            Self::Right => (1.0, 0.5),
+            Self::BottomLeft => (0.0, 0.0),
+            Self::Bottom => (0.5, 0.0),
+            Self::BottomRight => (1.0, 0.0),
+        };
+        Vec2::new(
+            x * (after.width - before.width),
+            y * (after.height - before.height),
+        )
+    }
+}
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "cmd", rename_all = "snake_case")]
@@ -61,6 +127,23 @@ pub enum Command {
     ResizePage {
         page: PageId,
         size: Size,
+    },
+    /// Resize one bitmap canvas in mm, translating its own layers around the anchor.
+    ResizeBitmapCanvas {
+        page: PageId,
+        size: Size,
+        #[serde(default)]
+        anchor: BitmapCanvasAnchor,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        extension: Option<BitmapCanvasExtension>,
+    },
+    /// Scale pages and their content relative to the reference page's new size in mm.
+    ResizeBitmapDocument {
+        reference_page: PageId,
+        size: Size,
+        dpi: f64,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        bitmaps: Vec<BitmapResize>,
     },
 
     // Layers
@@ -776,6 +859,8 @@ impl Command {
             Command::AddPage { .. } | Command::InsertPage { .. } => "Insert Page",
             Command::DeletePage { .. } => "Delete Page",
             Command::ResizePage { .. } => "Resize Page",
+            Command::ResizeBitmapCanvas { .. } => "Page Size",
+            Command::ResizeBitmapDocument { .. } => "Image Size",
             Command::AddLayer { .. } => "New Layer",
             Command::AddMasterLayer { .. } => "New Master Layer",
             Command::AddRangeLayer { .. } => "New Range Layer",
@@ -966,19 +1051,39 @@ impl Command {
                 doc.comments.retain(|c| c.page != *page);
             }
             Command::ResizePage { page, size } => {
-                let first = doc.pages.first().map(|p| p.id) == Some(*page);
-                let p = doc.page_mut(*page)?;
-                p.size = *size;
-                // Margin and bleed guidelines follow the page edges (#4268).
-                for g in &mut p.guides {
-                    g.refit(*size);
+                resize_page(doc, *page, *size)?;
+            }
+            Command::ResizeBitmapCanvas {
+                page,
+                size,
+                anchor,
+                extension,
+            } => {
+                let before = doc.page(*page)?.size;
+                if !valid_image_size(before) || !valid_image_size(*size) {
+                    return Err(Error::InvalidCanvasSize);
                 }
-                // Those every page shows follow the first page.
-                if first {
-                    for g in &mut doc.master_guides {
-                        g.refit(*size);
+                let offset = anchor.offset(before, *size);
+                let resized = resize_page(doc, *page, *size)?;
+                if offset != Vec2::ZERO {
+                    let transform = Affine::translate(offset);
+                    // Children inherit the translation; fills follow their objects' bounds.
+                    for shape in resized.layers.iter_mut().flat_map(|layer| &mut layer.shapes) {
+                        shape.transform_by(transform);
                     }
                 }
+                let grows = size.width > before.width || size.height > before.height;
+                if let Some(extension) = extension.as_ref().filter(|_| grows) {
+                    add_bitmap_canvas_extension(doc, *page, before, *size, offset, extension)?;
+                }
+            }
+            Command::ResizeBitmapDocument {
+                reference_page,
+                size,
+                dpi,
+                bitmaps,
+            } => {
+                resize_bitmap_document(doc, *reference_page, *size, *dpi, bitmaps)?;
             }
 
             Command::AddLayer { page, name } => {
@@ -2492,6 +2597,177 @@ impl Command {
     }
 }
 
+fn resize_page(doc: &mut Document, page: PageId, size: Size) -> Result<&mut Page> {
+    // The guides visible on every page follow the first page.
+    if doc.pages.first().is_some_and(|first| first.id == page) {
+        for guide in &mut doc.master_guides {
+            guide.refit(size);
+        }
+    }
+    let page = doc.page_mut(page)?;
+    page.size = size;
+    // Margin and bleed guidelines follow the page edges (#4268).
+    for guide in &mut page.guides {
+        guide.refit(size);
+    }
+    Ok(page)
+}
+
+fn add_bitmap_canvas_extension(
+    doc: &mut Document,
+    page: PageId,
+    before: Size,
+    size: Size,
+    offset: Vec2,
+    extension: &BitmapCanvasExtension,
+) -> Result<()> {
+    let expanded = Rect::from_origin_size((0.0, 0.0), size);
+    let retained = expanded.intersect(Rect::from_origin_size((offset.x, offset.y), before));
+    let mut path = rect_path(expanded, 0.0);
+    // The opposite winding leaves existing transparent pixels untouched.
+    let hole = rect_path(retained, 0.0).reverse_subpaths();
+    path.extend(hole.elements().iter().copied());
+    let mut shape = Shape::new(doc.ids_mut().shape(), ShapeKind::Path { path, closed: true });
+    shape.fill = Fill::Solid(extension.color);
+    shape.stroke = None;
+    shape.name = Some(extension.name.clone());
+    let mut layer = Layer::new(doc.ids_mut().layer(), extension.name.clone());
+    layer.shapes.push(shape);
+    doc.page_mut(page)?.layers.insert(0, layer);
+    Ok(())
+}
+
+fn resize_bitmap_document(
+    doc: &mut Document,
+    reference_page: PageId,
+    size: Size,
+    dpi: f64,
+    bitmaps: &[BitmapResize],
+) -> Result<()> {
+    use std::collections::{HashMap, HashSet};
+
+    let original = doc.page(reference_page)?.size;
+    if !valid_image_size(size) || !valid_image_size(original) || !dpi.is_finite() || dpi <= 0.0 {
+        return Err(Error::InvalidImageSize);
+    }
+    let sx = size.width / original.width;
+    let sy = size.height / original.height;
+    let scale_size = |page: &Page| {
+        if page.id == reference_page {
+            size
+        } else {
+            Size::new(page.size.width * sx, page.size.height * sy)
+        }
+    };
+    if !valid_image_size(Size::new(sx, sy))
+        || doc.pages.iter().any(|page| !valid_image_size(scale_size(page)))
+    {
+        return Err(Error::InvalidImageSize);
+    }
+
+    // Check every replacement before changing the drawing. The original local
+    // rectangle belongs to its layer and is scaled by the page transform below.
+    let mut replacements = HashMap::with_capacity(bitmaps.len());
+    for bitmap in bitmaps {
+        if replacements.insert(bitmap.shape, bitmap).is_some() {
+            return Err(Error::InvalidBitmapResize(bitmap.shape));
+        }
+    }
+    if !replacements.is_empty() {
+        let mut missing: HashSet<_> = replacements.keys().copied().collect();
+        let mut check = Ok(());
+        each_shape(doc, &mut |shape| {
+            if let Some(bitmap) = replacements.get(&shape.id) {
+                missing.remove(&shape.id);
+                if check.is_ok() {
+                    check = validate_bitmap_resize(shape, bitmap);
+                }
+            }
+        });
+        check?;
+        if let Some(shape) = missing.into_iter().min() {
+            return Err(Error::ShapeNotFound(shape));
+        }
+
+        each_shape_mut(doc, &mut |shape| {
+            let Some(bitmap) = replacements.get(&shape.id) else {
+                return;
+            };
+            let ShapeKind::Bitmap { png, .. } = &bitmap.kind else {
+                return;
+            };
+            if shape.picture_inks.as_ref().is_some_and(|inks| !inks.fits(png)) {
+                shape.picture_inks = None;
+            }
+            shape.kind = bitmap.kind.clone();
+            shape.data = bitmap.data.clone();
+        });
+    }
+
+    let scale = Affine::scale_non_uniform(sx, sy);
+    if scale != Affine::IDENTITY {
+        for page in &mut doc.pages {
+            page.size = scale_size(page);
+            for guide in &mut page.guides {
+                resize_bitmap_guide(guide, page.size, sx, sy);
+            }
+        }
+        if let Some(first) = doc.pages.first() {
+            for guide in &mut doc.master_guides {
+                resize_bitmap_guide(guide, first.size, sx, sy);
+            }
+        }
+        // Transform only the roots: nested objects already inherit the scale.
+        // Include locked and hidden layers, and transform master layers once.
+        for shape in doc.all_layers_mut().flat_map(|layer| &mut layer.shapes) {
+            shape.carry_fills(scale, Affine::IDENTITY);
+            shape.transform_by(scale);
+        }
+    } else {
+        // The reference dimensions are exact even if both ratios round to one.
+        doc.page_mut(reference_page)?.size = size;
+    }
+    doc.metadata.resolution_dpi = dpi;
+    Ok(())
+}
+
+fn valid_image_size(size: Size) -> bool {
+    size.width.is_finite() && size.height.is_finite() && size.width > 0.0 && size.height > 0.0
+}
+
+fn validate_bitmap_resize(shape: &Shape, bitmap: &BitmapResize) -> Result<()> {
+    let ShapeKind::Bitmap { rect, .. } = &shape.kind else {
+        return Err(Error::NotBitmap(shape.id));
+    };
+    match &bitmap.kind {
+        ShapeKind::Bitmap {
+            rect: new_rect,
+            width_px,
+            height_px,
+            png,
+            fx,
+        } if rect == new_rect
+            && *width_px > 0
+            && *height_px > 0
+            && !png.is_empty()
+            && fx.as_ref().is_none_or(|base| {
+                base.width_px > 0 && base.height_px > 0 && !base.png.is_empty()
+            }) => Ok(()),
+        _ => Err(Error::InvalidBitmapResize(shape.id)),
+    }
+}
+
+fn resize_bitmap_guide(guide: &mut Guide, size: Size, sx: f64, sy: f64) {
+    if guide.anchor.is_some() {
+        guide.refit(size);
+        return;
+    }
+    let (point, direction) = guide.line.point_and_direction();
+    let point = crate::geometry::Point::new(sx * point.x, sy * point.y);
+    let angle = (sy * direction.y).atan2(sx * direction.x).to_degrees();
+    guide.line = guide.line.rotated_to(angle, point);
+}
+
 /// Deep copy of a shape with fresh ids (groups included).
 /// Any object, nested ones too.
 fn any(doc: &Document, id: ShapeId) -> Result<&Shape> {
@@ -3096,6 +3372,400 @@ fn take_out(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn bitmap_canvas_size_anchors_follow_the_canvas_edges() {
+        let before = Size::new(100.0, 80.0);
+        let after = Size::new(120.0, 60.0);
+        let expected = [
+            (0.0, -20.0),
+            (10.0, -20.0),
+            (20.0, -20.0),
+            (0.0, -10.0),
+            (10.0, -10.0),
+            (20.0, -10.0),
+            (0.0, 0.0),
+            (10.0, 0.0),
+            (20.0, 0.0),
+        ];
+        assert_eq!(BitmapCanvasAnchor::default(), BitmapCanvasAnchor::Center);
+        for (anchor, (x, y)) in BitmapCanvasAnchor::ALL.into_iter().zip(expected) {
+            assert_eq!(anchor.offset(before, after), Vec2::new(x, y), "{anchor:?}");
+            assert_eq!(
+                anchor.offset(after, before),
+                Vec2::new(-x, -y),
+                "{anchor:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn bitmap_canvas_size_only_translates_its_layers_and_undoes_in_one_step() {
+        use crate::document::{GuideAnchor, GuideEdge, GuideLine};
+
+        let old_size = Size::new(100.0, 80.0);
+        let new_size = Size::new(60.0, 60.0);
+        let mut doc = Document::new("Bitmap", old_size);
+        doc.metadata.resolution_dpi = 240.0;
+        Command::AddPage {
+            name: None,
+            size: Size::new(150.0, 100.0),
+            layer: None,
+        }
+        .apply(&mut doc)
+        .unwrap();
+        Command::AddMasterLayer {
+            name: "Shared".into(),
+            scope: MasterScope::All,
+        }
+        .apply(&mut doc)
+        .unwrap();
+
+        let page = doc.pages[0].id;
+        let bitmap_id = doc.ids_mut().shape();
+        let rect_id = doc.ids_mut().shape();
+        let group_id = doc.ids_mut().shape();
+        let background_id = doc.ids_mut().shape();
+        let other_id = doc.ids_mut().shape();
+        let shared_id = doc.ids_mut().shape();
+        let pixels = crate::SharedBytes::from(vec![1, 2, 3]);
+        let rect = Rect::new(0.0, 0.0, 4.0, 2.0);
+        let kind = ShapeKind::Bitmap {
+            rect,
+            width_px: 24,
+            height_px: 12,
+            png: pixels.clone(),
+            fx: None,
+        };
+        let mut shape = Shape::new(bitmap_id, kind.clone());
+        shape.transform = Affine::translate((2.0, 3.0));
+        shape.data = vec![("Note".into(), "An off-canvas picture".into())];
+        let mut painted = Shape::new(
+            rect_id,
+            ShapeKind::Rect {
+                rect,
+                radius: 0.0,
+                corners: None,
+            },
+        );
+        painted.transform = shape.transform;
+        painted.fill = Fill::linear(Color::BLACK, Color::WHITE, 45.0);
+        let mut group = Shape::new(
+            group_id,
+            ShapeKind::Group {
+                children: vec![shape, painted],
+            },
+        );
+        group.transform = Affine::translate((-16.0, 10.0));
+        let mut background = Shape::new(
+            background_id,
+            ShapeKind::Bitmap {
+                rect: doc.pages[0].rect(),
+                width_px: 944,
+                height_px: 755,
+                png: pixels.clone(),
+                fx: None,
+            },
+        );
+        background.locked = true;
+        background.stroke = None;
+        background.data = vec![("bitmap.background_layer".into(), "1".into())];
+        let layer = &mut doc.pages[0].layers[0];
+        layer.shapes = vec![background, group];
+        layer.locked = true;
+        layer.visible = false;
+        doc.pages[1].layers[0]
+            .shapes
+            .push(Shape::new(other_id, kind.clone()));
+        doc.master[0].shapes.push(Shape::new(shared_id, kind));
+        let mut edge_guide = Guide::vertical(95.0);
+        edge_guide.anchor = Some(GuideAnchor {
+            edge: GuideEdge::Right,
+            distance: 5.0,
+        });
+        doc.pages[0].guides = vec![edge_guide.clone(), Guide::vertical(11.0)];
+        doc.master_guides.push(edge_guide);
+
+        let mut engine = crate::Engine::new(doc);
+        let before = engine.document().clone();
+        engine
+            .run(&Command::ResizeBitmapCanvas {
+                page,
+                size: new_size,
+                anchor: BitmapCanvasAnchor::TopRight,
+                extension: None,
+            })
+            .unwrap();
+        let after = engine.document().clone();
+        assert_eq!(after.pages[0].size, new_size);
+        assert_eq!(after.pages[1], before.pages[1]);
+        assert_eq!(after.master, before.master);
+        assert_eq!(after.master_guides[0].line, GuideLine::Vertical { x: 55.0 });
+        assert_eq!(after.metadata.resolution_dpi, 240.0);
+        assert_eq!(
+            after.pages[0].guides[0].line,
+            GuideLine::Vertical { x: 55.0 }
+        );
+        assert_eq!(after.pages[0].guides[1], before.pages[0].guides[1]);
+        assert!(after.pages[0].layers[0].locked && !after.pages[0].layers[0].visible);
+        assert_eq!(
+            after.find_shape(group_id).unwrap().bounds(),
+            Rect::new(-54.0, -7.0, -50.0, -5.0)
+        );
+        let bitmap = after.find_shape(bitmap_id).unwrap();
+        assert_eq!(bitmap, before.find_shape(bitmap_id).unwrap());
+        assert_eq!(after.find_shape(rect_id), before.find_shape(rect_id));
+        let background = after.find_shape(background_id).unwrap();
+        assert!(background.locked);
+        let initial_background = before.find_shape(background_id).unwrap();
+        assert_eq!(background.kind, initial_background.kind);
+        assert_eq!(background.data, initial_background.data);
+        assert_eq!(background.bounds(), Rect::new(-40.0, -20.0, 60.0, 60.0));
+        for shape in [bitmap, background] {
+            let ShapeKind::Bitmap { png, .. } = &shape.kind else {
+                panic!("page resizing must keep the bitmap pixels");
+            };
+            assert!(crate::SharedBytes::ptr_eq(png, &pixels));
+        }
+        assert_eq!(engine.undo().unwrap(), "Page Size");
+        assert_eq!(engine.document(), &before);
+        assert!(engine.undo_label().is_none());
+        assert_eq!(engine.redo().unwrap(), "Page Size");
+        assert_eq!(engine.document(), &after);
+    }
+
+    #[test]
+    fn bitmap_canvas_size_rejects_invalid_sizes_without_a_history_step() {
+        let doc = Document::new("Bitmap", Size::new(100.0, 80.0));
+        let page = doc.pages[0].id;
+        let mut engine = crate::Engine::new(doc);
+        let before = engine.document().clone();
+        for size in [Size::new(0.0, 40.0), Size::new(60.0, f64::NAN)] {
+            assert!(matches!(
+                engine.run(&Command::ResizeBitmapCanvas {
+                    page,
+                    size,
+                    anchor: BitmapCanvasAnchor::Center,
+                    extension: None,
+                }),
+                Err(Error::InvalidCanvasSize)
+            ));
+        }
+        let missing = PageId(u64::MAX);
+        assert!(matches!(
+            engine.run(&Command::ResizeBitmapCanvas {
+                page: missing,
+                size: Size::new(60.0, 40.0),
+                anchor: BitmapCanvasAnchor::Center,
+                extension: None,
+            }),
+            Err(Error::PageNotFound(page)) if page == missing
+        ));
+        assert_eq!(engine.document(), &before);
+        assert!(engine.undo_label().is_none());
+    }
+
+    #[test]
+    fn bitmap_canvas_size_extension_fills_only_new_page_area() {
+        use crate::geometry::{Point, Shape as _};
+
+        let doc = Document::new("Bitmap", Size::new(100.0, 80.0));
+        let page = doc.pages[0].id;
+        let mut engine = crate::Engine::new(doc);
+        let before = engine.document().clone();
+        let resize = |size| Command::ResizeBitmapCanvas {
+            page,
+            size,
+            anchor: BitmapCanvasAnchor::TopRight,
+            extension: Some(BitmapCanvasExtension {
+                color: Color::BLACK,
+                name: "Page Extension".into(),
+            }),
+        };
+
+        engine.run(&resize(Size::new(120.0, 60.0))).unwrap();
+        let resized = engine.document().clone();
+        let layers = &resized.page(page).unwrap().layers;
+        assert_eq!(layers.len(), 2);
+        assert_eq!(layers[1], before.page(page).unwrap().layers[0]);
+        let filled = &layers[0].shapes[0];
+        assert_eq!(filled.fill, Fill::Solid(Color::BLACK));
+        assert!(filled.stroke.is_none());
+        let ShapeKind::Path { path, .. } = &filled.kind else {
+            panic!("expected a fill shape");
+        };
+        assert!(path.contains(Point::new(10.0, 30.0)));
+        assert!(!path.contains(Point::new(25.0, 30.0)));
+        assert!(!path.contains(Point::new(10.0, 65.0)));
+
+        assert_eq!(engine.undo().unwrap(), "Page Size");
+        assert_eq!(engine.document().pages, before.pages);
+        assert_eq!(engine.redo().unwrap(), "Page Size");
+        assert_eq!(engine.document().pages, resized.pages);
+        engine.run(&resize(Size::new(100.0, 45.0))).unwrap();
+        assert_eq!(engine.document().page(page).unwrap().layers.len(), 2);
+    }
+
+    #[test]
+    fn bitmap_document_dpi_only_scales_all_pages_with_shared_pixels() {
+        let mut doc = Document::new("Bitmap", Size::new(254.0, 127.0));
+        Command::AddPage {
+            name: Some("Reference".into()),
+            size: Size::new(101.6, 50.8),
+            layer: None,
+        }
+        .apply(&mut doc)
+        .unwrap();
+        let first = doc.pages[0].id;
+        let reference = doc.pages[1].id;
+        let outside = doc.ids_mut().shape();
+        let shared = doc.ids_mut().shape();
+        let pixels = crate::SharedBytes::from(vec![1, 2, 3]);
+        let rect = Rect::new(0.0, 0.0, 4.0, 2.0);
+        let mut bitmap = Shape::new(
+            outside,
+            ShapeKind::Bitmap {
+                rect,
+                width_px: 24,
+                height_px: 12,
+                png: pixels.clone(),
+                fx: None,
+            },
+        );
+        bitmap.transform = Affine::translate((-9.0, 144.0));
+        bitmap.name = Some("Outside the page".into());
+        bitmap.locked = true;
+        doc.pages[0].layers[0].locked = true;
+        doc.pages[0].layers[0].visible = false;
+        doc.pages[0].layers[0].shapes.push(bitmap);
+        doc.pages[0].guides.push(Guide::horizontal(5.0));
+        Command::AddMasterLayer {
+            name: "Shared".into(),
+            scope: MasterScope::All,
+        }
+        .apply(&mut doc)
+        .unwrap();
+        let mut master = Shape::new(shared, ShapeKind::Rect { rect, radius: 0.0, corners: None });
+        master.transform = Affine::translate((3.0, 6.0));
+        doc.master[0].shapes.push(master);
+
+        let mut engine = crate::Engine::new(doc);
+        let before = engine.document().clone();
+        engine
+            .run(&Command::ResizeBitmapDocument {
+                reference_page: reference,
+                size: Size::new(203.2, 101.6),
+                dpi: 150.0,
+                bitmaps: Vec::new(),
+            })
+            .unwrap();
+        let after = engine.document();
+        assert_eq!(after.metadata.resolution_dpi, 150.0);
+        assert_eq!(after.page(first).unwrap().size, Size::new(508.0, 254.0));
+        assert_eq!(after.page(reference).unwrap().size, Size::new(203.2, 101.6));
+        let layer = &after.page(first).unwrap().layers[0];
+        assert!(layer.locked && !layer.visible);
+        assert_eq!(layer.shapes[0].id, outside);
+        assert_eq!(layer.shapes[0].name.as_deref(), Some("Outside the page"));
+        assert!(layer.shapes[0].locked);
+        assert_eq!(layer.shapes[0].bounds(), Rect::new(-18.0, 288.0, -10.0, 292.0));
+        let ShapeKind::Bitmap { width_px, height_px, png, .. } = &layer.shapes[0].kind else {
+            panic!("expected a bitmap layer");
+        };
+        assert_eq!((*width_px, *height_px), (24, 12));
+        assert!(crate::SharedBytes::ptr_eq(png, &pixels));
+        assert_eq!(after.find_shape(shared).unwrap().bounds(), Rect::new(6.0, 12.0, 14.0, 16.0));
+        assert_eq!(after.page(first).unwrap().guides, vec![Guide::horizontal(10.0)]);
+
+        let after = after.clone();
+        assert_eq!(engine.undo().unwrap(), "Image Size");
+        assert_eq!(engine.document(), &before);
+        assert!(engine.undo_label().is_none());
+        assert_eq!(engine.redo().unwrap(), "Image Size");
+        assert_eq!(engine.document(), &after);
+    }
+
+    #[test]
+    fn bitmap_document_image_size_scales_geometry_and_replaces_nested_pixels_once() {
+        let mut doc = Document::new("Bitmap", Size::new(10.0, 20.0));
+        let reference = doc.pages[0].id;
+        let group_id = doc.ids_mut().shape();
+        let bitmap_id = doc.ids_mut().shape();
+        let rect = Rect::new(0.0, 0.0, 4.0, 2.0);
+        let bitmap_kind = |width_px, height_px, byte| ShapeKind::Bitmap {
+            rect,
+            width_px,
+            height_px,
+            png: crate::SharedBytes::from(vec![byte]),
+            fx: None,
+        };
+        let mut bitmap = Shape::new(bitmap_id, bitmap_kind(30, 60, 1));
+        bitmap.opacity = 0.5;
+        bitmap.transform = Affine::translate((2.0, 1.0));
+        let mut group = Shape::new(group_id, ShapeKind::Group { children: vec![bitmap] });
+        group.transform = Affine::translate((3.0, 5.0));
+        doc.pages[0].layers[0].shapes.push(group);
+        let mut engine = crate::Engine::new(doc);
+
+        let kind = bitmap_kind(60, 30, 2);
+        engine
+            .run(&Command::ResizeBitmapDocument {
+                reference_page: reference,
+                size: Size::new(20.0, 10.0),
+                dpi: 300.0,
+                bitmaps: vec![BitmapResize {
+                    shape: bitmap_id,
+                    kind: kind.clone(),
+                    data: vec![("Note".into(), "Keep".into())],
+                }],
+            })
+            .unwrap();
+        let after = engine.document();
+        assert_eq!(after.page(reference).unwrap().size, Size::new(20.0, 10.0));
+        assert_eq!(after.find_shape(group_id).unwrap().bounds(), Rect::new(10.0, 3.0, 18.0, 4.0));
+        let bitmap = after.find_shape(bitmap_id).unwrap();
+        assert_eq!(bitmap.transform, Affine::translate((2.0, 1.0)));
+        assert_eq!(bitmap.opacity, 0.5);
+        assert_eq!(bitmap.kind, kind);
+        assert_eq!(bitmap.data, [(String::from("Note"), String::from("Keep"))]);
+    }
+
+    #[test]
+    fn bitmap_document_image_size_rejects_invalid_updates_without_a_history_step() {
+        let doc = Document::new("Bitmap", Size::new(10.0, 20.0));
+        let reference = doc.pages[0].id;
+        let mut engine = crate::Engine::new(doc);
+        let before = engine.document().clone();
+        let missing = ShapeId(500);
+        let invalid_id = Command::ResizeBitmapDocument {
+            reference_page: reference,
+            size: Size::new(20.0, 10.0),
+            dpi: 144.0,
+            bitmaps: vec![BitmapResize {
+                shape: missing,
+                kind: ShapeKind::Bitmap {
+                    rect: Rect::new(0.0, 0.0, 10.0, 10.0),
+                    width_px: 10,
+                    height_px: 10,
+                    png: crate::SharedBytes::from(vec![1]),
+                    fx: None,
+                },
+                data: Vec::new(),
+            }],
+        };
+        assert!(matches!(engine.run(&invalid_id), Err(Error::ShapeNotFound(id)) if id == missing));
+        assert!(matches!(
+            engine.run(&Command::ResizeBitmapDocument {
+                reference_page: reference,
+                size: Size::new(f64::INFINITY, 10.0),
+                dpi: 144.0,
+                bitmaps: Vec::new(),
+            }),
+            Err(Error::InvalidImageSize)
+        ));
+        assert_eq!(engine.document(), &before);
+        assert!(engine.undo_label().is_none());
+    }
+
     /// Master pages (#4733): A for every page with facing left and right
     /// layers, B based on A; a page shows only its own master page's
     /// layers and the master layers of no master page; pages added after

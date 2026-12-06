@@ -137,6 +137,9 @@ back. The tabs stay above the area and still choose the active drawing.
   its window when the window moves or the canvas begins elsewhere (the
   rulers shown or hidden, a bar docked on another side): its view moves
   with the canvas.
+- Releasing a dragged object over another drawing window copies it there
+  when both windows use the same editor (#5215). Over a window using a
+  different editor, the move finishes in the source drawing.
 
 ## New Window
 

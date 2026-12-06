@@ -164,6 +164,15 @@ pub fn menu_command(id: &str) -> Option<&'static str> {
     })
 }
 
+/// The built-in button for a menu command added to the Standard toolbar.
+pub(crate) fn button_for_command(key: &str) -> Option<&'static str> {
+    STANDARD
+        .iter()
+        .chain(ZOOM.iter())
+        .copied()
+        .find(|id| menu_command(id) == Some(key))
+}
+
 /// The bar's buttons, in order.
 pub fn items(app: &App, bar: ItemBar) -> Vec<String> {
     match app.settings.bar_items.get(bar.id()) {

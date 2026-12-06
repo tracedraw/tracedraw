@@ -1705,7 +1705,7 @@ pub fn caret_geometry(
     caret_geometry_sized(layout, to_page, caret, selection, 12.0)
 }
 
-fn caret_geometry_sized(
+pub(crate) fn caret_geometry_sized(
     layout: &TextLayout,
     to_page: &Affine,
     caret: usize,
@@ -1777,7 +1777,7 @@ fn caret_geometry_sized(
     Some((top, bottom, quads))
 }
 
-fn word_start_before(text: &[char], from: usize) -> usize {
+pub(crate) fn word_start_before(text: &[char], from: usize) -> usize {
     let mut i = from.min(text.len());
     while i > 0 && text[i - 1].is_whitespace() {
         i -= 1;
@@ -1788,7 +1788,7 @@ fn word_start_before(text: &[char], from: usize) -> usize {
     i
 }
 
-fn word_end_after(text: &[char], from: usize) -> usize {
+pub(crate) fn word_end_after(text: &[char], from: usize) -> usize {
     let mut i = from.min(text.len());
     while i < text.len() && !text[i].is_whitespace() {
         i += 1;
@@ -4106,6 +4106,7 @@ impl App {
             draft: true,
             focus: (!interim).then(|| (vec![shape], 0.0)),
             paper: false,
+            bitmap_override: None,
             smooth_bitmaps: tracedraw_render::smooth_bitmaps(),
         };
         let Some(pixmap) = tracedraw_render::render_page(self.doc(), self.page, &opts) else {

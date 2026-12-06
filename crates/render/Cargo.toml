@@ -6,6 +6,7 @@ license.workspace = true
 description = "CPU rasterizer for TraceDraw documents (tiny-skia)"
 
 [dependencies]
+base64 = "0.22"
 tracedraw-core.workspace = true
 tiny-skia.workspace = true
 log.workspace = true

@@ -4650,6 +4650,7 @@ dependencies = [
 name = "tracedraw-render"
 version = "0.59.0"
 dependencies = [
+ "base64 0.22.1",
  "log",
  "png",
  "tiny-skia",

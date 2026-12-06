@@ -11,10 +11,10 @@
 //! Should it ever be missing, a file that could go either way is asked
 //! about. See `docs/behavior/drop-files.md`.
 
-use crate::app::{App, IMPORT_EXTENSIONS, OPEN_EXTENSIONS};
+use crate::app::{App, EditorKind, IMPORT_EXTENSIONS, OPEN_EXTENSIONS};
 use crate::import_place::Placement;
 use std::path::{Path, PathBuf};
-use tracedraw_core::geometry::Point;
+use tracedraw_core::{PageId, Point};
 
 /// What a dropped file does.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -45,6 +45,14 @@ pub enum DropOn {
     Unknown,
     /// No drawing is shown (Welcome Screen, or no drawing open).
     NoDrawing,
+}
+
+#[derive(Clone, Copy)]
+struct DropTarget {
+    on: DropOn,
+    point: Option<Point>,
+    editor: EditorKind,
+    drawing_page: (u64, PageId),
 }
 
 impl App {
@@ -78,8 +86,59 @@ impl App {
         if dropped.is_empty() || self.file_drag.late_drop(&dropped, now) {
             return;
         }
-        let (on, at) = self.drop_target(drop_pointer(ctx));
-        crate::files::take_dropped(ctx, self, move |app, path| app.drop_file(&path, on, at));
+        let at = drop_pointer(ctx);
+        let target = self.file_drop_target(self.drop_on(at), at);
+        crate::files::take_dropped(ctx, self, move |app, paths| {
+            app.drop_files_at(paths, target);
+        });
+    }
+
+    /// Keep the point in page space in case the file is read on a later frame.
+    fn file_drop_target(&self, on: DropOn, at: Option<egui::Pos2>) -> DropTarget {
+        DropTarget {
+            on,
+            point: at
+                .filter(|_| on == DropOn::Drawing)
+                .map(|p| self.view.to_page(p)),
+            editor: self.editor,
+            drawing_page: (self.engine.instance(), self.page),
+        }
+    }
+
+    fn drop_files_at(&mut self, paths: Vec<PathBuf>, target: DropTarget) {
+        let paths: Vec<_> = paths
+            .into_iter()
+            .flat_map(|path| {
+                let inside = unpack_drawings(&path);
+                if inside.is_empty() {
+                    vec![path]
+                } else {
+                    inside
+                }
+            })
+            .collect();
+        if target.editor == EditorKind::Bitmap {
+            // Place bitmap imports before opening other drawings in this
+            // batch, which can switch the active document.
+            let mut drops: Vec<_> = paths
+                .into_iter()
+                .map(|path| {
+                    let kind = self.dropped_kind_in(&path, target.on, EditorKind::Bitmap);
+                    (kind, path)
+                })
+                .collect();
+            drops.sort_by_key(|(kind, _)| *kind != Dropped::Import);
+            for (kind, path) in drops {
+                self.apply_file_drop(kind, path, target);
+            }
+        } else {
+            // Keep the Vector editor's existing per-file order and resolve
+            // each file against the active document just before handling it.
+            for path in paths {
+                let kind = self.dropped_kind(&path, target.on);
+                self.apply_file_drop(kind, path, target);
+            }
+        }
     }
 
     /// Files let go over the window whose drop never reached the program
@@ -89,10 +148,8 @@ impl App {
         let Some(p) = drop_pointer(ctx).filter(|p| ctx.content_rect().contains(*p)) else {
             return;
         };
-        let (on, at) = self.drop_target(Some(p));
-        for path in files {
-            self.drop_file(path, on, at);
-        }
+        let target = self.file_drop_target(self.drop_on(Some(p)), Some(p));
+        self.drop_files_at(files.to_vec(), target);
     }
 
     /// A drawing is open and shown (not the Welcome Screen); without one
@@ -114,17 +171,24 @@ impl App {
         }
     }
 
-    /// Keep the point in page space in case the file is read on a later frame.
-    fn drop_target(&self, pointer: Option<egui::Pos2>) -> (DropOn, Option<Point>) {
-        let on = self.drop_on(pointer);
-        let at = pointer
-            .filter(|_| on == DropOn::Drawing)
-            .map(|p| self.view.to_page(p));
-        (on, at)
-    }
-
     /// What dropping `path` on `on` does.
     pub fn dropped_kind(&self, path: &Path, on: DropOn) -> Dropped {
+        self.dropped_kind_in(path, on, self.editor)
+    }
+
+    fn dropped_kind_in(&self, path: &Path, on: DropOn, editor: EditorKind) -> Dropped {
+        if editor == EditorKind::Bitmap && on != DropOn::NoDrawing {
+            if Self::is_bitmap_picture(path) {
+                return Dropped::Import;
+            }
+            if matches!(on, DropOn::Drawing | DropOn::Unknown) {
+                return if crate::bitmap_vector_import::supports(path) {
+                    Dropped::Import
+                } else {
+                    Dropped::Unsupported
+                };
+            }
+        }
         let ext = path
             .extension()
             .and_then(|e| e.to_str())
@@ -150,29 +214,46 @@ impl App {
     /// pictures (a .cdr a messaging app sent as `name.cdr.zip`) has them
     /// unpacked and each dropped in its turn (#3853).
     pub fn drop_file(&mut self, path: &Path, on: DropOn, at: Option<Point>) {
-        let inside = unpack_drawings(path);
-        if !inside.is_empty() {
-            for p in &inside {
-                self.drop_file(p, on, at);
-            }
+        let target = DropTarget {
+            point: at,
+            ..self.file_drop_target(on, None)
+        };
+        self.drop_files_at(vec![path.to_path_buf()], target);
+    }
+
+    fn apply_file_drop(&mut self, kind: Dropped, path: PathBuf, target: DropTarget) {
+        // The browser may finish reading after the user has changed tabs or
+        // pages. Opening files still works without the original canvas.
+        if matches!(kind, Dropped::Import | Dropped::Ask)
+            && (!self.drawing_shown()
+                || self.editor != target.editor
+                || target.drawing_page != (self.engine.instance(), self.page))
+        {
             return;
         }
-        match self.dropped_kind(path, on) {
-            Dropped::Import => {
-                if let Some(at) = at {
-                    self.import_at_placement(path, Placement::Center(at));
+        match kind {
+            Dropped::Import if self.editor == EditorKind::Bitmap => {
+                if Self::is_bitmap_picture(&path) {
+                    self.import_bitmap_picture(&path, target.point);
                 } else {
-                    self.import_path_placed(path, Some(self.view_center()));
+                    self.import_bitmap_vector(&path, target.point);
                 }
             }
-            Dropped::Open => self.open_path(PathBuf::from(path)),
+            Dropped::Import => {
+                if let Some(at) = target.point {
+                    self.import_at_placement(&path, Placement::Center(at));
+                } else {
+                    self.import_path_placed(&path, Some(self.view_center()));
+                }
+            }
+            Dropped::Open => self.open_path(path),
             Dropped::NewWithImport => {
                 self.new_document();
                 let at = self.page_rect().center();
-                self.import_path_placed(path, Some(at));
+                self.import_path_placed(&path, Some(at));
                 self.fit_pending = true;
             }
-            Dropped::Ask => self.drop_question.push(path.to_path_buf()),
+            Dropped::Ask => self.drop_question.push(path),
             Dropped::Unsupported => {
                 self.status = crate::i18n::trf(
                     "status.drop_unsupported",
@@ -248,11 +329,12 @@ impl App {
                 p.as_deref()
                     .is_none_or(|p| self.dropped_kind(p, on) == Dropped::Import)
             }),
-            DropOn::Unknown => hovered.iter().all(|p| {
+            DropOn::NoDrawing => false,
+            DropOn::Frame if self.editor != EditorKind::Bitmap => false,
+            DropOn::Unknown | DropOn::Frame => hovered.iter().all(|p| {
                 p.as_deref()
                     .is_some_and(|p| self.dropped_kind(p, on) == Dropped::Import)
             }),
-            DropOn::Frame | DropOn::NoDrawing => false,
         }
     }
 
@@ -851,6 +933,313 @@ mod tests {
         // One undo step takes it all back.
         app.undo();
         assert_eq!(shape_count(&app), 0);
+    }
+
+    #[test]
+    fn browser_vector_drop_stays_on_its_source_page_and_drawing() {
+        let (_ctx, mut app) = setup();
+        let vector = app.active_doc;
+        let source = app.file_drop_target(DropOn::Drawing, None);
+        let path = png(&dir("browser-drop-source"));
+
+        app.add_page();
+        app.drop_files_at(vec![path.clone()], source);
+        assert_eq!(shape_count(&app), 0);
+
+        app.new_document();
+        app.open_bitmap_editor();
+        app.drop_files_at(vec![path.clone()], source);
+        assert_eq!(shape_count(&app), 0);
+
+        app.switch_document(vector);
+        app.goto_page(0);
+        app.drop_files_at(vec![path], source);
+        assert_eq!(shape_count(&app), 1);
+    }
+
+    #[test]
+    fn browser_vector_drop_can_open_several_drawings() {
+        let (_ctx, mut app) = setup();
+        let tabs = app.docs.len();
+        let target = app.file_drop_target(DropOn::Frame, None);
+        let paths = vec![
+            svg(&dir("browser-drop-first")),
+            svg(&dir("browser-drop-second")),
+        ];
+
+        app.drop_files_at(paths, target);
+        assert_eq!(app.docs.len(), tabs + 2);
+        assert_eq!(shape_count(&app), 1);
+    }
+
+    #[test]
+    fn a_mixed_drop_keeps_both_images_on_the_bitmap_canvas() {
+        let (ctx, mut app) = setup();
+        app.open_bitmap_editor();
+        app.zoom_to_page();
+        frame(&ctx, &mut app, Vec::new(), false);
+        let bitmap = app.active_doc;
+        let page = app.page;
+        let tabs = app.docs.len();
+        let paper = app.view.rect_to_screen(app.page_rect());
+        let at = egui::pos2(paper.left() - 20.0, paper.center().y);
+        assert_eq!(app.drop_on(Some(at)), DropOn::Drawing);
+        let point = app.view.to_page(at);
+        assert!(!app.page_rect().contains(point));
+        let folder = dir("bitmap-mixed-drop");
+        let drawing = svg(&folder);
+        let picture = png(&folder);
+        assert!(app.drop_imports(&[Some(picture.clone())], DropOn::Frame));
+        assert!(app.drop_imports(
+            &[Some(drawing.clone()), Some(picture.clone())],
+            DropOn::Drawing,
+        ));
+
+        frame_at(&ctx, &mut app, vec![drawing, picture], false, Some(at));
+
+        assert_eq!(app.docs.len(), tabs);
+        assert_eq!(app.active_doc, bitmap);
+        assert_eq!(app.page, page);
+        assert_eq!(app.editor, EditorKind::Bitmap);
+        assert_eq!(shape_count(&app), 2, "{}", app.status);
+        for shape in app.doc().all_layers().flat_map(|layer| &layer.shapes) {
+            assert!(matches!(
+                shape.kind,
+                tracedraw_core::ShapeKind::Bitmap { .. }
+            ));
+            assert!(close(shape.bounds().center(), point));
+        }
+
+        app.undo();
+        assert_eq!(shape_count(&app), 1);
+        app.undo();
+        assert_eq!(shape_count(&app), 0);
+    }
+
+    #[test]
+    fn a_bitmap_canvas_drop_without_a_pointer_rasterizes_svg_at_its_original_size() {
+        let (ctx, mut app) = setup();
+        app.open_bitmap_editor();
+        frame(&ctx, &mut app, Vec::new(), false);
+        let tabs = app.docs.len();
+        let center = app.view_center();
+
+        app.drop_file(&svg(&dir("bitmap-svg")), DropOn::Unknown, None);
+
+        assert_eq!(app.docs.len(), tabs);
+        assert_eq!(app.editor, EditorKind::Bitmap);
+        assert!(app.drop_question.is_empty());
+        assert_eq!(app.selection.len(), 1, "{}", app.status);
+        let shape = app.doc().find_shape(app.selection[0]).expect("placed SVG");
+        let tracedraw_core::ShapeKind::Bitmap { rect, png, .. } = &shape.kind else {
+            panic!("the SVG should be a bitmap");
+        };
+        assert!(close(rect.center(), center));
+        assert!((rect.width() - 200.0).abs() < 0.01, "{rect:?}");
+        assert!((rect.height() - 200.0).abs() < 0.01, "{rect:?}");
+        let pixels = image::load_from_memory(png).expect("bitmap PNG").to_rgba8();
+        assert_eq!(pixels.get_pixel(0, 0).0[3], 0);
+        assert!(pixels.pixels().any(|pixel| pixel.0 == [255, 0, 0, 255]));
+    }
+
+    #[test]
+    fn a_vector_dropped_on_the_bitmap_window_frame_opens_separately() {
+        let (ctx, mut app) = setup();
+        app.open_bitmap_editor();
+        frame(&ctx, &mut app, Vec::new(), false);
+        let bitmap = app.active_doc;
+        let tabs = app.docs.len();
+
+        frame_at(
+            &ctx,
+            &mut app,
+            vec![svg(&dir("bitmap-window-frame"))],
+            false,
+            Some(egui::pos2(5.0, 5.0)),
+        );
+
+        assert_eq!(app.docs.len(), tabs + 1);
+        assert_eq!(app.editor, EditorKind::Vector);
+        assert_eq!(shape_count(&app), 1);
+        app.switch_document(bitmap);
+        assert_eq!(app.editor, EditorKind::Bitmap);
+        assert_eq!(shape_count(&app), 0);
+    }
+
+    #[test]
+    fn a_malformed_vector_dropped_on_the_bitmap_canvas_reports_an_error() {
+        let mut app = App::headless();
+        app.open_bitmap_editor();
+        let tabs = app.docs.len();
+        let path = dir("bitmap-broken-svg").join("broken.svg");
+        std::fs::write(&path, b"<svg><broken").expect("malformed SVG");
+        app.status.clear();
+
+        app.drop_file(&path, DropOn::Drawing, None);
+
+        assert_eq!(app.docs.len(), tabs);
+        assert_eq!(app.editor, EditorKind::Bitmap);
+        assert_eq!(shape_count(&app), 0);
+        assert!(!app.status.is_empty());
+    }
+
+    #[test]
+    fn browser_bitmap_canvas_drop_ignores_stale_pages_and_tabs() {
+        use crate::bitmap_layer_locks::{is_background, is_set, Lock};
+        use tracedraw_core::{Point, ShapeKind};
+
+        let (_ctx, mut app) = setup();
+        let vector = app.active_doc;
+        let mut state = crate::new_document::NewDocState::from_settings(
+            &app.settings.new_document,
+            app.peek_untitled_name(),
+        );
+        state.editor = EditorKind::Bitmap;
+        state.bitmap_white_background = true;
+        crate::new_document::create(&mut app, &state);
+        let bitmap = app.active_doc;
+        assert_ne!(bitmap, vector);
+        let target = app.file_drop_target(DropOn::Drawing, None);
+        let folder = dir("browser-bitmap-mixed-drop");
+        let paths = vec![svg(&folder), png(&folder)];
+        let tabs = app.docs.len();
+        assert_eq!(shape_count(&app), 1);
+        let background = app
+            .doc()
+            .all_layers()
+            .flat_map(|layer| &layer.shapes)
+            .find(|shape| is_background(shape))
+            .expect("new document background")
+            .clone();
+        assert!(is_set(&background, Lock::Position));
+        assert!(is_set(&background, Lock::Transparency));
+        assert_eq!(background.bounds(), app.page_rect());
+        let ShapeKind::Bitmap { png, .. } = &background.kind else {
+            panic!("white background bitmap");
+        };
+        let pixels = crate::bitmap_fx::decode(png).expect("background pixels");
+        assert_eq!(pixels.get_pixel(0, 0).0, [255; 4]);
+
+        app.add_page();
+        let destination = app.page;
+        assert_ne!(destination, target.drawing_page.1);
+        let before = shape_count(&app);
+        app.drop_files_at(paths.clone(), target);
+        assert_eq!(app.docs.len(), tabs);
+        assert_eq!(app.active_doc, bitmap);
+        assert_eq!(app.page, destination);
+        assert_eq!(shape_count(&app), before);
+
+        app.switch_document(vector);
+        app.drop_files_at(paths.clone(), target);
+
+        assert_eq!(app.docs.len(), tabs);
+        assert_eq!(app.active_doc, vector);
+        assert_eq!(app.editor, EditorKind::Vector);
+        assert_eq!(shape_count(&app), 0);
+        app.switch_document(bitmap);
+        assert_eq!(app.editor, EditorKind::Bitmap);
+        assert_eq!(app.page, destination);
+        assert_eq!(shape_count(&app), before);
+
+        let at = app.view.to_screen(Point::new(63.0, 78.0));
+        let fresh_target = app.file_drop_target(DropOn::Drawing, Some(at));
+        let drop_point = app.view.to_page(at);
+        app.drop_files_at(paths, fresh_target);
+        assert_eq!(app.docs.len(), tabs);
+        assert_eq!(app.active_doc, bitmap);
+        assert_eq!(app.page, destination);
+        assert_eq!(shape_count(&app), before + 2);
+        assert_eq!(app.doc().find_shape(background.id), Some(&background));
+
+        let shapes: Vec<_> = app
+            .doc()
+            .pages
+            .iter()
+            .find(|page| page.id == destination)
+            .expect("target page")
+            .layers
+            .iter()
+            .flat_map(|layer| &layer.shapes)
+            .filter(|shape| !is_background(shape))
+            .collect();
+        assert_eq!(shapes.len(), 2);
+        let mut saw_drawing = false;
+        let mut saw_picture = false;
+        for shape in shapes {
+            let ShapeKind::Bitmap { png, .. } = &shape.kind else {
+                panic!("both assets are bitmap layers");
+            };
+            assert!(close(shape.bounds().center(), drop_point));
+            let pixels = crate::bitmap_fx::decode(png).expect("placed asset pixels");
+            if pixels.dimensions() == (4, 2) {
+                assert!(pixels.pixels().all(|pixel| pixel.0 == [0, 120, 215, 255]));
+                saw_picture = true;
+            } else {
+                assert!((shape.bounds().width() - 200.0).abs() < 0.01);
+                assert!((shape.bounds().height() - 200.0).abs() < 0.01);
+                assert_eq!(pixels.get_pixel(0, 0).0[3], 0);
+                assert!(pixels.pixels().any(|pixel| pixel.0 == [255, 0, 0, 255]));
+                saw_drawing = true;
+            }
+        }
+        assert!(saw_drawing && saw_picture);
+    }
+
+    #[test]
+    fn a_picture_dropped_on_the_bitmap_editor_becomes_a_bitmap_object() {
+        let mut app = App::headless();
+        app.open_bitmap_editor();
+        let path = png(&dir("bitmap-editor"));
+        app.drop_file(&path, DropOn::Frame, None);
+        assert_eq!(app.selection.len(), 1, "the dropped picture is selected");
+        let id = app.selection[0];
+        assert!(matches!(
+            app.doc().find_shape(id).map(|s| &s.kind),
+            Some(tracedraw_core::ShapeKind::Bitmap { .. })
+        ));
+        assert_eq!(app.editor, crate::app::EditorKind::Bitmap);
+    }
+
+    #[test]
+    fn a_picture_dropped_beside_the_bitmap_page_is_visible_with_a_pixel_tool_chosen() {
+        let (ctx, mut app) = setup();
+        app.open_bitmap_editor();
+        app.choose_bitmap_tool(crate::pixel_edit::PixelTool::MagicWand);
+        assert_eq!(
+            app.pixel_edit.as_ref().expect("bitmap editor").tool,
+            crate::pixel_edit::PixelTool::MagicWand
+        );
+        app.zoom_to_page();
+        frame(&ctx, &mut app, Vec::new(), false);
+        assert!(app.bitmap_object_mode());
+
+        let page = app.page_rect();
+        let paper = app.view.rect_to_screen(page);
+        let at = egui::pos2(paper.left() - 20.0, paper.center().y);
+        assert_eq!(app.drop_on(Some(at)), DropOn::Drawing);
+        let center = app.view.to_page(at);
+        let docs = app.docs.len();
+        let path = png(&dir("bitmap-editor-pixel-tool"));
+        frame_at(&ctx, &mut app, vec![path], false, Some(at));
+
+        assert_eq!(app.docs.len(), docs);
+        assert_eq!(app.page_rect(), page);
+        assert!(app.bitmap_object_mode());
+        assert_eq!(app.selection.len(), 1, "the dropped picture is selected");
+        let id = app.selection[0];
+        let picture = app.doc().find_shape(id).expect("a document picture");
+        assert!(picture.visible);
+        assert!(matches!(
+            picture.kind,
+            tracedraw_core::ShapeKind::Bitmap { .. }
+        ));
+        let bounds = picture.bounds();
+        assert!(bounds.x1 < page.x0);
+        assert!(close(bounds.center(), center));
+        assert!(app.view.to_screen(center).distance(at) < 0.01);
+        assert_eq!(app.pick_at(center), Some(id));
+        assert_eq!(app.pick_at(page.center()), None);
     }
 
     #[test]

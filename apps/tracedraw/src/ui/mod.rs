@@ -16,7 +16,29 @@ pub mod barcode_wizard;
 pub mod bars;
 pub mod before_after;
 pub mod benchmark;
+mod bitmap_canvas;
+mod bitmap_canvas_size;
+mod bitmap_colors;
 pub mod bitmap_dialogs;
+pub(crate) mod bitmap_image_size;
+pub(crate) mod bitmap_layer_actions;
+mod bitmap_layer_adjustment;
+mod bitmap_layer_controls;
+pub(crate) mod bitmap_layer_folders;
+mod bitmap_layer_footer;
+mod bitmap_layer_footer_effects;
+mod bitmap_layer_footer_mask;
+mod bitmap_layer_order;
+mod bitmap_layer_properties;
+mod bitmap_layers;
+mod bitmap_pixel_layer_list;
+#[cfg(test)]
+mod bitmap_layers_tests;
+mod bitmap_menu;
+mod bitmap_selection;
+mod bitmap_size_fields;
+mod bitmap_tools;
+pub(crate) mod bitmap_workspace;
 pub mod bitmap_preview;
 pub mod brand;
 pub mod btn_icons;
@@ -421,6 +443,7 @@ pub fn root(app: &mut App, ui: &mut Ui) {
     app.finish_waiting_import_placement();
     // The next of several files picked with File > Import (#2695).
     app.advance_import_queue();
+    bitmap_layer_footer_effects::discard_inactive_style(app, &ctx);
     keynav::end_frame(ui.ctx());
     tab_focus::end(ui.ctx());
     // The steps a number field made one after another are one undo step.
@@ -536,34 +559,37 @@ fn root_frame(app: &mut App, ui: &mut Ui) {
     crate::ui::propbar::set_names_above(app.settings.propbar_names_above);
     menus::invoke::set_bindings(&app.settings.shortcuts);
     menus::set_command_icons(&app.settings.command_icons);
+    let style_open = bitmap_layer_footer_effects::style_holds_focus(app, &ctx);
     // F1: the Help page of the open dialog, the docker or the tool.
-    if app.shortcut_editor.capture.is_none() {
+    if !style_open && app.shortcut_editor.capture.is_none() {
         crate::help::handle_f1(app, &ctx);
     }
     // Clones take up what the last frame changed on their masters.
     app.sync_object_clones();
-    keep_tab_on_the_drawing(app, &ctx);
-    // The menu bar and an open menu or list take their keys first, so
-    // that the arrows never nudge the drawing then (#1839).
-    // The preview owns its keys until it returns to the drawing.
-    // One Undo memory budget for all the open drawings (#5006).
-    app.share_undo_budget();
-    // A bar button's shortcut no property bar ran (#5040): the bar is
-    // hidden.
-    if let Some(id) = crate::ui::propbar::age_bar_command() {
-        app.status = crate::i18n::trf(
-            "status.command_unavailable",
-            &[("name", &crate::ui::propbar::bar_command_name(&id))],
-        );
-    }
-    if !app.fullscreen_preview {
-        keynav::frame(&ctx, app.shortcut_editor.capture.is_some());
-        app.keyboard(&ctx);
-    }
-    // A menu command run by a shortcut of the user's.
-    if let Some(cmd) = app.pending_command.take() {
-        if !menus::run_command(app, &ctx, &cmd) {
-            app.status = crate::i18n::trf("status.command_unavailable", &[("name", &tr(&cmd))]);
+    if !style_open {
+        keep_tab_on_the_drawing(app, &ctx);
+        // The menu bar and an open menu or list take their keys first, so
+        // that the arrows never nudge the drawing then (#1839).
+        // The preview owns its keys until it returns to the drawing.
+        // One Undo memory budget for all the open drawings (#5006).
+        app.share_undo_budget();
+        // A bar button's shortcut no property bar ran (#5040): the bar is
+        // hidden.
+        if let Some(id) = crate::ui::propbar::age_bar_command() {
+            app.status = crate::i18n::trf(
+                "status.command_unavailable",
+                &[("name", &crate::ui::propbar::bar_command_name(&id))],
+            );
+        }
+        if !app.fullscreen_preview {
+            keynav::frame(&ctx, app.shortcut_editor.capture.is_some());
+            app.keyboard(&ctx);
+        }
+        // A menu command run by a shortcut of the user's.
+        if let Some(cmd) = app.pending_command.take() {
+            if !menus::run_command(app, &ctx, &cmd) {
+                app.status = crate::i18n::trf("status.command_unavailable", &[("name", &tr(&cmd))]);
+            }
         }
     }
 
@@ -699,7 +725,9 @@ fn root_frame(app: &mut App, ui: &mut Ui) {
             // Minimize, Maximize and Close at the right end, and the empty
             // part of the bar as a title bar, when turned on (#2574).
             let menus = |app: &mut App, ui: &mut Ui| {
-                if app.pixel_edit.is_some() {
+                if app.editor == crate::app::EditorKind::Bitmap {
+                    bitmap_menu::menu_bar(app, ui)
+                } else if app.pixel_edit.is_some() {
                     pixel_mode::menu_bar(app, ui)
                 } else {
                     menus::menu_bar(app, ui)
@@ -994,11 +1022,20 @@ fn root_frame(app: &mut App, ui: &mut Ui) {
     // The tabs' blue line is the strip's lower edge: no separator and no
     // gap between it and the rulers.
     // The image editing mode shows the picture alone, without the tabs.
-    if app.pixel_edit.is_none() {
+    if app.pixel_edit.is_none() || app.editor == crate::app::EditorKind::Bitmap {
+        let editor_before_tabs = app.editor;
         Panel::top("document_tabs")
             .frame(Frame::new().fill(crate::theme::Tokens::tab_strip()))
             .show_separator_line(false)
             .show(ui, |ui| tabs::document_tabs(app, ui));
+        if app.editor != editor_before_tabs {
+            // The bars and dockers above were laid out for the old editor.
+            ctx.request_discard("The active document editor changed");
+            if ctx.will_discard() {
+                return;
+            }
+            ctx.request_repaint();
+        }
     }
 
     if app.show_welcome {
@@ -1033,11 +1070,12 @@ fn root_frame(app: &mut App, ui: &mut Ui) {
         return;
     }
 
+    let editor_before_canvas = app.editor;
     egui::CentralPanel::default()
         .frame(Frame::NONE)
         .show(ui, |ui| {
             let full = ui.available_rect_before_wrap();
-            if app.pixel_edit.is_some() {
+            if app.pixel_edit.is_some() && app.editor == crate::app::EditorKind::Vector {
                 pixel_mode::canvas(app, ui, full);
             } else if app.window_layout != windows::WindowLayout::Tabs && !app.docs.is_empty() {
                 windows::arranged(app, ui, full);
@@ -1050,11 +1088,24 @@ fn root_frame(app: &mut App, ui: &mut Ui) {
             }
         });
     crate::frame_mark("the drawing");
+    if app.editor != editor_before_canvas {
+        // An arranged or parked drawing can activate another editor from
+        // its canvas area, after the document-tab layout has already run.
+        ctx.request_discard("The active document editor changed");
+        if ctx.will_discard() {
+            return;
+        }
+        ctx.request_repaint();
+    }
 
     if app.has_document() && !app.show_welcome {
         symmetry_bar::show(app, &ctx);
         font_size_popup::show(app, &ctx);
-        pixel_bar::show(app);
+        if app.editor == crate::app::EditorKind::Bitmap {
+            bitmap_workspace::maintain_session(app, &ctx);
+        } else {
+            pixel_bar::show(app);
+        }
         clip_bar::show(app, &ctx);
         focus_bar::show(app, &ctx);
         effect_picker::show(app, &ctx);
@@ -1205,6 +1256,9 @@ fn main_window_parked(app: &mut App, ui: &mut Ui, full: egui::Rect) {
 /// The active drawing's window in `full`: rulers, the canvas with its
 /// tools, scrollbars, the page tabs and the navigator.
 pub(crate) fn drawing_window(app: &mut App, ui: &mut Ui, full: egui::Rect) {
+    if app.editor == crate::app::EditorKind::Bitmap {
+        bitmap_layer_footer_effects::show_style(app, ui.ctx());
+    }
     let ruler = if app.show_rulers { Tokens::RULER } else { 0.0 };
     let sb = window_bars::BAR;
     // Without scrollbars (View > Scrollbars off, #1344) the drawing takes
@@ -1493,6 +1547,12 @@ pub(crate) fn drawing_window(app: &mut App, ui: &mut Ui, full: egui::Rect) {
         && !app.perspective_pointer(&response)
         && !app.page_pick_pointer(&response, mods)
     {
+        if app.editor == crate::app::EditorKind::Bitmap
+            && response.contains_pointer()
+            && ui.input(|input| input.pointer.primary_pressed())
+        {
+            bitmap_layers::canvas_pressed(ui.ctx(), app);
+        }
         app.canvas_input(&response, mods);
     }
     // A Shift+drag sizing the brush ends with the button, wherever it is
@@ -1526,7 +1586,11 @@ pub(crate) fn drawing_window(app: &mut App, ui: &mut Ui, full: egui::Rect) {
     app.draw_right_drag(&painter, mods, text_drop_target);
     crate::touch_modifiers::keys_on_drawing(app, ui, canvas_rect);
     crate::touch_bars::bars_on_drawing(app, ui, canvas_rect);
-    context::context_menu(app, ui, &response);
+    if app.editor == crate::app::EditorKind::Bitmap && !app.bitmap_object_mode() {
+        bitmap_canvas::extras(app, ui, &response, canvas_rect);
+    } else {
+        context::context_menu(app, ui, &response);
+    }
     crate::drop_menu::drop_menu_ui(app, ui);
     crate::fill_tool::node_bar(app, ui);
     app.end_stale_arrow_preview(ui.ctx().cumulative_pass_nr());
@@ -1547,7 +1611,15 @@ pub(crate) fn drawing_window(app: &mut App, ui: &mut Ui, full: egui::Rect) {
     // A right click during a move ends the windowing layer's drag (the
     // move goes on while the left button is held): the pointer keeps
     // being drawn until the move ends.
-    if response.hovered() || response.dragged() || app.transforming() {
+    let bitmap_move_cursor = app.bitmap_object_mode()
+        && app.bitmap_object_transform.is_none()
+        && app
+            .pixel_edit
+            .as_ref()
+            .is_some_and(|edit| edit.tool == crate::pixel_edit::PixelTool::Move)
+        && !(ui.input(|i| i.key_down(egui::Key::Space)) && !ui.ctx().egui_wants_keyboard_input());
+    let uses_drawing_cursor = app.editor == crate::app::EditorKind::Vector || bitmap_move_cursor;
+    if uses_drawing_cursor && (response.hovered() || response.dragged() || app.transforming()) {
         let (shift, ctrl, alt, primary, middle, pos) = ui.input(|i| {
             (
                 i.modifiers.shift,
@@ -1561,8 +1633,13 @@ pub(crate) fn drawing_window(app: &mut App, ui: &mut Ui, full: egui::Rect) {
         let cursor = if text_drop_target.is_some() {
             cursors::ToolCursor::System(egui::CursorIcon::PointingHand)
         } else {
-            let c = cursors::for_tool_with_ctrl(app, shift, ctrl, primary, middle, pos);
-            cursors::with_builder_minus(app, c, alt)
+            (bitmap_move_cursor && !middle)
+                .then(|| app.bitmap_move_rotation_cursor(pos))
+                .flatten()
+                .unwrap_or_else(|| {
+                    let cursor = cursors::for_tool_with_ctrl(app, shift, ctrl, primary, middle, pos);
+                    cursors::with_builder_minus(app, cursor, alt)
+                })
         };
         if app.settings.crosshair_to_edges
             && app.settings.crosshair_with_lines
@@ -1997,7 +2074,7 @@ mod tests {
     use crate::app::DockerTab;
     use crate::tools::Tool;
     use tracedraw_core::geometry::{Point, Rect};
-    use tracedraw_core::ShapeKind;
+    use tracedraw_core::{ShapeId, ShapeKind};
 
     fn mixed_app() -> App {
         let mut app = App::headless();
@@ -2025,28 +2102,34 @@ mod tests {
     }
 
     fn frame(ctx: &egui::Context, app: &mut App) {
-        let input = egui::RawInput {
-            screen_rect: Some(egui::Rect::from_min_size(
-                egui::Pos2::ZERO,
-                egui::vec2(1600.0, 1000.0),
-            )),
-            ..Default::default()
-        };
-        let mut out = ctx.run_ui(input, |ui| root(app, ui));
-        out.textures_delta.clear();
+        frame_with(ctx, app, Vec::new());
     }
 
     fn frame_with(ctx: &egui::Context, app: &mut App, events: Vec<egui::Event>) {
+        let mut out = draw_frame(ctx, app, events);
+        out.textures_delta.clear();
+    }
+
+    fn draw_frame(ctx: &egui::Context, app: &mut App, events: Vec<egui::Event>) -> egui::FullOutput {
+        draw_frame_at(ctx, app, events, None)
+    }
+
+    fn draw_frame_at(
+        ctx: &egui::Context,
+        app: &mut App,
+        events: Vec<egui::Event>,
+        time: Option<f64>,
+    ) -> egui::FullOutput {
         let input = egui::RawInput {
             screen_rect: Some(egui::Rect::from_min_size(
                 egui::Pos2::ZERO,
                 egui::vec2(1600.0, 1000.0),
             )),
             events,
+            time,
             ..Default::default()
         };
-        let mut out = ctx.run_ui(input, |ui| root(app, ui));
-        out.textures_delta.clear();
+        ctx.run_ui(input, |ui| root(app, ui))
     }
 
     fn button(pos: egui::Pos2, pressed: bool, button: egui::PointerButton) -> egui::Event {
@@ -2084,6 +2167,1097 @@ mod tests {
         frame_with(ctx, app, vec![button(at, true, b)]);
         frame_with(ctx, app, vec![button(at, false, b)]);
         frame_with(ctx, app, Vec::new());
+    }
+
+    #[test]
+    fn the_bitmap_document_prints_from_the_standard_toolbar_and_shortcut() {
+        use crate::app::EditorKind;
+        use crate::new_document::{create, NewDocState};
+        use crate::ui::bar_items::{items, ItemBar};
+        use egui::{Key, Modifiers, PointerButton};
+
+        let ctx = crate::theme::ui_context();
+        let mut app = App::headless();
+        app.show_standard_toolbar = true;
+        app.settings.bars = Default::default();
+        app.settings.bar_items.remove(ItemBar::Standard.id());
+        let (_printers, receiver) = std::sync::mpsc::channel();
+        app.printer_fetch = Some(receiver);
+
+        let image = image::RgbaImage::from_pixel(8, 8, image::Rgba([190, 60, 20, 255]));
+        let picture = app.place_image(image, None).expect("vector picture");
+        assert!(app.edit_bitmap_inside(picture));
+        frame(&ctx, &mut app);
+        frame(&ctx, &mut app);
+        assert!(app.shown_bar_slots.iter().any(|slot| slot.bar == ItemBar::Image));
+        assert!(!app.shown_bar_slots.iter().any(|slot| slot.bar == ItemBar::Standard));
+
+        let mut state = NewDocState::from_settings(&app.settings.new_document, "Bitmap".into());
+        state.editor = EditorKind::Bitmap;
+        create(&mut app, &state);
+        frame(&ctx, &mut app);
+        key(&ctx, &mut app, Key::P, Modifiers::COMMAND);
+        assert!(matches!(app.dialog, dialogs::Dialog::Print(_)));
+
+        app.dialog = dialogs::Dialog::None;
+        frame(&ctx, &mut app);
+        frame(&ctx, &mut app);
+        let print = items(&app, ItemBar::Standard)
+            .iter()
+            .position(|item| item == "print")
+            .expect("Print in the shared toolbar");
+        let toolbar = app.shown_bar_slots.iter()
+            .find(|slot| slot.bar == ItemBar::Standard)
+            .expect("the bitmap document has the shared toolbar");
+        let button = toolbar.items[print];
+        assert!(button.is_positive() && ctx.content_rect().contains(button.center()));
+        click(&ctx, &mut app, button.center(), PointerButton::Primary);
+        assert!(matches!(app.dialog, dialogs::Dialog::Print(_)));
+    }
+
+    #[test]
+    fn bitmap_selection_parameters_own_enter_and_escape() {
+        use crate::pixel_edit::PixelTool;
+        use crate::ui::pixel_cmds::PixelCmd;
+        use egui::{Key, Modifiers};
+
+        let ctx = crate::theme::ui_context();
+        let mut app = App::headless();
+        app.open_bitmap_editor();
+        let original = image::Rgba([190, 60, 20, 255]);
+        let fill = [20, 90, 180, 255];
+        let picture = image::RgbaImage::from_pixel(8, 8, original);
+        let id = app.place_image(picture, None).expect("bitmap picture");
+        assert!(app.open_bitmap_pixel_target(id));
+        app.set_bitmap_pixel_tool(PixelTool::MagicWand);
+        app.pixel_edit.as_mut().expect("bitmap editor").opts.color = fill;
+        PixelCmd::SelectAll.run(&mut app);
+        frame(&ctx, &mut app);
+        frame(&ctx, &mut app);
+
+        PixelCmd::Fill.ask_or_run(&mut app, None);
+        assert!(app.bitmap_parameters_open());
+        key(&ctx, &mut app, Key::Escape, Modifiers::NONE);
+        let edit = app.pixel_edit.as_ref().expect("picture stays open");
+        assert_eq!(edit.shape, id);
+        assert_eq!(edit.tool, PixelTool::MagicWand);
+        assert!(edit.px_ask.is_none());
+        assert_eq!(edit.pi.seen_at(2, 2), Some(original));
+
+        PixelCmd::Fill.ask_or_run(&mut app, None);
+        assert!(app.bitmap_parameters_open());
+        key(&ctx, &mut app, Key::Enter, Modifiers::NONE);
+        let edit = app.pixel_edit.as_ref().expect("picture stays open");
+        assert_eq!(edit.shape, id);
+        assert!(edit.px_ask.is_none());
+        assert_eq!(edit.pi.seen_at(2, 2), Some(image::Rgba(fill)));
+    }
+
+    #[test]
+    fn the_bitmap_canvas_keeps_the_picture_in_place_when_tools_change() {
+        use crate::pixel_edit::PixelTool;
+
+        let ctx = crate::theme::ui_context();
+        let mut app = App::headless();
+        app.open_bitmap_editor();
+        app.bitmap_mask_outside_page = false;
+        let rgba = image::RgbaImage::from_pixel(120, 80, image::Rgba([190, 60, 20, 255]));
+        let picture = app.place_image(rgba.clone(), None).expect("first picture");
+        let other = app.place_image(rgba, None).expect("second picture");
+        app.nudge(tracedraw_core::geometry::Vec2::new(60.0, 0.0));
+        app.select(vec![picture]);
+        frame(&ctx, &mut app);
+        let canvas = app.canvas_rect;
+        let page = app.view.rect_to_screen(app.page_rect());
+        let bounds = app
+            .view
+            .rect_to_screen(app.selection_bounds().expect("selected picture bounds"));
+
+        app.choose_bitmap_tool(PixelTool::MagicWand);
+        let mut output = draw_frame(&ctx, &mut app, Vec::new());
+        assert_eq!(app.canvas_rect, canvas);
+        assert_eq!(app.view.rect_to_screen(app.page_rect()), page);
+        let session = app.pixel_edit.as_ref().expect("editing the picture");
+        assert_eq!(session.shape, picture);
+        let texture = session
+            .view
+            .borrow()
+            .tex
+            .as_ref()
+            .expect("picture texture")
+            .id();
+        let drawn = output
+            .shapes
+            .iter()
+            .find_map(|clipped| match &clipped.shape {
+                egui::Shape::Mesh(mesh) if mesh.texture_id == texture => {
+                    Some(mesh.calc_bounds().intersect(clipped.clip_rect))
+                }
+                _ => None,
+            })
+            .expect("the edited picture is drawn on the canvas");
+        assert!(drawn.min.distance(bounds.min) < 0.01, "{drawn:?} vs {bounds:?}");
+        assert!(drawn.max.distance(bounds.max) < 0.01, "{drawn:?} vs {bounds:?}");
+        let background = app.pixel_edit_doc().expect("the drawing below the pixel overlay");
+        assert!(background.find_shape(other).is_some_and(|shape| shape.visible));
+        output.textures_delta.clear();
+
+        click(&ctx, &mut app, bounds.center(), egui::PointerButton::Primary);
+        assert!(app.pixel_edit.as_ref().expect("editing").pi.sel.is_some());
+
+        app.choose_bitmap_tool(PixelTool::Move);
+        frame(&ctx, &mut app);
+        let session = app.pixel_edit.as_ref().expect("editing the picture");
+        assert_eq!(session.shape, picture);
+        assert!(session.pi.sel.is_some());
+        assert_eq!(app.canvas_rect, canvas);
+        assert_eq!(app.view.rect_to_screen(app.page_rect()), page);
+
+        super::pixel_cmds::PixelCmd::SelectNone.run(&mut app);
+        app.choose_bitmap_tool(PixelTool::Move);
+        frame(&ctx, &mut app);
+        assert!(app.bitmap_object_mode());
+        assert_eq!(app.canvas_rect, canvas);
+        assert_eq!(app.view.rect_to_screen(app.page_rect()), page);
+        assert_eq!(app.pick_at(app.view.to_page(bounds.center())), Some(picture));
+    }
+
+    #[test]
+    fn bitmap_text_can_be_typed_on_a_blank_page_and_moved() {
+        use crate::pixel_edit::PixelTool;
+
+        tracedraw_text::install();
+        let ctx = crate::theme::ui_context();
+        let mut app = App::headless();
+        app.open_bitmap_editor();
+        frame(&ctx, &mut app);
+        app.zoom_to_page();
+        frame(&ctx, &mut app);
+
+        app.choose_bitmap_tool(PixelTool::Text);
+        let at = app.view.to_screen(app.page_rect().center());
+        assert_eq!(app.pick_at(app.view.to_page(at)), None);
+        click(&ctx, &mut app, at, egui::PointerButton::Primary);
+        let edit = app.pixel_edit.as_ref().expect("text picture session");
+        let layer = edit.text_edit.as_ref().expect("a text input was started").layer;
+        let input = egui::Id::new(("bitmap_text_input", edit.session, layer));
+        let floating = egui::Id::new(("pixel_text_box", edit.session, layer));
+        let mut output = draw_frame(&ctx, &mut app, Vec::new());
+        output.textures_delta.clear();
+        assert_eq!(ctx.memory(|m| m.focused()), Some(input));
+        assert!(ctx.read_response(floating).is_none());
+        let caret = output
+            .platform_output
+            .ime
+            .expect("canvas input method")
+            .cursor_rect;
+        assert!(app.canvas_rect.contains(caret.center()));
+        assert!(
+            caret.expand2(egui::vec2(5.0, 24.0)).contains(at),
+            "{caret:?}, {at:?}"
+        );
+
+        frame_with(&ctx, &mut app, vec![egui::Event::Text("Trace ".into())]);
+        frame_with(
+            &ctx,
+            &mut app,
+            vec![egui::Event::Ime(egui::ImeEvent::Preedit {
+                text: "nihao".into(),
+                active_range_chars: None,
+            })],
+        );
+        let edit = app.pixel_edit.as_ref().expect("still editing the text");
+        assert_eq!(
+            edit.active_text().expect("the active text layer").text,
+            "Trace "
+        );
+
+        let chinese = "你好";
+        frame_with(
+            &ctx,
+            &mut app,
+            vec![egui::Event::Ime(egui::ImeEvent::Commit(chinese.into()))],
+        );
+        frame(&ctx, &mut app);
+        let edit = app.pixel_edit.as_ref().expect("still editing the text");
+        assert_eq!(
+            edit.active_text().expect("the active text layer").text,
+            format!("Trace {chinese}")
+        );
+        key(&ctx, &mut app, egui::Key::Enter, egui::Modifiers::NONE);
+        frame_with(&ctx, &mut app, vec![egui::Event::Text("Second line".into())]);
+        let written = format!("Trace {chinese}\nSecond line");
+        let edit = app.pixel_edit.as_ref().expect("still editing the text");
+        let text = edit.active_text().expect("the active text layer");
+        assert_eq!(text.text, written);
+        let pixels = edit.pi.layer_pixels(edit.pi.active).expect("text pixels");
+        let [x0, y0, x1, y1] = crate::pixel_text::shown_box(pixels).expect("rendered text");
+        let text_center = edit.to_page((x0 + x1) as f32 * 0.5, (y0 + y1) as f32 * 0.5);
+        let id = edit.shape;
+
+        app.choose_bitmap_tool(PixelTool::Move);
+        frame(&ctx, &mut app);
+        assert!(app.bitmap_object_mode());
+        assert_eq!(app.selection, vec![id]);
+        assert_ne!(ctx.memory(|m| m.focused()), Some(input));
+        let object = app.doc().find_shape(id).expect("retained text picture");
+        let ShapeKind::Bitmap { png, .. } = &object.kind else {
+            panic!("the text is stored as a bitmap");
+        };
+        let pixels = crate::bitmap_fx::decode(png).expect("retained text pixels");
+        assert!(crate::pixel_text::shown_box(&pixels).is_some());
+        assert!(object.visible);
+        assert_eq!(app.pick_at(text_center), Some(id));
+
+        let before = object.bounds();
+        let from = app.view.to_screen(text_center);
+        drag(&ctx, &mut app, from, from + egui::vec2(60.0, 24.0));
+        let after = app.doc().find_shape(id).expect("moved text picture").bounds();
+        assert!(after.center().x > before.center().x, "{before:?} vs {after:?}");
+
+        let moved_text = text_center + (after.center() - before.center());
+        assert_eq!(app.pick_at(moved_text), Some(id));
+        // Separate the double click from the earlier click that created the text.
+        let time = ctx.input(|input| input.time) + 1.0;
+        let mut output = draw_frame_at(&ctx, &mut app, Vec::new(), Some(time));
+        output.textures_delta.clear();
+        let at = app.view.to_screen(moved_text);
+        click(&ctx, &mut app, at, egui::PointerButton::Primary);
+        assert!(app.bitmap_object_mode());
+        click(&ctx, &mut app, at, egui::PointerButton::Primary);
+        let edit = app.pixel_edit.as_ref().expect("double-click reopened the text");
+        let input = egui::Id::new(("bitmap_text_input", edit.session, layer));
+        assert_eq!(ctx.memory(|m| m.focused()), Some(input));
+        assert_eq!(edit.shape, id);
+        assert_eq!(edit.text_edit.as_ref().expect("reopened text layer").layer, layer);
+        assert_eq!(edit.active_text().expect("retained text").text, written);
+        key(&ctx, &mut app, egui::Key::A, egui::Modifiers::COMMAND);
+        frame_with(&ctx, &mut app, vec![egui::Event::Text("Edited".into())]);
+        let edit = app.pixel_edit.as_ref().expect("editing the same picture");
+        assert_eq!(edit.active_text().expect("edited text").text, "Edited");
+    }
+
+    #[test]
+    fn bitmap_text_caret_drag_and_toolbar_focus_keep_the_picture_in_place() {
+        use crate::pixel_edit::PixelTool;
+        use egui::{Event, Key, Modifiers, PointerButton};
+
+        tracedraw_text::install();
+        let ctx = crate::theme::ui_context();
+        let mut app = App::headless();
+        app.open_bitmap_editor();
+        frame(&ctx, &mut app);
+        app.zoom_to_page();
+        frame(&ctx, &mut app);
+        app.choose_bitmap_tool(PixelTool::Text);
+        let baseline = app.view.to_screen(app.page_rect().center());
+        click(&ctx, &mut app, baseline, PointerButton::Primary);
+        frame_with(&ctx, &mut app, vec![Event::Text("ABCD".into())]);
+
+        let caret_at = |app: &App, index| {
+            let edit = app.pixel_edit.as_ref().expect("picture session");
+            let (layout, to_page) = edit
+                .active_text()
+                .expect("text layer")
+                .canvas_layout(edit.img_to_page)
+                .expect("text layout");
+            let (x, baseline, ascent, descent) = layout.caret(index).expect("character edge");
+            app.view.to_screen(to_page * Point::new(x, baseline + (ascent - descent) * 0.5))
+        };
+        let content = |app: &App| {
+            app.pixel_edit
+                .as_ref()
+                .expect("picture session")
+                .active_text()
+                .expect("text layer")
+                .text
+                .clone()
+        };
+        let middle = caret_at(&app, 2);
+        click(&ctx, &mut app, middle, PointerButton::Primary);
+        frame_with(&ctx, &mut app, vec![Event::Text("X".into())]);
+        assert_eq!(content(&app), "ABXCD");
+
+        let from = caret_at(&app, 1);
+        let to = caret_at(&app, 4);
+        drag(&ctx, &mut app, from, to);
+        frame_with(&ctx, &mut app, vec![Event::Text("Y".into())]);
+        assert_eq!(content(&app), "AYD");
+
+        let edit = app.pixel_edit.as_ref().expect("text picture");
+        let id = edit.shape;
+        let size = edit.active_text().expect("text layer").size;
+        let canvas_input = ctx.memory(|m| m.focused()).expect("canvas text focus");
+        let mut output = draw_frame(&ctx, &mut app, Vec::new());
+        output.textures_delta.clear();
+        let size_field = output
+            .shapes
+            .iter()
+            .find_map(|clipped| {
+                let egui::Shape::Text(text) = &clipped.shape else {
+                    return None;
+                };
+                let at = text.visual_bounding_rect().center();
+                let label = text.galley.text().trim_end_matches(" px");
+                (at.y < app.canvas_rect.top()
+                    && clipped.clip_rect.contains(at)
+                    && label.parse::<f32>().ok() == Some(size))
+                .then_some(at)
+            })
+            .expect("text size field in the property bar");
+        click(&ctx, &mut app, size_field, PointerButton::Primary);
+        let toolbar_input = ctx.memory(|m| m.focused()).expect("size field focus");
+        assert_ne!(toolbar_input, canvas_input);
+        key(&ctx, &mut app, Key::A, Modifiers::COMMAND);
+        frame_with(&ctx, &mut app, vec![Event::Text("72".into())]);
+        key(&ctx, &mut app, Key::Enter, Modifiers::NONE);
+        frame(&ctx, &mut app);
+        assert_eq!(content(&app), "AYD");
+        let edit = app.pixel_edit.as_ref().expect("text picture");
+        assert_eq!(edit.active_text().expect("text layer").size, 72.0);
+
+        let between = caret_at(&app, 1);
+        click(&ctx, &mut app, between, PointerButton::Primary);
+        assert_eq!(ctx.memory(|m| m.focused()), Some(canvas_input));
+        key(&ctx, &mut app, Key::Enter, Modifiers::COMMAND);
+        frame(&ctx, &mut app);
+        assert!(app.bitmap_object_mode());
+        assert_eq!(app.pick_at(app.view.to_page(between)), Some(id));
+        let bounds = app.doc().find_shape(id).expect("confirmed picture").bounds();
+
+        let time = ctx.input(|i| i.time) + 1.0;
+        let mut output = draw_frame_at(&ctx, &mut app, Vec::new(), Some(time));
+        output.textures_delta.clear();
+        click(&ctx, &mut app, between, PointerButton::Primary);
+        click(&ctx, &mut app, between, PointerButton::Primary);
+        assert_eq!(
+            app.pixel_edit.as_ref().expect("reopened text picture").shape,
+            id
+        );
+        assert_eq!(content(&app), "AYD");
+        assert!(caret_at(&app, 1).distance(between) < 0.5);
+        key(&ctx, &mut app, Key::Escape, Modifiers::NONE);
+        frame(&ctx, &mut app);
+        assert!(app.bitmap_object_mode());
+        assert_eq!(
+            app.doc().find_shape(id).expect("same picture").bounds(),
+            bounds
+        );
+    }
+
+    #[test]
+    fn bitmap_text_switching_objects_interrupts_ime_and_saving_keeps_the_commit() {
+        use crate::pixel_edit::PixelTool;
+        use egui::{Event, ImeEvent, Key, Modifiers, PointerButton};
+
+        tracedraw_text::install();
+        let ctx = crate::theme::ui_context();
+        let mut app = App::headless();
+        app.settings.system_save_dialog = false;
+        app.open_bitmap_editor();
+        frame(&ctx, &mut app);
+        app.zoom_to_page();
+        frame(&ctx, &mut app);
+        app.choose_bitmap_tool(PixelTool::Text);
+
+        let center = app.page_rect().center();
+        let at = |x| app.view.to_screen(Point::new(center.x + x, center.y));
+        let left = at(-40.0);
+        let right = at(40.0);
+        click(&ctx, &mut app, left, PointerButton::Primary);
+        frame_with(&ctx, &mut app, vec![Event::Text("First".into())]);
+        let edit = app.pixel_edit.as_ref().expect("first picture edit");
+        let first = edit.shape;
+        let pixels = edit
+            .pi
+            .layer_pixels(edit.pi.active)
+            .expect("first text pixels");
+        let [x0, y0, x1, y1] = crate::pixel_text::shown_box(pixels).expect("first text ink");
+        let first_ink = app
+            .view
+            .to_screen(edit.to_page((x0 + x1) as f32 * 0.5, (y0 + y1) as f32 * 0.5));
+
+        click(&ctx, &mut app, right, PointerButton::Primary);
+        frame_with(&ctx, &mut app, vec![Event::Text("Second".into())]);
+        let second = app.pixel_edit.as_ref().expect("second picture edit").shape;
+        assert_ne!(first, second);
+        let preedit = |text: &str| Event::Ime(ImeEvent::Preedit {
+            text: text.into(),
+            active_range_chars: None,
+        });
+        frame_with(&ctx, &mut app, vec![preedit("jiu")]);
+
+        frame_with(&ctx, &mut app, vec![Event::PointerMoved(first_ink)]);
+        let mut switched = false;
+        for pressed in [true, false] {
+            let mut output = draw_frame(
+                &ctx,
+                &mut app,
+                vec![button(first_ink, pressed, PointerButton::Primary)],
+            );
+            output.textures_delta.clear();
+            if !switched && app.pixel_edit.as_ref().is_some_and(|edit| edit.shape == first) {
+                assert!(
+                    output
+                        .platform_output
+                        .ime
+                        .expect("new canvas caret")
+                        .should_interrupt_composition
+                );
+                switched = true;
+            }
+        }
+        assert!(switched, "the pointer switches to the first picture");
+
+        let stored_text = |app: &App, id| {
+            let shape = app.doc().find_shape(id).expect("stored text picture");
+            let ShapeKind::Bitmap { png, .. } = &shape.kind else {
+                panic!("text is stored in a picture");
+            };
+            let (_, data) = shape
+                .data
+                .iter()
+                .find(|(key, _)| key == crate::pixel_keep::DATA_KEY)
+                .expect("editable pixel layer metadata");
+            let (layers, active) = crate::pixel_keep::load(data, png).expect("saved pixel layers");
+            layers[active]
+                .text
+                .as_ref()
+                .expect("editable text")
+                .text
+                .clone()
+        };
+        assert_eq!(stored_text(&app, second), "Second");
+        let edit = app.pixel_edit.as_ref().expect("first picture reopened");
+        assert_eq!(edit.active_text().expect("first text layer").text, "First");
+        key(&ctx, &mut app, Key::End, Modifiers::NONE);
+        frame_with(&ctx, &mut app, vec![preedit("xin")]);
+        frame_with(
+            &ctx,
+            &mut app,
+            vec![
+                Event::Ime(ImeEvent::Commit("新".into())),
+                Event::Key {
+                    key: Key::S,
+                    physical_key: None,
+                    pressed: true,
+                    repeat: false,
+                    modifiers: Modifiers::COMMAND,
+                },
+            ],
+        );
+        assert!(matches!(app.dialog, dialogs::Dialog::SaveAs(_)));
+        assert!(app.file.is_none());
+        assert_eq!(stored_text(&app, first), "First新");
+        assert_eq!(stored_text(&app, second), "Second");
+    }
+
+    #[test]
+    fn vector_bitmap_text_still_uses_its_floating_input() {
+        use crate::pixel_edit::PixelTool;
+
+        tracedraw_text::install();
+        let ctx = crate::theme::ui_context();
+        let mut app = App::headless();
+        let image = image::RgbaImage::from_pixel(160, 100, image::Rgba([190, 60, 20, 255]));
+        let id = app
+            .place_image(image, None)
+            .expect("the vector drawing has a picture");
+        app.select(Vec::new());
+        frame(&ctx, &mut app);
+        frame(&ctx, &mut app);
+        let bounds = app.doc().find_shape(id).expect("placed picture").bounds();
+        let at = app.view.to_screen(Point::new(bounds.x0 + bounds.width() / 3.0, bounds.center().y));
+        assert!(app.canvas_rect.contains(at));
+        click(&ctx, &mut app, at, egui::PointerButton::Primary);
+        assert_eq!(app.selection, vec![id]);
+        click(&ctx, &mut app, at, egui::PointerButton::Primary);
+        let edit = app.pixel_edit.as_ref().expect("double-click opened Edit Inside");
+        assert_eq!(edit.shape, id);
+        assert!(!edit.expand_canvas_on_move);
+        app.choose_bitmap_tool(PixelTool::Text);
+        frame(&ctx, &mut app);
+        frame(&ctx, &mut app);
+        let edit = app.pixel_edit.as_ref().expect("editing the picture");
+        let at = edit.ws.to_screen(edit.ws_area, 30.0, 65.0);
+        click(&ctx, &mut app, at, egui::PointerButton::Primary);
+
+        let edit = app.pixel_edit.as_ref().expect("editing the picture");
+        let layer = edit.text_edit.as_ref().expect("a text input was started").layer;
+        let floating = egui::Id::new(("pixel_text_box", edit.session, layer));
+        assert_eq!(ctx.memory(|m| m.focused()), Some(floating));
+        assert_eq!(
+            ctx.read_response(floating)
+                .expect("the floating text input")
+                .layer_id
+                .order,
+            egui::Order::Foreground
+        );
+        frame_with(&ctx, &mut app, vec![egui::Event::Text("Inset".into())]);
+        let edit = app.pixel_edit.as_ref().expect("still editing the picture");
+        assert_eq!(edit.active_text().expect("the inset's text").text, "Inset");
+    }
+
+    #[test]
+    fn bitmap_double_click_on_canvas_keeps_the_picture_selected() {
+        let ctx = crate::theme::ui_context();
+        let mut app = App::headless();
+        app.open_bitmap_editor();
+        app.bitmap_mask_outside_page = false;
+        app.snap.off = true;
+        let page = app.page_rect();
+        let outside = Point::new(page.x1 + 16.0, page.center().y);
+        let image = image::RgbaImage::from_pixel(64, 64, image::Rgba([30, 45, 60, 255]));
+        assert!(app.insert_bitmap_picture(image, Some(outside)));
+        let id = app.selection[0];
+        assert!(!app.edit_bitmap_inside(id));
+        app.select(Vec::new());
+        frame(&ctx, &mut app);
+        app.zoom_to_page();
+        frame(&ctx, &mut app);
+
+        let before = app.doc().find_shape(id).expect("placed picture").bounds();
+        assert!(before.x0 > page.x1);
+        let at = app.view.to_screen(outside) + egui::vec2(12.0, 0.0);
+        assert!(app.canvas_rect.contains(at));
+        let primary = egui::PointerButton::Primary;
+        click(&ctx, &mut app, at, primary);
+        assert_eq!(app.selection, vec![id]);
+        click(&ctx, &mut app, at, primary);
+        assert_eq!(app.editor, crate::app::EditorKind::Bitmap);
+        assert_eq!(app.selection, vec![id]);
+        assert!(app.bitmap_object_mode());
+        assert!(!app.rotate_mode);
+
+        // A selected picture keeps its resize handles through consecutive clicks.
+        let time = ctx.input(|i| i.time) + 1.0;
+        let mut output = draw_frame_at(&ctx, &mut app, Vec::new(), Some(time));
+        output.textures_delta.clear();
+        for count in 1..=3 {
+            frame_with(&ctx, &mut app, vec![button(at, true, primary)]);
+            frame_with(&ctx, &mut app, vec![button(at, false, primary)]);
+            assert_eq!(ctx.input(|i| i.pointer.button_double_clicked(primary)), count == 2);
+            assert_eq!(ctx.input(|i| i.pointer.button_triple_clicked(primary)), count == 3);
+            assert_eq!(app.selection, vec![id]);
+            assert!(app.bitmap_object_mode());
+            assert!(!app.rotate_mode);
+        }
+
+        let to = at + egui::vec2(-30.0, -20.0);
+        let offset = app.view.to_page(to) - app.view.to_page(at);
+        frame_with(&ctx, &mut app, vec![button(at, true, primary)]);
+        frame_with(&ctx, &mut app, vec![egui::Event::PointerMoved(to)]);
+        frame_with(&ctx, &mut app, vec![button(to, false, primary)]);
+        let after = app.doc().find_shape(id).expect("moved picture").bounds();
+        let moved = after.center() - before.center();
+        assert!((moved - offset).hypot() < 1e-6, "{offset:?} vs {moved:?}");
+        assert_eq!(app.page_rect(), page);
+    }
+
+    #[test]
+    fn bitmap_double_click_in_one_frame_selects_an_unselected_picture() {
+        let ctx = crate::theme::ui_context();
+        let mut app = App::headless();
+        app.open_bitmap_editor();
+        let center = app.page_rect().center();
+        let image = image::RgbaImage::from_pixel(64, 64, image::Rgba([30, 45, 60, 255]));
+        assert!(app.insert_bitmap_picture(image, Some(center)));
+        let id = app.selection[0];
+        app.select(Vec::new());
+        frame(&ctx, &mut app);
+        app.zoom_to_page();
+        frame(&ctx, &mut app);
+
+        let at = app.view.to_screen(center);
+        let primary = egui::PointerButton::Primary;
+        frame_with(
+            &ctx,
+            &mut app,
+            vec![
+                egui::Event::PointerMoved(at),
+                button(at, true, primary),
+                button(at, false, primary),
+                button(at, true, primary),
+                button(at, false, primary),
+            ],
+        );
+        assert!(ctx.input(|i| i.pointer.button_double_clicked(primary)));
+        assert_eq!(app.selection, vec![id]);
+        assert!(app.bitmap_object_mode());
+        assert!(!app.rotate_mode);
+    }
+
+    #[test]
+    fn bitmap_double_click_on_a_shape_keeps_the_move_tool_with_the_page_mask_on() {
+        let ctx = crate::theme::ui_context();
+        let mut app = App::headless();
+        app.open_bitmap_editor();
+        app.bitmap_mask_outside_page = true;
+        let page = app.page_rect();
+        let x = page.x1;
+        let y = page.center().y;
+        let id = app
+            .new_shape(ShapeKind::Rect {
+                rect: Rect::new(x + 8.0, y - 10.0, x + 24.0, y + 10.0),
+                radius: 0.0,
+                corners: None,
+            })
+            .expect("existing rectangle in the bitmap document");
+        app.select(Vec::new());
+        frame(&ctx, &mut app);
+        app.zoom_to_page();
+        frame(&ctx, &mut app);
+
+        let at = app.view.to_screen(Point::new(x + 12.0, y + 10.0));
+        assert!(app.canvas_rect.contains(at));
+        click(&ctx, &mut app, at, egui::PointerButton::Primary);
+        assert_eq!(app.selection, vec![id]);
+        app.pixel_edit = None;
+        click(&ctx, &mut app, at, egui::PointerButton::Primary);
+        assert_eq!(app.selection, vec![id]);
+        assert_eq!(app.tool, Tool::Pick);
+        assert!(app.bitmap_object_mode());
+    }
+
+    #[test]
+    fn bitmap_double_click_on_the_center_of_a_selection_keeps_resize_handles() {
+        let ctx = crate::theme::ui_context();
+        let mut app = App::headless();
+        app.open_bitmap_editor();
+        app.bitmap_show_transform_controls = true;
+        let center = app.page_rect().center();
+        let image = image::RgbaImage::from_pixel(64, 64, image::Rgba([30, 45, 60, 255]));
+        assert!(app.insert_bitmap_picture(image.clone(), Some(Point::new(center.x - 40.0, center.y))));
+        let left = app.selection[0];
+        assert!(app.insert_bitmap_picture(image, Some(Point::new(center.x + 40.0, center.y))));
+        let right = app.selection[0];
+        app.select(vec![left, right]);
+        frame(&ctx, &mut app);
+        app.zoom_to_page();
+        frame(&ctx, &mut app);
+        assert_eq!(app.pick_at(center), None);
+        let at = app.view.to_screen(center);
+        assert!(app.center_mark_at(at));
+        let primary = egui::PointerButton::Primary;
+        click(&ctx, &mut app, at, primary);
+        assert!(app.center_mark_at(at));
+        assert_eq!(app.selection, vec![left, right]);
+        frame_with(&ctx, &mut app, vec![button(at, true, primary)]);
+        frame_with(&ctx, &mut app, vec![button(at, false, primary)]);
+        assert!(ctx.input(|i| i.pointer.button_double_clicked(primary)));
+        assert_eq!(app.selection, vec![left, right]);
+        assert!(app.bitmap_object_mode());
+        assert!(!app.rotate_mode);
+    }
+
+    #[test]
+    fn bitmap_double_click_center_can_start_a_one_frame_move() {
+        let ctx = crate::theme::ui_context();
+        let mut app = App::headless();
+        app.open_bitmap_editor();
+        app.bitmap_show_transform_controls = true;
+        app.snap.off = true;
+        let center = app.page_rect().center();
+        let image = image::RgbaImage::from_pixel(64, 64, image::Rgba([30, 45, 60, 255]));
+        assert!(app.insert_bitmap_picture(
+            image.clone(),
+            Some(Point::new(center.x - 40.0, center.y)),
+        ));
+        let left = app.selection[0];
+        assert!(app.insert_bitmap_picture(
+            image,
+            Some(Point::new(center.x + 40.0, center.y)),
+        ));
+        let right = app.selection[0];
+        app.select(vec![left, right]);
+        frame(&ctx, &mut app);
+        app.zoom_to_page();
+        frame(&ctx, &mut app);
+
+        let at = app.view.to_screen(center);
+        let primary = egui::PointerButton::Primary;
+        click(&ctx, &mut app, at, primary);
+        frame_with(&ctx, &mut app, vec![button(at, true, primary)]);
+        frame_with(&ctx, &mut app, vec![button(at, false, primary)]);
+        assert!(ctx.input(|i| i.pointer.button_double_clicked(primary)));
+        assert!(app.bitmap_object_mode());
+        assert!(!app.rotate_mode);
+
+        let selected = [left, right];
+        let before = selected.map(|id| {
+            app.doc()
+                .find_shape(id)
+                .expect("placed picture")
+                .bounds()
+                .center()
+        });
+        let to = at + egui::vec2(36.0, 24.0);
+        let offset = app.view.to_page(to) - app.view.to_page(at);
+        frame_with(&ctx, &mut app, vec![button(at, true, primary)]);
+        frame_with(&ctx, &mut app, vec![egui::Event::PointerMoved(to)]);
+        frame_with(&ctx, &mut app, vec![button(to, false, primary)]);
+        frame(&ctx, &mut app);
+
+        for (id, start) in selected.into_iter().zip(before) {
+            let moved = app
+                .doc()
+                .find_shape(id)
+                .expect("moved picture")
+                .bounds()
+                .center();
+            assert!((moved - (start + offset)).hypot() < 1e-6, "{start:?} to {moved:?}");
+        }
+    }
+
+    fn assert_committed_bitmap_rectangle(
+        app: &App,
+        start: Point,
+        end: Point,
+        color: [u8; 4],
+    ) -> ShapeId {
+        assert!(app.bitmap_object_mode());
+        let &[id] = app.selection.as_slice() else {
+            panic!("the new rectangle should be selected");
+        };
+        let object = app.doc().find_shape(id).expect("committed rectangle layer");
+        assert_eq!(
+            crate::bitmap_layer_kind::kind(object),
+            crate::bitmap_layer_kind::Kind::Shape
+        );
+        let expected = Rect::from_points(start, end);
+        let actual = object.bounds();
+        let rounding = 25.4 / app.document_dpi() / 2.0 + 0.001;
+        assert!((actual.x0 - expected.x0).abs() <= rounding, "{actual:?}");
+        assert!((actual.y0 - expected.y0).abs() <= rounding, "{actual:?}");
+        assert!((actual.x1 - expected.x1).abs() <= rounding, "{actual:?}");
+        assert!((actual.y1 - expected.y1).abs() <= rounding, "{actual:?}");
+        let ShapeKind::Bitmap { png, .. } = &object.kind else {
+            panic!("the rectangle is stored as a bitmap");
+        };
+        let pixels = crate::bitmap_fx::decode(png).expect("rectangle pixels");
+        assert_eq!(
+            pixels.get_pixel(pixels.width() / 2, pixels.height() / 2).0,
+            color
+        );
+        id
+    }
+
+    #[test]
+    fn bitmap_brush_and_rectangle_draw_on_an_empty_page() {
+        use crate::pixel_edit::{BrushOpts, PixelTool};
+
+        let ink = [210, 35, 55, 255];
+        for tool in [PixelTool::Brush, PixelTool::Shape] {
+            let ctx = crate::theme::ui_context();
+            let mut app = App::headless();
+            app.bitmap_brush_opts = BrushOpts {
+                color: ink,
+                flow: 1.0,
+                ..BrushOpts::default()
+            };
+            app.open_bitmap_editor();
+            frame(&ctx, &mut app);
+            app.zoom_to_page();
+            frame(&ctx, &mut app);
+            let page = app.page_rect();
+            let center = page.center();
+            assert!(app.selection.is_empty());
+            assert_eq!(app.pick_at(center), None);
+            app.choose_bitmap_tool(tool);
+
+            let start = Point::new(center.x - 15.0, center.y + 10.0);
+            let end = Point::new(center.x + 15.0, center.y - 10.0);
+            let from = app.view.to_screen(start);
+            let to = app.view.to_screen(end);
+            drag(&ctx, &mut app, from, to);
+            let id = if tool == PixelTool::Shape {
+                assert_committed_bitmap_rectangle(&app, start, end, ink)
+            } else {
+                let edit = app.pixel_edit.as_ref().expect("the bitmap editing session");
+                let (x, y) = edit.to_px(center);
+                let painted = edit.pi.seen_at(x as u32, y as u32).expect("painted area");
+                assert!(painted[0] > 170 && painted[3] > 127, "{tool:?}: {painted:?}");
+                edit.shape
+            };
+
+            app.choose_bitmap_tool(PixelTool::Move);
+            frame(&ctx, &mut app);
+            assert_eq!(app.page_rect(), page);
+            assert_eq!(app.selection, vec![id]);
+            assert_eq!(app.pick_at(center), Some(id));
+            let object = app.doc().find_shape(id).expect("the painted object");
+            let ShapeKind::Bitmap { png, .. } = &object.kind else {
+                panic!("the artwork is stored as a bitmap");
+            };
+            let pixels = crate::bitmap_fx::decode(png).expect("retained bitmap pixels");
+            assert!(pixels.pixels().any(|q| q[0] > 170 && q[3] > 127));
+        }
+    }
+
+    #[test]
+    fn bitmap_gradient_and_zoom_box_work_from_a_blank_page() {
+        use crate::pixel_edit::PixelTool;
+
+        let ctx = crate::theme::ui_context();
+        let mut app = App::headless();
+        app.bitmap_brush_opts.color = [210, 35, 55, 255];
+        app.bitmap_brush_opts.gradient_to_clear = true;
+        app.open_bitmap_editor();
+        frame(&ctx, &mut app);
+        app.zoom_to_page();
+        frame(&ctx, &mut app);
+        let page = app.page_rect();
+        let center = page.center();
+        let from = app.view.to_screen(Point::new(center.x - 18.0, center.y + 12.0));
+        let to = app.view.to_screen(Point::new(center.x + 18.0, center.y - 12.0));
+        let zoom = app.zoom_percent();
+        app.choose_bitmap_tool(PixelTool::Zoom);
+        drag(&ctx, &mut app, from, to);
+        assert!(app.zoom_percent() > zoom);
+        assert!(app.bitmap_object_mode());
+
+        app.zoom_to_page();
+        frame(&ctx, &mut app);
+        let point = |dx| Point::new(center.x + dx, center.y);
+        let from = app.view.to_screen(point(-18.0));
+        let to = app.view.to_screen(point(18.0));
+        app.choose_bitmap_tool(PixelTool::Gradient);
+        drag(&ctx, &mut app, from, to);
+        let edit = app.pixel_edit.as_ref().expect("gradient draft");
+        let sample = |dx| {
+            let (x, y) = edit.to_px(point(dx));
+            edit.pi.seen_at(x as u32, y as u32).expect("gradient pixel")
+        };
+        assert!(sample(-12.0)[3] > 200);
+        assert!(sample(12.0)[3] < 60);
+
+        app.choose_bitmap_tool(PixelTool::Move);
+        assert_eq!(app.page_rect(), page);
+        assert!(app.pick_at(point(-12.0)).is_some());
+    }
+
+    #[test]
+    fn a_fast_rectangle_drag_across_pictures_creates_a_separate_bitmap_layer() {
+        use crate::pixel_edit::{BrushOpts, PixelTool};
+
+        let ctx = crate::theme::ui_context();
+        let mut app = App::headless();
+        let ink = [205, 32, 48, 255];
+        app.bitmap_brush_opts = BrushOpts {
+            color: ink,
+            ..BrushOpts::default()
+        };
+        app.open_bitmap_editor();
+        let pixels = image::RgbaImage::from_pixel(120, 100, image::Rgba([220, 220, 220, 255]));
+        let first = app.place_image(pixels.clone(), None).expect("first picture");
+        let second = app.place_image(pixels, None).expect("second picture");
+        app.nudge(tracedraw_core::geometry::Vec2::new(55.0, 0.0));
+        let first_picture = app.doc().find_shape(first).expect("first picture").clone();
+        let second_picture = app.doc().find_shape(second).expect("second picture").clone();
+        app.select(Vec::new());
+        frame(&ctx, &mut app);
+        app.zoom_to_page();
+        frame(&ctx, &mut app);
+        app.choose_bitmap_tool(PixelTool::Shape);
+
+        let center = app.page_rect().center();
+        let start = Point::new(center.x - 9.0, center.y + 7.0);
+        let end = Point::new(second_picture.bounds().center().x, center.y - 7.0);
+        assert_eq!(app.pick_at(start), Some(first));
+        assert_eq!(app.pick_at(end), Some(second));
+        let from = app.view.to_screen(start);
+        let to = app.view.to_screen(end);
+        let primary = egui::PointerButton::Primary;
+        frame_with(&ctx, &mut app, vec![egui::Event::PointerMoved(from)]);
+        frame_with(&ctx, &mut app, vec![button(from, true, primary)]);
+        frame_with(
+            &ctx,
+            &mut app,
+            vec![egui::Event::PointerMoved(to), button(to, false, primary)],
+        );
+
+        let rectangle = assert_committed_bitmap_rectangle(&app, start, end, ink);
+        assert_eq!(app.doc().find_shape(first), Some(&first_picture));
+        assert_eq!(app.doc().find_shape(second), Some(&second_picture));
+
+        app.choose_bitmap_tool(PixelTool::Move);
+        frame(&ctx, &mut app);
+        assert_eq!(app.selection, vec![rectangle]);
+        assert_eq!(app.pick_at(center), Some(rectangle));
+    }
+
+    #[test]
+    fn bitmap_picture_layers_follow_canvas_selection() {
+        let ctx = crate::theme::ui_context();
+        let mut app = App::headless();
+        app.settings.bitmap_dockers = Some((pixel_mode::default_dockers(), true));
+        app.open_bitmap_editor();
+        app.open_docker(DockerTab::PixelLayers);
+        app.bitmap_mask_outside_page = false;
+        let page = app.page_rect();
+        let place = |app: &mut App, name: &str, at: Point, rgba| {
+            let pixels = image::RgbaImage::from_pixel(64, 64, image::Rgba(rgba));
+            let prepared = crate::ops::PreparedImage::encode(pixels).expect("test picture");
+            let layer = app.active_layer().expect("active layer");
+            app.place_prepared_image(
+                prepared,
+                Some(name.into()),
+                Some((96.0, 96.0)),
+                at,
+                layer,
+            )
+            .expect("placed picture")
+        };
+        let inside_name = "Copper";
+        let outside_name = "Indigo";
+        let inside = place(&mut app, inside_name, page.center(), [190, 60, 20, 255]);
+        let outside_at = Point::new(page.x1 + 16.0, page.center().y);
+        let outside = place(&mut app, outside_name, outside_at, [40, 30, 140, 255]);
+        app.select(Vec::new());
+        frame(&ctx, &mut app);
+        app.zoom_to_page();
+        frame(&ctx, &mut app);
+
+        let label_at = |out: &egui::FullOutput, label: &str| {
+            out.shapes
+                .iter()
+                .find_map(|clipped| match &clipped.shape {
+                    egui::Shape::Text(text) if text.galley.text() == label => {
+                        let at = text.visual_bounding_rect().center();
+                        clipped.clip_rect.contains(at).then_some(at)
+                    }
+                    _ => None,
+                })
+                .expect("picture layer name in the visible docker")
+        };
+        let highlighted = |out: &egui::FullOutput, at: egui::Pos2| {
+            out.shapes.iter().any(|clipped| {
+                matches!(&clipped.shape, egui::Shape::Rect(row)
+                    if row.fill == Tokens::selected_row() && row.rect.contains(at)
+                        && clipped.clip_rect.contains(at))
+            })
+        };
+        let thumbnail_at = |out: &egui::FullOutput, label: egui::Pos2| {
+            out.shapes
+                .iter()
+                .rev()
+                .find_map(|clipped| match &clipped.shape {
+                    egui::Shape::Mesh(mesh) if mesh.texture_id != egui::TextureId::default() => {
+                        let rect = mesh.calc_bounds();
+                        (rect.right() < label.x
+                            && rect.y_range().contains(label.y)
+                            && (rect.width() - 34.0).abs() < 0.1
+                            && (rect.height() - 34.0).abs() < 0.1
+                            && clipped.clip_rect.contains(rect.center()))
+                        .then_some((mesh.texture_id, rect))
+                    }
+                    _ => None,
+                })
+                .expect("picture thumbnail in the visible docker")
+        };
+        let layer_frame = |app: &mut App, time| {
+            let mut out = draw_frame_at(&ctx, app, Vec::new(), time);
+            let uploaded = out.textures_delta.set.keys().copied().collect::<Vec<_>>();
+            out.textures_delta.clear();
+            (out, uploaded)
+        };
+
+        let (empty, _) = layer_frame(&mut app, None);
+        let inside_row = label_at(&empty, inside_name);
+        let outside_row = label_at(&empty, outside_name);
+        assert!(!app.canvas_rect.contains(inside_row) && !app.canvas_rect.contains(outside_row));
+        assert!(outside_row.y < inside_row.y, "top picture is listed first");
+        assert!(!highlighted(&empty, inside_row) && !highlighted(&empty, outside_row));
+
+        let (inside_thumb, _) = thumbnail_at(&empty, inside_row);
+        let (outside_thumb, _) = thumbnail_at(&empty, outside_row);
+        assert_ne!(inside_thumb, outside_thumb);
+        let (stationary, uploaded) = layer_frame(&mut app, None);
+        for (name, id) in [(inside_name, inside_thumb), (outside_name, outside_thumb)] {
+            assert_eq!(thumbnail_at(&stationary, label_at(&stationary, name)).0, id);
+            assert!(!uploaded.contains(&id));
+        }
+
+        click(&ctx, &mut app, outside_row, egui::PointerButton::Primary);
+        assert_eq!(app.selection, vec![outside]);
+        assert!(app.bitmap_object_mode());
+        let (single, _) = layer_frame(&mut app, None);
+        assert!(!highlighted(&single, label_at(&single, inside_name)));
+        assert!(highlighted(&single, label_at(&single, outside_name)));
+
+        let a = app.doc().find_shape(inside).expect("inside picture").bounds();
+        let b = app.doc().find_shape(outside).expect("outside picture").bounds();
+        assert!(b.x0 > page.x1);
+        let start = app.view.to_screen(Point::new(a.x0 - 8.0, a.y1 + 8.0));
+        let end = app.view.to_screen(Point::new(b.x1 + 8.0, b.y0 - 8.0));
+        assert!(app.canvas_rect.contains(start) && app.canvas_rect.contains(end));
+        drag(&ctx, &mut app, start, end);
+        assert_eq!(app.selection.len(), 2);
+        assert!(app.selection.contains(&inside) && app.selection.contains(&outside));
+
+        let (both, _) = layer_frame(&mut app, None);
+        assert!(highlighted(&both, label_at(&both, inside_name)));
+        assert!(highlighted(&both, label_at(&both, outside_name)));
+
+        app.select(vec![outside]);
+        app.nudge(page.center() - outside_at);
+        let (overlap, _) = layer_frame(&mut app, None);
+        let lower = label_at(&overlap, inside_name);
+        let upper = label_at(&overlap, outside_name);
+        assert!(upper.y < lower.y, "top picture stays first when the pictures overlap");
+        assert_eq!(app.pick_at(page.center()), Some(outside));
+        click(&ctx, &mut app, lower, egui::PointerButton::Primary);
+        assert_eq!(app.selection, vec![inside]);
+
+        let (_, thumb) = thumbnail_at(&overlap, upper);
+        // The square thumbnail starts 48 points into the row. The
+        // centres of the 20-point eye and lock buttons are at 12 and 34.
+        let eye = egui::pos2(thumb.left() - 36.0, thumb.center().y);
+        let lock = egui::pos2(thumb.left() - 14.0, thumb.center().y);
+        for locked in [true, false] {
+            click(&ctx, &mut app, lock, egui::PointerButton::Primary);
+            assert_eq!(
+                app.doc().find_shape(outside).expect("top picture").locked,
+                locked
+            );
+            assert_eq!(app.selection, vec![inside]);
+            assert_eq!(
+                app.pick_at(page.center()),
+                Some(if locked { inside } else { outside })
+            );
+        }
+        for visible in [false, true] {
+            click(&ctx, &mut app, eye, egui::PointerButton::Primary);
+            assert_eq!(
+                app.doc().find_shape(outside).expect("top picture").visible,
+                visible
+            );
+            assert_eq!(app.selection, vec![inside]);
+            assert_eq!(
+                app.pick_at(page.center()),
+                Some(if visible { outside } else { inside })
+            );
+        }
+        // Let the eye clicks age out of egui's triple-click window.
+        let time = ctx.input(|i| i.time) + 1.0;
+        let (rows, _) = layer_frame(&mut app, Some(time));
+        let upper = label_at(&rows, outside_name);
+        let (_, tile) = thumbnail_at(&rows, upper);
+        click(&ctx, &mut app, tile.center(), egui::PointerButton::Primary);
+        assert_eq!(app.selection, vec![outside]);
+        assert!(app.bitmap_object_mode());
+        click(&ctx, &mut app, tile.center(), egui::PointerButton::Primary);
+        assert_eq!(app.selection, vec![outside]);
+        assert!(app.bitmap_object_mode());
+
+        crate::i18n::with_thread_language("en", || {
+            click(&ctx, &mut app, tile.center(), egui::PointerButton::Secondary);
+            let (menu, _) = layer_frame(&mut app, None);
+            let edit = label_at(&menu, &crate::i18n::tr("menu.bitmaps.edit_inside"));
+            click(&ctx, &mut app, edit, egui::PointerButton::Primary);
+        });
+        assert!(!app.bitmap_object_mode());
+        assert_eq!(app.pixel_edit.as_ref().expect("edited picture").shape, outside);
     }
 
     /// Every tip the bars give, for every tool with nothing, each object

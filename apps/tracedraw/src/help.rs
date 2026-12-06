@@ -77,6 +77,9 @@ pub fn dialog_topic(d: &Dialog, options: OptionsPage) -> &'static str {
         Dialog::OldCdrVersion { .. } => "get-started/open-and-save#save-as",
         Dialog::DamagedFile { .. } => "get-started/open-and-save",
         Dialog::NewRangeLayer(_) => "objects/objects-and-layers#range-pages",
+        Dialog::BitmapLayerNew { .. } | Dialog::BitmapLayerDelete { .. } => {
+            "objects/objects-and-layers"
+        }
         Dialog::LayerProperties(st) if st.use_page_range => "objects/objects-and-layers#range-pages",
         Dialog::RenameLayer { .. }
         | Dialog::LayerProperties(_)
@@ -126,6 +129,8 @@ pub fn dialog_topic(d: &Dialog, options: OptionsPage) -> &'static str {
         Dialog::TableShapes(_) => "lines-shapes/rectangles-and-ellipses#drawing",
         Dialog::AiTurn(_) | Dialog::AiSketch(_) | Dialog::AiRemove(_) | Dialog::AiEditArea(_) => "bitmaps/ai-photo",
         Dialog::StraightenImage(_) => "bitmaps/resample-and-straighten#straighten",
+        Dialog::BitmapCanvasSize { .. } => "get-started/new-document#bitmap-page-size",
+        Dialog::BitmapImageSize { .. } => "get-started/new-document#bitmap-image-size",
         Dialog::Resample(_) => "bitmaps/resample-and-straighten#resample",
         Dialog::InflateBitmap(_) => "bitmaps/resample-and-straighten#inflate",
         Dialog::Trace(_) | Dialog::Tracing => "bitmaps/tracing",
