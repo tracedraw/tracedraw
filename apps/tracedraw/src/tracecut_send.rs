@@ -439,6 +439,18 @@ pub fn start(_dest: Destination, _target: String, _bytes: Vec<u8>, _ctx: Option<
     }
 }
 
+/// Where sending is not possible: say so.
+#[cfg(any(target_arch = "wasm32", target_os = "android"))]
+pub fn start_with(
+    dest: Destination,
+    target: String,
+    bytes: Vec<u8>,
+    _setup: PortSetup,
+    ctx: Option<egui::Context>,
+) {
+    start(dest, target, bytes, ctx);
+}
+
 /// Put the message of a finished send on the status line.
 pub fn poll(app: &mut crate::app::App) {
     let Ok(mut f) = FINISHED.try_lock() else {
