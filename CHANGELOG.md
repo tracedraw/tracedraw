@@ -6,6 +6,7 @@ full, row-by-row status.
 
 ## Unreleased
 
+- Shape Builder and Segment Delete: segments of objects beside the page (on the desktop layer, where objects drawn off the page go) are found and taken as those on the page are; they were missed (#5365).
 - Shape Builder: parts cut by an open curve follow the curve, the new object and what is left of the others, instead of many short lines along it; the curve itself is no longer cut into pieces where it bounds the new object (#5356).
 - Shape Builder: cells of a grid merged make one outline, with no line left across it or step where two cells met (#5359).
 - Shape tool: the segment chosen with a click is worked out once for its outline and handles, not once for each of its points (#5362).

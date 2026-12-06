@@ -3176,4 +3176,54 @@ mod open_curve_and_grid_tests {
             }
         }
     }
+
+    /// #5365: objects drawn beside the page go to the desktop layer; in
+    /// Segments only their segments are found as those on the page are,
+    /// an open curve's stretch between the crossings of a square too.
+    #[test]
+    fn segments_beside_the_page_on_the_desktop_layer() {
+        use tracedraw_core::geometry::ParamCurveArclen as _;
+        for square_on_desktop in [true, false] {
+            let mut app = App::headless();
+            let desktop = app.desktop_layer().expect("a desktop layer");
+            let page_layer = app.active_layer().unwrap();
+            let r = app.page_rect();
+            let (x, y) = (r.x1 + 50.0, r.y0 + 20.0);
+            let mut sq = BezPath::new();
+            sq.move_to((x, y - 10.0));
+            sq.line_to((x + 20.0, y - 10.0));
+            sq.line_to((x + 20.0, y + 10.0));
+            sq.line_to((x, y + 10.0));
+            sq.close_path();
+            let a = app.engine.new_shape_id();
+            app.run(Command::AddShape {
+                layer: if square_on_desktop { desktop } else { page_layer },
+                shape: Shape::new(a, ShapeKind::Path { path: sq, closed: true }),
+            });
+            let mut l = BezPath::new();
+            l.move_to((x - 10.0, y));
+            l.line_to((x + 30.0, y));
+            let b = app.engine.new_shape_id();
+            app.run(Command::AddShape {
+                layer: desktop,
+                shape: Shape::new(b, ShapeKind::Path { path: l, closed: false }),
+            });
+            app.select(vec![a, b]);
+            app.set_tool(Tool::ShapeBuilder);
+            app.builder.segment_mode = true;
+            let p = Point::new(x + 10.0, y);
+            let (s, piece) = app
+                .virtual_segment_with_source_at(p, Some(&app.selection.clone()))
+                .expect("the segment under the pointer");
+            assert_eq!(s.id, b);
+            let len: f64 = piece.segments().map(|q| q.arclen(1e-6)).sum();
+            assert!((len - 20.0).abs() < 1e-6, "crossing to crossing: {len}");
+            let along = app.virtual_segments_with_source_along(
+                &[Point::new(x + 10.0, y - 3.0), Point::new(x + 10.0, y + 3.0)],
+                Some(&app.selection.clone()),
+            );
+            assert_eq!(along.len(), 1);
+            assert!(app.builder_segment_add(along));
+        }
+    }
 }

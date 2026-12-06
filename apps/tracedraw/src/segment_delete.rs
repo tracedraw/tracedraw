@@ -676,22 +676,22 @@ impl App {
     /// `scope` when given (the Shape Builder's Alt: the selected objects
     /// alone, #4079).
     fn segment_targets_in(&self, scope: Option<&Vec<ShapeId>>) -> Vec<Shape> {
-        self.doc()
-            .page(self.page)
-            .map(|pg| {
-                pg.layers
+        // The desktop layer first (it lies behind the pages): objects
+        // drawn beside the page go there, and their segments are cut and
+        // picked as those on the page are (#5365).
+        let desktop = self.doc().master.iter().filter(|l| l.desktop);
+        let page = self.doc().page(self.page).map(|pg| pg.layers.iter());
+        desktop
+            .chain(page.into_iter().flatten())
+            .filter(|l| l.visible && !l.locked)
+            .flat_map(|l| {
+                l.shapes
                     .iter()
-                    .filter(|l| l.visible && !l.locked)
-                    .flat_map(|l| {
-                        l.shapes
-                            .iter()
-                            .filter(|s| s.visible && !s.locked)
-                            .filter(|s| scope.is_none_or(|ids| ids.contains(&s.id)))
-                            .cloned()
-                    })
-                    .collect()
+                    .filter(|s| s.visible && !s.locked)
+                    .filter(|s| scope.is_none_or(|ids| ids.contains(&s.id)))
+                    .cloned()
             })
-            .unwrap_or_default()
+            .collect()
     }
 
     /// The targets with every group opened (not linked groups such as
