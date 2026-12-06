@@ -6,6 +6,8 @@ full, row-by-row status.
 
 ## Unreleased
 
+- B-spline: a click with the B-spline tool on an end of an open B-spline takes that curve up again: its control points show as the ones being placed, the clicks after it add points to the same curve, and a click on its other end closes it. Before, the new points became a separate stretch joined to the old one, with no sign it went on and no way to close it at its first point (#5332).
+
 ## 0.59.0 (2026-12-06)
 
 - Text: bold on a font without a bold face thickens the outline itself instead of laying the letters over a copy shifted right, which forked sharp tips and doubled the ends of thin curved strokes (#5326).

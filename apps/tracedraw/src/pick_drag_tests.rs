@@ -5643,6 +5643,66 @@ fn bspline_clicks_place_control_points_of_a_smooth_curve() {
     assert!(!on(pts[1]) && !on(pts[2]));
 }
 
+/// An open B-spline taken up again with the B-Spline tool by a click on
+/// its last point: the clicks after it add control points to that same
+/// curve, and a click on its first point closes it (#5332).
+#[test]
+fn bspline_goes_on_from_its_last_point_and_closes_on_its_first() {
+    let (ctx, mut app, _) = setup();
+    app.select(Vec::new());
+    app.set_tool(Tool::BSpline);
+    let pts = [
+        Point::new(100.0, 150.0),
+        Point::new(130.0, 190.0),
+        Point::new(180.0, 180.0),
+    ];
+    for p in pts {
+        let at = app.view.to_screen(p);
+        click_at(&ctx, &mut app, at, Modifiers::NONE);
+    }
+    app.finish_curve();
+    let id = app.selection[0];
+    let count = |app: &App| app.page_layers().iter().map(|l| l.shapes.len()).sum::<usize>();
+    let before = count(&app);
+    // Back with the tool later: a click on the last point takes it up.
+    app.set_tool(Tool::Pick);
+    app.set_tool(Tool::BSpline);
+    let at = app.view.to_screen(pts[2]);
+    click_at(&ctx, &mut app, at, Modifiers::NONE);
+    assert_eq!(
+        app.curve.as_ref().map(|c| (c.nodes.len(), c.continues)),
+        Some((3, Some(id))),
+        "the curve is not taken up again"
+    );
+    let more = Point::new(200.0, 130.0);
+    let at = app.view.to_screen(more);
+    click_at(&ctx, &mut app, at, Modifiers::NONE);
+    app.finish_curve();
+    assert_eq!(count(&app), before, "a second curve was made");
+    let s = app.doc().find_shape(id).expect("curve").clone();
+    assert_eq!(s.spline.as_ref().map(Vec::len), Some(4), "{:?}", s.spline);
+    assert!(matches!(s.kind, tracedraw_core::ShapeKind::Path { closed: false, .. }));
+    // Again from its last point, then a click on its first closes it.
+    let at = app.view.to_screen(more);
+    click_at(&ctx, &mut app, at, Modifiers::NONE);
+    let at = app.view.to_screen(Point::new(160.0, 100.0));
+    click_at(&ctx, &mut app, at, Modifiers::NONE);
+    let at = app.view.to_screen(pts[0]);
+    click_at(&ctx, &mut app, at, Modifiers::NONE);
+    assert!(app.curve.is_none());
+    assert_eq!(count(&app), before);
+    let s = app.doc().find_shape(id).expect("curve").clone();
+    assert_eq!(s.spline.as_ref().map(Vec::len), Some(5), "{:?}", s.spline);
+    assert!(
+        matches!(s.kind, tracedraw_core::ShapeKind::Path { closed: true, .. }),
+        "not closed"
+    );
+    // One undo opens it again with its four points.
+    app.undo();
+    let s = app.doc().find_shape(id).expect("curve").clone();
+    assert_eq!(s.spline.as_ref().map(Vec::len), Some(4));
+}
+
 /// The Curvature Pen: each click places a point the curve runs through,
 /// smooth there; a point placed with Alt held is a corner; the curve
 /// made is a plain curve with those points as its nodes, as previewed.

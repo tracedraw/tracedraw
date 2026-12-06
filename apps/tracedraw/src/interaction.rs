@@ -4302,6 +4302,30 @@ impl App {
             }
             return;
         }
+        // The B-Spline tool's first press on an end of an open B-spline
+        // takes it up again (#5332): its control points become the ones
+        // being placed, so the preview shows the whole curve going on,
+        // the next clicks add points after that end, and a click on its
+        // other end closes it; finished, it stays that one curve.
+        if self.tool == Tool::BSpline
+            && self.curve.is_none()
+            && (response.drag_started_by(PointerButton::Primary)
+                || response.clicked_by(PointerButton::Primary))
+        {
+            if let Some((id, points, fixed)) = self.open_spline_end_at(raw) {
+                if self.selection != [id] {
+                    self.select(vec![id]);
+                }
+                self.curve = Some(CurveInProgress {
+                    nodes: points.into_iter().map(|q| (q, None)).collect(),
+                    bspline: true,
+                    spline_fixed: fixed,
+                    continues: Some(id),
+                    ..Default::default()
+                });
+                return;
+            }
+        }
         // The Pen or Bezier tool's first press on an end node of an open
         // curve (selected or not) goes on from it as if it had never
         // stopped: the curve is selected, so the new line joins it, and
@@ -4529,6 +4553,10 @@ impl App {
     pub(crate) fn close_curve(&mut self, c: CurveInProgress) {
         let history = std::mem::take(&mut self.curve_steps.undo);
         self.curve_steps.clear();
+        if let Some(id) = c.continues {
+            self.end_continued_spline(id, &c, true);
+            return;
+        }
         let path = c.path_closed(None, true);
         // The anchors stay in the history, the closing last (#360).
         let prior = if c.bspline {

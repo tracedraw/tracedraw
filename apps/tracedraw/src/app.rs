@@ -808,6 +808,11 @@ pub struct CurveInProgress {
     /// Alt held while a handle is pulled moves the node instead: the last
     /// pointer position of that move.
     pub alt_from: Option<Point>,
+    /// B-Spline tool: the open B-spline taken up again from one of its
+    /// ends (#5332). The nodes are its control points (page space), the
+    /// end clicked last; finished or closed, they become that curve's
+    /// control points instead of a curve of their own.
+    pub continues: Option<ShapeId>,
 }
 
 impl CurveInProgress {
@@ -8310,6 +8315,10 @@ impl App {
         if c.nodes.len() < 2 {
             return;
         }
+        if let Some(id) = c.continues {
+            self.end_continued_spline(id, &c, false);
+            return;
+        }
         let line = c.path(None);
         // A curve of its own keeps its anchors in the history (#360): undo
         // takes them back one by one, as while it was drawn.
@@ -8341,6 +8350,46 @@ impl App {
                 let points = c.nodes.iter().map(|n| n.0).collect();
                 self.keep_spline(id, &line, points, c.spline_fixed_flags());
             }
+        }
+    }
+
+    /// The B-spline `id` taken up again (#5332) gets the control points
+    /// of `c` (page space), closed when `closed`: one undo step, the
+    /// curve keeping its own outline, fill and effects.
+    pub(crate) fn end_continued_spline(&mut self, id: ShapeId, c: &CurveInProgress, closed: bool) {
+        let Some(s) = self.doc().find_shape(id).cloned() else {
+            return;
+        };
+        let to_page = self
+            .doc()
+            .parent_transform(id)
+            .unwrap_or(tracedraw_core::geometry::Affine::IDENTITY)
+            * s.transform;
+        if to_page.determinant().abs() <= 1e-12 {
+            return;
+        }
+        let inv = to_page.inverse();
+        let points: Vec<Point> = c.nodes.iter().map(|n| inv * n.0).collect();
+        let mut fixed = c.spline_fixed.clone();
+        fixed.resize(points.len(), false);
+        let mut cmds = Vec::new();
+        if closed {
+            cmds.push(Command::SetShapeKind {
+                shape: id,
+                kind: ShapeKind::Path {
+                    path: tracedraw_core::geometry::bspline_path_fixed(&points, &fixed, true),
+                    closed: true,
+                },
+            });
+        }
+        cmds.push(Command::SetSpline {
+            shape: id,
+            points,
+            fixed: Some(fixed),
+        });
+        let label = if closed { "Close Curve" } else { "Extend Curve" };
+        if self.run_batch_keeping_lines(label, &cmds).is_ok() {
+            self.select(vec![id]);
         }
     }
 
