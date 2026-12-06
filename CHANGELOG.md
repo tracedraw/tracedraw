@@ -6,6 +6,8 @@ full, row-by-row status.
 
 ## Unreleased
 
+- .cdr pictures: one budget of cores and memory is shared by the pictures decoded together and the rows of a large one, so a big file no longer starts many more threads than the machine has, and a picture whose memory the system refuses is left out with a note instead of stopping the import (#5309, #5314, PRs #5311 and #5316 by ratmanz0000).
+- Canvas and export: when only some of a large picture's bands fit in memory, they are drawn a few at a time instead of the whole picture on one core (#5313, PR #5315 by ratmanz0000).
 - Options, all off by default: Edit > target arrow while picking the object to copy properties, effects, fill or contents from (#5174); Edit > Shorter property bar, without the outline unit list, with the arrowheads only for lines and without the Draw Inside and Draw Behind buttons (#4868); Customization > Appearance > Blue handles on symbols (#5163), Arrowheads drawn in the Outline panel's and the Arrowhead editor's lists (#3879), Taller number boxes (#3880) and Other Join Nodes and Break Curve pictures (#4854).
 - Page look: a Soft shadow button sets a light grey shadow close to the page with a soft edge (#5260).
 - TraceCut: Plotter Output sets a port's speed (baud rate) and handshake before each job, so a cutter on a serial or USB-serial port answers without setting the port up with the system's tools first; "As set" keeps the old behaviour (#4626).
