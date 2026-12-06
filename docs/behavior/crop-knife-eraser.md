@@ -126,6 +126,12 @@
   again: a curve whose tail comes back across an earlier segment loses
   the start, then the tail, and keeps the loop between
   (`segment_delete::tests::a_tail_crossing_a_cut_curve_loses_only_itself`, #354).
+- Close the curve (a checkbox on the bar, off by default, kept between
+  sessions, #5301): a closed subpath that loses a stretch is closed again
+  with a straight line between its new ends, so the object keeps its
+  fill; a piece that is a single straight segment stays open, and open
+  outlines are never closed
+  (`segment_delete::tests::close_the_curve_closes_what_a_cut_opens`).
 - Click (within 5 screen pixels; the nearest outline, the topmost of
   equals): its virtual segment under the pointer is removed. Drag: every
   virtual segment the rectangle touches is removed whole, on all objects

@@ -13717,3 +13717,5 @@ effects.all_title = "Všechny efekty" # mt
 effects.all_title_tip = "Všechny druhy efektů v jednom seznamu. Klepnutím efekt přidáte k výběru; efekt kreslený nástrojem vezme ten nástroj." # mt
 docker.more_character = "Další nastavení znaků" # mt
 docker.print_settings = "Nastavení tisku" # mt
+segment_delete.close = "Uzavřít křivku" # mt
+segment_delete.close_tip = "Uzavřený obrys, který ztratí úsek, se znovu uzavře rovnou čarou mezi novými konci a zachová si výplň." # mt

@@ -2703,6 +2703,8 @@ pub struct App {
     /// Segment Delete drags a freehand stroke rather than a box (its
     /// bar; Alt at the press takes the other, #1150).
     pub segment_freehand: bool,
+    /// Segment Delete closes the outlines it opens (its bar, #5301).
+    pub segment_close: bool,
     /// The Segment Delete box drag started with Shift held: on release it
     /// joins the end nodes inside the box instead of deleting (#5029).
     pub segment_join_box: bool,
@@ -4309,6 +4311,7 @@ impl App {
             blend_accel_colors: 0.0,
             knife: Default::default(),
             segment_freehand: false,
+            segment_close: false,
             segment_join_box: false,
             properties_open: None,
             area_fill_color: Color::cmyk_pct(0.0, 0.0, 100.0, 0.0),
@@ -5072,6 +5075,7 @@ impl App {
             sketch: self.sketch,
             knife: self.knife,
             segment_freehand: self.segment_freehand,
+            segment_close: self.segment_close,
             media: crate::settings::MediaPrefs {
                 mode: self.media_mode,
                 preset: self.media_preset,
@@ -5203,6 +5207,7 @@ impl App {
             ..t.knife
         };
         self.segment_freehand = t.segment_freehand;
+        self.segment_close = t.segment_close;
         // The ranges of their bars.
         let m = &t.media;
         self.media_mode = m.mode;

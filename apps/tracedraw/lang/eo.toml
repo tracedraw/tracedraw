@@ -13710,3 +13710,5 @@ effects.all_title = "Ĉiuj efektoj" # mt
 effects.all_title_tip = "Ĉiuj specoj de efektoj en unu listo. Alklaku unu por aldoni ĝin al la elekto; efekto desegnata per ilo prenas tiun ilon." # mt
 docker.more_character = "Pliaj signaj agordoj" # mt
 docker.print_settings = "Presaj agordoj" # mt
+segment_delete.close = "Fermi la kurbon" # mt
+segment_delete.close_tip = "Fermita konturo, kiu perdas pecon, estas refermita per rekta linio inter siaj novaj finoj kaj konservas sian plenigon." # mt

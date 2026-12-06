@@ -13717,3 +13717,5 @@ effects.all_title = "所有效果" # mt
 effects.all_title_tip = "所有类型的效果在一个列表中。单击一个即可添加到所选对象；用工具绘制的效果会切换到该工具。" # mt
 docker.more_character = "更多字符设置" # mt
 docker.print_settings = "打印设置" # mt
+segment_delete.close = "闭合曲线" # mt
+segment_delete.close_tip = "失去一段的闭合轮廓会用连接新端点的直线重新闭合，保留填充。" # mt

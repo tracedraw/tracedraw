@@ -13717,3 +13717,5 @@ effects.all_title = "Todos los efectos" # mt
 effects.all_title_tip = "Todos los tipos de efecto en una lista. Haga clic en uno para añadirlo a la selección; un efecto hecho con herramienta toma esa herramienta." # mt
 docker.more_character = "Más ajustes de carácter" # mt
 docker.print_settings = "Ajustes de impresión" # mt
+segment_delete.close = "Cerrar la curva" # mt
+segment_delete.close_tip = "Un contorno cerrado que pierde un tramo se vuelve a cerrar con una línea recta entre sus nuevos extremos, y conserva su relleno." # mt

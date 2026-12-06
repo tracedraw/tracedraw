@@ -13717,3 +13717,5 @@ effects.all_title = "Semua efek" # mt
 effects.all_title_tip = "Semua jenis efek dalam satu daftar. Klik satu untuk menambahkannya ke pilihan; efek yang dibuat dengan alat mengambil alat itu." # mt
 docker.more_character = "Pengaturan karakter lainnya" # mt
 docker.print_settings = "Pengaturan cetak" # mt
+segment_delete.close = "Tutup kurva" # mt
+segment_delete.close_tip = "Garis luar tertutup yang kehilangan satu bagian ditutup lagi dengan garis lurus di antara ujung barunya, sehingga isiannya tetap." # mt

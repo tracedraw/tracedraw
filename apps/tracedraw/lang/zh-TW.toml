@@ -13717,3 +13717,5 @@ effects.all_title = "所有效果" # mt
 effects.all_title_tip = "所有類型的效果在一個清單中。按一下即可加到所選物件；用工具繪製的效果會切換到該工具。" # mt
 docker.more_character = "更多字元設定" # mt
 docker.print_settings = "列印設定" # mt
+segment_delete.close = "封閉曲線" # mt
+segment_delete.close_tip = "失去一段的封閉輪廓會以連接新端點的直線重新封閉，保留填色。" # mt

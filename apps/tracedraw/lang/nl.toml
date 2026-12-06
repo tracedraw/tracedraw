@@ -13717,3 +13717,5 @@ effects.all_title = "Alle effecten" # mt
 effects.all_title_tip = "Alle soorten effecten in één lijst. Klik op een effect om het aan de selectie toe te voegen; een effect met gereedschap neemt dat gereedschap." # mt
 docker.more_character = "Meer tekeninstellingen" # mt
 docker.print_settings = "Afdrukinstellingen" # mt
+segment_delete.close = "Curve sluiten" # mt
+segment_delete.close_tip = "Een gesloten omtrek die een stuk verliest, wordt weer gesloten met een rechte lijn tussen de nieuwe uiteinden en houdt zijn vulling." # mt

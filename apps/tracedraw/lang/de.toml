@@ -13717,3 +13717,5 @@ effects.all_title = "Alle Effekte" # mt
 effects.all_title_tip = "Alle Effektarten in einer Liste. Klicken Sie auf einen, um ihn der Auswahl hinzuzufügen; ein Effekt mit Werkzeug nimmt dieses Werkzeug." # mt
 docker.more_character = "Weitere Zeicheneinstellungen" # mt
 docker.print_settings = "Druckeinstellungen" # mt
+segment_delete.close = "Kurve schließen" # mt
+segment_delete.close_tip = "Ein geschlossener Umriss, der ein Stück verliert, wird mit einer geraden Linie zwischen den neuen Enden wieder geschlossen und behält seine Füllung." # mt

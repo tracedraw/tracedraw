@@ -1921,6 +1921,9 @@ pub fn property_bar(app: &mut App, ui: &mut Ui) {
                         app.segment_freehand = freehand;
                     }
                 }
+                // Close what a cut opens (#5301), off by default.
+                ui.checkbox(&mut app.segment_close, tr("segment_delete.close"))
+                    .rich_tip(tr("segment_delete.close_tip"));
                 crate::ui::propbar::sep(ui);
                 ui.label(
                     egui::RichText::new(tr(if app.segment_freehand {

@@ -13717,3 +13717,5 @@ effects.all_title = "すべての効果" # mt
 effects.all_title_tip = "すべての種類の効果を1つのリストに表示します。クリックで選択範囲に追加し、ツールで描く効果はそのツールに切り替えます。" # mt
 docker.more_character = "その他の文字設定" # mt
 docker.print_settings = "印刷設定" # mt
+segment_delete.close = "曲線を閉じる" # mt
+segment_delete.close_tip = "一部を失った閉じた輪郭を、新しい両端を結ぶ直線で閉じ直し、塗りつぶしを保ちます。" # mt

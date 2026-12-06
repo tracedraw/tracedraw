@@ -13717,3 +13717,5 @@ effects.all_title = "Tüm efektler" # mt
 effects.all_title_tip = "Tüm efekt türleri tek listede. Seçime eklemek için birine tıklayın; araçla çizilen efekt o aracı alır." # mt
 docker.more_character = "Diğer karakter ayarları" # mt
 docker.print_settings = "Baskı ayarları" # mt
+segment_delete.close = "Eğriyi kapat" # mt
+segment_delete.close_tip = "Bir parçasını kaybeden kapalı bir anahat, yeni uçları arasında düz bir çizgiyle yeniden kapatılır ve dolgusunu korur." # mt

@@ -2627,6 +2627,9 @@ pub struct ToolPrefs {
     pub knife: crate::knife::KnifeSettings,
     /// Segment Delete's drag is a freehand stroke, not a box (#1150).
     pub segment_freehand: bool,
+    /// Segment Delete closes a closed outline it opens again, with a
+    /// straight line between the new ends (#5301). Off by default.
+    pub segment_close: bool,
     /// The Brush Strokes tool's mode and settings: they went back to
     /// the first start's at every start, as did the next three.
     pub media: MediaPrefs,
@@ -2762,6 +2765,7 @@ impl Default for ToolPrefs {
             sketch: Default::default(),
             knife: Default::default(),
             segment_freehand: false,
+            segment_close: false,
             media: Default::default(),
             balloon: Default::default(),
             action_lines: Default::default(),

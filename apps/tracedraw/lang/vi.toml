@@ -13712,3 +13712,5 @@ effects.all_title = "Mọi hiệu ứng" # mt
 effects.all_title_tip = "Mọi loại hiệu ứng trong một danh sách. Nhấp vào một hiệu ứng để thêm vào vùng chọn; hiệu ứng vẽ bằng công cụ sẽ lấy công cụ đó." # mt
 docker.more_character = "Cài đặt ký tự khác" # mt
 docker.print_settings = "Cài đặt in" # mt
+segment_delete.close = "Đóng đường cong" # mt
+segment_delete.close_tip = "Đường viền kín bị mất một đoạn sẽ được đóng lại bằng đường thẳng giữa hai đầu mới và giữ phần tô." # mt
