@@ -6,6 +6,9 @@ full, row-by-row status.
 
 ## Unreleased
 
+- Options, all off by default: Edit > target arrow while picking the object to copy properties, effects, fill or contents from (#5174); Edit > Shorter property bar, without the outline unit list, with the arrowheads only for lines and without the Draw Inside and Draw Behind buttons (#4868); Customization > Appearance > Blue handles on symbols (#5163), Arrowheads drawn in the Outline panel's and the Arrowhead editor's lists (#3879), Taller number boxes (#3880) and Other Join Nodes and Break Curve pictures (#4854).
+- Page look: a Soft shadow button sets a light grey shadow close to the page with a soft edge (#5260).
+- TraceCut: Plotter Output sets a port's speed (baud rate) and handshake before each job, so a cutter on a serial or USB-serial port answers without setting the port up with the system's tools first; "As set" keeps the old behaviour (#4626).
 - Shape Builder: a place outside every object that the objects' edges close in, alone or with selected lines (the hole in the middle of a ring of overlapping circles), is a part too: it can be merged with the objects round it or made an object of its own, which takes the look of the front object round it (#5296).
 - Texture fills: a texture's cached picture is told apart by the object's exact size and place, so two objects that fill the same screen area at different zooms no longer share one picture (#5283).
 - Canvas: page renders reuse each curve's geometry instead of copying it for every band, and measure nested groups once (#5284).

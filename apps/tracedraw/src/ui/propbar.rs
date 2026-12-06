@@ -762,6 +762,21 @@ pub fn draw_pic(painter: &Painter, r: Rect, pic: Pic, color: Color32) {
     }
 }
 
+thread_local! {
+    // Set each frame from the settings on the thread that draws.
+    static ALT_NODE_PICS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Customization > Appearance > Other Join Nodes and Break Curve
+/// pictures (#4854).
+pub fn set_alt_node_pics(on: bool) {
+    ALT_NODE_PICS.with(|a| a.set(on));
+}
+
+fn alt_node_pics() -> bool {
+    ALT_NODE_PICS.with(std::cell::Cell::get)
+}
+
 /// The Shape tool's pictures: curves with their nodes (small squares),
 /// handles and marks, on the same 16 x 16 grid.
 fn draw_node_pic(painter: &Painter, r: Rect, pic: Pic, color: Color32) {
@@ -831,6 +846,27 @@ fn draw_node_pic(painter: &Painter, r: Rect, pic: Pic, color: Color32) {
             if pic == Pic::AddNode {
                 line((12.75, 0.8), (12.75, 5.2), s);
             }
+        }
+        // The other pictures for Join Nodes and Break Curve, asked in
+        // Customization > Appearance (#4854): two ends pulled into one
+        // node; one node cut in two with the ends apart.
+        Pic::JoinNodes if alt_node_pics() => {
+            line((1.0, 12.0), (5.0, 8.0), s);
+            line((15.0, 12.0), (11.0, 8.0), s);
+            node(5.0, 8.0, false);
+            node(11.0, 8.0, false);
+            arrow((7.2, 8.0), (1.0, 0.0));
+            arrow((8.8, 8.0), (-1.0, 0.0));
+            node(8.0, 13.5, true);
+            line((6.0, 13.5), (10.0, 13.5), thin);
+        }
+        Pic::BreakCurve if alt_node_pics() => {
+            line((1.0, 12.0), (6.0, 8.5), s);
+            line((15.0, 12.0), (10.0, 8.5), s);
+            node(6.0, 8.5, true);
+            node(10.0, 8.5, true);
+            // The cut between them.
+            line((9.0, 2.0), (7.0, 15.0), thin);
         }
         Pic::JoinNodes => {
             arch(1.0, 8.0, 13.0, 7.0, s);
@@ -3090,8 +3126,13 @@ pub fn outline_part(app: &mut App, ui: &mut Ui) {
         Some(Some(w)) => app.apply_outline_width(w),
         None => {}
     }
-    if let Some(u) = outline_unit_combo(ui, "outline_units_bar", app.outline_units()) {
-        app.set_outline_units(u);
+    // A shorter bar asked in Options (#4868): no unit list here, the
+    // unit stays the one chosen before (Options and the Outline panel).
+    let lean = app.settings.lean_property_bar;
+    if !lean {
+        if let Some(u) = outline_unit_combo(ui, "outline_units_bar", app.outline_units()) {
+            app.set_outline_units(u);
+        }
     }
     // Line style: solid or one of the dash presets.
     let dash = stroke.as_ref().map(|s| s.dash.clone()).unwrap_or_default();
@@ -3147,8 +3188,11 @@ pub fn outline_part(app: &mut App, ui: &mut Ui) {
         })
         .response
         .rich_tip(crate::ui::tips::keyed("toolbar.line_style"));
-    // Arrowheads at the start and the end.
-    for start in [true, false] {
+    // Arrowheads at the start and the end; on the shorter bar only for
+    // lines: the curve tools, or a selection that holds an open curve
+    // (#4868).
+    let heads = !lean || lean_bar_shows_arrowheads(app);
+    for start in [true, false].into_iter().filter(|_| heads) {
         let current = stroke
             .as_ref()
             .map(|s| {
@@ -3283,7 +3327,33 @@ pub(crate) fn dash_label(d: &[f64]) -> String {
     s
 }
 
-fn arrow_label(a: &tracedraw_core::Arrowhead) -> String {
+/// The shorter property bar (#4868) shows the arrowheads only for lines:
+/// with a curve tool, or when a selected object is an open curve.
+pub(crate) fn lean_bar_shows_arrowheads(app: &App) -> bool {
+    use crate::tools::Tool;
+    if matches!(
+        app.tool,
+        Tool::Freehand
+            | Tool::Bezier
+            | Tool::Pen
+            | Tool::Polyline
+            | Tool::TwoPointLine
+            | Tool::BSpline
+            | Tool::CurvaturePen
+            | Tool::ThreePointCurve
+    ) {
+        return true;
+    }
+    app.selected_rc().iter().any(|s| match &s.kind {
+        ShapeKind::Path { path, .. } => !path
+            .elements()
+            .iter()
+            .any(|e| matches!(e, tracedraw_core::geometry::PathEl::ClosePath)),
+        _ => false,
+    })
+}
+
+pub(crate) fn arrow_label(a: &tracedraw_core::Arrowhead) -> String {
     use tracedraw_core::Arrowhead as A;
     match a {
         A::None => "\u{2015}".into(),
@@ -4409,6 +4479,20 @@ pub fn order_part(app: &mut App, ui: &mut Ui) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// #4868: the shorter bar keeps the arrowheads for the curve tools and
+    /// leaves them out for the tools that draw closed shapes.
+    #[test]
+    fn the_shorter_bar_keeps_arrowheads_for_lines() {
+        use crate::tools::Tool;
+        let mut app = App::headless();
+        app.tool = Tool::Rectangle;
+        assert!(!lean_bar_shows_arrowheads(&app));
+        app.tool = Tool::Bezier;
+        assert!(lean_bar_shows_arrowheads(&app));
+        app.tool = Tool::TwoPointLine;
+        assert!(lean_bar_shows_arrowheads(&app));
+    }
 
     /// The object bar shows the nudge distances and the seven shaping
     /// buttons (0.55.1); "..." can take them off (#4568), which makes the

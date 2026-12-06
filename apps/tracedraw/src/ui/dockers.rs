@@ -5158,6 +5158,14 @@ fn arrow_list_pointed(ui: &Ui) -> Option<(bool, Option<Arrowhead>)> {
         })
 }
 
+static ARROWS_DRAWN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Customization > Appearance > Arrowheads drawn: the Outline panel's and
+/// the Arrowhead editor's head lists draw the heads (#3879).
+pub fn set_arrows_drawn(on: bool) {
+    ARROWS_DRAWN.store(on, std::sync::atomic::Ordering::Relaxed);
+}
+
 pub(crate) fn arrow_combo(
     ui: &mut Ui,
     id: &str,
@@ -5167,13 +5175,23 @@ pub(crate) fn arrow_combo(
     mixed: bool,
 ) -> bool {
     let mut changed = false;
+    // The heads drawn as the top toolbar draws them, the name as the
+    // tip, when Customization > Appearance asks for it (#3879).
+    let drawn = ARROWS_DRAWN.load(std::sync::atomic::Ordering::Relaxed);
+    let face = |k: &Arrowhead| {
+        if drawn {
+            crate::ui::propbar::arrow_label(k)
+        } else {
+            arrowhead_name(k)
+        }
+    };
     // Without a label (the classic Properties layout puts an arrow
     // picture before it) the list shows the arrowhead's name alone.
     let shown = match (label.is_empty(), mixed) {
         (true, true) => String::new(),
-        (true, false) => arrowhead_name(a),
+        (true, false) => face(a),
         (false, true) => format!("{label}:"),
-        (false, false) => format!("{label}: {}", arrowhead_name(a)),
+        (false, false) => format!("{label}: {}", face(a)),
     };
     let tip = if id.to_lowercase().ends_with("end") {
         "toolbar.end_arrow"
@@ -5186,7 +5204,10 @@ pub(crate) fn arrow_combo(
         .show_ui(ui, |ui| {
             let mut hovered = None;
             for k in Arrowhead::ALL {
-                let r = ui.selectable_label(!mixed && *a == k, arrowhead_name(&k));
+                let mut r = ui.selectable_label(!mixed && *a == k, face(&k));
+                if drawn {
+                    r = r.on_hover_text(arrowhead_name(&k));
+                }
                 if r.hovered() {
                     hovered = Some(k.clone());
                 }

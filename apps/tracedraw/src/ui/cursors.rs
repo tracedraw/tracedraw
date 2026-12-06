@@ -401,6 +401,16 @@ pub fn for_tool_with_ctrl(
     {
         return ToolCursor::TargetArrow;
     }
+    // Picking the object to copy from, when Options > Edit asks for the
+    // target arrow there too (#5174).
+    if app.settings.copy_target_pointer
+        && (app.pending_copy_properties
+            || app.pending_copy_effect.is_some()
+            || app.pending_copy_fill
+            || app.pending_copy_clip)
+    {
+        return ToolCursor::TargetArrow;
+    }
     // A frame's flow tab takes a press with any tool (#1986); the Pick
     // tool's handles come first, as they do for the press.
     if let Some(at) = pos.filter(|_| !primary_down && matches!(app.drag, Drag::None)) {
@@ -2620,6 +2630,26 @@ mod tests {
             ToolCursor::TargetArrow
         );
         app.pending_clip_frame = false;
+        // Picking the object to copy properties from: the usual pointer,
+        // or the target arrow when Options > Edit asks for it (#5174).
+        app.pending_copy_properties = true;
+        assert_ne!(
+            for_tool(&app, false, false, false, Some(away)),
+            ToolCursor::TargetArrow
+        );
+        app.settings.copy_target_pointer = true;
+        assert_eq!(
+            for_tool(&app, false, false, false, Some(away)),
+            ToolCursor::TargetArrow
+        );
+        app.pending_copy_properties = false;
+        app.pending_copy_fill = true;
+        assert_eq!(
+            for_tool(&app, false, false, false, Some(away)),
+            ToolCursor::TargetArrow
+        );
+        app.pending_copy_fill = false;
+        app.settings.copy_target_pointer = false;
         let o = target_arrow_outline(tip);
         assert_eq!(o[0], tip);
         assert!(o.iter().all(|q| q.x <= tip.x));

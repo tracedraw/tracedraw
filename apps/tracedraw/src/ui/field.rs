@@ -60,6 +60,18 @@ pub const DRAG_PX_PER_STEP: f32 = 4.0;
 thread_local! {
     // Set each frame from the settings on the thread that draws.
     static DRAG_ON_BOX: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    static TALL: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Customization > Appearance > Taller number boxes (#3880): the value
+/// box gets 2 px of air above and below the text, which makes the arrows
+/// beside it taller too, and the arrows are drawn a size up.
+pub fn set_tall_fields(on: bool) {
+    TALL.with(|t| t.set(on));
+}
+
+fn tall_fields() -> bool {
+    TALL.with(std::cell::Cell::get)
 }
 
 /// Options > General > "Drag on number boxes to change them" (#4984): a
@@ -385,7 +397,7 @@ impl<N: Numeric> NumField<'_, N> {
         let mut resp = ui.add(
             TextEdit::singleline(&mut buf)
                 .id(id)
-                .margin(egui::Margin::symmetric(4, 0))
+                .margin(egui::Margin::symmetric(4, if tall_fields() { 2 } else { 0 }))
                 .vertical_align(egui::Align::Center)
                 .desired_width(width),
         );
@@ -449,10 +461,12 @@ impl<N: Numeric> NumField<'_, N> {
                 } else {
                     crate::theme::Tokens::text_dim()
                 };
+                // A size up with taller boxes (#3880).
+                let (w, h) = if tall_fields() { (3.5, 2.2) } else { (2.5, 1.5) };
                 let (a, b, t) = (
-                    c + egui::vec2(-2.5, 1.5 * dir as f32),
-                    c + egui::vec2(2.5, 1.5 * dir as f32),
-                    c + egui::vec2(0.0, -1.5 * dir as f32),
+                    c + egui::vec2(-w, h * dir as f32),
+                    c + egui::vec2(w, h * dir as f32),
+                    c + egui::vec2(0.0, -h * dir as f32),
                 );
                 p.add(egui::epaint::PathShape::convex_polygon(
                     vec![a, b, t],
@@ -1868,6 +1882,31 @@ mod tests {
     /// With "Drag on number boxes" on, a drag on the box itself slides
     /// the value and a click types into it; off, the drag only selects
     /// text, as before (#4984).
+    /// #3880: with the option the box is taller (2 px above and below
+    /// the value), and off it is as it was.
+    #[test]
+    fn number_boxes_are_taller_when_asked() {
+        let ctx = crate::theme::ui_context();
+        let mut v = 5.0f64;
+        let mut height = || {
+            let mut h = 0.0;
+            for _ in 0..2 {
+                let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
+                    h = ui.add(NumField::new(&mut v).range(0.0..=20.0)).rect.height();
+                });
+                out.textures_delta.clear();
+            }
+            h
+        };
+        set_tall_fields(false);
+        let low = height();
+        set_tall_fields(true);
+        let tall = height();
+        set_tall_fields(false);
+        assert!(tall >= low + 3.5, "{low} -> {tall}");
+        assert!(tall <= low + 4.5, "{low} -> {tall}");
+    }
+
     #[test]
     fn a_drag_on_the_box_slides_the_value_when_asked() {
         let ctx = crate::theme::ui_context();

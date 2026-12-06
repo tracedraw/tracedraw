@@ -3252,8 +3252,9 @@ fn draw_selection(app: &App, painter: &Painter, preview: Option<Affine>) {
         painter.circle_filled(c, 3.0, Color32::WHITE);
         painter.circle_stroke(c, 8.0, EStroke::new(2.0, Color32::BLACK));
         painter.circle_filled(c, 2.0, Color32::BLACK);
+        let ink = handle_ink(app, &shapes);
         for (h, p) in app.handle_positions(bounds) {
-            draw_rotate_handle(painter, p, h);
+            draw_rotate_handle(painter, p, h, ink);
         }
     } else {
         // Eight square handles just outside the selection box, which has
@@ -3263,14 +3264,15 @@ fn draw_selection(app: &App, painter: &Painter, preview: Option<Affine>) {
         let size = app.handle_size();
         // Black with a white edge, so they show on a dark drawing (#670).
         let edge = EStroke::new(1.0, Color32::WHITE);
+        let ink = handle_ink(app, &shapes);
         for (_, p) in app.handle_positions(bounds) {
             if nested {
-                painter.circle(p, size / 2.0 + 0.5, Color32::BLACK, edge);
+                painter.circle(p, size / 2.0 + 0.5, ink, edge);
             } else {
                 painter.rect(
                     ERect::from_center_size(p, egui::vec2(size, size)),
                     0.0,
-                    Color32::BLACK,
+                    ink,
                     edge,
                     epaint::StrokeKind::Outside,
                 );
@@ -3424,7 +3426,7 @@ pub(crate) fn pick_node_marks_first(shapes: &[tracedraw_core::Shape]) -> Vec<Poi
 /// and bottom, up and down at the left and right). Black, 2 points thick,
 /// with solid heads, over a white edge so it shows on a dark drawing
 /// (#1664).
-fn draw_rotate_handle(painter: &Painter, p: Pos2, h: Handle) {
+fn draw_rotate_handle(painter: &Painter, p: Pos2, h: Handle, ink: Color32) {
     draw_rotate_arrows(
         painter,
         p,
@@ -3433,7 +3435,26 @@ fn draw_rotate_handle(painter: &Painter, p: Pos2, h: Handle) {
         4.0,
         EStroke::new(1.5, Color32::WHITE),
     );
-    draw_rotate_arrows(painter, p, h, Color32::BLACK, 2.0, EStroke::NONE);
+    draw_rotate_arrows(painter, p, h, ink, 2.0, EStroke::NONE);
+}
+
+/// The blue of the selection handles of symbol instances (#5163).
+pub(crate) const SYMBOL_HANDLE: Color32 = Color32::from_rgb(0, 102, 204);
+
+/// The colour of the selection handles: black, or blue when every
+/// selected object is a symbol instance and Customization > Appearance asks for
+/// it (#5163), so a symbol is told apart from a plain object at a glance.
+fn handle_ink(app: &App, shapes: &[tracedraw_core::Shape]) -> Color32 {
+    let symbols = app.settings.symbol_handles_blue
+        && !shapes.is_empty()
+        && shapes
+            .iter()
+            .all(|s| matches!(s.kind, ShapeKind::SymbolInstance { .. }));
+    if symbols {
+        SYMBOL_HANDLE
+    } else {
+        Color32::BLACK
+    }
 }
 
 /// One pass of [`draw_rotate_handle`]: its arrows in `ink`, `width` thick,
@@ -6374,6 +6395,28 @@ mod tests {
         assert!(holds_a_symbol(&group));
         assert!(holds_a_symbol(&clip));
         assert!(!holds_a_symbol(&plain));
+    }
+
+    /// #5163: the handles are black, and blue when the option is on and
+    /// every selected object is a symbol instance.
+    #[test]
+    fn symbol_handles_are_blue_only_with_the_option() {
+        use tracedraw_core::{Rect, Shape, ShapeId};
+        let mut app = App::headless();
+        let inst = Shape::new(ShapeId(1), ShapeKind::SymbolInstance { index: 0 });
+        let plain = Shape::new(
+            ShapeId(2),
+            ShapeKind::Rect {
+                rect: Rect::new(0.0, 0.0, 10.0, 10.0),
+                radius: 0.0,
+                corners: None,
+            },
+        );
+        assert_eq!(handle_ink(&app, std::slice::from_ref(&inst)), Color32::BLACK);
+        app.settings.symbol_handles_blue = true;
+        assert_eq!(handle_ink(&app, std::slice::from_ref(&inst)), SYMBOL_HANDLE);
+        assert_eq!(handle_ink(&app, &[inst, plain.clone()]), Color32::BLACK);
+        assert_eq!(handle_ink(&app, &[plain]), Color32::BLACK);
     }
 
     /// #4474: the drag outline of a symbol instance, alone or nested two

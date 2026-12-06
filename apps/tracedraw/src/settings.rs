@@ -567,6 +567,26 @@ pub struct Settings {
     /// (#5223); off at first, which keeps the rows as they were.
     #[serde(default)]
     pub effect_rows_alike: bool,
+    /// Customization > Appearance > Blue handles on symbols: the Pick
+    /// tool's handles are blue when every selected object is a symbol
+    /// instance (#5163); off at first, the handles stay black.
+    #[serde(default)]
+    pub symbol_handles_blue: bool,
+    /// Customization > Appearance > Arrowheads drawn: the Outline panel
+    /// and the Arrowhead editor draw the heads in their lists, as the
+    /// top toolbar does, the name as the tip (#3879); off at first.
+    #[serde(default)]
+    pub arrowheads_drawn: bool,
+    /// Customization > Appearance > Taller number boxes: 2 px of air
+    /// above and below the value, taller arrows drawn a size up (#3880);
+    /// off at first.
+    #[serde(default)]
+    pub tall_number_boxes: bool,
+    /// Customization > Appearance > Other node pictures: Join Nodes shows
+    /// two ends pulled into one node, Break Curve one node cut in two
+    /// (#4854); off at first.
+    #[serde(default)]
+    pub alt_node_icons: bool,
     /// Options > General: show the splash screen while TraceDraw starts.
     #[serde(default = "default_true")]
     pub show_splash: bool,
@@ -962,6 +982,16 @@ pub struct Settings {
     /// of the font, applied with a click (#5127). Off by default.
     #[serde(default)]
     pub opentype_near_selection: bool,
+    /// Options > Edit: while waiting for the click on the object to copy
+    /// properties, effects, fill or the frame contents from, the pointer is
+    /// the target arrow, as when picking a frame (#5174). Off by default.
+    #[serde(default)]
+    pub copy_target_pointer: bool,
+    /// Options > Edit: a shorter property bar (#4868): no outline unit
+    /// list, the arrowheads only for lines, and no Draw Inside and Draw
+    /// Behind buttons. Off by default.
+    #[serde(default)]
+    pub lean_property_bar: bool,
     /// Options > Edit: the Pattern Along Path panel also shows the brush
     /// settings (#5233): ends kept when stretched, scattered copies and
     /// sides fitted from corner to corner. Off by default.
@@ -2986,6 +3016,17 @@ impl Default for PageLook {
 }
 
 impl PageLook {
+    /// The soft look (#5260): a light grey shadow close to the page with
+    /// a wide, soft edge, the border as the theme draws it.
+    pub fn soft() -> Self {
+        PageLook {
+            shadow_color: Some([0, 0, 0, 46]),
+            shadow_offset: [3.0, 3.0],
+            shadow_softness: 14.0,
+            ..PageLook::default()
+        }
+    }
+
     pub const MAX_OFFSET: f32 = 40.0;
     pub const MAX_SOFTNESS: f32 = 40.0;
     pub const MAX_BORDER: f32 = 8.0;
@@ -3146,6 +3187,8 @@ impl Default for Settings {
             live_fills_as_objects: false,
             group_text_on_path: false,
             opentype_near_selection: false,
+            copy_target_pointer: false,
+            lean_property_bar: false,
             pattern_brush: false,
             crop_handle_arrows: false,
             builder_minus_cursor: false,
@@ -3196,6 +3239,10 @@ impl Default for Settings {
             ui_size: 0.0,
             sharp_ui: false,
             effect_rows_alike: false,
+            symbol_handles_blue: false,
+            arrowheads_drawn: false,
+            tall_number_boxes: false,
+            alt_node_icons: false,
             show_splash: true,
             splash_seconds: 0.0,
             hardware_acceleration: true,

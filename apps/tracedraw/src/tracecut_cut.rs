@@ -40,6 +40,9 @@ pub struct PlotterSettings {
     pub destination: Destination,
     /// The port path: `/dev/ttyUSB0`, `COM3`.
     pub port: String,
+    /// The port's speed and handshake, set before each job (#4626); a
+    /// speed of 0 leaves the port as the system has it.
+    pub port_setup: crate::tracecut_send::PortSetup,
     /// The cutter on the network: `host` or `host:port`.
     pub host: String,
     /// The side of the test cut's square (mm).
@@ -54,6 +57,7 @@ impl Default for PlotterSettings {
             inner_first: true,
             destination: Destination::File,
             port: crate::tracecut_send::default_port(),
+            port_setup: Default::default(),
             host: String::new(),
             test_size: 20.0,
         }
@@ -459,7 +463,7 @@ impl App {
                     return;
                 }
                 self.status = trf("tracecut.sending", &[("to", &target)]);
-                crate::tracecut_send::start(dest, target, bytes, ctx);
+                crate::tracecut_send::start_with(dest, target, bytes, s.port_setup, ctx);
             }
         }
     }

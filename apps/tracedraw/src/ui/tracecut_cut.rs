@@ -925,6 +925,36 @@ fn plotter(ui: &mut Ui, units: Units, st: &mut TraceCutState) -> Option<Action> 
                     ui.add_sized([200.0, 22.0], egui::TextEdit::singleline(&mut s.port))
                         .rich_tip(crate::ui::tips::keyed("tracecut.port"));
                 });
+                // The port's speed and handshake, set before each job
+                // (#4626); "As set" leaves the port alone.
+                row(ui, &tr("tracecut.port_speed"), |ui| {
+                    let name = |b: u32| {
+                        if b == 0 {
+                            tr("tracecut.port_speed_as_set")
+                        } else {
+                            b.to_string()
+                        }
+                    };
+                    crate::ui::keynav::ComboBox::from_id_salt(("tracecut", "port_speed"))
+                        .selected_text(name(s.port_setup.baud))
+                        .width(200.0)
+                        .show_ui(ui, |ui| {
+                            for b in crate::tracecut_send::BAUDS {
+                                ui.selectable_value(&mut s.port_setup.baud, b, name(b));
+                            }
+                        })
+                        .response
+                        .rich_tip(crate::ui::tips::keyed("tracecut.port_speed"));
+                });
+                if s.port_setup.baud != 0 {
+                    row(ui, &tr("tracecut.port_flow"), |ui| {
+                        let options: Vec<_> = crate::tracecut_send::Flow::ALL
+                            .iter()
+                            .map(|f| (*f, f.key()))
+                            .collect();
+                        choice(ui, "port_flow", &mut s.port_setup.flow, &options, "tracecut.port_flow");
+                    });
+                }
             }
             Destination::Network => {
                 row(ui, &tr("tracecut.host"), |ui| {

@@ -13465,16 +13465,34 @@ pub(crate) fn page_look_editor(ui: &mut egui::Ui, look: &mut crate::settings::Pa
                     .rich_tip(tip("options.page_border_width"));
                     ui.end_row();
                 });
-            if ui
-                .add_enabled(
-                    !look.is_default(),
-                    crate::ui::btn_icons::Ib::new("options.page_look_reset"),
-                )
-                .rich_tip(tip("options.page_look_reset"))
-                .clicked()
-            {
-                *look = PageLook::default();
-            }
+            ui.horizontal(|ui| {
+                if ui
+                    .add_enabled(
+                        !look.is_default(),
+                        crate::ui::btn_icons::Ib::new("options.page_look_reset"),
+                    )
+                    .rich_tip(tip("options.page_look_reset"))
+                    .clicked()
+                {
+                    *look = PageLook::default();
+                }
+                // A light, soft shadow in one click, one that reads as a
+                // shadow and not as a dark object behind the page (#5260).
+                let soft = PageLook::soft();
+                if ui
+                    .add_enabled(
+                        *look != soft,
+                        crate::ui::btn_icons::Ib::new("options.page_look_soft"),
+                    )
+                    .rich_tip(crate::ui::tips::pair(
+                        "options.page_look_soft",
+                        "options.page_look_soft_tip",
+                    ))
+                    .clicked()
+                {
+                    *look = soft;
+                }
+            });
         })
         .header_response
         .rich_tip(tip("options.page_look"));

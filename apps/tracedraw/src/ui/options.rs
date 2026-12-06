@@ -1880,6 +1880,28 @@ fn edit_page(app: &mut App, ui: &mut Ui) {
             "options.opentype_near_selection_tip",
         ));
         ui.end_row();
+        // The target arrow while picking the object to copy from (#5174).
+        ui.label("");
+        ui.checkbox(
+            &mut app.settings.copy_target_pointer,
+            tr("options.copy_target_pointer"),
+        )
+        .rich_tip(crate::ui::tips::pair(
+            "options.copy_target_pointer",
+            "options.copy_target_pointer_tip",
+        ));
+        ui.end_row();
+        // A shorter property bar (#4868).
+        ui.label("");
+        ui.checkbox(
+            &mut app.settings.lean_property_bar,
+            tr("options.lean_property_bar"),
+        )
+        .rich_tip(crate::ui::tips::pair(
+            "options.lean_property_bar",
+            "options.lean_property_bar_tip",
+        ));
+        ui.end_row();
         // Pattern Along Path works as the stretched, scattered and tiled
         // brushes too (#5233).
         ui.label("");
@@ -3721,6 +3743,26 @@ fn appearance_page(app: &mut App, ui: &mut Ui) {
         .rich_tip(crate::ui::tips::pair(
             "options.effect_rows_alike",
             "options.effect_rows_alike_tip",
+        ));
+    ui.checkbox(&mut app.settings.symbol_handles_blue, tr("options.symbol_handles_blue"))
+        .rich_tip(crate::ui::tips::pair(
+            "options.symbol_handles_blue",
+            "options.symbol_handles_blue_tip",
+        ));
+    ui.checkbox(&mut app.settings.arrowheads_drawn, tr("options.arrowheads_drawn"))
+        .rich_tip(crate::ui::tips::pair(
+            "options.arrowheads_drawn",
+            "options.arrowheads_drawn_tip",
+        ));
+    ui.checkbox(&mut app.settings.tall_number_boxes, tr("options.tall_number_boxes"))
+        .rich_tip(crate::ui::tips::pair(
+            "options.tall_number_boxes",
+            "options.tall_number_boxes_tip",
+        ));
+    ui.checkbox(&mut app.settings.alt_node_icons, tr("options.alt_node_icons"))
+        .rich_tip(crate::ui::tips::pair(
+            "options.alt_node_icons",
+            "options.alt_node_icons_tip",
         ));
     let sys = crate::system_prefs::get();
     // Greyed with the reason where the system's text size cannot be read

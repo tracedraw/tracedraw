@@ -526,7 +526,10 @@ fn root_frame(app: &mut App, ui: &mut Ui) {
             Some((app.status.clone(), crate::ui::dialogs::OptionsPage::General));
     }
     crate::ui::icons::set_colored(app.settings.colored_icons);
+    crate::ui::dockers::set_arrows_drawn(app.settings.arrowheads_drawn);
     crate::ui::field::set_drag_on_box(app.settings.drag_number_boxes);
+    crate::ui::field::set_tall_fields(app.settings.tall_number_boxes);
+    crate::ui::propbar::set_alt_node_pics(app.settings.alt_node_icons);
     menus::invoke::set_bindings(&app.settings.shortcuts);
     menus::set_command_icons(&app.settings.command_icons);
     // F1: the Help page of the open dialog, the docker or the tool.
