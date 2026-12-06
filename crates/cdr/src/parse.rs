@@ -506,8 +506,14 @@ enum ShadowOwner {
 /// (its default, 15, as the 1.5 mm a new shadow takes here).
 const DROP_SHADOW_FEATHER_MM: f64 = 0.1;
 /// Length of the contour record (argument 3000 of a contour's linked
-/// group) in the one layout seen, version 9.
+/// group) in the layout of version 9.
 const CONTOUR_RECORD_LEN: usize = 44;
+/// Length of the contour record in versions 19 and 24 (#5329): its own
+/// length less 8 (u32 177) after a u32, then the version 9 fields.
+const CONTOUR_RECORD_LEN_NEWER: usize = 185;
+/// Bit of the contour record's flags set for an inside contour (0xc7
+/// inside, 0xc3 outside in the files of #5329).
+const CONTOUR_FLAG_INSIDE: u16 = 0x04;
 
 /// Little-endian cursor over a chunk payload. `v16` selects the 16-bit
 /// layouts of versions before 6 for integers, coordinates and angles.
@@ -4871,13 +4877,17 @@ impl<'a> Ctx<'a> {
     }
 
     /// The offset (mm) of a contour's linked group (`LIST lnkg` whose own
-    /// `lgob` holds a `loda` of object type 15): the u32 at the start of
-    /// its argument of type 3000, in the units of the coordinates. The
-    /// argument is 44 bytes in the one file seen (version 9, #597): the
-    /// offset, the step count (u16), a u16 of flags whose bits are not
-    /// known yet (0x2f there) and three colours. `None` for other linked
-    /// groups and other layouts, whose steps then stay plain objects.
-    fn contour_record(&mut self, group: &Chunk) -> Option<f64> {
+    /// `lgob` holds a `loda` of object type 15), in the units of the
+    /// coordinates, and its side when the record tells it (`Some(true)`
+    /// inside). The argument of type 3000 is 44 bytes in the version 9
+    /// file of #597: the offset (u32), the step count (u16), a u16 of
+    /// flags (0x2f there) and three colours. In versions 19 and 24 (the
+    /// files of #5329) it is 185 bytes: a u32, the record's length less 8
+    /// (u32 177), then the offset, the step count and the flags, whose bit
+    /// 0x04 marks an inside contour, and the colours. `None` for other
+    /// linked groups and other layouts, whose steps then stay plain
+    /// objects.
+    fn contour_record(&mut self, group: &Chunk) -> Option<(f64, Option<bool>)> {
         let lgob = group.children.iter().find(|k| k.is(b"lgob"))?;
         let loda = lgob.children.iter().find(|k| k.is(b"loda"))?;
         let d = self.data(loda);
@@ -4886,12 +4896,24 @@ impl<'a> Ctx<'a> {
             return None;
         }
         let arg = l.args.iter().find(|a| a.ty == ARG_BLEND_STEPS)?;
-        if arg.end.checked_sub(arg.off)? != CONTOUR_RECORD_LEN {
-            return None;
-        }
-        let raw = self.reader_at(d, arg.off).u32()?;
+        let (raw, side) = match arg.end.checked_sub(arg.off)? {
+            CONTOUR_RECORD_LEN => (self.reader_at(d, arg.off).u32()?, None),
+            // The argument may be padded to a multiple of 4 bytes.
+            CONTOUR_RECORD_LEN_NEWER..=188 => {
+                let mut r = self.reader_at(d, arg.off);
+                let _ = r.u32()?;
+                if r.u32()? as usize != CONTOUR_RECORD_LEN_NEWER - 8 {
+                    return None;
+                }
+                let raw = r.u32()?;
+                let _steps = r.u16()?;
+                let flags = r.u16()?;
+                (raw, Some(flags & CONTOUR_FLAG_INSIDE != 0))
+            }
+            _ => return None,
+        };
         let offset = raw as f64 * UNIT_MM;
-        (offset > 1e-4 && offset.is_finite()).then_some(offset)
+        (offset > 1e-4 && offset.is_finite()).then_some((offset, side))
     }
 
     /// Remember that the object list `c` was read as `shape`, by its
@@ -5835,8 +5857,9 @@ impl<'a> Ctx<'a> {
         let first = out.len();
         let mut blends: Vec<(usize, u32, crate::blend_record::Settings, Option<u32>)> = Vec::new();
         // Contours found in this list: where their steps start and end
-        // among the objects read, and their offset (see `contour_record`).
-        let mut contours: Vec<(usize, usize, f64)> = Vec::new();
+        // among the objects read, their offset and the side the record
+        // gives (see `contour_record`).
+        let mut contours: Vec<(usize, usize, f64, Option<bool>)> = Vec::new();
         // Brush strokes: where their objects start and end, and
         // their linked group's number (see `crate::artistic`).
         let mut strokes: Vec<(usize, usize, u32)> = Vec::new();
@@ -6085,10 +6108,12 @@ impl<'a> Ctx<'a> {
                             .and_then(|n| self.blend_paths.get(&n).copied());
                         blends.push((before, steps, settings, path));
                     }
-                } else if let Some(offset) = self.contour_record(c) {
+                } else if let Some((offset, side)) = self.contour_record(c) {
                     // A contour keeps its steps as objects of its linked
-                    // group, which stands just before its object (#1031).
-                    contours.push((before, out.len(), offset));
+                    // group, which stands just before its object (#1031),
+                    // or just after it (an outside contour in versions 19
+                    // and 24, #5329).
+                    contours.push((before, out.len(), offset, side));
                 } else if let Some(number) = self.artistic_group(c) {
                     strokes.push((before, out.len(), number));
                 }
@@ -6185,7 +6210,7 @@ impl<'a> Ctx<'a> {
             });
         }
         self.mark_brush_strokes(out, first, &strokes);
-        self.make_contours_live(out, &contours);
+        self.make_contours_live(out, first, &contours);
     }
 
     /// Keep the number (`spnd`) and identity (`spid`) of the object list
@@ -6268,21 +6293,35 @@ impl<'a> Ctx<'a> {
     }
 
     /// Make each contour of `contours` live: the object right after its
-    /// steps gets the contour, and the steps the file keeps go (the
-    /// effect draws them). Taken from the last so the places of the
-    /// earlier ones stay right.
-    fn make_contours_live(&mut self, out: &mut Vec<Shape>, contours: &[(usize, usize, f64)]) {
-        for &(start, end, offset) in contours.iter().rev() {
-            let Some(effect) = out
+    /// steps gets the contour, else the one right before them (from
+    /// `first`, where this list's objects start: an outside contour in
+    /// versions 19 and 24 follows its object, #5329), and the steps the
+    /// file keeps go (the effect draws them). Taken from the last so the
+    /// places of the earlier ones stay right.
+    fn make_contours_live(
+        &mut self,
+        out: &mut Vec<Shape>,
+        first: usize,
+        contours: &[(usize, usize, f64, Option<bool>)],
+    ) {
+        for &(start, end, offset, side) in contours.iter().rev() {
+            let Some(steps) = out.get(start..end) else {
+                continue;
+            };
+            let after = out
                 .get(end)
-                .zip(out.get(start..end))
-                .and_then(|(object, steps)| contour_effect(object, steps, offset))
-            else {
+                .and_then(|object| contour_effect(object, steps, offset, side))
+                .map(|e| (end, e));
+            let before = || {
+                let i = start.checked_sub(1).filter(|i| *i >= first)?;
+                contour_effect(out.get(i)?, steps, offset, side).map(|e| (i, e))
+            };
+            let Some((owner, effect)) = after.or_else(before) else {
                 self.report
                     .warn("a contour whose object or steps were not found; kept as drawn");
                 continue;
             };
-            out[end].effects.push(effect);
+            out[owner].effects.push(effect);
             out.drain(start..end);
         }
     }
@@ -8331,26 +8370,36 @@ fn fit_text(t: &mut Shape, curve: &Shape, fitted: &OnPathText) -> bool {
 
 /// The live contour of `object` whose steps the file keeps as `steps`
 /// (#1031), `offset` mm apart. The side comes from where the steps lie:
-/// all within the object's box, inside; all around it, outside. The
-/// end colours are those of the step farthest from the object (the
+/// all within the object's box, inside; all around it, outside; it must
+/// agree with `side` (`Some(true)` inside) when the record gives one.
+/// The end colours are those of the step farthest from the object (the
 /// program that wrote the file draws the last step in them; in the
 /// version 9 file of #597 the steps run evenly in RGB from the object's
 /// colours to them, as the effect draws them). `None` when the steps
 /// are on neither side, or are not plain curves, or the object is a
-/// group or a text.
+/// group, or a text whose side the record does not give. A text's box
+/// is only as close as its glyphs are known, so with a side from the
+/// record it is not checked against the steps (#5329).
 fn contour_effect(
     object: &Shape,
     steps: &[Shape],
     offset: f64,
+    side: Option<bool>,
 ) -> Option<tracedraw_core::live::Effect> {
+    let text = matches!(object.kind, ShapeKind::Text { .. });
     if steps.is_empty()
-        || matches!(
-            object.kind,
-            ShapeKind::Group { .. } | ShapeKind::ClipFrame { .. } | ShapeKind::Text { .. }
-        )
+        || matches!(object.kind, ShapeKind::Group { .. } | ShapeKind::ClipFrame { .. })
+        || (text && side.is_none())
         || !steps
             .iter()
-            .all(|s| matches!(s.kind, ShapeKind::Path { closed: true, .. }))
+            .all(|s| {
+                matches!(
+                    s.kind,
+                    ShapeKind::Path { closed: true, .. }
+                        | ShapeKind::Rect { .. }
+                        | ShapeKind::Ellipse { .. }
+                )
+            })
     {
         return None;
     }
@@ -8369,14 +8418,13 @@ fn contour_effect(
             && inner.y1 <= outer.y1 + tol
     };
     let area = |r: &Rect| r.width() * r.height();
-    let (outside, farthest) = if within(all, own) {
-        let i = (0..boxes.len()).min_by(|a, b| area(&boxes[*a]).total_cmp(&area(&boxes[*b])))?;
-        (false, i)
-    } else if boxes.iter().all(|b| within(own, *b)) {
-        let i = (0..boxes.len()).max_by(|a, b| area(&boxes[*a]).total_cmp(&area(&boxes[*b])))?;
-        (true, i)
-    } else {
-        return None;
+    let smallest = || (0..boxes.len()).min_by(|a, b| area(&boxes[*a]).total_cmp(&area(&boxes[*b])));
+    let largest = || (0..boxes.len()).max_by(|a, b| area(&boxes[*a]).total_cmp(&area(&boxes[*b])));
+    let (outside, farthest) = match side {
+        Some(inside) if text => (!inside, if inside { smallest()? } else { largest()? }),
+        _ if within(all, own) && side != Some(false) => (false, smallest()?),
+        _ if boxes.iter().all(|b| within(own, *b)) && side != Some(true) => (true, largest()?),
+        _ => return None,
     };
     let last = steps.get(farthest)?;
     let fill_to = last
@@ -14358,6 +14406,74 @@ pub(crate) mod tests {
         let shapes = &doc.pages[0].layers[0].shapes;
         assert_eq!(shapes.len(), 4);
         assert!(shapes.iter().all(|s| s.effects.is_empty()));
+    }
+
+    /// A contour as versions 19 and 24 store it (#5329): a 185-byte
+    /// record (a u32, its length less 8, then the offset, the step count
+    /// and flags whose bit 0x04 marks an inside contour), and an outside
+    /// contour's linked group standing just after its object. The object
+    /// before the group gets the live contour and the step goes; flags
+    /// saying inside for steps that lie around the object keep them.
+    #[test]
+    fn a_newer_contour_group_after_its_object_becomes_its_contour() {
+        let v = 9u16;
+        let identity = [1.0, 0.0, 0.0, 0.0, 1.0, 0.0];
+        let square = |a: i32, b: i32| {
+            let mut c = u32s(&[5]);
+            c.extend_from_slice(&i32s(&[a, a, b, a, b, b, a, b, a, a]));
+            c.extend_from_slice(&[0x08, 0x40, 0x40, 0x40, 0x48]);
+            list(
+                b"obj ",
+                &[
+                    chunk(b"loda", &loda(OBJ_CURVE, &[(ARG_COORDS, c)])),
+                    chunk(b"trfd", &trfd(v, identity)),
+                ]
+                .concat(),
+            )
+        };
+        let step = 12_000; // 1.2 mm
+        let read = |flags: u16| {
+            let mut record = u32s(&[0x514, 177, step as u32]);
+            record.extend_from_slice(&u16s(&[1, flags]));
+            record.resize(CONTOUR_RECORD_LEN_NEWER, 0);
+            let group = list(
+                b"lnkg",
+                &[
+                    list(
+                        b"lgob",
+                        &chunk(
+                            b"loda",
+                            &loda(15, &[(19120, i32s(&[0, 0, 0, 0])), (ARG_BLEND_STEPS, record)]),
+                        ),
+                    ),
+                    square(-step, 400_000 + step),
+                ]
+                .concat(),
+            );
+            let body = [
+                chunk(b"mcfg", &mcfg(v, 2_540_000, 2_540_000)),
+                list(
+                    b"page",
+                    &list(b"layr", &[square(0, 400_000), group].concat()),
+                ),
+            ]
+            .concat();
+            parse(&riff(b"CDRD", &body), v).0
+        };
+        let doc = read(0xc3);
+        let shapes = &doc.pages[0].layers[0].shapes;
+        assert_eq!(shapes.len(), 1);
+        match shapes[0].effects.as_slice() {
+            [tracedraw_core::live::Effect::Contour {
+                steps: 1,
+                offset,
+                outside: true,
+                ..
+            }] => assert!((offset - 1.2).abs() < 1e-9, "{offset}"),
+            other => panic!("{other:?}"),
+        }
+        let doc = read(0xc7);
+        assert_eq!(doc.pages[0].layers[0].shapes.len(), 2);
     }
 
     /// A brush stroke as the version 27 file of #3680 keeps it:
