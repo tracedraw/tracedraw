@@ -3089,7 +3089,9 @@ impl Renderer<'_> {
             {
                 // A filled outline: the stroke's area painted with the fill,
                 // spread over the outline's bounds.
-                let sk = headed_line(page_path, stroke, self.screen).unwrap_or_else(|| sk.clone());
+                // Borrowed unless the arrowheads need a cut line (#5340).
+                let cut = headed_line(page_path, stroke, self.screen);
+                let sk = cut.as_ref().unwrap_or(sk);
                 if let Some(band) = sk.stroke(&sk_stroke, 1.0) {
                     use tracedraw_core::geometry::Shape as _;
                     let pad = (sk_stroke.width as f64 / self.zoom.max(1e-9)) / 2.0;
@@ -3098,9 +3100,10 @@ impl Renderer<'_> {
                 }
             } else {
                 // Cut back under its arrowheads (#2981).
-                let sk = headed_line(page_path, stroke, self.screen).unwrap_or_else(|| sk.clone());
+                let cut = headed_line(page_path, stroke, self.screen);
+                let sk = cut.as_ref().unwrap_or(sk);
                 self.pixmap
-                    .stroke_path(&sk, &paint, &sk_stroke, Transform::identity(), None);
+                    .stroke_path(sk, &paint, &sk_stroke, Transform::identity(), None);
             }
             for head in tracedraw_core::style::arrowhead_paths(page_path, stroke) {
                 if let Some(hp) = to_sk_path_in(self.screen, &head) {
