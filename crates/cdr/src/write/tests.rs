@@ -1,6 +1,6 @@
 use super::*;
 use tracedraw_core::{
-    document::{Layer, Page, ParagraphStyle},
+    document::{Layer, LeadingUnit, Page, ParagraphStyle},
     geometry::Size,
 };
 
@@ -1077,11 +1077,84 @@ fn paragraph_line_spacing_round_trips_from_version_16() {
         else {
             panic!("{v}");
         };
-        let leading: Vec<f64> = tracedraw_core::paragraphs::paragraph_styles(spans, *align, para)
-            .iter()
-            .map(|(_, p)| (p.leading_pct * 1000.0).round() / 1000.0)
-            .collect();
-        assert_eq!(leading, vec![100.0, 150.0, 100.0], "{v}");
+        // As the distance between baselines (Arial has no font file here:
+        // its lines are 1.2 times the 12 point size).
+        let leading: Vec<(LeadingUnit, f64)> =
+            tracedraw_core::paragraphs::paragraph_styles(spans, *align, para)
+                .iter()
+                .map(|(_, p)| (p.leading_unit, (p.leading_pct * 1000.0).round() / 1000.0))
+                .collect();
+        assert_eq!(
+            leading,
+            vec![
+                (LeadingUnit::Points, 14.4),
+                (LeadingUnit::Points, 21.6),
+                (LeadingUnit::Points, 14.4)
+            ],
+            "{v}"
+        );
+    }
+}
+
+/// Line spacing in percent of the character height goes out as the
+/// distance between baselines TraceDraw lays the lines at, on the face's
+/// own line height, with the space before a paragraph at that distance:
+/// as a share of the character height, text in a legacy Hindi face
+/// opened in the other program with its lines about 1.7 times as far
+/// apart (#5308).
+#[test]
+fn line_spacing_goes_out_as_the_distance_between_baselines() {
+    const FONT: &[u8] =
+        include_bytes!("../../../../apps/tracedraw/assets/fonts/Selawik-Regular.ttf");
+    let mut doc = doc_with(Vec::new());
+    let mut ids = doc.ids().clone();
+    let mut t = text_shape(
+        &mut ids,
+        vec![TextSpan::new("one\ntwo", "Selawik", 24.0)],
+        TextAlign::Left,
+    );
+    if let ShapeKind::Text { para, .. } = &mut t.kind {
+        para.leading_unit = LeadingUnit::PercentCharHeight;
+        para.leading_pct = 88.0;
+    }
+    doc.pages[0].layers[0].shapes = vec![t];
+    doc.set_ids(ids);
+    let previews = Previews {
+        fonts: vec![FontFace {
+            family: "Selawik".into(),
+            bold: false,
+            italic: false,
+            data: Some(std::sync::Arc::new(FONT.to_vec())),
+        }],
+        ..Default::default()
+    };
+    // Selawik's lines: ascent 2026 and descent 431 of 2048 units.
+    let step_mm: f64 = 24.0 * 25.4 / 72.0 * (2026.0 + 431.0) / 2048.0 * 0.88;
+    let units = (step_mm * 10_000.0).round() as i64;
+    let bytes = document_to_cdr_version_with(&doc, NEWEST_VERSION, &previews);
+    let mut z = zip::ZipArchive::new(std::io::Cursor::new(&bytes)).expect("zip");
+    let mut page = Vec::new();
+    std::io::Read::read_to_end(&mut z.by_name("content/data/page1.dat").expect("page"), &mut page)
+        .expect("read");
+    let text = String::from_utf8_lossy(&page).replace('\0', "");
+    for member in [
+        format!(r#""interLineSpacing":"{units}""#),
+        format!(r#""beforeParaSpacing":"{units}""#),
+        r#""spacingMethod":"1""#.to_string(),
+    ] {
+        assert!(text.contains(&member), "{member}");
+    }
+    let (back, _) = crate::open_bytes(&bytes, "back").expect("reads back");
+    let ShapeKind::Text {
+        spans, align, para, ..
+    } = &back.pages[0].layers[0].shapes[0].kind
+    else {
+        panic!("text");
+    };
+    for (_, p) in tracedraw_core::paragraphs::paragraph_styles(spans, *align, para) {
+        assert_eq!(p.leading_unit, LeadingUnit::Points);
+        assert!((p.leading_pct * 25.4 / 72.0 - step_mm).abs() < 0.01, "{}", p.leading_pct);
+        assert!(p.space_before.abs() < 0.01, "no extra room: {}", p.space_before);
     }
 }
 
@@ -2679,7 +2752,7 @@ fn version_21_text_records_are_numbered_and_complete() {
         assert_eq!(&t[45..49], &n.to_le_bytes(), "frame number");
         let s = String::from_utf8_lossy(t);
         assert!(
-            s.contains(r#""interLineSpacing":"1000000""#),
+            s.contains(r#""interLineSpacing":"50800""#),
             "complete style"
         );
         assert!(s.contains(r#"{"character":{}}"#), "empty run style");
