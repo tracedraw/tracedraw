@@ -1172,7 +1172,11 @@ fn outline(img: &RgbaImage, s: &Settings, cancel: Option<&Cancel>) -> Option<Vec
     // The bands of a gradient are one region again, drawn as a blend
     // (#2929).
     let (palette, blends) = if art {
-        crate::trace_blend::join_blends(&mut labels, w, h, palette, &raw_colors, &edges, cancel)?
+        let base = palette.len();
+        let (mut palette, blends) =
+            crate::trace_blend::join_blends(&mut labels, w, h, palette, &raw_colors, &edges, cancel)?;
+        keep_to_count(&labels, &mut palette, base, s.colors.clamp(2, 256) as usize);
+        (palette, blends)
     } else {
         let none = vec![None; palette.len()];
         (palette, none)
@@ -2174,6 +2178,60 @@ fn flat_art(img: &RgbaImage) -> bool {
 /// How far along the way from the colour around it to a full colour a
 /// thin colour must lie to be that colour drawn thin.
 const THIN_SHARE: f64 = 0.3;
+
+/// The number of colours asked for holds with blends in the trace too
+/// (#5221): each region joined from the bands of a blend has a palette
+/// colour of its own after `base` (its mean colour), and a picture with
+/// many blends came out with far more colours than asked for. While the
+/// colours in use outnumber `count`, the joined regions whose own colour
+/// lies nearest a colour of the reduction take that colour instead,
+/// the nearest first; the regions are still drawn with their blends.
+fn keep_to_count(labels: &[usize], palette: &mut [[u8; 3]], base: usize, count: usize) {
+    let base = base.min(palette.len());
+    if palette.len() <= base {
+        return;
+    }
+    let mut used = vec![false; palette.len()];
+    for &l in labels {
+        if let Some(u) = used.get_mut(l) {
+            *u = true;
+        }
+    }
+    let targets: Vec<[u8; 3]> = {
+        let own: Vec<[u8; 3]> = (0..base).filter(|i| used[*i]).map(|i| palette[i]).collect();
+        if own.is_empty() {
+            palette[..base].to_vec()
+        } else {
+            own
+        }
+    };
+    if targets.is_empty() {
+        return;
+    }
+    let distinct = |p: &[[u8; 3]]| {
+        let mut seen: Vec<[u8; 3]> = Vec::new();
+        for (i, c) in p.iter().enumerate() {
+            if used[i] && !seen.contains(c) {
+                seen.push(*c);
+            }
+        }
+        seen.len()
+    };
+    let mut added: Vec<(u32, usize, [u8; 3])> = (base..palette.len())
+        .filter(|i| used[*i])
+        .map(|i| {
+            let t = targets[nearest(&targets, palette[i])];
+            (distance2(palette[i], t), i, t)
+        })
+        .collect();
+    added.sort_unstable();
+    for (_, i, t) in added {
+        if distinct(palette) <= count {
+            break;
+        }
+        palette[i] = t;
+    }
+}
 
 /// The colours of thin strokes take the full colour they are a faint
 /// copy of (#2927): a colour with no flat pixel anywhere (every stroke
@@ -8739,5 +8797,45 @@ mod photo_tests {
         let mut plain = marked.clone();
         join_edge_specks(&mut plain, w, h, &palette, 12, false);
         assert_eq!(plain, marked);
+    }
+}
+
+#[cfg(test)]
+mod color_count_tests {
+    use super::*;
+
+    /// Bars of blends beside flat bars come out with no more colours
+    /// than asked for (#5221), and the bars are still drawn with their
+    /// blends.
+    #[test]
+    fn blends_keep_to_the_number_of_colours() {
+        let img = RgbaImage::from_fn(240, 240, |x, y| {
+            let (x, y) = (x as f64, y as f64);
+            let t = (x - 20.0) / 200.0;
+            let c: [u8; 3] = if !(20.0..220.0).contains(&x) || (y as usize % 40) < 8 {
+                [255, 255, 255]
+            } else {
+                match (y / 40.0) as usize {
+                    0 => [230, (30.0 + 190.0 * t) as u8, 20],
+                    1 => [(20.0 + 200.0 * t) as u8, 40, 200],
+                    2 => [40, 160, (40.0 + 200.0 * t) as u8],
+                    3 => [200, 30, 30],
+                    4 => [(250.0 - 200.0 * t) as u8, (250.0 - 200.0 * t) as u8, 0],
+                    _ => [10, 10, 10],
+                }
+            };
+            image::Rgba([c[0], c[1], c[2], 255])
+        });
+        for n in [3u32, 5, 11] {
+            for preset in [Preset::DetailedLogo, Preset::Clipart] {
+                let mut s = preset.settings();
+                s.colors = n;
+                s.optimize = false;
+                let t = trace(&img, &s);
+                let colours = color_counts(&t).len();
+                assert!(colours <= n as usize, "{n} {preset:?}: {colours} colours");
+                assert!(t.iter().filter(|t| t.blend.is_some()).count() >= 3, "{n} {preset:?}");
+            }
+        }
     }
 }

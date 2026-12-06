@@ -10,6 +10,7 @@ full, row-by-row status.
 - Shape Builder and Segment Delete: segments of objects beside the page (on the desktop layer, where objects drawn off the page go) are found and taken as those on the page are; they were missed (#5365).
 - Shape Builder: parts cut by an open curve follow the curve, the new object and what is left of the others, instead of many short lines along it; the curve itself is no longer cut into pieces where it bounds the new object (#5356).
 - Shape Builder: cells of a grid merged make one outline, with no line left across it or step where two cells met (#5359).
+- Trace Bitmap: the number of colours set is kept when the picture has gradients; each gradient drawn as a blend counted as a colour more, so 11 colours asked for came out as 25. The blends are drawn as before (#5221).
 - Shape tool: the segment chosen with a click is worked out once for its outline and handles, not once for each of its points (#5362).
 - Export: a page image laid on white is laid in its own pixels, without a second picture as large held at the same time (#5363).
 - Export and print: a page with a lens is drawn in strips that each cover only the rows the lenses on it read, instead of the whole page for every strip (#5008).
