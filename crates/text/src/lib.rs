@@ -131,6 +131,7 @@ pub fn install() {
                 edges: l.edges.clone(),
                 starts: l.starts.clone(),
                 ends: l.ends.clone(),
+                col_x: l.col_x,
             })
             .collect()
     });
@@ -2435,6 +2436,9 @@ pub struct LineBox {
     /// characters it holds (a letter and its marks). They are the line's
     /// first characters, clicked anywhere on the letter (#2576).
     pub cap: Option<(f64, f64, usize)>,
+    /// The left edge of the line's column, where its tab stops count
+    /// from (#5347).
+    pub col_x: f64,
 }
 
 impl LineBox {
@@ -7026,6 +7030,7 @@ impl FontSystem {
                 starts,
                 ends,
                 cap: cap_box.map(|(from, to, _, right, base)| (right, base, to - from)),
+                col_x: col_start,
             });
             if let Some(h) = &line.hyphen {
                 if line.glyphs.last().is_none_or(|g| span_drawn(g.span)) {
@@ -14051,6 +14056,58 @@ mod tests {
             on_path: None,
         };
         assert!(tracedraw_core::document::paragraph_lines(&artistic).is_none());
+    }
+
+    /// #5347: paragraph text written as one artistic text a line keeps
+    /// a tab's dotted leader as a text of dots over the gap, between
+    /// the parts the tab parts; a stop without a leader leaves the gap
+    /// blank as before.
+    #[test]
+    fn paragraph_lines_keep_tab_leaders_as_dots() {
+        if !has_fonts() {
+            return;
+        }
+        install();
+        let kind = |leader: Option<char>| tracedraw_core::ShapeKind::Text {
+            spans: vec![span("Intro\t12")],
+            origin: Point::ZERO,
+            frame: Some(Size::new(100.0, 50.0)),
+            align: TextAlign::Left,
+            para: ParagraphStyle {
+                tabs: vec![tracedraw_core::TabStop {
+                    pos: 80.0,
+                    kind: tracedraw_core::TabKind::Right,
+                    leader,
+                }],
+                ..ParagraphStyle::default()
+            },
+            on_path: None,
+        };
+        let texts = |k| -> Vec<(String, f64)> {
+            tracedraw_core::document::paragraph_lines(&k)
+                .expect("lines")
+                .into_iter()
+                .filter_map(|l| match l {
+                    tracedraw_core::ShapeKind::Text { spans, origin, .. } => {
+                        Some((spans.iter().map(|s| s.text.as_str()).collect(), origin.x))
+                    }
+                    _ => None,
+                })
+                .collect()
+        };
+        let plain = texts(kind(None));
+        assert_eq!(plain.len(), 2, "{plain:?}");
+        let dotted = texts(kind(Some('.')));
+        assert_eq!(dotted.len(), 3, "{dotted:?}");
+        let dots = dotted
+            .iter()
+            .find(|(t, _)| t.chars().all(|c| c == '.'))
+            .expect("a text of dots");
+        assert!(dots.0.len() > 20, "{dots:?}");
+        // Between the word and the number.
+        let intro = dotted.iter().find(|(t, _)| t == "Intro").expect("intro");
+        let num = dotted.iter().find(|(t, _)| t == "12").expect("number");
+        assert!(dots.1 > intro.1 && dots.1 < num.1, "{dotted:?}");
     }
 
     #[test]

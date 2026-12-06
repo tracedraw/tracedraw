@@ -79,6 +79,9 @@ pub mod text_outline {
         /// its edges the other way, #629).
         pub starts: Vec<f64>,
         pub ends: Vec<f64>,
+        /// The left edge of the line's column, mm: where its tab stops
+        /// count from.
+        pub col_x: f64,
     }
 
     impl Line {
@@ -474,6 +477,18 @@ pub fn paragraph_lines(kind: &ShapeKind) -> Option<Vec<ShapeKind>> {
             }
         }
         parts.push((from, line_chars.len()));
+        // The leaders of the line's tabs (#5347): copies of the stop's
+        // character over the gap, as the frame draws them. A reader
+        // shows the parts placed apart and none of the dots, which went
+        // with the frame's tab stops.
+        if !para.vertical && parts.len() > 1 {
+            let tabs = paragraph_tabs(spans, *align, para, line.start_char);
+            for &(_, b) in &parts[..parts.len() - 1] {
+                if let Some(leader) = tab_leader_piece(&piece, line, b, &tabs) {
+                    pieces.push(leader);
+                }
+            }
+        }
         for (a, b) in parts {
             let (_, tail) = split_spans_at(&piece, a);
             let (mut part, _) = split_spans_at(&tail, b - a);
@@ -505,6 +520,85 @@ pub fn paragraph_lines(kind: &ShapeKind) -> Option<Vec<ShapeKind>> {
         });
     }
     Some(out)
+}
+
+/// The tab stops of the paragraph holding the character `at` (its own,
+/// or the object's).
+fn paragraph_tabs(
+    spans: &[TextSpan],
+    align: TextAlign,
+    para: &ParagraphStyle,
+    at: usize,
+) -> Vec<TabStop> {
+    let ranges = crate::paragraphs::paragraph_ranges(spans);
+    let formats = crate::paragraphs::paragraph_formats_of(spans, align, para);
+    let k = ranges
+        .iter()
+        .position(|(a, b)| at >= *a && at <= *b)
+        .unwrap_or(0);
+    formats
+        .get(k)
+        .map(|f| f.tabs.clone())
+        .unwrap_or_else(|| para.tabs.clone())
+}
+
+/// The leader of the tab at character `i` of the laid-out `line` (its
+/// characters `piece`), as an artistic text of the leader's character
+/// repeated over the gap the tab leaves, on the grid the frame draws
+/// leaders on (from the column's edge, so the leaders of neighbouring
+/// lines line up): its spans, x and baseline. `None` when the tab's
+/// stop has no leader or the gap holds none.
+fn tab_leader_piece(
+    piece: &[TextSpan],
+    line: &text_outline::Line,
+    i: usize,
+    tabs: &[TabStop],
+) -> Option<(Vec<TextSpan>, f64, f64)> {
+    let (before, pen) = (*line.edges.get(i)?, *line.edges.get(i + 1)?);
+    let rel = before - line.col_x;
+    // The stop the tab goes to: the first past the pen (a stop of the
+    // default grid, past the last one set, has no leader).
+    let stop = tabs
+        .iter()
+        .filter(|t| t.pos > rel + 1e-6)
+        .min_by(|a, b| a.pos.total_cmp(&b.pos))?;
+    let leader = stop.leader.filter(|c| !c.is_whitespace())?;
+    let (_, tail) = split_spans_at(piece, i);
+    let mut span = tail.into_iter().find(|sp| !sp.text.is_empty())?;
+    span.text = leader.to_string();
+    span.paragraph = None;
+    let para = ParagraphStyle {
+        char_spacing_pct: 0.0,
+        word_spacing_pct: 100.0,
+        first_line_indent: 0.0,
+        left_indent: 0.0,
+        right_indent: 0.0,
+        tabs: Vec::new(),
+        ..ParagraphStyle::default()
+    };
+    let one = std::slice::from_ref(&span);
+    let w = text_outline::lines(&text_outline::TextRequest {
+        spans: one,
+        frame: None,
+        align: TextAlign::Left,
+        para: &para,
+        on_path: None,
+    })?
+    .first()
+    .and_then(|l| Some(l.edges.get(1)? - l.edges.first()?))?;
+    if w.is_nan() || w <= 1e-3 {
+        return None;
+    }
+    let x0 = line.col_x + ((before - line.col_x) / w).ceil() * w;
+    let mut n = 0usize;
+    while x0 + (n as f64 + 1.0) * w <= pen - w * 0.25 + 1e-9 && n < 10_000 {
+        n += 1;
+    }
+    if n == 0 {
+        return None;
+    }
+    span.text = leader.to_string().repeat(n);
+    Some((vec![span], x0, line.baseline))
 }
 
 /// Paper sizes in millimetres.

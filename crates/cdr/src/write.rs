@@ -4178,6 +4178,9 @@ fn full_text_style(
             .iter()
             .map(|(k, v)| match (*k, &own_tabs) {
                 ("tabs", Some(list)) => format!(r#""tabs":"{list}","#),
+                ("tabLeaderChar", Some(_)) => {
+                    format!(r#""tabLeaderChar":"{}","#, leader_char_code(tabs))
+                }
                 _ => format!(r#""{k}":{v},"#),
             })
             .collect()
@@ -4228,15 +4231,26 @@ fn full_text_style(
 fn tabs_members(tabs: &[tracedraw_core::TabStop]) -> String {
     match tab_list(tabs) {
         Some(list) => {
-            format!(r#""tabs":"{list}","tabLeaderSpacing":"1","tabLeaderChar":"2e000000","#)
+            let c = leader_char_code(tabs);
+            format!(r#""tabs":"{list}","tabLeaderSpacing":"1","tabLeaderChar":"{c}","#)
         }
         None => String::new(),
     }
 }
 
+/// The `tabLeaderChar` of a paragraph's stops: the code of the first
+/// leader's character as four little-endian bytes in hex, a dot
+/// (`2e000000`) when none has one. The files hold one leader character
+/// a paragraph (#5347).
+fn leader_char_code(tabs: &[tracedraw_core::TabStop]) -> String {
+    let c = tabs.iter().find_map(|t| t.leader).unwrap_or('.');
+    format!("{:08x}", (c as u32).swap_bytes())
+}
+
 /// The value of a `tabs` member for a paragraph's own stops (each stop
-/// 0, its kind code and its position in coordinate units, `|` between),
-/// or `None` for a paragraph without stops of its own.
+/// 1 with a leader and 0 without (#5347), its kind code and its position
+/// in coordinate units, `|` between), or `None` for a paragraph without
+/// stops of its own.
 fn tab_list(tabs: &[tracedraw_core::TabStop]) -> Option<String> {
     if tabs.is_empty() {
         return None;
@@ -4244,7 +4258,10 @@ fn tab_list(tabs: &[tracedraw_core::TabStop]) -> Option<String> {
     let list: Vec<String> = tracedraw_core::normalized_tabs(tabs)
         .iter()
         .take(crate::text::TAB_ENTRY_STOPS)
-        .map(|t| format!("0,{},{}", crate::text::tab_code(t.kind), units(t.pos)))
+        .map(|t| {
+            let on = u8::from(t.leader.is_some_and(|c| !c.is_whitespace()));
+            format!("{on},{},{}", crate::text::tab_code(t.kind), units(t.pos))
+        })
         .collect();
     Some(list.join("|"))
 }

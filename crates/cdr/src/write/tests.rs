@@ -8039,6 +8039,33 @@ fn paragraph_text_holds_one_tabs_member_with_its_own_stops() {
     }
 }
 
+/// #5347: a stop with a leader goes out with its leader turned on (1
+/// before its kind, as the files give an index's dotted stop) and the
+/// leader's character in `tabLeaderChar`, and reads back so.
+#[test]
+fn tab_leaders_are_written_and_read_back() {
+    use tracedraw_core::{TabKind, TabStop};
+    let tabs = vec![
+        TabStop {
+            pos: 60.0,
+            kind: TabKind::Right,
+            leader: Some('-'),
+        },
+        TabStop::left(70.0),
+    ];
+    assert_eq!(tab_list(&tabs).as_deref(), Some("1,1,600000|0,0,700000"));
+    assert_eq!(leader_char_code(&tabs), "2d000000");
+    assert_eq!(leader_char_code(&[TabStop::left(5.0)]), "2e000000");
+    let m = tabs_members(&tabs);
+    let back = crate::text::parse_style_string(&format!(
+        r#"{{"paragraph":{{{}"justify":"0"}}}}"#,
+        m
+    ));
+    let t = back.tabs.expect("stops");
+    assert_eq!(t[0].leader, Some('-'));
+    assert_eq!(t[1].leader, None);
+}
+
 /// Artistic text has the text record every artistic text of the files
 /// that program's recent releases save holds (versions 19, 22, 24, 26
 /// and 27: #624, #67, #1683, #1131, #1733, #1484, #1455, #1226, #1297,

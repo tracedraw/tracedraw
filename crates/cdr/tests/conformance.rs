@@ -803,6 +803,7 @@ fn plain_lines(req: &tracedraw_core::document::text_outline::TextRequest) -> Vec
             starts: edges[..n].to_vec(),
             ends: edges[1..].to_vec(),
             edges,
+            col_x: 0.0,
         });
         start = end;
     }

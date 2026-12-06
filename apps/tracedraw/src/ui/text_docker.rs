@@ -1979,9 +1979,17 @@ pub(crate) fn char_height_mm(size_pt: f64) -> f64 {
 
 /// The space before (`before`) or after a paragraph: in percent of the
 /// character height while the line spacing is in that unit, as the
-/// reference program shows all three (before 100 % is no extra room,
-/// after 0 % none), else a length. A percent typed is kept as one, so the
-/// room follows the text's size; a length typed replaces it (#2613).
+/// reference program shows all three, else a length. A percent typed is
+/// kept as one, so the room follows the text's size; a length typed
+/// replaces it (#2613).
+///
+/// Before 100 % is no extra room. The space after is shown as the
+/// reference program gives it: the larger of it and the space before
+/// parts two paragraphs, so after 125 % under before 100 % is a quarter
+/// of a line of room, and anything up to the space before is none (0 %
+/// shown). It is kept as the room past the space before, as .cdr files
+/// are read (#4162): kept as typed, 125 % showed as 25 % on a file and,
+/// typed, opened a gap of one and a quarter lines (#5349).
 pub(crate) fn space_field(
     ui: &mut Ui,
     app: &App,
@@ -1990,6 +1998,18 @@ pub(crate) fn space_field(
     size_pt: f64,
 ) -> bool {
     let line = char_height_mm(size_pt);
+    // The space before, in percent: what the space after counts from.
+    let before_pct = p
+        .space_before_pct
+        .filter(|v| v.is_finite())
+        .unwrap_or_else(|| {
+            if line > 0.0 {
+                100.0 + p.space_before / line * 100.0
+            } else {
+                100.0
+            }
+        })
+        .max(100.0);
     let none = if before { 100.0 } else { 0.0 };
     let (mm, pct) = if before {
         (&mut p.space_before, &mut p.space_before_pct)
@@ -1997,17 +2017,23 @@ pub(crate) fn space_field(
         (&mut p.space_after, &mut p.space_after_pct)
     };
     if p.leading_unit == LeadingUnit::PercentCharHeight {
-        let shown = pct.unwrap_or_else(|| {
+        let kept = pct.unwrap_or_else(|| {
             if line > 0.0 {
                 ((none + *mm / line * 100.0) * 10.0).round() / 10.0
             } else {
                 none
             }
         });
+        let shown = if before {
+            kept
+        } else {
+            after_shown(kept, before_pct)
+        };
         let mut v = shown;
         if number(ui, &mut v, 0.0..=10000.0, " %") && v != shown {
-            *pct = Some(v);
-            *mm = tracedraw_core::document::space_mm(*mm, Some(v), none, line);
+            let k = if before { v } else { after_kept(v, before_pct) };
+            *pct = Some(k);
+            *mm = tracedraw_core::document::space_mm(*mm, Some(k), none, line);
             return true;
         }
         false
@@ -2017,6 +2043,23 @@ pub(crate) fn space_field(
     } else {
         false
     }
+}
+
+/// The space after a paragraph as the docker shows it, percent, from the
+/// room past the space before it keeps (`kept`, percent) under a space
+/// before of `before_pct` (100 or more): no room shows as 0 % (#5349).
+pub(crate) fn after_shown(kept: f64, before_pct: f64) -> f64 {
+    if kept <= 1e-9 {
+        0.0
+    } else {
+        ((kept + before_pct) * 10.0).round() / 10.0
+    }
+}
+
+/// The room past the space before kept for a space after typed as `v`
+/// percent under a space before of `before_pct` (see [`after_shown`]).
+pub(crate) fn after_kept(v: f64, before_pct: f64) -> f64 {
+    (v - before_pct).max(0.0)
 }
 
 /// The largest font size of a text, points.
@@ -2281,6 +2324,22 @@ pub(crate) fn para_icon_shapes(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// #5349: the space after shows as the reference program gives it,
+    /// counted with the space before: a .cdr's 125 % after under 100 %
+    /// before (kept as 25 % past it) shows 125 %, and 125 % typed keeps
+    /// a quarter of a line of room, not one and a quarter.
+    #[test]
+    fn space_after_shows_and_keeps_the_reference_percent() {
+        assert_eq!(after_shown(25.0, 100.0), 125.0);
+        assert_eq!(after_kept(125.0, 100.0), 25.0);
+        assert_eq!(after_kept(125.0, 150.0), 0.0);
+        assert_eq!(after_shown(0.0, 100.0), 0.0);
+        assert_eq!(after_kept(60.0, 100.0), 0.0);
+        for v in [101.0, 125.0, 300.0] {
+            assert_eq!(after_shown(after_kept(v, 100.0), 100.0), v);
+        }
+    }
 
     /// #4869: dragging in the text's fill picker adds only the colour let
     /// go on to the document palette, not every shade passed over.
