@@ -6,6 +6,9 @@ full, row-by-row status.
 
 ## Unreleased
 
+- Export and print: a page with a lens is drawn in strips that each cover only the rows the lenses on it read, instead of the whole page for every strip (#5008).
+- Moving the selection with the arrow keys redraws only the area the objects left and the area they reach, as a drag does, instead of the whole view (#5005).
+- Drawing: a long thick outline seen at a high zoom draws only the parts near the view; its parts far outside were stroked for every frame (#4924).
 - Text docker: the space after a paragraph in % of the character height shows as the larger of it and the space before, as .cdr files give it: a heading with 125 % after showed 25 %, and 125 % typed opened a gap of one and a quarter lines instead of a quarter (#5349).
 - .cdr: dotted tab leaders open and are saved: an index's dots between the entries and their page numbers were left out, and paragraph text saved as lines keeps them as dots between the parts (#5347).
 - Drawing: an object whose only effect is a transparency is left out of the parts of the view it does not reach, as an object without effects is; it was drawn, with its mask made ready, in every band of the page (#5338).

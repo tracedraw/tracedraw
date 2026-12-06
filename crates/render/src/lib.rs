@@ -1020,13 +1020,22 @@ pub fn render_page_rows(
     if y1 <= y0 {
         return None;
     }
-    let (lens, blur_mm) = page_reach(doc, page);
-    let margin = if lens {
-        h
+    let layers = doc.layers_drawn_for_page(page).unwrap_or_default();
+    let (lens, blur_mm) = page_reach_in(doc, &layers);
+    let margin = blur_margin(blur_mm, opts.view.zoom);
+    let (ry0, ry1) = if lens {
+        // A lens shows what lies beneath it, read off the pixels already
+        // drawn within its box: the strip is drawn with the rows of every
+        // lens that reaches it, and of every lens reaching those, so a
+        // page of strips is not drawn whole once per strip (#5008). A
+        // lens whose box cannot be told takes the whole page, as before.
+        match lens_rows(doc, &layers, opts, h) {
+            Some(boxes) if opts.preview.is_none() => rows_with_lenses(y0, y1, h, margin, &boxes),
+            _ => (0, h),
+        }
     } else {
-        blur_margin(blur_mm, opts.view.zoom)
+        (y0.saturating_sub(margin), y1.saturating_add(margin).min(h))
     };
-    let (ry0, ry1) = (y0.saturating_sub(margin), y1.saturating_add(margin).min(h));
     let mut o = opts.clone();
     o.width = w;
     o.height = ry1 - ry0;
@@ -1040,6 +1049,99 @@ pub fn render_page_rows(
     out.data_mut()
         .copy_from_slice(part.data().get(from..from + len)?);
     Some(out)
+}
+
+/// The rows each lens on the page reads (see [`Renderer::draw_lens`]):
+/// its box on the screen of `opts`, with the rows a Bitmap Effects lens
+/// reads around it and a pixel more for the smoothing of a magnified
+/// scene, clamped to the image's `h` rows. `None` when a lens's box is
+/// not a number (it may then read anywhere).
+fn lens_rows(
+    doc: &Document,
+    layers: &[PaintLayer<'_>],
+    opts: &RenderOptions,
+    h: u32,
+) -> Option<Vec<(u32, u32)>> {
+    fn walk(
+        s: &Shape,
+        parent: Affine,
+        symbols: &[tracedraw_core::Symbol],
+        screen: Affine,
+        h: u32,
+        out: &mut Vec<(u32, u32)>,
+        depth: u32,
+    ) -> Option<()> {
+        use tracedraw_core::live::{Effect, Lens};
+        let t = parent * s.transform;
+        for e in &s.effects {
+            let Effect::Lens(lens) = e else { continue };
+            let b = (screen * (t * s.local_path())).bounding_box();
+            if ![b.y0, b.y1].iter().all(|v| v.is_finite()) {
+                return None;
+            }
+            // A Bitmap Effects lens reads 24 pixels round its box.
+            let pad = if matches!(lens, Lens::Effects { .. }) { 26.0 } else { 2.0 };
+            let top = (b.y0 - pad).floor().clamp(0.0, f64::from(h)) as u32;
+            let bottom = (b.y1 + pad).ceil().clamp(0.0, f64::from(h)) as u32;
+            out.push((top, bottom));
+        }
+        match &s.kind {
+            ShapeKind::Group { children } => {
+                for c in children {
+                    walk(c, t, symbols, screen, h, out, depth)?;
+                }
+            }
+            ShapeKind::ClipFrame { frame, contents } => {
+                walk(frame, t, symbols, screen, h, out, depth)?;
+                for c in contents {
+                    walk(c, t, symbols, screen, h, out, depth)?;
+                }
+            }
+            ShapeKind::SymbolInstance { index } => {
+                let def = symbols.get(*index)?;
+                if depth >= 8 {
+                    return None;
+                }
+                walk(&def.shape, t, symbols, screen, h, out, depth + 1)?;
+            }
+            _ => {}
+        }
+        Some(())
+    }
+    let screen = opts.view.affine();
+    let mut out = Vec::new();
+    for l in layers {
+        for s in &l.shapes {
+            walk(s, Affine::IDENTITY, &doc.symbols, screen, h, &mut out, 0)?;
+        }
+    }
+    Some(out)
+}
+
+/// The rows to draw for rows `y0..y1` of an image `h` rows high with
+/// lenses reading the rows `boxes`: the rows with `margin` more each
+/// way, grown by every lens they reach (with the margin round it) until
+/// no lens reaches further (#5008).
+fn rows_with_lenses(y0: u32, y1: u32, h: u32, margin: u32, boxes: &[(u32, u32)]) -> (u32, u32) {
+    let (mut a, mut b) = (y0.saturating_sub(margin), y1.saturating_add(margin).min(h));
+    loop {
+        let mut grown = false;
+        for &(top, bottom) in boxes {
+            if top < b && bottom > a {
+                let (na, nb) = (
+                    a.min(top.saturating_sub(margin)),
+                    b.max(bottom.saturating_add(margin).min(h)),
+                );
+                if (na, nb) != (a, b) {
+                    (a, b) = (na, nb);
+                    grown = true;
+                }
+            }
+        }
+        if !grown {
+            return (a, b);
+        }
+    }
 }
 
 /// The reduced level of a picture to draw it from, given `m` from its
@@ -1434,6 +1536,7 @@ fn reach_walk_in(
 
 /// What on the page reaches past its own pixels: a lens (it samples what
 /// lies around it) and the widest drop shadow blur, mm.
+#[cfg(test)]
 fn page_reach(doc: &Document, page: PageId) -> (bool, f64) {
     page_reach_in(doc, &doc.layers_drawn_for_page(page).unwrap_or_default())
 }
@@ -3120,7 +3223,13 @@ impl Renderer<'_> {
             } else {
                 // Cut back under its arrowheads (#2981).
                 let cut = headed_line(page_path, stroke, self.screen);
-                let sk = cut.as_ref().unwrap_or(sk);
+                // A long outline zoomed far in: only its parts near the
+                // picture are stroked (#4924).
+                let culled = match cut {
+                    None if sk_stroke.dash.is_none() => self.culled_stroke(page_path, &sk_stroke),
+                    _ => None,
+                };
+                let sk = culled.as_ref().or(cut.as_ref()).unwrap_or(sk);
                 self.pixmap
                     .stroke_path(sk, &paint, &sk_stroke, Transform::identity(), None);
             }
@@ -3146,6 +3255,40 @@ impl Renderer<'_> {
             self.pixmap
                 .stroke_path(&sk, &paint, &s, Transform::identity(), None);
         }
+    }
+
+    /// The outline `page_path` to stroke with `st` when it reaches far
+    /// past the picture (zoomed far in on a long curve): only its segments
+    /// that come near the picture, the rest left out (#4924). Stroking
+    /// the whole curve worked out its outline all along, most of it far
+    /// off screen. A segment is left out when its control points' box
+    /// lies wholly outside the picture grown by what a cap, a join's
+    /// mitre and the line's half width reach, so where a part is cut off
+    /// its new ends, and the joins and caps there, all lie off the
+    /// picture; a closed part cut open is joined round its start, so the
+    /// join where it closes stays. `None` (stroke it whole) for a curve
+    /// that reaches little past the picture, has few segments, or is
+    /// dashed (the dashes would start again at each cut), or is two
+    /// pixels wide or less.
+    fn culled_stroke(&self, page_path: &BezPath, st: &SkStroke) -> Option<SkPath> {
+        let (w, h) = (f64::from(self.pixmap.width()), f64::from(self.pixmap.height()));
+        // Hairlines and outlines of a pixel or two cost little and are
+        // drawn by another way, whose edge pixels come out a little
+        // differently once the curve is cut.
+        if page_path.elements().len() < 16 || st.width <= 2.0 {
+            return None;
+        }
+        let b = self.screen.transform_rect_bbox(bbox(page_path));
+        let area = b.width() * b.height();
+        if area.is_nan() || area <= 16.0 * w * h {
+            return None;
+        }
+        let half = f64::from(st.width).max(1.0) / 2.0;
+        let mitre = f64::from(st.miter_limit).max(1.0);
+        let m = half * mitre.max(std::f64::consts::SQRT_2) + 4.0;
+        let view = Rect::new(-m, -m, w + m, h + m);
+        let culled = cull_segments(&(self.screen * page_path.clone()), view)?;
+        to_sk_path(&culled)
     }
 
     /// `shape` (opacity `opacity`, below 1) drawn whole into a scratch
@@ -7578,6 +7721,128 @@ fn headed_line(page_path: &BezPath, stroke: &Stroke, screen: Affine) -> Option<S
     to_sk_path_in(screen, &cut)
 }
 
+/// The segments of `path` whose control points' box meets `view`, as
+/// [`Renderer::culled_stroke`] strokes them: a run of kept segments one
+/// piece, a closed subpath left whole when all of its segments are kept
+/// and otherwise cut into runs taken round its start, so the segments
+/// either side of where it closes stay joined. `None` when every segment
+/// is kept (nothing to gain).
+fn cull_segments(path: &BezPath, view: Rect) -> Option<BezPath> {
+    use tracedraw_core::geometry::{ParamCurve, PathSeg};
+    let meets = |pts: &[Point]| {
+        let (mut x0, mut y0, mut x1, mut y1) = (f64::MAX, f64::MAX, f64::MIN, f64::MIN);
+        for p in pts {
+            x0 = x0.min(p.x);
+            y0 = y0.min(p.y);
+            x1 = x1.max(p.x);
+            y1 = y1.max(p.y);
+        }
+        // A point that is not a number keeps its segment.
+        !(x1 < view.x0 || x0 > view.x1 || y1 < view.y0 || y0 > view.y1)
+            || !(x0.is_finite() && y0.is_finite() && x1.is_finite() && y1.is_finite())
+    };
+    let keep = |seg: &PathSeg| match seg {
+        PathSeg::Line(l) => meets(&[l.p0, l.p1]),
+        PathSeg::Quad(q) => meets(&[q.p0, q.p1, q.p2]),
+        PathSeg::Cubic(c) => meets(&[c.p0, c.p1, c.p2, c.p3]),
+    };
+    let add = |out: &mut BezPath, seg: &PathSeg, start: bool| {
+        if start {
+            out.move_to(seg.start());
+        }
+        match seg {
+            PathSeg::Line(l) => out.line_to(l.p1),
+            PathSeg::Quad(q) => out.quad_to(q.p1, q.p2),
+            PathSeg::Cubic(c) => out.curve_to(c.p1, c.p2, c.p3),
+        }
+    };
+    let mut out = BezPath::new();
+    let mut dropped = false;
+    // Each subpath: its segments and whether it closes.
+    let mut subpaths: Vec<(Vec<PathSeg>, bool)> = Vec::new();
+    let mut start = Point::ZERO;
+    let mut last = Point::ZERO;
+    for el in path.elements() {
+        match *el {
+            PathEl::MoveTo(p) => {
+                subpaths.push((Vec::new(), false));
+                start = p;
+                last = p;
+            }
+            PathEl::LineTo(p) => {
+                if subpaths.is_empty() {
+                    subpaths.push((Vec::new(), false));
+                }
+                if let Some(sp) = subpaths.last_mut() {
+                    sp.0.push(PathSeg::Line(tracedraw_core::geometry::Line::new(last, p)));
+                }
+                last = p;
+            }
+            PathEl::QuadTo(c, p) => {
+                if subpaths.is_empty() {
+                    subpaths.push((Vec::new(), false));
+                }
+                // As the cubic it is, so a kept one is drawn the same.
+                let (c1, c2) = (last + (c - last) * (2.0 / 3.0), p + (c - p) * (2.0 / 3.0));
+                if let Some(sp) = subpaths.last_mut() {
+                    sp.0.push(PathSeg::Cubic(tracedraw_core::geometry::CubicBez::new(last, c1, c2, p)));
+                }
+                last = p;
+            }
+            PathEl::CurveTo(c1, c2, p) => {
+                if subpaths.is_empty() {
+                    subpaths.push((Vec::new(), false));
+                }
+                if let Some(sp) = subpaths.last_mut() {
+                    sp.0.push(PathSeg::Cubic(tracedraw_core::geometry::CubicBez::new(last, c1, c2, p)));
+                }
+                last = p;
+            }
+            PathEl::ClosePath => {
+                if let Some(sp) = subpaths.last_mut() {
+                    if last != start {
+                        sp.0.push(PathSeg::Line(tracedraw_core::geometry::Line::new(last, start)));
+                    }
+                    sp.1 = true;
+                }
+                last = start;
+            }
+        }
+    }
+    for (segs, closed) in &subpaths {
+        let kept: Vec<bool> = segs.iter().map(&keep).collect();
+        if kept.iter().all(|k| *k) {
+            for (i, seg) in segs.iter().enumerate() {
+                add(&mut out, seg, i == 0);
+            }
+            if *closed && !segs.is_empty() {
+                out.close_path();
+            }
+            continue;
+        }
+        dropped = true;
+        let n = segs.len();
+        // A closed subpath is walked from just after a segment left out,
+        // round to it, so no run is cut where the subpath closes.
+        let first = if *closed {
+            kept.iter().position(|k| !*k).map_or(0, |i| (i + 1) % n)
+        } else {
+            0
+        };
+        let mut pen = false;
+        for k in 0..n {
+            let i = (first + k) % n;
+            if kept[i] {
+                add(&mut out, &segs[i], !pen);
+                pen = true;
+            } else {
+                pen = false;
+            }
+        }
+    }
+    dropped.then_some(out)
+}
+
 /// How far from the target a path may reach, pixels, before it is cut
 /// at this distance: the rasteriser overflowed on an object millions of
 /// pixels long (a rectangle typed 1,000 km tall ended the program, and
@@ -10123,6 +10388,124 @@ mod tests {
         r.extra_strokes = vec![tracedraw_core::Stroke::new(Color::BLACK, 20.0)];
         let b = Renderer::reach_of(&r, Affine::IDENTITY, Rect::new(0.0, 0.0, 10.0, 10.0)).unwrap();
         assert!(b.x0 <= -10.0 && b.x1 >= 20.0, "{b:?}");
+    }
+
+    /// #4924: a long outline zoomed far in, stroked with only its
+    /// segments near the picture, gives the same pixels as stroked whole:
+    /// open and closed, round, square and butt caps, a mitred corner
+    /// where a closed outline starts inside the picture, narrow and wide.
+    /// (Outlines of two pixels or less are not cut: the rasteriser draws
+    /// them as hairlines, a pixel's edge differently once cut.)
+    #[test]
+    fn culled_long_strokes_match_whole_ones() {
+        let (w, h) = (120u32, 90u32);
+        // A long zig-zag of curves and lines crossing the picture, and a
+        // large closed star whose start corner lies in the picture.
+        let mut open = BezPath::new();
+        open.move_to((-5000.0, 40.0));
+        for i in 0..60 {
+            let x = -5000.0 + f64::from(i) * 170.0;
+            open.curve_to((x + 40.0, -200.0), (x + 120.0, 300.0), (x + 170.0, 45.0));
+            open.line_to((x + 170.0, 50.0 + f64::from(i % 3)));
+        }
+        let mut closed = BezPath::new();
+        closed.move_to((60.0, 45.0));
+        for i in 1..40 {
+            let a = f64::from(i) / 40.0 * std::f64::consts::TAU;
+            let r = if i % 2 == 0 { 4000.0 } else { 1500.0 };
+            closed.line_to((60.0 + r * a.cos() - 4000.0, 45.0 + r * a.sin()));
+        }
+        closed.close_path();
+        for path in [&open, &closed] {
+            for (width, cap, join) in [
+                (3.0, LineCap::Round, tiny_skia::LineJoin::Round),
+                (9.0, LineCap::Square, tiny_skia::LineJoin::Miter),
+                (25.0, LineCap::Butt, tiny_skia::LineJoin::Miter),
+            ] {
+                let st = SkStroke {
+                    width,
+                    line_cap: cap,
+                    line_join: join,
+                    miter_limit: 4.0,
+                    ..Default::default()
+                };
+                let half = f64::from(width).max(1.0) / 2.0;
+                let m = half * 4.0f64.max(std::f64::consts::SQRT_2) + 4.0;
+                let view = Rect::new(-m, -m, f64::from(w) + m, f64::from(h) + m);
+                let culled = cull_segments(path, view).expect("segments left out");
+                assert!(culled.elements().len() < path.elements().len() / 2);
+                let draw = |p: &BezPath| {
+                    let mut pm = Pixmap::new(w, h).unwrap();
+                    let mut paint = Paint::default();
+                    paint.set_color_rgba8(0, 0, 0, 255);
+                    paint.anti_alias = true;
+                    pm.stroke_path(&to_sk_path(p).unwrap(), &paint, &st, Transform::identity(), None);
+                    pm
+                };
+                let (a, b) = (draw(path), draw(&culled));
+                assert!(a.data().iter().any(|v| *v != 0), "something drawn");
+                assert!(a.data() == b.data(), "width {width}");
+            }
+        }
+        // Everything near the picture: nothing to leave out.
+        let mut small = BezPath::new();
+        small.move_to((10.0, 10.0));
+        small.line_to((50.0, 50.0));
+        assert!(cull_segments(&small, Rect::new(0.0, 0.0, 120.0, 90.0)).is_none());
+    }
+
+    /// #5008: a page with lenses drawn a strip at a time (as export and
+    /// print draw a large page) gives the same pixels as the page drawn
+    /// whole, while each strip draws only the rows of the lenses that
+    /// reach it, not the whole page.
+    #[test]
+    fn strips_with_lenses_match_the_whole_page_and_draw_only_their_lenses() {
+        use tracedraw_core::live::{Effect, Lens};
+        let mut shapes = Vec::new();
+        for i in 0..10 {
+            let y = 5.0 + i as f64 * 9.0;
+            shapes.push(rect(
+                1 + i,
+                Rect::new(10.0 + i as f64 * 3.0, y, 60.0, y + 6.0),
+                Color::rgb8((i * 25) as u8, 90, 200 - (i * 15) as u8),
+            ));
+        }
+        let mut magnify = rect(50, Rect::new(20.0, 10.0, 50.0, 35.0), Color::WHITE);
+        magnify.effects.push(Effect::Lens(Lens::Magnify { amount: 2.0 }));
+        // Overlapping the magnifier: what it shows comes from beneath it.
+        let mut invert = rect(51, Rect::new(30.0, 30.0, 70.0, 55.0), Color::WHITE);
+        invert.effects.push(Effect::Lens(Lens::Invert));
+        let mut fish = rect(52, Rect::new(15.0, 70.0, 45.0, 95.0), Color::WHITE);
+        fish.effects.push(Effect::Lens(Lens::FishEye { rate: 300.0 }));
+        shapes.extend([magnify, invert, fish]);
+        let (doc, page) = doc_with(shapes);
+        let size = doc.page(page).unwrap().size;
+        let (w, h, view) = ViewTransform::whole_page(size.width, size.height, 4.0);
+        let opts = RenderOptions {
+            width: w,
+            height: h,
+            view,
+            ..RenderOptions::default()
+        };
+        let whole = render_page(&doc, page, &opts).expect("whole");
+        let row = w as usize * 4;
+        let mut y0 = 0;
+        while y0 < h {
+            let y1 = (y0 + 32).min(h);
+            let strip = render_page_rows(&doc, page, &opts, y0, y1).expect("strip");
+            let want = &whole.data()[y0 as usize * row..y1 as usize * row];
+            assert!(strip.data() == want, "rows {y0}..{y1} differ");
+            y0 = y1;
+        }
+        // The lenses' rows: a strip that no lens reaches draws itself
+        // and its margin only; one under the magnifier takes the
+        // magnifier's rows and those of the lens overlapping it.
+        let layers = doc.layers_drawn_for_page(page).unwrap();
+        let boxes = lens_rows(&doc, &layers, &opts, h).expect("boxes");
+        assert_eq!(boxes.len(), 3);
+        assert_eq!(rows_with_lenses(0, 16, h, 0, &[(100, 120)]), (0, 16));
+        assert_eq!(rows_with_lenses(0, 16, h, 0, &[(10, 40), (30, 80)]), (0, 80));
+        assert_eq!(rows_with_lenses(100, 116, h, 4, &[(10, 40)]), (96, 120));
     }
 
     /// #4762, #4763: a lens inside a symbol's definition and a feather

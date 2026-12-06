@@ -10109,7 +10109,16 @@ impl App {
             self.transform_selected_guides(Affine::translate(d), 0, "Nudge Guidelines");
             return;
         }
+        let before = self.engine.revision();
         self.transform_selection(Affine::translate(d));
+        // The next picture may draw again only the part the nudged
+        // objects left and the part they cover now, as after a move with
+        // the mouse (#4556); a small object nudged on a full page drew
+        // the whole page again at every key press (#5005).
+        let after = self.engine.revision();
+        if after != before {
+            self.raster.borrow_mut().move_commit = Some((before, after));
+        }
     }
 
     pub fn mirror(&mut self, horizontal: bool) {

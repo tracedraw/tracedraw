@@ -328,3 +328,24 @@ fn white_objects_without_outline_get_the_transparency_grid() {
     red.fill = Fill::Solid(Color::rgb8(220, 20, 20));
     assert!(!crate::ui::objects_docker::thumb_on_grid(&red));
 }
+
+/// #5005: a nudge tells the next picture which drawing it moved from and
+/// to, as a move with the mouse does, so only the part the object left
+/// and the part it covers now are drawn again (#4556); a nudge that
+/// moves nothing tells nothing.
+#[test]
+fn a_nudge_marks_the_move_for_a_partial_redraw() {
+    let mut app = App::headless();
+    let a = rect(&mut app, 0.0);
+    app.select(vec![a]);
+    app.raster.borrow_mut().move_commit = None;
+    let before = app.engine.revision();
+    app.nudge(tracedraw_core::geometry::Vec2::new(1.0, 0.0));
+    let after = app.engine.revision();
+    assert_ne!(before, after);
+    assert_eq!(app.raster.borrow().move_commit, Some((before, after)));
+    app.raster.borrow_mut().move_commit = None;
+    app.select(vec![]);
+    app.nudge(tracedraw_core::geometry::Vec2::new(1.0, 0.0));
+    assert_eq!(app.raster.borrow().move_commit, None);
+}
