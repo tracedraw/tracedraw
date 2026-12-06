@@ -2686,6 +2686,36 @@ mod tests {
         assert_eq!(app.text_selection_span(), None);
     }
 
+    /// The status bar shows the colour of characters that have their own
+    /// (#5317): the selected ones while editing, and a whole text whose
+    /// characters were all coloured once it is picked.
+    #[test]
+    fn the_status_bar_shows_the_characters_own_colour() {
+        let mut app = text_with_cd_selected();
+        let red = Fill::Solid(Color::rgb8(255, 0, 0));
+        assert!(app.text_apply_fill(red.clone()));
+        assert_eq!(app.status_paint().map(|p| p.0), Some(red.clone()));
+        // All characters coloured, the text picked as an object.
+        app.text_select_all();
+        let green = Fill::Solid(Color::rgb8(0, 160, 0));
+        let stroke = Stroke::new(Color::rgb8(0, 0, 200), 0.5);
+        assert!(app.text_apply_fill(green.clone()));
+        assert!(app.text_apply_outline(Some(stroke.clone())));
+        let id = edited_shape(&app).id;
+        app.finish_text();
+        app.select(vec![id]);
+        assert_ne!(app.doc().find_shape(id).map(|s| s.fill.clone()), Some(green.clone()));
+        assert_eq!(app.status_paint(), Some((green, Some(stroke))));
+        // Characters of different colours: the object's own shows.
+        let mut app = text_with_cd_selected();
+        assert!(app.text_apply_fill(red));
+        let object_fill = edited_shape(&app).fill.clone();
+        let id = edited_shape(&app).id;
+        app.finish_text();
+        app.select(vec![id]);
+        assert_eq!(app.status_paint().map(|p| p.0), Some(object_fill));
+    }
+
     #[test]
     fn an_outline_width_picked_with_characters_selected_keeps_their_colour() {
         let mut app = text_with_cd_selected();

@@ -6,6 +6,7 @@ full, row-by-row status.
 
 ## Unreleased
 
+- Status bar: the fill and outline shown are those of the characters picked while editing text, and of a text whose characters were all given the same colour of their own (#5317).
 - .cdr pictures: one budget of cores and memory is shared by the pictures decoded together and the rows of a large one, so a big file no longer starts many more threads than the machine has, and a picture whose memory the system refuses is left out with a note instead of stopping the import (#5309, #5314, PRs #5311 and #5316 by ratmanz0000).
 - Canvas and export: when only some of a large picture's bands fit in memory, they are drawn a few at a time instead of the whole picture on one core (#5313, PR #5315 by ratmanz0000).
 - Options, all off by default: Edit > target arrow while picking the object to copy properties, effects, fill or contents from (#5174); Edit > Shorter property bar, without the outline unit list, with the arrowheads only for lines and without the Draw Inside and Draw Behind buttons (#4868); Customization > Appearance > Blue handles on symbols (#5163), Arrowheads drawn in the Outline panel's and the Arrowhead editor's lists (#3879), Taller number boxes (#3880) and Other Join Nodes and Break Curve pictures (#4854).

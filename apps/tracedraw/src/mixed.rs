@@ -256,6 +256,30 @@ pub fn transparency_mixed(ts: &[ShapeTransparency]) -> Vec<TransparencyField> {
     out
 }
 
+/// The fill and outline a shape is seen with: a text's characters' own
+/// when every character with text carries the same one (#5317), else the
+/// object's.
+fn shown_text_paint(s: &Shape) -> (Fill, Option<Stroke>) {
+    let mut fill = s.fill.clone();
+    let mut stroke = s.stroke.clone();
+    if let ShapeKind::Text { spans, .. } = &s.kind {
+        let mut inked = spans.iter().filter(|sp| !sp.text.is_empty());
+        if let Some(first) = inked.clone().next() {
+            if let Some(f) = &first.fill {
+                if inked.clone().all(|sp| sp.fill.as_ref() == Some(f)) {
+                    fill = f.clone();
+                }
+            }
+            if let Some(o) = &first.outline {
+                if inked.all(|sp| sp.outline.as_ref() == Some(o)) {
+                    stroke = (o.width > 0.0).then(|| o.clone());
+                }
+            }
+        }
+    }
+    (fill, stroke)
+}
+
 impl App {
     /// The objects the selection's fill and outline editors show and
     /// change: the selected objects, a group standing for what is in it.
@@ -271,6 +295,20 @@ impl App {
             }
         }
         None
+    }
+
+    /// The fill and outline the status bar shows (#5317): the selected
+    /// characters' own while text is being edited, else the first painted
+    /// object's, where a text whose every character has the same colour
+    /// (or outline) of its own shows that one, as it is drawn. `None`
+    /// with nothing selected.
+    pub fn status_paint(&self) -> Option<(Fill, Option<Stroke>)> {
+        if let Some(fill) = self.text_selection_fill() {
+            let stroke = self.text_selection_stroke().flatten();
+            return Some((fill, stroke));
+        }
+        let s = self.first_paint_target()?;
+        Some(shown_text_paint(&s))
     }
 
     /// Whether the painted objects of the selection overprint their fill
