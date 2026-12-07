@@ -2216,11 +2216,11 @@ impl<'a> Ctx<'a> {
         let v = self.v;
         // The layout at `pos`: (image id, tile width, flags). In a record
         // of `len` bytes the image id is its last u32.
-        let layout_at = |pos: usize, len: Option<usize>| -> Option<(u32, u32, u8)> {
+        let layout_at = |pos: usize, len: Option<usize>| -> Option<(u32, u32, u32, u8)> {
             let mut r = self.reader_at(body, pos);
             let first = r.uint()?;
             let w = r.uint()?;
-            let _h = r.uint()?;
+            let h = r.uint()?;
             r.skip(4); // tile offsets (before 9) or unknown
             let _rcp = r.u16()?;
             let flags = r.u8()?;
@@ -2235,7 +2235,7 @@ impl<'a> Ctx<'a> {
                     }
                 }
             };
-            Some((image, w, flags))
+            Some((image, w, h, flags))
         };
         let reading = if v >= 13 {
             // Tagged records with their lengths, up to the 1300 one.
@@ -2274,7 +2274,7 @@ impl<'a> Ctx<'a> {
         } else {
             layout_at(2, None)
         };
-        let (pattern_id, w, flags) = reading?;
+        let (pattern_id, w, h, flags) = reading?;
         let relative = flags & 0x04 != 0 && v < 9;
         let unit = if v < 6 { UNIT16_MM } else { UNIT_MM };
         let mut size_mm = if relative { 10.0 } else { w as f64 * unit };
@@ -2304,12 +2304,22 @@ impl<'a> Ctx<'a> {
                 "texture fill {id} drawn from its stored bitmap, not regenerated"
             ));
         }
+        // The tile's height (#5481): a tile stretched away from the
+        // picture's own proportions keeps the file's height.
+        let mut placement = tracedraw_core::style::PatternPlacement::default();
+        let height_mm = h as f64 * unit;
+        if !relative && v >= 6 && (0.01..10_000.0).contains(&height_mm) && bm.width_px > 0 {
+            let natural = size_mm * bm.height_px as f64 / bm.width_px as f64;
+            if (height_mm - natural).abs() > natural * 0.005 {
+                placement.size = Some(Size::new(size_mm, height_mm));
+            }
+        }
         Some(Fill::Pattern(Pattern::Bitmap {
             png: bm.png.clone(),
             width_px: bm.width_px,
             height_px: bm.height_px,
             size_mm,
-            placement: Default::default(),
+            placement,
         }))
     }
 
@@ -5674,12 +5684,18 @@ impl<'a> Ctx<'a> {
             // corner of the object's box, at their own size (#2960: the
             // tiles of the file's bitmap and vector patterns lie so in its
             // page preview; from the page's corner they did not).
+            // The tiles follow the object (#5481: a rectangle scaled
+            // down to 64% after its bitmap pattern transparency was given
+            // shows one tile over the whole rectangle in the file's
+            // picture, the tile scaled with it; at its own size on the
+            // page the tile ran past the rectangle and its edge showed).
             if let Fill::Pattern(p) = &mut mask {
                 use tracedraw_core::geometry::Shape as _;
-                let b = (shape.transform * shape.local_path()).bounding_box();
+                let b = shape.local_path().bounding_box();
                 let pl = p.placement_mut();
                 pl.offset_x = b.x0;
                 pl.offset_y = b.y0;
+                pl.transform_with_object = true;
             }
             shape
                 .effects
@@ -16307,8 +16323,13 @@ pub(crate) mod tests {
     /// version 13+ image fill body (types 9 and 11): one 0x514 record, then the
     /// pattern data.
     fn image_fill_v13(ftype: u16, id: u32, pattern: u32, w: u32) -> Vec<u8> {
+        image_fill_v13_wh(ftype, id, pattern, w, w)
+    }
+
+    /// [`image_fill_v13`] with a tile height of its own.
+    fn image_fill_v13_wh(ftype: u16, id: u32, pattern: u32, w: u32, h: u32) -> Vec<u8> {
         let mut p = u32s(&[0x514]);
-        p.extend_from_slice(&u32s(&[pattern, w, w]));
+        p.extend_from_slice(&u32s(&[pattern, w, h]));
         p.extend_from_slice(&[0; 4]);
         p.extend_from_slice(&u16s(&[0]));
         p.push(0);
@@ -16349,6 +16370,34 @@ pub(crate) mod tests {
             other => panic!("{other:?}"),
         }
         assert!(ctx.report.warnings.is_empty(), "{:?}", ctx.report.warnings);
+    }
+
+    /// #5481: a bitmap fill's tile keeps the file's height when it is not
+    /// the picture's own proportion; a square picture in a square tile
+    /// keeps the natural size.
+    #[test]
+    fn colour_bitmap_fill_keeps_its_tile_height() {
+        let read = |h: u32| {
+            let main = riff(
+                b"CDRD",
+                &[
+                    chunk(b"bmp ", &bmp_2x2(42)),
+                    chunk(b"fild", &image_fill_v13_wh(9, 4, 42, 254_000, h)),
+                ]
+                .concat(),
+            );
+            let tree = crate::riff::parse(&main).unwrap();
+            let mut ctx = Ctx::new(&main, &tree, 15);
+            ctx.read_bitmap(tree.root.find(b"bmp ").unwrap());
+            ctx.read_fill(tree.root.find(b"fild").unwrap());
+            match &ctx.fills[&4].fill {
+                Fill::Pattern(Pattern::Bitmap { placement, .. }) => placement.size,
+                other => panic!("{other:?}"),
+            }
+        };
+        let s = read(127_000).expect("a tile size");
+        assert!((s.width - 25.4).abs() < 1e-9 && (s.height - 12.7).abs() < 1e-9);
+        assert_eq!(read(254_000), None);
     }
 
     /// An object of a kind that is not read, with no outline of its own
@@ -20398,11 +20447,13 @@ pub(crate) mod tests {
     /// #2960: an object's vector pattern transparency read from its
     /// record: the pattern at its own tile size from the bottom-left
     /// corner of the object's box, its colours the greys of their opacity.
+    /// #5481: the tiles follow the object, so an object scaled after it
+    /// was given the transparency scales its tiles with it.
     #[test]
     fn an_object_with_a_vector_pattern_transparency_record() {
         use tracedraw_core::live::Effect;
         let v = 27u16;
-        let read = |style: &str| {
+        let read = |style: &str, m: [f64; 6]| {
             let pattern = vector_pattern_fild_v27(
                 5,
                 (254_000, 254_000),
@@ -20415,7 +20466,14 @@ pub(crate) mod tests {
                 (ARG_STYLE_STRING, style),
                 (ARG_COORDS, f64s(&[254_000.0, 254_000.0, 1.0, 1.0])),
             ];
-            let obj = list(b"obj ", &chunk(b"loda", &loda(OBJ_RECT, &args)));
+            let obj = list(
+                b"obj ",
+                &[
+                    chunk(b"loda", &loda(OBJ_RECT, &args)),
+                    chunk(b"trfd", &trfd(v, m)),
+                ]
+                .concat(),
+            );
             let body = [
                 chunk(b"mcfg", &mcfg(v, 2_540_000, 2_540_000)),
                 chunk(b"vpat", &vpat_with_a_rectangle(19)),
@@ -20436,25 +20494,37 @@ pub(crate) mod tests {
                 r#"{{"transparency":{{"fill":{{"type":"10"}},"startTransparency":"0","endTransparency":"1"}},{fill}}}"#
             ),
         ] {
-            let s = read(&style);
-            assert_eq!(s.opacity, 1.0, "{style}");
-            let b = s.bounds();
-            // At the tile's own size, from the box's bottom-left corner;
-            // the drawing's colours turned into the greys of their opacity.
-            let placed = s.effects.iter().any(|e| {
-                matches!(
-                    e,
-                    Effect::Transparency {
-                        mask: Fill::Pattern(tracedraw_core::style::Pattern::Vector { placement, shapes, .. }),
-                        target: 2,
-                        ..
-                    } if (placement.offset_x - b.x0).abs() < 1e-6
-                        && (placement.offset_y - b.y0).abs() < 1e-6
-                        && placement.size.is_none()
-                        && shapes.iter().all(|s| matches!(s.fill, Fill::Solid(Color::Gray { .. }) | Fill::None))
-                )
-            });
-            assert!(placed, "{style}: {:?}", s.effects);
+            for m in [
+                [1.0, 0.0, 0.0, 1.0, 0.0, 0.0],
+                [0.5, 0.0, 0.0, 0.5, 300_000.0, 100_000.0],
+            ] {
+                let s = read(&style, m);
+                assert_eq!(s.opacity, 1.0, "{style}");
+                let b = s.bounds();
+                // At the tile's own size in the object, from the box's
+                // bottom-left corner, following the object; the drawing's
+                // colours turned into the greys of their opacity.
+                let placed = s.effects.iter().any(|e| {
+                    matches!(
+                        e,
+                        Effect::Transparency {
+                            mask: Fill::Pattern(tracedraw_core::style::Pattern::Vector { placement, shapes, .. }),
+                            target: 2,
+                            ..
+                        } if {
+                            let corner = s.transform * Point::new(placement.offset_x, placement.offset_y);
+                            (corner.x - b.x0).abs() < 1e-6
+                                && (corner.y - b.y0).abs() < 1e-6
+                                && placement.transform_with_object
+                                && placement.size.is_none()
+                                && shapes.iter().all(|s| matches!(s.fill, Fill::Solid(Color::Gray { .. }) | Fill::None))
+                        }
+                    )
+                });
+                assert!(placed, "{style} {m:?}: {:?}", s.effects);
+                // The scaled object's box is half as wide on the page.
+                assert!(((b.x1 - b.x0) - 25.4 * m[0]).abs() < 1e-6, "{m:?}: {b:?}");
+            }
         }
     }
 }
