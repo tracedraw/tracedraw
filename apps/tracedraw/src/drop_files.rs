@@ -16,6 +16,10 @@ use crate::import_place::Placement;
 use std::path::{Path, PathBuf};
 use tracedraw_core::geometry::Point;
 
+/// The room left between files dropped together side by side, mm
+/// (#5261).
+const DROP_ROW_GAP: f64 = 5.0;
+
 /// What a dropped file does.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Dropped {
@@ -160,7 +164,14 @@ impl App {
         match self.dropped_kind(path, on) {
             Dropped::Import => {
                 if let Some(at) = at {
+                    let before = self.selection.clone();
                     self.import_at_placement(path, Placement::Center(at));
+                    if self.settings.formats.drop_files_grouped
+                        && self.selection != before
+                        && !self.selection.is_empty()
+                    {
+                        self.group_and_line_up_drop(at);
+                    }
                 } else {
                     self.import_path_placed(path, Some(self.view_center()));
                 }
@@ -180,6 +191,36 @@ impl App {
                 );
             }
         }
+    }
+
+    /// A file just dropped at `at` and imported, when Options asks
+    /// (#5261): its objects become one group, and a file dropped with
+    /// others goes right of the one before, level with the pointer. Part
+    /// of the import's own undo step.
+    fn group_and_line_up_drop(&mut self, at: Point) {
+        if self.selection.len() > 1 {
+            let shapes = self.selection.clone();
+            if self.engine.amend(&tracedraw_core::Command::Group { shapes: shapes.clone() }).is_ok() {
+                if let Some(g) = self.doc().top_level_of(shapes[0]) {
+                    self.selection = vec![g];
+                }
+            }
+        }
+        let Some(mut b) = self.selection_bounds() else {
+            return;
+        };
+        if let Some((from, next_x)) = self.drop_row.filter(|(p, _)| (*p - at).hypot() < 1e-9) {
+            let _ = from;
+            let d = tracedraw_core::geometry::Vec2::new(next_x - b.x0, at.y - b.center().y);
+            let cmd = tracedraw_core::Command::TransformShapes {
+                shapes: self.selection.clone(),
+                transform: tracedraw_core::geometry::Affine::translate(d),
+            };
+            if self.engine.amend(&cmd).is_ok() {
+                b = b + d;
+            }
+        }
+        self.drop_row = Some((at, b.x1 + DROP_ROW_GAP));
     }
 
     /// Answer the question about files dropped with no known place:
@@ -678,6 +719,51 @@ mod tests {
 
     fn close(a: tracedraw_core::geometry::Point, b: tracedraw_core::geometry::Point) -> bool {
         (a - b).hypot() < 0.01
+    }
+
+    /// #5261: with Options asking, each file dropped on the drawing is
+    /// one group, and files dropped together line up side by side from
+    /// the pointer, level with it; off, each is centred on the pointer.
+    #[test]
+    fn files_dropped_together_come_in_as_groups_side_by_side() {
+        let dir = dir("grouped");
+        let two = |name: &str, w: f64| {
+            let path = dir.join(name);
+            std::fs::write(
+                &path,
+                format!(
+                    r#"<svg xmlns="http://www.w3.org/2000/svg" width="200mm" height="200mm" viewBox="0 0 200 200"><rect x="10" y="10" width="{w}" height="10" fill="red"/><rect x="10" y="30" width="10" height="10" fill="blue"/></svg>"#
+                ),
+            )
+            .expect("svg");
+            path
+        };
+        let (a, b) = (two("one.svg", 30.0), two("two.svg", 50.0));
+        let at = tracedraw_core::geometry::Point::new(60.0, 80.0);
+        let mut app = App::headless();
+        assert!(!app.settings.formats.drop_files_grouped);
+        app.drop_file(&a, DropOn::Drawing, Some(at));
+        app.drop_file(&b, DropOn::Drawing, Some(at));
+        // Off, both come in centred on the pointer, over each other.
+        let sel = app.selection_bounds().expect("second file");
+        assert!(close(sel.center(), at), "{sel:?}");
+
+        let mut app = App::headless();
+        app.settings.formats.drop_files_grouped = true;
+        app.drop_file(&a, DropOn::Drawing, Some(at));
+        app.drop_file(&b, DropOn::Drawing, Some(at));
+        let shapes: Vec<tracedraw_core::Shape> =
+            app.doc().all_layers().flat_map(|l| l.shapes.clone()).collect();
+        assert_eq!(shapes.len(), 2, "one group per file");
+        assert!(shapes.iter().all(|s| matches!(s.kind, tracedraw_core::ShapeKind::Group { .. })));
+        let (ba, bb) = (shapes[0].bounds(), shapes[1].bounds());
+        assert!(close(ba.center(), at), "{ba:?}");
+        assert!((bb.x0 - (ba.x1 + DROP_ROW_GAP)).abs() < 0.01, "{ba:?} {bb:?}");
+        assert!((bb.center().y - at.y).abs() < 0.01);
+        // One undo takes the second file away whole.
+        app.undo();
+        assert_eq!(shape_count(&app), 1);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

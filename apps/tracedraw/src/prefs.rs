@@ -298,6 +298,11 @@ pub struct FormatPrefs {
     /// File > Import waits for a click, a drag or Space to place what
     /// came (#1936); off, it comes in at once where `import_place` says.
     pub import_with_cursor: bool,
+    /// Files dropped on the drawing each come in as a group of their
+    /// own, several dropped at once side by side from the pointer
+    /// (#5261). Off at first.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub drop_files_grouped: bool,
     /// A picture File > Import brings in stays linked to its file (Image >
     /// Update from Link, read again when the file changes); off, it is
     /// embedded only (#3089).
@@ -374,6 +379,7 @@ impl Default for FormatPrefs {
             remember_last: true,
             import_place: ImportPlace::AsInFile,
             import_with_cursor: true,
+            drop_files_grouped: false,
             import_link_pictures: true,
             cdr_version: tracedraw_cdr::write::NEWEST_VERSION,
             save_new_as_cdr: false,

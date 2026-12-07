@@ -697,6 +697,11 @@ pub struct Settings {
     /// type either, so a `.cdr` could not be chosen (#3811).
     #[serde(default = "default_system_save_dialog")]
     pub system_save_dialog: bool,
+    /// Options > General: after the system's save dialog, a short window
+    /// with the version and the options of the type chosen there, the
+    /// folder list left out (#5237, #4490). Off at first.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub system_save_options: bool,
     /// Options > General: only one TraceDraw runs at a time (#5188). A
     /// later start, with files or without, goes to the running window,
     /// which comes to the front, and ends; `--new-instance` still opens a
@@ -757,6 +762,11 @@ pub struct Settings {
     /// Customization > Context Menus: hidden rows for each right-click location.
     #[serde(default, skip_serializing_if = "ContextMenuPreferences::is_default")]
     pub context_menus: ContextMenuPreferences,
+    /// Customization > Context Menus: the macros (their command keys,
+    /// `menu.macro.Project|Module|Macro`) added at the end of the
+    /// drawing's right-click menu (#5024, #4820). None at first.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub context_macros: Vec<String>,
     /// The main window as it was left: maximized, else its inner size in
     /// points ([0, 0] until the first exit).
     #[serde(default = "default_true")]
@@ -845,6 +855,11 @@ pub struct Settings {
     /// touched the screen (#3456). Off at first.
     #[serde(default)]
     pub selection_bar_mouse: bool,
+    /// Options > Display: where the touch bars' column stands (#5042):
+    /// beside the selection at first, or along the drawing's left edge,
+    /// top or bottom.
+    #[serde(default, skip_serializing_if = "crate::touch_bars::BarPlace::is_beside")]
+    pub touch_bar_place: crate::touch_bars::BarPlace,
     #[serde(default = "default_true")]
     pub preview_page_border: bool,
     /// View > Page: the page border drawn over the drawing instead of
@@ -3259,6 +3274,7 @@ impl Default for Settings {
             touch_keys: true,
             touch_selection_bar: true,
             selection_bar_mouse: false,
+            touch_bar_place: crate::touch_bars::BarPlace::BesideSelection,
             preview_page_border: true,
             page_border_above: false,
             bleed_above: false,
@@ -3385,6 +3401,7 @@ impl Default for Settings {
             gl_drawn: false,
             system_title_bar: true,
             system_save_dialog: default_system_save_dialog(),
+            system_save_options: false,
             single_instance: false,
             center_dialogs: true,
             ui_shadows: true,
@@ -3399,6 +3416,7 @@ impl Default for Settings {
             bars: crate::ui::bars::BarLayout::default(),
             bar_items: Default::default(),
             context_menus: ContextMenuPreferences::default(),
+            context_macros: Vec::new(),
             window_maximized: true,
             window_size: [0.0, 0.0],
             time_tracker: TimeTrackerPrefs::default(),

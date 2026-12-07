@@ -759,6 +759,30 @@ pub fn command_name(key: &str) -> Option<(String, String)> {
     Some((format!("{module}.{name}"), project))
 }
 
+/// The loaded macro a command key names ([`command_key`]): its
+/// project's place in `projects`, its module and its name.
+pub fn macro_of_key(projects: &[MacroProject], key: &str) -> Option<(usize, String, String)> {
+    projects.iter().enumerate().find_map(|(i, p)| {
+        p.macros()
+            .into_iter()
+            .find(|(m, n)| command_key(p.name(), m, n) == key)
+            .map(|(m, n)| (i, m, n))
+    })
+}
+
+/// Every loaded macro as (command key, "Module.Macro", project name),
+/// for the lists that add macros to the bars and menus (#5024).
+pub fn all_macro_keys(projects: &[MacroProject]) -> Vec<(String, String, String)> {
+    projects
+        .iter()
+        .flat_map(|p| {
+            p.macros()
+                .into_iter()
+                .map(move |(m, n)| (command_key(p.name(), &m, &n), format!("{m}.{n}"), p.name().to_string()))
+        })
+        .collect()
+}
+
 impl App {
     /// The browser version has no macros (they run on a thread of their
     /// own, and the browser build has none): any macro command shows a
@@ -1430,6 +1454,32 @@ fn save_each_macro_file(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// #5024 #4820: a loaded macro found by its command key, listed for
+    /// the bars and the right-click menu, its button named Module.Macro.
+    #[test]
+    fn a_macro_is_found_by_its_command_key() {
+        let project = vp::Project {
+            name: "Tools".into(),
+            modules: vec![vp::Module {
+                name: "Main".into(),
+                kind: vp::ModuleKind::Standard,
+                source: "Sub Hello()\r\nEnd Sub\r\n".into(),
+                has_source: true,
+                read_only: false,
+                private: false,
+            }],
+            code_page: 1252,
+            ..Default::default()
+        };
+        let projects = vec![MacroProject::new(PathBuf::new(), project)];
+        let key = command_key("Tools", "Main", "Hello");
+        assert_eq!(macro_of_key(&projects, &key), Some((0, "Main".into(), "Hello".into())));
+        assert_eq!(macro_of_key(&projects, "menu.macro.Tools|Main|Gone"), None);
+        let all = all_macro_keys(&projects);
+        assert_eq!(all, vec![(key.clone(), "Main.Hello".to_string(), "Tools".to_string())]);
+        assert_eq!(command_name(&key).map(|n| n.0).as_deref(), Some("Main.Hello"));
+    }
     use crate::scripting::vba_run::Input;
 
     fn project(name: &str, code: &str, forms: Vec<vp::Form>) -> vp::Project {

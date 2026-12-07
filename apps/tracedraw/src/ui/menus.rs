@@ -484,6 +484,7 @@ pub const TRACEDRAW_ONLY: &[&str] = &[
     "menu.object.piece_outlines",
     "menu.object.cut_below",
     "menu.object.cut_grid",
+    "menu.object.cut_sectors",
     "menu.object.remove_strays",
     "menu.object.convert_to_ellipse",
     "menu.object.node_add_every",
@@ -5322,6 +5323,9 @@ fn object_menu(app: &mut App, ui: &mut Ui) {
         }
         if item(ui, "menu.object.cut_grid", "", app.grid_cut_ready()) {
             app.grid_cut.open = true;
+        }
+        if item(ui, "menu.object.cut_sectors", "", app.sector_cut_ready()) {
+            app.sector_cut.open = true;
         }
         if item(ui, "menu.object.remove_strays", "", true) {
             app.remove_strays();

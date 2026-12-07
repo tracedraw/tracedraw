@@ -110,6 +110,10 @@ pub struct SaveAsState {
     pub recent: Vec<PathBuf>,
     /// The column the list is sorted by, and whether downwards (#3858).
     pub sort: (ListSort, bool),
+    /// The file the system's save dialog chose, when Options asks for
+    /// the version and the options after it (#5237): the folder list is
+    /// left out, and that file is not asked about again.
+    pub system_chosen: Option<PathBuf>,
 }
 
 /// A column of the folder list it can be sorted by (#3858).
@@ -235,6 +239,7 @@ impl SaveAsState {
             bookmarks: app.settings.folder_bookmarks.clone(),
             recent: Vec::new(),
             sort: (ListSort::Name, false),
+            system_chosen: None,
         };
         // Options > File Formats > Remember the save options of each
         // format (#5334): the choices of the last save of each format.
@@ -643,6 +648,13 @@ impl App {
                 .unwrap_or_default();
             // The system dialog asked about replacing already.
             st.package = false;
+            if app.settings.system_save_options {
+                // The version and the options of the type chosen, in a
+                // short window (#5237).
+                st.system_chosen = Some(st.target());
+                app.dialog = crate::ui::dialogs::Dialog::SaveAs(st);
+                return;
+            }
             st.replace = Some(st.target());
             app.finish_save_as(&mut st);
         });
@@ -741,7 +753,8 @@ impl App {
                 .opened_from
                 .as_deref()
                 .is_some_and(|f| files::same_path(&files::canonical(&path), f));
-        if files::exists(&path) && !own && st.replace.as_ref() != Some(&path) {
+        let chosen = st.system_chosen.as_ref() == Some(&path);
+        if files::exists(&path) && !own && !chosen && st.replace.as_ref() != Some(&path) {
             st.replace = Some(path);
             return false;
         }
@@ -961,7 +974,7 @@ pub fn dialog(app: &mut App, ctx: &Context, st: &mut SaveAsState, close: &mut bo
         ui.set_max_width(WIDTH);
         // No folders in a browser (a download) or on Android (the
         // system's picker chooses the place when Save is pressed).
-        if !files::WEB && !files::ANDROID {
+        if !files::WEB && !files::ANDROID && st.system_chosen.is_none() {
             folder_bar(ui, st);
             ui.add_space(4.0);
             // The shortcuts and the list keep a fixed height (a vertical
@@ -2261,6 +2274,36 @@ mod tests {
         app.save_as_dialog();
         files::test_save::finish(&mut app);
         assert!(matches!(app.dialog, crate::ui::dialogs::Dialog::None));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// #5237 #4490: with Options asking for them, the system's save
+    /// dialog is followed by the Save Drawing window without its folder
+    /// list, on the version and options of the type chosen; Save writes
+    /// the file chosen there without asking about it again.
+    #[test]
+    fn the_system_save_dialog_can_ask_for_the_version_after() {
+        let dir = std::env::temp_dir().join(format!("td-system-save-opt-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("dir");
+        let target = dir.join("poster.cdr");
+        std::fs::write(&target, b"old").expect("old file");
+        let mut app = App::headless();
+        assert!(!app.settings.system_save_options);
+        app.settings.system_save_dialog = true;
+        app.settings.system_save_options = true;
+        let _ = files::test_save::asked();
+        files::test_save::answer(Some(target.clone()));
+        app.save_as_dialog();
+        files::test_save::finish(&mut app);
+        let crate::ui::dialogs::Dialog::SaveAs(mut st) = std::mem::replace(&mut app.dialog, crate::ui::dialogs::Dialog::None) else {
+            panic!("the version window opens");
+        };
+        assert!(st.cdr);
+        assert_eq!(st.system_chosen.as_deref(), Some(target.as_path()));
+        st.version = 16;
+        assert!(app.finish_save_as(&mut st), "no question about replacing");
+        assert_eq!(version_of(&target), Some(16));
         let _ = std::fs::remove_dir_all(&dir);
     }
 

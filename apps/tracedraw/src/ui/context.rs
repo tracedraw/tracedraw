@@ -143,6 +143,37 @@ pub(crate) fn menu_items(app: &mut App, ui: &mut Ui, close: &mut bool) {
         }
         object_menu(app, ui, close);
     }
+    if matches!(location, "canvas_object" | "canvas_page") {
+        macro_rows(app, ui, close);
+    }
+}
+
+/// The macros Options > Customization > Context Menus adds at the end of
+/// the drawing's right-click menu (#5024, #4820): one row each, named
+/// "Module.Macro", that runs it. Macros no longer loaded are left out.
+fn macro_rows(app: &mut App, ui: &mut Ui, close: &mut bool) {
+    let rows: Vec<(String, (usize, String, String))> = app
+        .settings
+        .context_macros
+        .iter()
+        .filter_map(|key| {
+            crate::macros::macro_of_key(&app.macros.projects, key).map(|m| (key.clone(), m))
+        })
+        .collect();
+    if rows.is_empty() {
+        return;
+    }
+    ui.separator();
+    let running = app.macros.run.is_some();
+    for (_key, (project, module, name)) in rows {
+        if ui
+            .add_enabled(!running, egui::Button::new(format!("{module}.{name}")))
+            .clicked()
+        {
+            app.request_macro(project, &module, &name);
+            *close = true;
+        }
+    }
 }
 
 /// The Shape Builder's colours (#4744), at the top of its right-click

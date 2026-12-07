@@ -496,6 +496,12 @@ pub struct BarLayout {
     /// the grip no longer turns red when the bar wraps (#4657, #4660).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub property_rows_kept: bool,
+    /// The wrapping property bar always takes two rows, whatever tool is
+    /// picked, so the drawing below it never moves when the tool changes
+    /// (#4719, #4888): items needing more slide on one row in that band.
+    /// Off at first.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub property_two_rows: bool,
     /// The property bar's buttons show their pictures without their
     /// names (the name in the tip), and its hint sentences go to the
     /// status bar (#4567). Off at first.
@@ -567,6 +573,7 @@ impl Default for BarLayout {
             locked: false,
             property_scroll: true,
             property_rows_kept: false,
+            property_two_rows: false,
             property_icons: false,
             property_float_width: None,
             version: LAYOUT_VERSION,
@@ -1795,11 +1802,12 @@ fn toolbar_body(app: &mut App, ui: &mut Ui, bar: Bar) -> f32 {
         }
         Bar::Property => {
             let row_h = Bar::Property.inner_height_at(crate::theme::bar_size());
-            let (len, rows) =
-                overflow::wrapped_row(ui, "property", PROPERTY_MAX_ROWS, row_h, |ui| {
-                    property_bar_body(app, ui)
-                });
-            set_property_rows(app, &ui.ctx().clone(), rows);
+            let two = app.settings.bars.property_two_rows;
+            let max = if two { 2 } else { PROPERTY_MAX_ROWS };
+            let (len, rows) = overflow::wrapped_row(ui, "property", max, row_h, |ui| {
+                property_bar_body(app, ui)
+            });
+            set_property_rows(app, &ui.ctx().clone(), property_band_rows(two, rows));
             len
         }
         Bar::Text => overflow::row(ui, "text", |ui| toolbar::text_toolbar(app, ui)),
@@ -1808,6 +1816,17 @@ fn toolbar_body(app: &mut App, ui: &mut Ui, bar: Bar) -> f32 {
         Bar::TimeTracker => overflow::row(ui, "time_tracker", |ui| time_tracker::toolbar(app, ui)),
         Bar::Custom(n) => overflow::row(ui, bar.id(), |ui| toolbar::custom_toolbar(app, ui, n)),
         Bar::Toolbox | Bar::Palette | Bar::Status => 0.0,
+    }
+}
+
+/// The rows the docked, wrapping property bar's band takes when its
+/// items took `rows`: always two when Options keeps it at two rows
+/// (#4719), so its height does not change with the tool.
+pub fn property_band_rows(two: bool, rows: u8) -> u8 {
+    if two {
+        2
+    } else {
+        rows
     }
 }
 
@@ -2685,6 +2704,26 @@ mod tests {
             "{:?} under {band:?}",
             app.canvas_rect
         );
+    }
+
+    /// #4719 #4888: with the wrapping bar kept at two rows, its band is
+    /// as high with nothing picked as with a text picked, so the drawing
+    /// does not move when the tool or the selection changes. Off at first.
+    #[test]
+    fn the_property_bar_kept_at_two_rows_keeps_its_height() {
+        assert!(!BarLayout::default().property_two_rows);
+        assert_eq!(property_band_rows(false, 1), 1);
+        assert_eq!(property_band_rows(true, 1), 2);
+        let mut app = app_with_text();
+        app.settings.bars.property_scroll = false;
+        app.settings.bars.property_two_rows = true;
+        app.select(Vec::new());
+        let (empty, rows) = property_band(&mut app, 1600.0);
+        assert_eq!(rows, 2);
+        app.select_all();
+        let (text, rows) = property_band(&mut app, 1400.0);
+        assert_eq!(rows, 2);
+        assert!((empty.height() - text.height()).abs() < 0.5, "{empty:?} {text:?}");
     }
 
     /// A new window's property bar keeps one row (0.55.1), also with

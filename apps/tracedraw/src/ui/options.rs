@@ -1335,6 +1335,14 @@ fn general_page(app: &mut App, ui: &mut Ui) {
             tr("options.system_save_dialog"),
         )
         .rich_tip(crate::ui::tips::keyed("options.system_save_dialog"));
+        #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+        ui.add_enabled_ui(app.settings.system_save_dialog, |ui| {
+            ui.checkbox(
+                &mut app.settings.system_save_options,
+                tr("options.system_save_options"),
+            )
+            .rich_tip(crate::ui::tips::keyed("options.system_save_options"));
+        });
         // Minimize, Maximize and Close on the menu bar, for a window
         // without a title bar (#2574).
         #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
@@ -1607,6 +1615,27 @@ fn display_page(app: &mut App, ui: &mut Ui) {
                 "options.selection_bar_mouse_tip",
             ));
         }
+        ui.horizontal(|ui| {
+            ui.label(tr("options.touch_bar_place"))
+                .rich_tip(crate::ui::tips::pair(
+                    "options.touch_bar_place",
+                    "options.touch_bar_place_tip",
+                ));
+            let place = &mut app.settings.touch_bar_place;
+            crate::ui::keynav::ComboBox::from_id_salt("touch_bar_place")
+                .selected_text(place.label())
+                .width(180.0)
+                .show_ui(ui, |ui| {
+                    for o in crate::touch_bars::BarPlace::ALL {
+                        ui.selectable_value(place, o, o.label());
+                    }
+                })
+                .response
+                .rich_tip(crate::ui::tips::pair(
+                    "options.touch_bar_place",
+                    "options.touch_bar_place_tip",
+                ));
+        });
     });
     chrome::section(ui, &tr("options.full_screen_preview"));
     ui.indent("fsp", |ui| {
@@ -5290,6 +5319,13 @@ fn command_bars_page(app: &mut App, ui: &mut Ui) {
             {
                 app.settings.bars.property_scroll = !wrap;
             }
+            ui.add_enabled_ui(wrap, |ui| {
+                ui.checkbox(&mut app.settings.bars.property_two_rows, tr("bars.property_two_rows"))
+                    .rich_tip(crate::ui::tips::pair(
+                        "bars.property_two_rows",
+                        "bars.property_two_rows_tip",
+                    ));
+            });
             ui.checkbox(&mut app.settings.bars.property_icons, tr("bars.property_icons"))
                 .rich_tip(crate::ui::tips::pair(
                     "bars.property_icons",

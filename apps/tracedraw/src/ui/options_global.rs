@@ -364,6 +364,12 @@ pub fn file_formats_page(app: &mut App, ui: &mut Ui) {
             "options.cdr_workbook_tables",
             "options.cdr_workbook_tables_tip",
         ));
+    // At the end, so the page's rows above keep their places (#5261).
+    ui.checkbox(&mut f.drop_files_grouped, tr("options.drop_files_grouped"))
+        .rich_tip(crate::ui::tips::pair(
+            "options.drop_files_grouped",
+            "options.drop_files_grouped_tip",
+        ));
 }
 
 /// Options > Global > Bitmap Tracing: the automatic trace's preset and what every

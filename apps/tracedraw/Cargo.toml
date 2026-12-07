@@ -200,3 +200,21 @@ assets = [
     ["../../assets/icon/tracedraw-256.png", "usr/share/icons/hicolor/256x256/apps/tracedraw.png", "644"],
     ["../../README.md", "usr/share/doc/tracedraw/README", "644"],
 ]
+
+# The `.rpm` of Fedora, openSUSE, RHEL and the other rpm systems (#5300),
+# built by cargo-generate-rpm in the release workflow from the same files
+# as the `.deb`. Its version is set there (a build of main gets "~dev").
+[package.metadata.generate-rpm]
+name = "tracedraw"
+summary = "Open-source vector illustration editor"
+license = "MIT OR Apache-2.0"
+url = "https://github.com/tracedraw/tracedraw"
+assets = [
+    { source = "target/release/tracedraw", dest = "/usr/bin/tracedraw", mode = "755" },
+    { source = "target/release/tracedraw-cli", dest = "/usr/bin/tracedraw-cli", mode = "755" },
+    { source = "../../packaging/linux/tracedraw.desktop", dest = "/usr/share/applications/tracedraw.desktop", mode = "644" },
+    { source = "../../packaging/linux/tracedraw-mime.xml", dest = "/usr/share/mime/packages/tracedraw.xml", mode = "644" },
+    { source = "../../packaging/linux/tracedraw.thumbnailer", dest = "/usr/share/thumbnailers/tracedraw.thumbnailer", mode = "644" },
+    { source = "../../assets/icon/tracedraw-256.png", dest = "/usr/share/icons/hicolor/256x256/apps/tracedraw.png", mode = "644" },
+    { source = "../../README.md", dest = "/usr/share/doc/tracedraw/README", mode = "644", doc = true },
+]

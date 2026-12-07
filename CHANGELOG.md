@@ -6,6 +6,14 @@ full, row-by-row status.
 
 ## Unreleased
 
+- Property bar: Options > Customization > Command Bars > "Keep the wrapped property bar at two rows" keeps the wrapping bar two rows high whatever tool or object is picked, so the drawing below does not move when they change (with Wrap the Property Bar off it stays on one shorter row); off at first (#4719, #4888, #4892).
+- Touch bars: Options > Display > "Touch bar buttons" puts the column of Duplicate, Group, Delete and the rest along the drawing's left edge, top or bottom instead of beside the selection, out of the way of a thumb on a phone held upright; beside the selection at first (#5042).
+- Toolbox "+" menu: unticking the last tool a flyout shows hides the whole flyout, and ticking a tool of a hidden flyout shows it with that tool (#4473).
+- Object > Shaping > Divide into Sectors... cuts each selected circle or ellipse into a group of equal pie sectors, from a start angle chosen, in its place and colours, in one undo step (#4674).
+- Save As: Options > General > "Then ask for the version and options", under "Use the system's save dialog", follows the system's dialog with a short window holding the version and options of the type chosen there, without the folder list; off at first (#5237, #4490).
+- Import: Options > Global > File Formats > "Files dropped on the drawing: each one a group, side by side" brings each dropped file in as one group, and several PDFs or other files dropped at once line up side by side from the pointer instead of over each other; off at first (#5261).
+- Linux: the releases carry `.rpm` packages for x86_64 and arm64 (Fedora, openSUSE, RHEL and the other rpm systems), built from the same files as the `.deb` (#5300).
+- Macros: Options > Customization > Context Menus > "Macros in the drawing's right-click menu" adds each macro ticked as a row of its own at the end of the drawing's right-click menu; a macro dragged from the Commands page onto a toolbar of your own shows as "Module.Macro" (#5024, #4820).
 - View: Options > Tools > Zoom/Pan > "Draw long curves faster while moving" draws curves of many segments without smoothed edges, as slightly coarser straight pieces, while the view pans or zooms (about 7 times faster on a page of 400 long curves) and at full quality once it rests; exports and prints are not changed; off at first (#4925).
 - Text: right-to-left and Arabic-script paragraphs can draw their numbers with Persian or Arabic-Indic digits (Text docker > Paragraph > Digits), the text keeping the digits typed; Text > Insert Formatting Code > Zero-width Non-joiner keeps two letters of a word apart (#5249).
 - Objects docker: Options > Clip Frames > "Objects docker: objects dropped onto an object inside a group go inside it" makes that object a clip frame where it lies in the group, in one undo step; off at first (#5391).

@@ -1371,6 +1371,9 @@ pub struct App {
     /// they go into the drawing or open in tabs of their own is asked
     /// (#1142).
     pub drop_question: Vec<PathBuf>,
+    /// The point the last files were dropped at and where the next file
+    /// of that drop starts, when Options lines dropped files up (#5261).
+    pub drop_row: Option<(Point, f64)>,
     /// A file drag over the window, to tell a drop or a leave that never
     /// reached the program on Windows (#2686).
     pub file_drag: crate::drop_files::FileDrag,
@@ -2394,6 +2397,8 @@ pub struct App {
     pub envelope_mesh: (u8, u8),
     /// Cut into Grid's window and settings.
     pub grid_cut: crate::cut_tools::GridCut,
+    /// Divide into Sectors' window and settings (#4674).
+    pub sector_cut: crate::cut_tools::SectorCut,
     /// An envelope node or handle being dragged.
     pub envelope_drag: Option<crate::envelope_edit::EnvelopeDrag>,
     /// The boxes of selected objects with no envelope yet, for the frame
@@ -3753,6 +3758,7 @@ impl App {
             toolbox_caption_w: 0.0,
             clipboard: None,
             drop_question: Vec::new(),
+            drop_row: None,
             file_drag: Default::default(),
             // Duplicate leaves the copy in place, ready to be moved,
             // scaled or turned; the next one repeats that (#1494).
@@ -4211,6 +4217,7 @@ impl App {
             envelope_mapping: Default::default(),
             envelope_mesh: (3, 3),
             grid_cut: crate::cut_tools::GridCut::default(),
+            sector_cut: crate::cut_tools::SectorCut::default(),
             envelope_drag: None,
             envelope_box_cache: std::cell::RefCell::new((u64::MAX, u64::MAX, Default::default())),
             bevel: Default::default(),
