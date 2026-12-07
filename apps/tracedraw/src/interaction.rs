@@ -1811,8 +1811,13 @@ impl App {
     }
 
     pub(crate) fn start_move(&mut self, p: Point) {
-        // A text fitted to a path slides along it instead.
-        if self.fitted_text().is_some() {
+        // A text fitted to a path slides along it instead; one bent by
+        // Curve Text has no path object to slide along, so it moves as a
+        // whole (#5438).
+        if self
+            .fitted_text()
+            .is_some_and(|ft| ft.on_path.preset.is_none())
+        {
             self.drag = Drag::AlongPath {
                 start: p,
                 current: p,

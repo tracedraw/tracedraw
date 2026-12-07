@@ -1850,6 +1850,11 @@ middle was, one undo step "Curve Text" (`text_curve.rs`):
 Straight drops a Curve Text curve (a path of the text's own from Fit
 Text to Path stays). Distance and mirrors of an earlier curve are kept.
 
+A Pick drag on a curved text moves it as a whole, as any object (it
+has no path object to slide along; offset and distance stay in the
+property bar) (#5438;
+`text_curve::tests::a_curved_text_moves_with_the_pick_tool`).
+
 A circle text let go after a move with its circle's middle within half
 the radius of a round object's middle (an ellipse, or a closed shape
 whose box is square within 10 % and covers pi/4 of it within 0.05; the

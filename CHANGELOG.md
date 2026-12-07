@@ -8,6 +8,7 @@ full, row-by-row status.
 
 - .cdr: CMYK pictures in a file saved without its colour profile show through the default CMYK profile loaded in Colour Management, else as the drawing's CMYK colours do; they were converted with a plain formula and looked brighter and yellower, gold tones most of all, than in the program that saved the file (#5450).
 - Show Text Frames: only the frames reaching the window are worked out and drawn; with many paragraph frames on a page, panning a zoomed-in view laid out and dashed every frame, seen or not (#5466).
+- Curve Text: the Pick tool moves a curved text (a circle, arch, bowl or wave) as a whole; a drag only changed its offset and distance along its own curve, so it could not be moved to another place on the page (#5438).
 - File > Revert asks before it drops the changes made since the last save, which Undo cannot bring back; it reverted at once (#5442).
 - .cdr: a text with a dashed outline keeps its outline in the program that opens the saved file: the characters keep the outline's pen and the object's record the dashes, as that program's own files hold them; the characters' outline was written with width 0, and the text showed no outline at all there (#5430).
 - Outline width list: each row is as wide as the list, so the highlight of the row under the pointer or picked with the keys reaches the list's right edge (#5434).
