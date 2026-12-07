@@ -1177,6 +1177,13 @@ pub struct Settings {
     /// when the score is low (`benchmark.rs`).
     #[serde(default)]
     pub light_zoom: bool,
+    /// Options > Tools > Zoom/Pan > Reuse pixels when panning (#5458):
+    /// off at first. On, a pan that rests at the same zoom keeps the
+    /// pixels of the picture shown that are still in view, moved by whole
+    /// device pixels, and draws only the edge it uncovers, instead of the
+    /// whole window again.
+    #[serde(default)]
+    pub pan_reuse: bool,
     /// Options > Tools > Zoom/Pan > Sharpen pictures shown smaller
     /// (#4923): off at first. On, a picture drawn much smaller than its
     /// pixels is lightly sharpened on screen, so small print and fine
@@ -3357,6 +3364,7 @@ impl Default for Settings {
             // Going to another page keeps the view (#4878, #4538).
             same_view_on_every_page: true,
             light_zoom: false,
+            pan_reuse: false,
             sharpen_reduced: false,
             tiny_text_strips: false,
             quick_curves: false,

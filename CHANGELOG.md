@@ -6,6 +6,7 @@ full, row-by-row status.
 
 ## Unreleased
 
+- Reuse pixels when panning (Options > Tools > Zoom/Pan, off at first): a pan that rests at the same zoom keeps the pixels still in view and draws only the edge it uncovered, instead of the whole window (#5458).
 - .cdr: CMYK pictures in a file saved without its colour profile show through the default CMYK profile loaded in Colour Management, else as the drawing's CMYK colours do; they were converted with a plain formula and looked brighter and yellower, gold tones most of all, than in the program that saved the file (#5450).
 - Show Text Frames: only the frames reaching the window are worked out and drawn; with many paragraph frames on a page, panning a zoomed-in view laid out and dashed every frame, seen or not (#5466).
 - Curve Text: the Pick tool moves a curved text (a circle, arch, bowl or wave) as a whole; a drag only changed its offset and distance along its own curve, so it could not be moved to another place on the page (#5438).

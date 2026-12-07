@@ -1102,6 +1102,7 @@ fn draw_page(app: &App, painter: &Painter, rect: ERect, preview: Option<Affine>)
     {
         let mut raster = app.raster.borrow_mut();
         raster.light_zoom = app.settings.light_zoom;
+        raster.pan_reuse = app.settings.pan_reuse;
         // The picture reaches a little past the canvas: the edge a short
         // pan uncovers is sharp at once, not the small backdrop (#4291).
         raster.margin = (CANVAS_MARGIN_POINTS * painter.ctx().pixels_per_point()).round() as u32;

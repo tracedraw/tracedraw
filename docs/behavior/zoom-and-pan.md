@@ -83,6 +83,19 @@
 - Smooth zoom (Options > Tools > Zoom/Pan, on at first): off, every notch
   zooms its whole step at once
   (`pick_drag_tests::smooth_zoom_off_zooms_the_fixed_step_at_once`).
+- Reuse pixels when panning (Options > Tools > Zoom/Pan, off at first,
+  #5458): a pan that rests at the zoom of the picture shown, by whole
+  device pixels, with nothing else changed, makes the next picture from
+  that one: the pixels still in view are copied, moved, and only the
+  rows and columns the pan uncovered are drawn (`raster::pan_edges`), in
+  one render on the window's thread. Only when the page draws the same in
+  parts (`tracedraw_render::page_redraws_in_parts`), so the edge meets
+  the kept pixels exactly, and the edge is at most a quarter of the
+  picture; otherwise, and for a zoom, the usual render follows. The
+  picture shown is kept as pixels for it while the option is on (memory
+  the size of the picture); the whole picture is uploaded again
+  (`raster::tests::a_pan_at_one_zoom_draws_only_the_uncovered_edge`:
+  the result is the whole render of the new view, pixel for pixel).
 - Light zoom (Options > Tools > Zoom/Pan, off at first; Help >
   Benchmark turns it on when the score is under 4.0, see `benchmark.md`):
   for slow computers. A notch zooms its whole step at once, without the

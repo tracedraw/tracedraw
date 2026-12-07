@@ -5647,6 +5647,12 @@ fn zoom_pan_page(app: &mut App, ui: &mut Ui) {
             "options.light_zoom",
             "options.light_zoom_tip",
         ));
+    // A pan at one zoom draws only the edge it uncovers (#5458).
+    ui.checkbox(&mut app.settings.pan_reuse, tr("options.pan_reuse"))
+        .rich_tip(crate::ui::tips::pair(
+            "options.pan_reuse",
+            "options.pan_reuse_tip",
+        ));
     // Small print in pictures shown smaller kept legible (#4923).
     ui.checkbox(&mut app.settings.sharpen_reduced, tr("options.sharpen_reduced"))
         .rich_tip(crate::ui::tips::pair(

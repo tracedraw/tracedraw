@@ -13791,3 +13791,5 @@ layer_fx.halftone_garment = "生地の色を透かす" # mt
 layer_fx.halftone_garment_color = "生地の色:" # mt
 dialog.revert_question = "{name} を最後に保存した状態に戻しますか？ それ以降の変更はすべて失われ、元に戻すことはできません。"
 menu.file.revert_desc = "最後に保存した状態で図面を読み込み直し、それ以降の変更をすべて破棄します。"
+options.pan_reuse = "パン時にピクセルを再利用"
+options.pan_reuse_tip = "同じズームで止まったパンでは、まだ見えている画像のピクセルを残し、ウィンドウ全体ではなく新しく現れた端だけを描画します。重いページで速くなりますが、メモリを少し多く使います。"

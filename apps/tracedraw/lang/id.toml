@@ -13791,3 +13791,5 @@ layer_fx.halftone_garment = "Warna kain terlihat" # mt
 layer_fx.halftone_garment_color = "Warna kain:" # mt
 dialog.revert_question = "Kembalikan {name} ke versi terakhir yang disimpan? Semua perubahan sejak itu akan hilang, dan Urungkan tidak dapat mengembalikannya."
 menu.file.revert_desc = "Membaca ulang gambar seperti terakhir disimpan, membuang semua perubahan sejak itu."
+options.pan_reuse = "Gunakan ulang piksel saat menggeser"
+options.pan_reuse_tip = "Geseran yang berhenti pada zoom yang sama menyimpan piksel gambar yang masih terlihat dan hanya menggambar tepi yang terbuka, bukan seluruh jendela. Lebih cepat pada halaman berat; memakai sedikit lebih banyak memori."

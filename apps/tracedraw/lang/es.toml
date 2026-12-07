@@ -13791,3 +13791,5 @@ layer_fx.halftone_garment = "Se ve la prenda" # mt
 layer_fx.halftone_garment_color = "Color de la prenda:" # mt
 dialog.revert_question = "¿Volver {name} a la última versión guardada? Se perderán todos los cambios desde entonces y Deshacer no podrá recuperarlos."
 menu.file.revert_desc = "Vuelve a leer el dibujo tal como se guardó por última vez y descarta todos los cambios desde entonces."
+options.pan_reuse = "Reutilizar píxeles al desplazar"
+options.pan_reuse_tip = "Un desplazamiento que se detiene con el mismo zoom conserva los píxeles de la imagen que siguen a la vista y dibuja solo el borde descubierto, en lugar de toda la ventana. Más rápido en páginas pesadas; usa un poco más de memoria."

@@ -13791,3 +13791,5 @@ layer_fx.halftone_garment = "Textil scheint durch" # mt
 layer_fx.halftone_garment_color = "Textilfarbe:" # mt
 dialog.revert_question = "{name} auf die zuletzt gespeicherte Fassung zurücksetzen? Alle Änderungen seitdem gehen verloren und lassen sich nicht rückgängig machen."
 menu.file.revert_desc = "Liest die Zeichnung erneut so ein, wie sie zuletzt gespeichert wurde, und verwirft alle Änderungen seitdem."
+options.pan_reuse = "Pixel beim Verschieben wiederverwenden"
+options.pan_reuse_tip = "Ein Verschieben, das bei gleichem Zoom endet, behält die noch sichtbaren Pixel des Bildes und zeichnet nur den freigelegten Rand statt des ganzen Fensters neu. Schneller bei aufwendigen Seiten; braucht etwas mehr Speicher."

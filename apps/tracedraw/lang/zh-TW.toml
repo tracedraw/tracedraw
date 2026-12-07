@@ -13791,3 +13791,5 @@ layer_fx.halftone_garment = "透出衣物顏色" # mt
 layer_fx.halftone_garment_color = "衣物顏色：" # mt
 dialog.revert_question = "將 {name} 還原到上次儲存的版本？此後的所有變更都會遺失，且無法復原。"
 menu.file.revert_desc = "依上次儲存時的樣子重新讀取繪圖，放棄此後的所有變更。"
+options.pan_reuse = "平移時重複使用像素"
+options.pan_reuse_tip = "在同一縮放下停止的平移會保留畫面中仍可見的像素，只繪製新露出的邊緣，而不是重新繪製整個視窗。在複雜頁面上更快；會多用一點記憶體。"

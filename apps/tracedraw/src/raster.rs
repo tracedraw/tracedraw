@@ -456,6 +456,19 @@ pub struct Raster {
     /// is drawn anew once, when the view has rested
     /// [`LIGHT_SETTLE_SECONDS`], instead of at every step of the zoom.
     pub light_zoom: bool,
+    /// Reuse pixels when panning (Options > Tools > Zoom/Pan, off at
+    /// first, #5458): a pan that rests at the zoom of the picture shown
+    /// keeps that picture's pixels still in view, moved by whole device
+    /// pixels, and draws only the edge it uncovers.
+    pub pan_reuse: bool,
+    /// The picture shown as pixels, with its key, while [`Self::pan_reuse`]
+    /// is on: what a pan at the same zoom takes its pixels from. Only a
+    /// whole picture is kept; one changed in parts since has another key.
+    #[cfg(not(target_arch = "wasm32"))]
+    pan_pixels: Option<(Key, std::sync::Arc<ColorImage>)>,
+    /// Pictures made from kept pixels by a pan, for tests.
+    #[cfg(test)]
+    pan_reused: u64,
     /// The view the wheel's glide lands at, set by the canvas every
     /// frame while the glide goes: the picture is drawn for it while the
     /// view is still on its way, and the glide puts the view at it when
@@ -880,6 +893,127 @@ impl Raster {
         self.shown_fine = false;
         self.settle = None;
         Some((texture.id(), screen))
+    }
+
+    /// The picture of `key` made from the picture shown when `key` only
+    /// pans it by whole device pixels at the same zoom ([`Self::pan_reuse`]
+    /// on, #5458): the pixels still in view are copied, moved, and only
+    /// the rows and columns the pan uncovered are drawn, on the window's
+    /// thread. `None` (the usual render follows) unless the picture shown
+    /// was kept whole for it, the page draws the same in parts
+    /// ([`tracedraw_render::page_redraws_in_parts`]) so the edge meets the
+    /// kept pixels exactly, and the edge is at most a quarter of the
+    /// picture.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn pan_from_kept(
+        &mut self,
+        doc: &Document,
+        page: PageId,
+        key: &Key,
+        vt: ViewTransform,
+        ppp: f32,
+        screen: Rect,
+    ) -> Option<(TextureId, Rect)> {
+        if !self.pan_reuse {
+            self.pan_pixels = None;
+            return None;
+        }
+        if self.follows_zoom || key.preview.is_some() || key.focus.is_some() {
+            return None;
+        }
+        let (kept_key, kept) = self.pan_pixels.as_ref()?;
+        let shown = self.key.as_ref()?;
+        if kept_key != shown || !shown.same_but_view(key, false) || shown.zoom != key.zoom {
+            return None;
+        }
+        let (w, h) = key.size;
+        let d = (key.offset - shown.offset) * ppp;
+        let (dx, dy) = (d.x.round(), d.y.round());
+        if (d.x - dx).abs() > 0.01 || (d.y - dy).abs() > 0.01 {
+            return None;
+        }
+        let (dx, dy) = (dx as i64, dy as i64);
+        if (dx == 0 && dy == 0) || dx.unsigned_abs() >= u64::from(w) || dy.unsigned_abs() >= u64::from(h) {
+            return None;
+        }
+        let parts = pan_edges(w, h, dx, dy);
+        let edge: u64 = parts.iter().map(|&(_, _, pw, ph)| u64::from(pw) * u64::from(ph)).sum();
+        if edge * 4 > u64::from(w) * u64::from(h) {
+            return None;
+        }
+        let ok = match self.parts_ok {
+            Some((r, p, ok)) if r == key.revision && p == key.page => ok,
+            _ => {
+                let ok = tracedraw_render::page_redraws_in_parts(doc, key.page);
+                self.parts_ok = Some((key.revision, key.page, ok));
+                ok
+            }
+        };
+        if !ok || kept.size != [w as usize, h as usize] {
+            return None;
+        }
+        let lut = key.proof.then(|| {
+            self.proof
+                .get_or_insert_with(|| std::sync::Arc::new(ProofLut::new()))
+                .clone()
+        });
+        let t = web_time::Instant::now();
+        let mut image = shifted_image(kept, dx, dy);
+        for (x0, y0, pw, ph) in parts {
+            let opts = RenderOptions {
+                width: pw,
+                height: ph,
+                view: ViewTransform {
+                    zoom: vt.zoom,
+                    origin_x: vt.origin_x - f64::from(x0),
+                    origin_y: vt.origin_y - f64::from(y0),
+                    stretch_y: vt.stretch_y,
+                },
+                preview: None,
+                wireframe: key.wireframe,
+                simulate_overprints: key.simulate_overprints,
+                complex_effects: key.complex_effects,
+                anti_alias: true,
+                draft: true,
+                focus: None,
+                paper: true,
+                smooth_bitmaps: tracedraw_render::smooth_bitmaps(),
+            };
+            let pixmap = render_page(doc, page, &opts)?;
+            let part = try_to_image(&pixmap, lut.as_deref())?;
+            for row in 0..ph as usize {
+                let to = (y0 as usize + row) * w as usize + x0 as usize;
+                let from = row * pw as usize;
+                image.pixels[to..to + pw as usize]
+                    .copy_from_slice(&part.pixels[from..from + pw as usize]);
+            }
+        }
+        self.last_seconds = t.elapsed().as_secs_f64();
+        self.renders += 1;
+        let picture_rect = tracedraw_core::geometry::Rect::new(
+            -vt.origin_x / vt.zoom,
+            (vt.origin_y - h as f64) / vt.zoom,
+            (w as f64 - vt.origin_x) / vt.zoom,
+            vt.origin_y / vt.zoom,
+        );
+        let image = std::sync::Arc::new(image);
+        let texture = self.texture.as_mut()?;
+        texture.set(image.as_ref().clone(), TextureOptions::LINEAR);
+        let id = texture.id();
+        self.pan_pixels = Some((key.clone(), image));
+        #[cfg(test)]
+        {
+            self.pan_reused += 1;
+        }
+        self.key = Some(key.clone());
+        self.page_rect = Some(picture_rect);
+        self.shown_fine = false;
+        self.settle = None;
+        self.zoom_step = None;
+        if let Some(job) = self.job.take() {
+            job.cancel.store(true, std::sync::atomic::Ordering::Relaxed);
+        }
+        Some((id, screen))
     }
 
     /// The part of the page (page mm, grown by two device pixels) to draw
@@ -1569,6 +1703,15 @@ impl Raster {
         // program draws on a thread whatever the zoom (#3440).
         #[cfg(any(target_arch = "wasm32", not(test)))]
         let _ = zoom_now;
+        // A pan rested at the zoom shown: the pixels still in view are
+        // kept, moved by whole device pixels, and only the edge the pan
+        // uncovered is drawn (#5458).
+        #[cfg(not(target_arch = "wasm32"))]
+        if window.is_none() && !fine_pass && !zoom_now && !self.defer {
+            if let Some(out) = self.pan_from_kept(doc, page, &key, vt, ppp, screen) {
+                return Some(out);
+            }
+        }
         if self.defer {
             ctx.request_repaint();
             let t = self.texture.as_ref()?;
@@ -2147,6 +2290,11 @@ impl Raster {
         if keep || !self.levels.is_empty() {
             self.refresh_level_budget();
         }
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            self.pan_pixels = (self.pan_reuse && page_rect.is_some() && !self.follows_zoom)
+                .then(|| (key.clone(), std::sync::Arc::new(image.clone())));
+        }
         let (_, budget) = self.level_budget.capacity.limits();
         if keep
             && budget != 0
@@ -2362,6 +2510,47 @@ fn whole_device_pixels(rect: Rect, ppp: f32) -> Rect {
 /// rectangle `region` (page mm) covers, widened to whole pixels: their
 /// place in the picture, their size, and the view that renders exactly
 /// them. `None` when the region lies off the picture.
+/// The parts of a `w` x `h` picture a pan by `dx`, `dy` device pixels
+/// (the drawing moving right and down) uncovers, as `(x, y, width,
+/// height)`: the rows above or below the pixels kept, the whole width,
+/// then the columns beside them in the rows between (#5458).
+#[cfg(not(target_arch = "wasm32"))]
+fn pan_edges(w: u32, h: u32, dx: i64, dy: i64) -> Vec<(u32, u32, u32, u32)> {
+    let (ax, ay) = (dx.unsigned_abs() as u32, dy.unsigned_abs() as u32);
+    let mut out = Vec::new();
+    if ay > 0 {
+        let y = if dy > 0 { 0 } else { h - ay };
+        out.push((0, y, w, ay));
+    }
+    if ax > 0 && ay < h {
+        let (y, rows) = (if dy > 0 { ay } else { 0 }, h - ay);
+        let x = if dx > 0 { 0 } else { w - ax };
+        out.push((x, y, ax, rows));
+    }
+    out
+}
+
+/// `image` moved by `dx`, `dy` pixels (right and down), the parts it
+/// leaves transparent (#5458).
+#[cfg(not(target_arch = "wasm32"))]
+fn shifted_image(image: &ColorImage, dx: i64, dy: i64) -> ColorImage {
+    let [w, h] = image.size;
+    let mut out = ColorImage::new([w, h], vec![egui::Color32::TRANSPARENT; w * h]);
+    let (w, h) = (w as i64, h as i64);
+    let (x0, x1) = (dx.max(0), (w + dx).min(w));
+    if x1 <= x0 {
+        return out;
+    }
+    for y in dy.max(0)..(h + dy).min(h) {
+        let sy = y - dy;
+        let to = (y * w + x0) as usize;
+        let from = (sy * w + x0 - dx) as usize;
+        let n = (x1 - x0) as usize;
+        out.pixels[to..to + n].copy_from_slice(&image.pixels[from..from + n]);
+    }
+    out
+}
+
 fn sub_view(
     vt: ViewTransform,
     w: u32,
@@ -2985,6 +3174,113 @@ mod tests {
         // Off the picture: nothing to render.
         let off = tracedraw_core::geometry::Rect::new(1000.0, 1000.0, 1010.0, 1010.0);
         assert!(sub_view(vt, 320, 200, off).is_none());
+    }
+
+    /// #5458: with Reuse pixels when panning on, a pan that rests at the
+    /// same zoom keeps the pixels still in view and draws only the edge
+    /// it uncovered, in one render on the window's thread; the picture
+    /// is the one a whole render of the new view gives, pixel for pixel.
+    /// Off, no pixels are kept.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn a_pan_at_one_zoom_draws_only_the_uncovered_edge() {
+        use tracedraw_core::document::ShapeKind;
+        use tracedraw_core::{Color, Fill, Shape};
+        static TURNS: Turns = Turns::new();
+        let mut doc = Document::new("t", Size::new(100.0, 50.0));
+        let page = doc.pages[0].id;
+        let layer = doc.pages[0].layers[0].id;
+        for (i, (r, c)) in [
+            (tracedraw_core::geometry::Rect::new(5.0, 3.0, 40.0, 30.0), Color::rgb8(200, 30, 30)),
+            (tracedraw_core::geometry::Rect::new(30.0, 20.0, 60.0, 45.0), Color::rgb8(30, 30, 200)),
+            (tracedraw_core::geometry::Rect::new(62.0, 4.0, 95.0, 41.0), Color::rgb8(30, 160, 60)),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let mut sh = Shape::new(
+                ShapeId(i as u64 + 1),
+                ShapeKind::Path {
+                    path: tracedraw_core::geometry::rect_path(r, 0.0),
+                    closed: true,
+                },
+            );
+            sh.fill = Fill::Solid(c);
+            sh.stroke = None;
+            doc.layer_mut(layer).unwrap().shapes.push(sh);
+        }
+        let ctx = Context::default();
+        let rect = Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(320.0, 200.0));
+        let mut raster = Raster {
+            turns: Some(&TURNS),
+            pan_reuse: true,
+            ..Default::default()
+        };
+        let mut view = View::default();
+        view.zoom = 3.0;
+        pass(&ctx, &mut raster, &doc, &view, rect, 0.0);
+        assert!(raster.pan_pixels.is_some(), "the whole picture kept");
+        let renders = raster.render_count();
+        // A pan of whole pixels, left and down, then rested.
+        view.origin += egui::vec2(-23.0, 9.0);
+        pass(&ctx, &mut raster, &doc, &view, rect, 1.0);
+        assert_eq!(raster.render_count(), renders, "moved meanwhile");
+        let (_, screen) = pass(&ctx, &mut raster, &doc, &view, rect, 1.0 + SETTLE_SECONDS + 0.01);
+        assert_eq!(screen, rect);
+        assert_eq!(raster.render_count(), renders + 1, "one render, of the edge");
+        assert_eq!(raster.pan_reused, 1, "made from the kept pixels");
+        assert!(raster.job.is_none(), "on the window's thread");
+        let (key, kept) = raster.pan_pixels.clone().expect("kept");
+        assert_eq!(raster.key.as_ref(), Some(&key));
+        // The same as a whole render of the new view.
+        let vt = ViewTransform {
+            zoom: view.zoom as f64,
+            origin_x: (view.origin.x - rect.min.x) as f64,
+            origin_y: (view.origin.y - rect.min.y) as f64,
+            stretch_y: 1.0,
+        };
+        let opts = RenderOptions {
+            width: 320,
+            height: 200,
+            view: vt,
+            preview: None,
+            wireframe: false,
+            simulate_overprints: false,
+            complex_effects: false,
+            anti_alias: true,
+            draft: true,
+            focus: None,
+            paper: true,
+            smooth_bitmaps: tracedraw_render::smooth_bitmaps(),
+        };
+        let whole = to_image(&render_page(&doc, page, &opts).expect("rendered"), None);
+        assert_eq!(kept.size, whole.size);
+        let differ = kept.pixels.iter().zip(&whole.pixels).filter(|(a, b)| a != b).count();
+        assert_eq!(differ, 0, "pixels that differ from a whole render");
+        // Off: nothing kept, the usual render.
+        raster.pan_reuse = false;
+        view.origin += egui::vec2(5.0, 0.0);
+        pass(&ctx, &mut raster, &doc, &view, rect, 3.0);
+        pass(&ctx, &mut raster, &doc, &view, rect, 3.0 + SETTLE_SECONDS + 0.01);
+        assert!(raster.pan_pixels.is_none());
+        assert_eq!(raster.pan_reused, 1);
+    }
+
+    /// The parts a pan uncovers, and the picture moved (#5458).
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn a_pan_uncovers_rows_then_columns() {
+        assert_eq!(pan_edges(10, 8, 3, 2), vec![(0, 0, 10, 2), (0, 2, 3, 6)]);
+        assert_eq!(pan_edges(10, 8, -3, -2), vec![(0, 6, 10, 2), (7, 0, 3, 6)]);
+        assert_eq!(pan_edges(10, 8, 0, -2), vec![(0, 6, 10, 2)]);
+        assert_eq!(pan_edges(10, 8, 4, 0), vec![(0, 0, 4, 8)]);
+        let px = |i: usize| egui::Color32::from_gray(i as u8);
+        let img = ColorImage::new([3, 2], (0..6).map(px).collect());
+        let moved = shifted_image(&img, 1, 1);
+        let t = egui::Color32::TRANSPARENT;
+        assert_eq!(moved.pixels, vec![t, t, t, t, px(0), px(1)]);
+        let moved = shifted_image(&img, -2, 0);
+        assert_eq!(moved.pixels, vec![px(2), t, t, px(5), t, t]);
     }
 
     /// A colour dragged in a picker: every move renders only the

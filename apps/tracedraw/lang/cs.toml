@@ -13791,3 +13791,5 @@ layer_fx.halftone_garment = "Prosvítá oděv" # mt
 layer_fx.halftone_garment_color = "Barva oděvu:" # mt
 dialog.revert_question = "Vrátit {name} k naposledy uložené verzi? Všechny změny od té doby se ztratí a Zpět je nevrátí."
 menu.file.revert_desc = "Znovu načte kresbu tak, jak byla naposledy uložena, a zahodí všechny změny od té doby."
+options.pan_reuse = "Při posunu znovu použít pixely"
+options.pan_reuse_tip = "Posun, který skončí při stejném zvětšení, ponechá pixely obrázku, které jsou stále vidět, a vykreslí jen odkrytý okraj místo celého okna. Rychlejší u náročných stránek; použije o trochu víc paměti."

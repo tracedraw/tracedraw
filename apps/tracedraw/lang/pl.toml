@@ -13791,3 +13791,5 @@ layer_fx.halftone_garment = "Widać kolor odzieży" # mt
 layer_fx.halftone_garment_color = "Kolor odzieży:" # mt
 dialog.revert_question = "Przywrócić {name} do ostatnio zapisanej wersji? Wszystkie zmiany od tego czasu zostaną utracone i Cofnij ich nie przywróci."
 menu.file.revert_desc = "Ponownie wczytuje rysunek w ostatnio zapisanej postaci, odrzucając wszystkie zmiany od tego czasu."
+options.pan_reuse = "Używaj ponownie pikseli przy przesuwaniu"
+options.pan_reuse_tip = "Przesunięcie zakończone przy tym samym powiększeniu zachowuje piksele obrazu nadal widoczne i rysuje tylko odsłonięty brzeg zamiast całego okna. Szybsze przy ciężkich stronach; zużywa nieco więcej pamięci."

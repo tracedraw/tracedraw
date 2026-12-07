@@ -13786,3 +13786,5 @@ layer_fx.halftone_garment = "Lộ màu vải" # mt
 layer_fx.halftone_garment_color = "Màu vải:" # mt
 dialog.revert_question = "Hoàn nguyên {name} về phiên bản đã lưu gần nhất? Mọi thay đổi kể từ đó sẽ mất và Hoàn tác không thể lấy lại."
 menu.file.revert_desc = "Đọc lại bản vẽ như lần lưu gần nhất, bỏ mọi thay đổi kể từ đó."
+options.pan_reuse = "Dùng lại điểm ảnh khi kéo khung nhìn"
+options.pan_reuse_tip = "Khi kéo khung nhìn dừng ở cùng mức thu phóng, các điểm ảnh còn trong tầm nhìn được giữ lại và chỉ vẽ phần mép mới lộ ra thay vì cả cửa sổ. Nhanh hơn với trang nặng; dùng thêm một ít bộ nhớ."

@@ -13791,3 +13791,5 @@ layer_fx.halftone_garment = "Si vede il capo" # mt
 layer_fx.halftone_garment_color = "Colore del capo:" # mt
 dialog.revert_question = "Ripristinare {name} all'ultima versione salvata? Tutte le modifiche successive andranno perse e Annulla non potrà recuperarle."
 menu.file.revert_desc = "Rilegge il disegno com'era all'ultimo salvataggio, scartando tutte le modifiche successive."
+options.pan_reuse = "Riusa i pixel durante lo spostamento"
+options.pan_reuse_tip = "Uno spostamento che si ferma allo stesso zoom conserva i pixel dell'immagine ancora visibili e disegna solo il bordo scoperto, invece dell'intera finestra. Più rapido sulle pagine pesanti; usa un po' più di memoria."

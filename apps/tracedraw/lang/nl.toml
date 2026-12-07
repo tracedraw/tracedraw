@@ -13791,3 +13791,5 @@ layer_fx.halftone_garment = "Kledingstuk schijnt door" # mt
 layer_fx.halftone_garment_color = "Kleur van het kledingstuk:" # mt
 dialog.revert_question = "{name} terugzetten naar de laatst opgeslagen versie? Alle wijzigingen sindsdien gaan verloren en Ongedaan maken kan ze niet terughalen."
 menu.file.revert_desc = "Leest de tekening opnieuw zoals die het laatst is opgeslagen en verwerpt alle wijzigingen sindsdien."
+options.pan_reuse = "Pixels hergebruiken bij pannen"
+options.pan_reuse_tip = "Een pan die bij dezelfde zoom stopt, houdt de pixels van het beeld die nog in beeld zijn en tekent alleen de vrijgekomen rand in plaats van het hele venster. Sneller bij zware pagina's; gebruikt iets meer geheugen."

@@ -13791,3 +13791,5 @@ layer_fx.halftone_garment = "Kumaş görünür" # mt
 layer_fx.halftone_garment_color = "Kumaş rengi:" # mt
 dialog.revert_question = "{name} son kaydedilen sürümüne döndürülsün mü? O zamandan beri yapılan tüm değişiklikler kaybolur ve Geri Al bunları geri getiremez."
 menu.file.revert_desc = "Çizimi son kaydedildiği hâliyle yeniden okur ve o zamandan beri yapılan tüm değişiklikleri atar."
+options.pan_reuse = "Kaydırırken pikselleri yeniden kullan"
+options.pan_reuse_tip = "Aynı yakınlaştırmada duran bir kaydırma, resmin hâlâ görünen piksellerini korur ve tüm pencere yerine yalnızca açığa çıkan kenarı çizer. Ağır sayfalarda daha hızlıdır; biraz daha fazla bellek kullanır."

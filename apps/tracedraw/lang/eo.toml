@@ -13784,3 +13784,5 @@ layer_fx.halftone_garment = "La vesto travideblas" # mt
 layer_fx.halftone_garment_color = "Koloro de la vesto:" # mt
 dialog.revert_question = "Ĉu reiri al la laste konservita versio de {name}? Ĉiuj ŝanĝoj ekde tiam perdiĝos, kaj Malfari ne povas revenigi ilin."
 menu.file.revert_desc = "Relegi la desegnaĵon kiel ĝi estis laste konservita, forĵetante ĉiujn ŝanĝojn ekde tiam."
+options.pan_reuse = "Reuzi bilderojn dum movado"
+options.pan_reuse_tip = "Movado, kiu haltas ĉe la sama zomo, konservas la ankoraŭ videblajn bilderojn de la bildo kaj desegnas nur la malkovritan randon anstataŭ la tutan fenestron. Pli rapida ĉe pezaj paĝoj; uzas iom pli da memoro."
