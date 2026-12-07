@@ -4,6 +4,8 @@ Both tools have two modes shown on the property bar: Select (sample)
 and Apply. A sample switches to Apply; the Select button or Esc goes
 back. Esc also drops the sample and returns to the Pick tool. The
 pointer is the pipette in Select mode and the paint bucket in Apply mode
+(with a hollow square where the Colour Eyedropper's click would colour
+the outline, #5464)
 (the pipette again while Shift is held with the attributes eyedropper,
 whose Shift+click samples; `ui::cursors` tests, #403).
 

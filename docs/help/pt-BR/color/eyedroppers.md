@@ -18,9 +18,13 @@ enquanto aplica. Imagens dão a cor mesmo dentro de um grupo ou de uma moldura.
    dos pixels sob o ponteiro, na média do tamanho de amostra definido na barra
    de propriedades (1 por 1, 2 por 2 ou 5 por 5 pixels). <kbd>Shift</kbd>+clique
    pega primeiro a cor do contorno.
-3. Clique em objetos para preenchê-los com essa cor; <kbd>Shift</kbd>+clique
-   para colorir o contorno (um objeto sem contorno ganha um fino). Clicar dentro
+3. Clique dentro de objetos para preenchê-los com essa cor, ou no contorno para
+   colorir o contorno; <kbd>Shift</kbd>+clique colore o contorno a partir de
+   qualquer ponto do objeto (um objeto sem contorno ganha um fino). Clicar dentro
    de uma forma fechada vazia a preenche.
+
+Um pequeno quadrado ao lado do balde de tinta do ponteiro indica que o clique
+vai colorir o contorno.
 
 A barra de propriedades mostra a cor amostrada.
 

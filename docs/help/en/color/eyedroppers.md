@@ -25,6 +25,9 @@ applies (a pipette again while <kbd>Ctrl</kbd> is held). Pictures give their col
    color without leaving this step (<kbd>Ctrl</kbd>+<kbd>Shift</kbd>+click:
    the outline color first).
 
+A small square beside the pointer's paint bucket shows that a click will
+color the outline.
+
 The property bar shows the sampled color.
 
 While you move the pointer to take a color, a small box beside it shows the
