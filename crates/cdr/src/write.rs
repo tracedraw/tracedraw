@@ -1913,43 +1913,44 @@ pub(crate) fn fild_of_version(v: u16, id: u32, fill: &Fill) -> Vec<u8> {
 /// outline (#5138): the style string's character outline is written
 /// without a dash pattern (its layout is not known), so the program that
 /// reads the file drew it solid. When every outlined run has the same
-/// dashed outline, the object takes it and the runs none, which leaves
-/// the object's outline, dashes included, on their characters; runs whose
-/// dashed outline is already the object's drop their copy. `None` when
-/// nothing changes.
+/// dashed outline, the object takes it, whose record holds the dashes.
+/// The runs keep it too, and runs without an outline of their own take
+/// a dashed object outline: the program draws a text's outline from its
+/// characters' pen and the dashes from the object's record, as its own
+/// files hold them, and with the characters' width 0 it drew no outline
+/// at all (#5430). `None` when nothing changes.
 fn dashed_outline_on_object(s: &Shape) -> Option<Shape> {
     let ShapeKind::Text { spans, .. } = &s.kind else {
         return None;
     };
     let dashed = |o: &Option<Stroke>| o.as_ref().is_some_and(|o| o.width > 0.0 && !o.dash.is_empty());
-    if !spans.iter().any(|sp| dashed(&sp.outline)) {
+    let runs_dashed = spans.iter().any(|sp| dashed(&sp.outline));
+    if !runs_dashed && !dashed(&s.stroke) {
         return None;
     }
     let mut out = s.clone();
+    if runs_dashed {
+        let first = spans.iter().find_map(|sp| sp.outline.clone().filter(|o| o.width > 0.0))?;
+        let all_same = spans
+            .iter()
+            .filter(|sp| sp.char_count() > 0)
+            .all(|sp| sp.outline.as_ref() == Some(&first));
+        if all_same {
+            out.stroke = Some(first);
+        }
+    }
+    let pen = out.stroke.clone().filter(|o| o.width > 0.0 && !o.dash.is_empty());
     let ShapeKind::Text { spans, .. } = &mut out.kind else {
         return None;
     };
-    let first = spans.iter().find_map(|sp| sp.outline.clone().filter(|o| o.width > 0.0))?;
-    let all_same = spans
-        .iter()
-        .filter(|sp| sp.char_count() > 0)
-        .all(|sp| sp.outline.as_ref() == Some(&first));
-    if all_same {
-        out.stroke = Some(first);
+    if let Some(pen) = pen {
         for sp in spans.iter_mut() {
-            sp.outline = None;
-        }
-        return Some(out);
-    }
-    let own = out.stroke.clone()?;
-    let mut changed = false;
-    for sp in spans.iter_mut() {
-        if dashed(&sp.outline) && sp.outline.as_ref() == Some(&own) {
-            sp.outline = None;
-            changed = true;
+            if sp.outline.is_none() && sp.char_count() > 0 {
+                sp.outline = Some(pen.clone());
+            }
         }
     }
-    changed.then_some(out)
+    (out != *s).then_some(out)
 }
 
 /// A linear fountain placed by its nodes as the fill records can hold

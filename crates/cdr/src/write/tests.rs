@@ -11110,4 +11110,44 @@ fn a_dashed_character_outline_stays_dashed() {
         assert_eq!(drawn.dash, pen.dash, "{v}");
         assert!((drawn.width - 2.0).abs() < 0.01, "{v}: {}", drawn.width);
     }
+    // #5430: the characters' outline in the style string keeps the pen
+    // (width), with the dashes in the object's record: written with
+    // width 0, the program that reads the file drew no outline.
+    let widths = character_outline_widths(&document_to_cdr_version(&doc, 27));
+    assert!(!widths.is_empty() && widths.iter().all(|w| *w > 0), "{widths:?}");
+    // The same for a text whose dashed outline is the object's only.
+    let mut ids = tracedraw_core::id::IdSource::default();
+    let mut t = text_shape(&mut ids, vec![TextSpan::new("SAMPLE", "Arial", 60.0)], TextAlign::Left);
+    t.stroke = Some(pen.clone());
+    let widths = character_outline_widths(&document_to_cdr_version(&doc_with(vec![t]), 27));
+    assert!(!widths.is_empty() && widths.iter().all(|w| *w > 0), "{widths:?}");
+}
+
+/// The widths of the character outlines of a version 19+ package's
+/// style strings (the members ending `"variableAttributes":"0|0","width"`).
+fn character_outline_widths(bytes: &[u8]) -> Vec<u64> {
+    use std::io::Read;
+    let mut z = zip::ZipArchive::new(std::io::Cursor::new(bytes)).expect("a package");
+    let mut out = Vec::new();
+    let key = br#""variableAttributes":"0|0","width":""#;
+    for i in 0..z.len() {
+        let mut e = z.by_index(i).expect("entry");
+        if e.name().expect("name").starts_with("tracedraw/") {
+            continue;
+        }
+        let mut data = Vec::new();
+        e.read_to_end(&mut data).expect("read");
+        let mut at = 0;
+        while let Some(p) = data[at..].windows(key.len()).position(|w| w == key) {
+            let from = at + p + key.len();
+            let digits: String = data[from..]
+                .iter()
+                .take_while(|c| c.is_ascii_digit())
+                .map(|c| *c as char)
+                .collect();
+            out.push(digits.parse().unwrap_or(0));
+            at = from;
+        }
+    }
+    out
 }
