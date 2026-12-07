@@ -207,14 +207,13 @@ impl App {
     /// none selected, to the characters typed next at the caret), its
     /// paragraph part to the paragraphs the caret or the selection is
     /// in, the rest of the text as it is. The text is not linked to the
-    /// style. One undo step. False (nothing done) otherwise.
+    /// style. With no text being edited, characters picked out with the
+    /// Shape tool take its character part (#5418). One undo step. False
+    /// (nothing done) otherwise.
     pub fn apply_style_to_text_range(&mut self, index: usize) -> bool {
         if !self.settings.styles_on_text_ranges {
             return false;
         }
-        let Some(te) = self.text_edit.clone() else {
-            return false;
-        };
         let Some(style) = self.doc().object_styles.get(index).cloned() else {
             return false;
         };
@@ -225,6 +224,18 @@ impl App {
         if !character && !paragraph {
             return false;
         }
+        let Some(te) = self.text_edit.clone() else {
+            // Characters picked out with the Shape tool take the style's
+            // character part, the rest of the text as it is (#5418).
+            if character && self.chosen_chars_active() {
+                let text = text.clone();
+                self.set_char_attrs("Apply Style", move |sp| {
+                    text.apply_character(std::slice::from_mut(sp))
+                });
+                return true;
+            }
+            return false;
+        };
         let Some(shape) = self.doc().find_shape(te.shape).cloned() else {
             return false;
         };
@@ -360,6 +371,23 @@ mod tests {
             panic!("a text");
         };
         assert!(spans.iter().all(|s| s.font_family == "Latha" && s.paragraph.is_none()));
+        // #5418: characters picked out with the Shape tool take it too.
+        app.finish_text();
+        app.select(vec![id]);
+        app.set_tool(crate::tools::Tool::Shape);
+        app.node_selection = vec![(id, 4), (id, 5), (id, 6)];
+        app.apply_style(0);
+        let shape = app.doc().find_shape(id).unwrap().clone();
+        assert_eq!(shape.style, None, "not linked");
+        let ShapeKind::Text { spans, .. } = &shape.kind else {
+            panic!("a text");
+        };
+        let looks: Vec<(String, String, bool)> = spans
+            .iter()
+            .map(|s| (s.text.clone(), s.font_family.clone(), s.bold))
+            .collect();
+        assert!(looks.contains(&("two".into(), "Courier New".into(), true)), "{looks:?}");
+        assert!(looks.iter().any(|l| l.0.starts_with("one") && l.1 == "Latha" && !l.2));
     }
 
     #[test]
