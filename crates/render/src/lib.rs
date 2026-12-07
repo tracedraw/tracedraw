@@ -269,9 +269,14 @@ fn cache_shape_box(s: &Shape, parent: Affine, map: &mut PageBounds) -> Option<Re
         return None;
     }
     // A bitmap effect may paint past the geometry of its object (#4082).
-    let own = match s.picture() {
-        Some(p) => s.bounds().union(p.bounds()),
-        None => s.bounds(),
+    // Paragraph text whose letters stay in their lines takes a box that
+    // holds them without being laid out: preparing a page laid out every
+    // frame on it, off the view or not (#4952). Those drawn are laid
+    // out when they are drawn.
+    let own = match (s.picture(), s.text_frame_envelope()) {
+        (_, Some(e)) => s.transform.transform_rect_bbox(e),
+        (Some(p), None) => s.bounds().union(p.bounds()),
+        (None, None) => s.bounds(),
     };
     let b = if parent == Affine::IDENTITY {
         own

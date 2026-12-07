@@ -8138,6 +8138,8 @@ impl ttf_parser::OutlineBuilder for OutlineSink {
 #[cfg(test)]
 mod devanagari_tests;
 #[cfg(test)]
+mod frame_envelope_tests;
+#[cfg(test)]
 mod effect_outline_tests;
 #[cfg(test)]
 mod tamil_tests;

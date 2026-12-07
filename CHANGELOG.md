@@ -17,6 +17,7 @@ full, row-by-row status.
 - Shape tool: the segment chosen with a click is worked out once for its outline and handles, not once for each of its points (#5362).
 - Export: a page image laid on white is laid in its own pixels, without a second picture as large held at the same time (#5363).
 - Export and print: a page with a lens is drawn in strips that each cover only the rows the lenses on it read, instead of the whole page for every strip (#5008).
+- Drawing: paragraph text frames off the view are no longer laid out when a page is first drawn; a page of thousands of frames laid out every one of them before showing the few in the window (#4952).
 - Moving the selection with the arrow keys redraws only the area the objects left and the area they reach, as a drag does, instead of the whole view (#5005).
 - Palettes: in an RGB drawing, a CMYK palette shown beside an RGB palette keeps its own CMYK colours; both were shown as RGB and looked the same. A CMYK palette shown alone is shown as RGB as before (#5220).
 - Drawing: a long thick outline seen at a high zoom draws only the parts near the view; its parts far outside were stroked for every frame (#4924).

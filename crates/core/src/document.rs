@@ -6006,6 +6006,93 @@ impl Shape {
         self.bounds_under(Affine::IDENTITY)
     }
 
+    /// A box, in the shape's own coordinates, that paragraph text cannot
+    /// paint past, found without laying the text out (#4952): its frame
+    /// grown by twice its largest letter size each way, which covers
+    /// what letters reach past their line (accents, swashes, italic
+    /// overhang, underlines). Lines that do not fit the frame are not
+    /// drawn, so nothing goes past its bottom. Only for text whose
+    /// letters stay in their lines: no baseline shift, sideways offset,
+    /// turn or widening of letters, no letters, words, lines or paragraphs
+    /// drawn closer than set (negative spacing), no bullets, columns or tab stops set
+    /// past the frame, no negative indents, not vertical, not fitted to
+    /// a path or set inside a shape, and a frame at least two of its
+    /// largest letters wide. `None` for any other text and for
+    /// every other kind, whose box is then measured as before.
+    pub fn text_frame_envelope(&self) -> Option<Rect> {
+        let ShapeKind::Text {
+            spans,
+            origin,
+            frame: Some(frame),
+            para,
+            on_path: None,
+            ..
+        } = &self.kind
+        else {
+            return None;
+        };
+        let (w, h) = (frame.width, frame.height);
+        if !(w.is_finite() && h.is_finite() && w > 0.0 && h > 0.0) {
+            return None;
+        }
+        let no_bullets_or_indents = |bullets: bool, left: f64, right: f64, first: f64| {
+            !bullets && left >= 0.0 && right >= 0.0 && left + first >= 0.0
+        };
+        let tabs_inside = |tabs: &[TabStop]| tabs.iter().all(|t| t.pos.is_finite() && t.pos >= 0.0 && t.pos <= w);
+        let para_plain = !para.vertical
+            && para.inside.is_none()
+            && para.columns <= 1
+            && para.column_widths.is_empty()
+            && para.drop_cap_lines == 0
+            && para.char_spacing_pct >= 0.0
+            && para.word_spacing_pct >= 0.0
+            && para.space_before >= 0.0
+            && para.space_after >= 0.0
+            && para.space_before_pct.is_none_or(|p| p >= 0.0)
+            && para.space_after_pct.is_none_or(|p| p >= 0.0)
+            && para.leading_pct > 0.0
+            && no_bullets_or_indents(para.bullets, para.left_indent, para.right_indent, para.first_line_indent)
+            && tabs_inside(&para.tabs);
+        if !para_plain {
+            return None;
+        }
+        let mut size: f64 = 0.0;
+        for s in spans {
+            let plain = s.baseline_shift_pt == 0.0
+                && s.offset_x_pct == 0.0
+                && s.tracking_pct >= 0.0
+                && s.angle_deg == 0.0
+                && s.width_pct > 0.0
+                && s.width_pct <= 100.0
+                && s.size_pt.is_finite()
+                && s.size_pt > 0.0
+                && s.paragraph.as_deref().is_none_or(|f| {
+                    f.drop_cap_lines == 0
+                        && f.char_spacing_pct >= 0.0
+                        && f.word_spacing_pct >= 0.0
+                        && f.space_before >= 0.0
+                        && f.space_after >= 0.0
+                        && f.space_before_pct.is_none_or(|p| p >= 0.0)
+                        && f.space_after_pct.is_none_or(|p| p >= 0.0)
+                        && f.leading_pct > 0.0
+                        && no_bullets_or_indents(f.bullets, f.left_indent, f.right_indent, f.first_line_indent)
+                        && tabs_inside(&f.tabs)
+                });
+            if !plain {
+                return None;
+            }
+            size = size.max(s.size_pt);
+        }
+        let em = size * 25.4 / 72.0;
+        // A frame narrower than a letter or two takes a long word on one
+        // line, past its right edge.
+        if w < 2.0 * em {
+            return None;
+        }
+        let grow = 2.0 * em + 1.0;
+        Some(Rect::new(origin.x, origin.y, origin.x + w, origin.y + h).inflate(grow, grow))
+    }
+
     /// The exact box of the shape in its own (local) coordinates. Kinds
     /// that know their box answer without an outline; a curve's box is
     /// read off its stored path, not off a copy of it.
