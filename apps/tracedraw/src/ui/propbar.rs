@@ -2947,6 +2947,22 @@ fn outline_width_rows(
     mixed: bool,
 ) -> Option<Option<f64>> {
     ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Extend);
+    // Each row as wide as the list, so the highlight of the row under the
+    // pointer or picked with the keys reaches the list's right edge
+    // (#5434).
+    ui.with_layout(egui::Layout::top_down_justified(egui::Align::LEFT), |ui| {
+        outline_width_row_items(app, ui, width, mixed)
+    })
+    .inner
+}
+
+/// The rows of [`outline_width_rows`], laid out by it.
+fn outline_width_row_items(
+    app: &App,
+    ui: &mut Ui,
+    width: Option<f64>,
+    mixed: bool,
+) -> Option<Option<f64>> {
     let mut picked = None;
     if ui
         .iselectable(!mixed && width.is_none(), "toolbar.none")
@@ -5581,6 +5597,47 @@ mod tests {
                 assert_eq!(row.map(|r| r.1), Some(1), "{u:?} {label}: {rows:?}");
             }
         }
+    }
+
+    /// #5434: a row of the outline width list is as wide as the list, so
+    /// the pointer near the list's right edge is over a row and its
+    /// highlight reaches that edge.
+    #[test]
+    fn outline_width_rows_reach_the_right_edge() {
+        let ctx = crate::theme::ui_context();
+        App::setup_context(&ctx);
+        let app = App::headless();
+        let mut hovered_right = 0.0f32;
+        for frame in 0..3 {
+            let events = if frame == 0 {
+                vec![]
+            } else {
+                vec![egui::Event::PointerMoved(egui::pos2(150.0, 40.0))]
+            };
+            let input = egui::RawInput {
+                events,
+                ..Default::default()
+            };
+            let mut out = ctx.run_ui(input, |ui| {
+                ui.allocate_ui(egui::vec2(160.0, 600.0), |ui| {
+                    ui.set_min_width(160.0);
+                    ui.set_max_width(160.0);
+                    outline_width_rows(&app, ui, Some(0.5), false);
+                });
+            });
+            out.textures_delta.clear();
+            hovered_right = out
+                .shapes
+                .iter()
+                .filter_map(|c| match &c.shape {
+                    egui::Shape::Rect(r) if r.fill.a() > 0 && r.rect.contains(egui::pos2(150.0, 40.0)) => {
+                        Some(r.rect.right())
+                    }
+                    _ => None,
+                })
+                .fold(0.0, f32::max);
+        }
+        assert!(hovered_right >= 155.0, "highlight ends at {hovered_right}");
     }
 
     /// The wheel over the property bar's outline width box changes the
