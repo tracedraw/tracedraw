@@ -42,6 +42,9 @@ pub enum ToolCursor {
     },
     Pipette,
     Bucket,
+    /// The paint bucket with a hollow square: the Color Eyedropper's
+    /// click would colour the outline (#5464).
+    BucketOutline,
     /// Turning the selection (rotate mode, corner handles).
     Rotate,
     /// Slanting the selection (rotate mode, side handles): sideways for
@@ -458,11 +461,17 @@ pub fn for_tool_with_ctrl(
             closed: primary_down,
         },
         // Apply mode paints what was sampled: the bucket (Ctrl, and Shift
-        // with the attributes eyedropper, samples again: the pipette).
+        // with the attributes eyedropper, samples again: the pipette),
+        // marked where the colour goes to the outline (#5464).
         Tool::ColorEyedropper
             if app.eyedropper_apply && app.eyedropper_color.is_some() && !ctrl =>
         {
-            ToolCursor::Bucket
+            let page = pos.map(|s| app.view.to_page(s));
+            if app.applies_to_outline(page, shift) {
+                ToolCursor::BucketOutline
+            } else {
+                ToolCursor::Bucket
+            }
         }
         Tool::AttributesEyedropper
             if app.eyedropper_apply && app.eyedropper_attrs.is_some() && !shift && !ctrl =>
@@ -984,6 +993,7 @@ pub fn system_icon(cursor: ToolCursor) -> egui::CursorIcon {
         ToolCursor::FlowText => C::Alias,
         ToolCursor::Pipette
         | ToolCursor::Bucket
+        | ToolCursor::BucketOutline
         | ToolCursor::Badge(_)
         | ToolCursor::BuilderMinus
         | ToolCursor::CurveBadge(..)
@@ -1007,6 +1017,10 @@ pub fn paint(painter: &Painter, cursor: ToolCursor, p: Pos2) {
         ToolCursor::Hand { closed } => hand(painter, p, closed),
         ToolCursor::Pipette => pipette(painter, p),
         ToolCursor::Bucket => bucket(painter, p),
+        ToolCursor::BucketOutline => {
+            bucket(painter, p);
+            outline_mark(painter, p);
+        }
         ToolCursor::Rotate => rotate_arrows(painter, p),
         ToolCursor::Skew { horizontal } => skew_arrows(painter, p, horizontal),
         ToolCursor::ShapeArrow(mark) => shape_arrow(painter, p, mark),
@@ -1788,6 +1802,23 @@ fn pipette(painter: &Painter, tip: Pos2) {
     painter.circle_filled(tip, 1.4, INK);
 }
 
+/// A hollow square below and to the right of the hot spot `spot`: the
+/// outline is what gets painted.
+fn outline_mark(painter: &Painter, spot: Pos2) {
+    let o = spot + Vec2::new(5.0, 4.0);
+    let corners = [
+        o,
+        o + Vec2::new(9.0, 0.0),
+        o + Vec2::new(9.0, 9.0),
+        o + Vec2::new(0.0, 9.0),
+    ];
+    for (width, color) in [(4.0, HALO), (1.8, INK)] {
+        for (from, to) in corners.iter().zip(corners.iter().cycle().skip(1)) {
+            painter.line_segment([*from, *to], Stroke::new(width, color));
+        }
+    }
+}
+
 /// A tipped paint bucket pouring onto the hot spot.
 fn bucket(painter: &Painter, spot: Pos2) {
     // The bucket body, a slanted box above and to the right of the spot.
@@ -1893,6 +1924,7 @@ mod tests {
         for c in [
             ToolCursor::Pipette,
             ToolCursor::Bucket,
+            ToolCursor::BucketOutline,
             ToolCursor::Rotate,
             ToolCursor::Skew { horizontal: false },
             ToolCursor::TargetArrow,
@@ -2169,6 +2201,7 @@ mod tests {
             ToolCursor::Hand { closed: true },
             ToolCursor::Pipette,
             ToolCursor::Bucket,
+            ToolCursor::BucketOutline,
             ToolCursor::Rotate,
             ToolCursor::Skew { horizontal: true },
             ToolCursor::Skew { horizontal: false },
@@ -2491,6 +2524,11 @@ mod tests {
         assert_eq!(
             for_tool(&app, false, false, false, None),
             ToolCursor::Bucket
+        );
+        // Shift colours the outline: the marked bucket (#5464).
+        assert_eq!(
+            for_tool(&app, true, false, false, None),
+            ToolCursor::BucketOutline
         );
         // Ctrl samples again in Apply mode: the pipette (#1302).
         assert_eq!(

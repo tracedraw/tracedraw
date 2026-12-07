@@ -20,6 +20,10 @@ use tracedraw_core::{
     Color, Command, Fill, Stroke,
 };
 
+/// What the last "outline or fill" answer for the pointer was worked out
+/// from: the point, the zoom, the page and the drawing's revision.
+pub type OutlineKey = (i64, i64, i64, tracedraw_core::id::PageId, u64);
+
 /// A decoded picture, shared with the readout's cache.
 type Picture = std::sync::Arc<image::RgbaImage>;
 
@@ -1137,6 +1141,36 @@ impl App {
         }
     }
 
+    /// Whether a click applying the sampled colour at `p` would colour
+    /// the outline, for the pointer to show it (#5464): Shift held, the
+    /// status bar's outline eyedropper, or the pointer on an outline. The
+    /// pointer asks every frame, so the answer for a place is kept until
+    /// the pointer, the zoom, the page or the drawing changes.
+    pub fn applies_to_outline(&self, p: Option<Point>, shift: bool) -> bool {
+        if shift || self.eyedropper_to_outline {
+            return true;
+        }
+        let Some(p) = p else {
+            return false;
+        };
+        let q = |v: f64| (v * 1000.0).round() as i64;
+        let key = (
+            q(p.x),
+            q(p.y),
+            q(f64::from(self.view.zoom)),
+            self.page,
+            self.engine.revision(),
+        );
+        match self.eyedropper_outline_hover.get() {
+            Some((k, on)) if k == key => on,
+            _ => {
+                let on = self.click_on_outline(p);
+                self.eyedropper_outline_hover.set(Some((key, on)));
+                on
+            }
+        }
+    }
+
     /// Apply a sampled colour to the object under `p`, to its outline when
     /// `outline` (a hairline is created when the object has none). Each
     /// outline, in a group too, keeps its width, dash and the rest.
@@ -1928,6 +1962,32 @@ mod tests {
         let s = app.doc().find_shape(a).expect("a");
         assert_eq!(s.fill, Fill::Solid(blue));
         assert_eq!(s.stroke.as_ref().map(|st| st.color), Some(red));
+    }
+
+    /// #5464: the pointer's answer follows the place it is over and the
+    /// drawing as it is edited.
+    #[test]
+    fn the_pointer_knows_when_it_is_on_an_outline() {
+        let mut app = App::headless();
+        let a = rect(&mut app, Rect::new(0.0, 0.0, 40.0, 40.0));
+        app.run(Command::SetStroke {
+            shapes: vec![a],
+            stroke: Some(tracedraw_core::Stroke {
+                width: 4.0,
+                ..Default::default()
+            }),
+        });
+        let edge = Some(Point::new(0.0, 20.0));
+        let inside = Some(Point::new(20.0, 20.0));
+        assert!(app.applies_to_outline(edge, false));
+        assert!(!app.applies_to_outline(inside, false));
+        assert!(app.applies_to_outline(inside, true));
+        assert!(app.applies_to_outline(edge, false));
+        app.run(Command::SetStroke {
+            shapes: vec![a],
+            stroke: None,
+        });
+        assert!(!app.applies_to_outline(edge, false), "edited");
     }
 
     /// #5464: the outline of an object in a group: every outline of the

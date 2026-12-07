@@ -1618,6 +1618,10 @@ pub struct App {
     pub screen_sample_frames: u32,
     /// The colour eyedroppers' readout beside the pointer (#990).
     pub eyedropper_hover: crate::eyedropper::HoverReadout,
+    /// Whether the Color Eyedropper's pointer is on an outline, as last
+    /// worked out (#5464).
+    pub eyedropper_outline_hover:
+        std::cell::Cell<Option<(crate::eyedropper::OutlineKey, bool)>>,
     pub canvas_rect: egui::Rect,
     pub pointer_page: Option<Point>,
     /// The palette shown in the bottom strip (the first visible one).
@@ -3884,6 +3888,7 @@ impl App {
             screen_sample: None,
             screen_sample_frames: 0,
             eyedropper_hover: Default::default(),
+            eyedropper_outline_hover: Default::default(),
             canvas_rect: egui::Rect::NOTHING,
             pointer_page: None,
             palette: crate::palette::default_cmyk(),
