@@ -13116,8 +13116,9 @@ fn edit_text_box(
                     // does not move to the OK button (#3372).
                     .lock_focus(true)
                     // A white page: dark characters stay readable in the
-                    // dark theme.
-                    .background_color(egui::Color32::WHITE)
+                    // dark theme; mostly white or pale characters get a
+                    // dark grey one, or they could not be seen (#5449).
+                    .background_color(edit_text_paper(&shown, ink))
                     .layouter(&mut layouter),
             );
         });
@@ -13263,6 +13264,29 @@ fn span_ink(
         Some(tracedraw_core::Fill::Solid(c)) => *c,
         Some(_) => tracedraw_core::Color::BLACK,
         None => ink.unwrap_or(tracedraw_core::Color::BLACK),
+    }
+}
+
+/// The Edit Text box's background: white, or dark grey when most of the
+/// characters are so pale that they would not show on white (#5449).
+fn edit_text_paper(
+    spans: &[tracedraw_core::TextSpan],
+    ink: Option<tracedraw_core::Color>,
+) -> egui::Color32 {
+    let (mut pale, mut all) = (0usize, 0usize);
+    for sp in spans {
+        let n = sp.text.chars().filter(|c| !c.is_whitespace()).count();
+        let c = span_color(sp, ink);
+        let luma = 0.2126 * f32::from(c.r()) + 0.7152 * f32::from(c.g()) + 0.0722 * f32::from(c.b());
+        if luma > 0.8 * 255.0 {
+            pale += n;
+        }
+        all += n;
+    }
+    if all > 0 && pale * 2 > all {
+        egui::Color32::from_gray(110)
+    } else {
+        egui::Color32::WHITE
     }
 }
 
@@ -13612,6 +13636,29 @@ mod edit_text_tests {
         assert_eq!(span_ink(&span, Some(cmyk)), cmyk);
         span.fill = Some(tracedraw_core::Fill::Solid(cmyk));
         assert_eq!(span_ink(&span, None), cmyk);
+    }
+
+    /// White or pale text shows on a dark grey box, so it can be read;
+    /// dark text, and text mostly dark, keeps the white one (#5449).
+    #[test]
+    fn white_text_gets_a_dark_edit_text_box() {
+        let white = Some(tracedraw_core::Fill::Solid(tracedraw_core::Color::WHITE));
+        let mut a = TextSpan::new("White words", "Sans", 12.0);
+        a.fill = white.clone();
+        assert_ne!(edit_text_paper(&[a.clone()], None), egui::Color32::WHITE);
+        // The text's own colour unset, the object's white ink.
+        let plain = TextSpan::new("White words", "Sans", 12.0);
+        assert_ne!(
+            edit_text_paper(&[plain.clone()], Some(tracedraw_core::Color::WHITE)),
+            egui::Color32::WHITE
+        );
+        assert_eq!(edit_text_paper(&[plain.clone()], None), egui::Color32::WHITE);
+        // Mostly black: white stays.
+        let black = TextSpan::new("a long black sentence", "Sans", 12.0);
+        let mut w = TextSpan::new("hi", "Sans", 12.0);
+        w.fill = white;
+        assert_eq!(edit_text_paper(&[black, w], None), egui::Color32::WHITE);
+        assert_eq!(edit_text_paper(&[], None), egui::Color32::WHITE);
     }
 
     /// Change Case in the box changes only the selected characters, each
