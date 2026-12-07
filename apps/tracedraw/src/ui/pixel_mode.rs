@@ -256,120 +256,190 @@ fn menu_bar_style(style: &mut egui::Style) {
     crate::ui::menus::menu_bar_style(style);
 }
 
-/// The image menus in place of the drawing's.
+/// The image menus in their order, each with what it holds.
+pub(crate) fn image_menus() -> Vec<(&'static str, fn(&mut App, &mut Ui))> {
+    vec![
+        ("menu.file", file_menu),
+        ("menu.edit", edit_menu),
+        ("menu.view", view_menu),
+        ("pixel.menu.image", image_menu),
+        ("menu.effects.adjust", adjust_menu),
+        ("menu.effects", effects_menu),
+        ("pixel.section.selection", selection_menu),
+        ("pixel.section.layers", layers_menu),
+        ("menu.window", window_menu),
+        ("menu.help", help_menu),
+    ]
+}
+
+/// The image menus in place of the drawing's. The titles that do not fit
+/// the bar (a phone held upright) go under the "More" title at its end,
+/// as on the drawing's menu bar (#5405: Window and Help could not be
+/// reached).
 pub fn menu_bar(app: &mut App, ui: &mut Ui) {
     let mut titles: Vec<Rect> = Vec::new();
+    let mut under_more = 0usize;
     egui::MenuBar::new()
         .style(menu_bar_style)
         .config(egui::containers::menu::MenuConfig::new().style(crate::ui::menus::menu_popup_style))
         .ui(ui, |ui| {
-            let mut menu = |ui: &mut Ui, key: &str, f: &mut dyn FnMut(&mut Ui)| {
+            let menus = image_menus();
+            let gap = ui.spacing().item_spacing.x;
+            let width_id = |ui: &Ui, key: &str| ui.id().with(key).with("pixel_title_width");
+            let widths: Vec<f32> = menus
+                .iter()
+                .map(|(key, _)| {
+                    let id = width_id(ui, key);
+                    ui.ctx()
+                        .data(|d| d.get_temp::<f32>(id))
+                        .unwrap_or_else(|| crate::ui::menus::title_width(ui, &tr(key)))
+                })
+                .collect();
+            let all = widths.iter().map(|w| w + gap).sum::<f32>();
+            let room = if all > ui.available_width() {
+                ui.available_width() - crate::ui::menus::MORE_W
+            } else {
+                f32::INFINITY
+            };
+            let mut used = 0.0;
+            let mut more: Vec<(&str, fn(&mut App, &mut Ui))> = Vec::new();
+            for ((key, body), width) in menus.into_iter().zip(widths) {
+                if !more.is_empty() || used + width > room {
+                    more.push((key, body));
+                    continue;
+                }
                 let r = ui.menu_button(tr(key), |ui| {
                     ui.set_min_width(250.0);
-                    crate::ui::menus::body(ui, |ui| f(ui));
+                    crate::ui::menus::body(ui, |ui| body(app, ui));
+                });
+                let id = width_id(ui, key);
+                ui.ctx().data_mut(|d| d.insert_temp(id, r.response.rect.width()));
+                used += r.response.rect.width() + gap;
+                titles.push(r.response.rect);
+            }
+            under_more = more.len();
+            if !more.is_empty() {
+                let r = ui.menu_button(egui::RichText::new("\u{bb}"), |ui| {
+                    ui.set_min_width(250.0);
+                    crate::ui::menus::body(ui, |ui| {
+                        for (key, f) in &more {
+                            sub(ui, key, |ui| f(app, ui));
+                        }
+                    });
                 });
                 titles.push(r.response.rect);
-            };
-            menu(ui, "menu.file", &mut |ui| {
-                cmd(app, ui, PixelCmd::Finish);
-                cmd(app, ui, PixelCmd::Cancel);
-            });
-            menu(ui, "menu.edit", &mut |ui| {
-                cmd(app, ui, PixelCmd::Undo);
-                cmd(app, ui, PixelCmd::Redo);
-                sep(ui);
-                cmd(app, ui, PixelCmd::Cut);
-                cmd(app, ui, PixelCmd::Copy);
-                cmd(app, ui, PixelCmd::Paste);
-                sep(ui);
-                cmd(app, ui, PixelCmd::CopyToLayer);
-                cmd(app, ui, PixelCmd::CutToLayer);
-                cmd(app, ui, PixelCmd::PasteAsLayer);
-                sep(ui);
-                cmd(app, ui, PixelCmd::Delete);
-                cmd(app, ui, PixelCmd::Fill);
-                cmd(app, ui, PixelCmd::ContentFill);
-                // Shown only while AI features are on (#4171).
-                if app.ai_photo_shown() {
-                    let tip = app.ai_image_tip();
-                    if crate::ui::menus::item_tip(ui, "pixel.ai_edit_area", "", app.ai_photo_enabled(), tip.as_deref()) {
-                        app.open_ai_edit_area();
-                    }
-                }
-            });
-            menu(ui, "menu.view", &mut |ui| {
-                cmd(app, ui, PixelCmd::ZoomIn);
-                cmd(app, ui, PixelCmd::ZoomOut);
-                cmd(app, ui, PixelCmd::ZoomFit);
-                cmd(app, ui, PixelCmd::Zoom100);
-            });
-            menu(ui, "pixel.menu.image", &mut |ui| image_menu(app, ui));
-            menu(ui, "menu.effects.adjust", &mut |ui| adjust_menu(app, ui));
-            menu(ui, "menu.effects", &mut |ui| {
-                for (group, list) in crate::fx::groups() {
-                    if group == "menu.effects.adjust" {
-                        continue;
-                    }
-                    sub(ui, group, |ui| effect_items(app, ui, list));
-                }
-            });
-            menu(ui, "pixel.section.selection", &mut |ui| {
-                cmd(app, ui, PixelCmd::SelectAll);
-                cmd(app, ui, PixelCmd::SelectNone);
-                cmd(app, ui, PixelCmd::InvertSelection);
-                sep(ui);
-                cmd(app, ui, PixelCmd::Feather);
-                cmd(app, ui, PixelCmd::Grow);
-                cmd(app, ui, PixelCmd::Border);
-                cmd(app, ui, PixelCmd::Smooth);
-                sep(ui);
-                sub(ui, "pixel.sel.by_tone", |ui| {
-                    cmd(app, ui, PixelCmd::Shadows);
-                    cmd(app, ui, PixelCmd::Midtones);
-                    cmd(app, ui, PixelCmd::Highlights);
-                });
-                cmd(app, ui, PixelCmd::QuickMask);
-                cmd(app, ui, PixelCmd::SaveSelection);
-            });
-            menu(ui, "pixel.section.layers", &mut |ui| {
-                cmd(app, ui, PixelCmd::LayerNew);
-                cmd(app, ui, PixelCmd::LayerDuplicate);
-                cmd(app, ui, PixelCmd::LayerDelete);
-                sep(ui);
-                cmd(app, ui, PixelCmd::LayerUp);
-                cmd(app, ui, PixelCmd::LayerDown);
-                sep(ui);
-                cmd(app, ui, PixelCmd::MergeDown);
-                cmd(app, ui, PixelCmd::Flatten);
-                sep(ui);
-                // What becomes of the layers at Finish (#4112).
-                let keep = app.settings.pixel_keep_layers;
-                if check(ui, "pixel.layers.keep", "", keep) {
-                    app.settings.pixel_keep_layers = !keep;
-                    if keep {
-                        app.pixel_kept.clear();
-                    }
-                    app.settings.save();
-                }
-                let save = app.settings.pixel_save_layers;
-                if check(ui, "pixel.layers.save", "", save) {
-                    app.settings.pixel_save_layers = !save;
-                    app.settings.save();
-                }
-            });
-            menu(ui, "menu.window", &mut |ui| window_menu(app, ui));
-            menu(ui, "menu.help", &mut |ui| {
-                if item(ui, "menu.help.product_help", "F1", true) {
-                    app.open_help("bitmaps/resample-and-straighten#other");
-                }
-            });
+            }
         });
     ui.ctx().data_mut(|d| {
         d.insert_temp(
             egui::Id::new(crate::ui::menus::MENU_BAR_LAYOUT),
-            (titles, 0usize),
+            (titles, under_more),
         )
     });
+}
+
+/// The image File menu.
+fn file_menu(app: &mut App, ui: &mut Ui) {
+    cmd(app, ui, PixelCmd::Finish);
+    cmd(app, ui, PixelCmd::Cancel);
+}
+
+/// The image Edit menu.
+fn edit_menu(app: &mut App, ui: &mut Ui) {
+    cmd(app, ui, PixelCmd::Undo);
+    cmd(app, ui, PixelCmd::Redo);
+    sep(ui);
+    cmd(app, ui, PixelCmd::Cut);
+    cmd(app, ui, PixelCmd::Copy);
+    cmd(app, ui, PixelCmd::Paste);
+    sep(ui);
+    cmd(app, ui, PixelCmd::CopyToLayer);
+    cmd(app, ui, PixelCmd::CutToLayer);
+    cmd(app, ui, PixelCmd::PasteAsLayer);
+    sep(ui);
+    cmd(app, ui, PixelCmd::Delete);
+    cmd(app, ui, PixelCmd::Fill);
+    cmd(app, ui, PixelCmd::ContentFill);
+    // Shown only while AI features are on (#4171).
+    if app.ai_photo_shown() {
+        let tip = app.ai_image_tip();
+        if crate::ui::menus::item_tip(ui, "pixel.ai_edit_area", "", app.ai_photo_enabled(), tip.as_deref()) {
+            app.open_ai_edit_area();
+        }
+    }
+}
+
+/// The image View menu.
+fn view_menu(app: &mut App, ui: &mut Ui) {
+    cmd(app, ui, PixelCmd::ZoomIn);
+    cmd(app, ui, PixelCmd::ZoomOut);
+    cmd(app, ui, PixelCmd::ZoomFit);
+    cmd(app, ui, PixelCmd::Zoom100);
+}
+
+/// The image Effects menu (the adjustments have their own).
+fn effects_menu(app: &mut App, ui: &mut Ui) {
+    for (group, list) in crate::fx::groups() {
+        if group == "menu.effects.adjust" {
+            continue;
+        }
+        sub(ui, group, |ui| effect_items(app, ui, list));
+    }
+}
+
+/// The image Selection menu.
+fn selection_menu(app: &mut App, ui: &mut Ui) {
+    cmd(app, ui, PixelCmd::SelectAll);
+    cmd(app, ui, PixelCmd::SelectNone);
+    cmd(app, ui, PixelCmd::InvertSelection);
+    sep(ui);
+    cmd(app, ui, PixelCmd::Feather);
+    cmd(app, ui, PixelCmd::Grow);
+    cmd(app, ui, PixelCmd::Border);
+    cmd(app, ui, PixelCmd::Smooth);
+    sep(ui);
+    sub(ui, "pixel.sel.by_tone", |ui| {
+        cmd(app, ui, PixelCmd::Shadows);
+        cmd(app, ui, PixelCmd::Midtones);
+        cmd(app, ui, PixelCmd::Highlights);
+    });
+    cmd(app, ui, PixelCmd::QuickMask);
+    cmd(app, ui, PixelCmd::SaveSelection);
+}
+
+/// The image Layers menu.
+fn layers_menu(app: &mut App, ui: &mut Ui) {
+    cmd(app, ui, PixelCmd::LayerNew);
+    cmd(app, ui, PixelCmd::LayerDuplicate);
+    cmd(app, ui, PixelCmd::LayerDelete);
+    sep(ui);
+    cmd(app, ui, PixelCmd::LayerUp);
+    cmd(app, ui, PixelCmd::LayerDown);
+    sep(ui);
+    cmd(app, ui, PixelCmd::MergeDown);
+    cmd(app, ui, PixelCmd::Flatten);
+    sep(ui);
+    // What becomes of the layers at Finish (#4112).
+    let keep = app.settings.pixel_keep_layers;
+    if check(ui, "pixel.layers.keep", "", keep) {
+        app.settings.pixel_keep_layers = !keep;
+        if keep {
+            app.pixel_kept.clear();
+        }
+        app.settings.save();
+    }
+    let save = app.settings.pixel_save_layers;
+    if check(ui, "pixel.layers.save", "", save) {
+        app.settings.pixel_save_layers = !save;
+        app.settings.save();
+    }
+}
+
+/// The image Help menu.
+fn help_menu(app: &mut App, ui: &mut Ui) {
+    if item(ui, "menu.help.product_help", "F1", true) {
+        app.open_help("bitmaps/resample-and-straighten#other");
+    }
 }
 
 /// A command as a menu item (ticked when it is a toggle), with its
@@ -1361,6 +1431,41 @@ mod tests {
             })
             .expect("a layer");
         (app, id)
+    }
+
+    /// #5405: on a phone held upright the image menus that do not fit go
+    /// under the "More" title at the bar's end, as on the drawing's bar;
+    /// Window and Help were cut off. A wide window shows them all.
+    #[test]
+    fn image_menus_that_do_not_fit_go_under_more() {
+        let (mut app, id) = app_with_picture();
+        assert!(app.edit_bitmap_inside(id));
+        let ctx = crate::theme::ui_context();
+        let layout = |app: &mut App, width: f32| {
+            for _ in 0..3 {
+                let input = egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(width, 800.0),
+                    )),
+                    ..Default::default()
+                };
+                let mut out = ctx.run_ui(input, |ui| menu_bar(app, ui));
+                out.textures_delta.clear();
+            }
+            ctx.data(|d| {
+                d.get_temp::<(Vec<Rect>, usize)>(egui::Id::new(crate::ui::menus::MENU_BAR_LAYOUT))
+            })
+            .expect("laid out")
+        };
+        let (titles, more) = layout(&mut app, 1600.0);
+        assert_eq!((titles.len(), more), (image_menus().len(), 0));
+        let (titles, more) = layout(&mut app, 360.0);
+        assert!(more > 0, "some go under More");
+        assert_eq!(titles.len() - 1 + more, image_menus().len(), "each menu once");
+        for r in &titles {
+            assert!(r.right() <= 360.5, "{r:?} past the screen's edge");
+        }
     }
 
     #[test]

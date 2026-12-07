@@ -3453,10 +3453,10 @@ pub(crate) const MENU_MORE_KEYS: &str = "menu_bar_more_keys";
 
 /// Room kept at the end of a menu bar too short for every title, for the
 /// "More" title (»).
-const MORE_W: f32 = 28.0;
+pub(crate) const MORE_W: f32 = 28.0;
 
 /// A menu title's width on the bar before it was drawn once.
-fn title_width(ui: &Ui, label: &str) -> f32 {
+pub(crate) fn title_width(ui: &Ui, label: &str) -> f32 {
     let text = ui.fonts_mut(|f| {
         f.layout_no_wrap(
             label.to_string(),
