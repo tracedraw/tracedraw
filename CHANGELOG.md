@@ -6,6 +6,7 @@ full, row-by-row status.
 
 ## Unreleased
 
+- Print: turning off the preview beside the settings really makes the dialog narrow again; its separators and its row of buttons filled the width the window kept from before, so it stayed as wide (#5124).
 - .cdr: the drop shadow of an object scaled after the shadow was made sits as close to it as in the program that saved the file; its offset was taken at the object's size before the scale, so the shadow of a curve shrunk to a tenth lay ten times too far (#5482).
 - Tables: a drag inside a cell with the Table or the Text tool selects its characters, and a palette colour (click or right click) then goes to the selected characters instead of the cell's fill or borders (#5484).
 - Reuse pixels when panning: the edge a pan uncovered is drawn with the page's object boxes shared by its strips, so objects that cannot reach a strip, a polygon with a shadow included when neither it nor its shadow does, are passed over instead of drawn in full (#5460).
