@@ -530,10 +530,39 @@ const DROP_SHADOW_RECORD_LEN: usize = 107;
 /// Length of the newer drop shadow record (versions 23 and 24, #4301).
 const DROP_SHADOW_RECORD_LEN_NEWER: usize = 111;
 
+/// TraceDraw's perspective shadow for a drop shadow record of kind 4 in
+/// a group after its object (#5506): `turn` degrees counter-clockwise
+/// from straight up, the direction the object's far side falls in from
+/// the middle of its bottom edge (down when past 90 and under 270, the
+/// top edge then), and `reach` how far the shadow reaches across that
+/// edge, as a share of the object's height. In the one file seen, 228
+/// and 0.614 lay the shadow down and to the right of a spiral, about
+/// 0.6 of its height deep, as the program that saved it draws it.
+fn perspective_shadow(turn: f64, reach: f64) -> Option<tracedraw_core::shadow::Perspective> {
+    use tracedraw_core::shadow::{Perspective, ShadowEdge};
+    if !turn.is_finite() || !reach.is_finite() {
+        return None;
+    }
+    let angle = (90.0 + turn).rem_euclid(360.0);
+    let across = angle.to_radians().sin();
+    let edge = if across < 0.0 { ShadowEdge::Bottom } else { ShadowEdge::Top };
+    let stretch = (reach.abs() / across.abs().max(0.1)).clamp(0.0, 10.0);
+    Some(Perspective {
+        edge,
+        angle,
+        stretch,
+        fade: 0.0,
+    })
+}
+
 /// A drop shadow record read (see `Ctx::drop_shadow_record`).
 enum CdrShadow {
     Outer(tracedraw_core::document::Shadow),
     Inner(Box<tracedraw_core::live::Effect>),
+    /// A record of kind 4 (versions 23 on): an inner shadow when its
+    /// group stands before its object, a perspective shadow when it
+    /// follows it (#5506); both read, the place decides.
+    InnerOrPerspective(Box<tracedraw_core::live::Effect>, tracedraw_core::document::Shadow),
     /// A record not read (a warning says so).
     Unread,
 }
@@ -2122,6 +2151,21 @@ impl<'a> Ctx<'a> {
                     && r.b.get(r.pos + 1..r.pos + 5) == Some(&[16, 0, 0, 0]);
                 if id_follows || v >= 15 {
                     r.skip(21);
+                }
+                // A colour taken from a colour style names it next
+                // (property 0x0a: its length, then a u32 and the name in
+                // UTF-16, "ColorStyle6"; version 27, #5506). Read as the
+                // stop's position before, it made the stops and every
+                // colour after them garbage.
+                while r.b.get(r.pos) == Some(&0x0a) {
+                    let Some(len) = self.reader_at(r.b, r.pos + 1).u32() else {
+                        break;
+                    };
+                    let len = len as usize;
+                    if len > 512 || r.pos + 5 + len > r.b.len() {
+                        break;
+                    }
+                    r.skip(5 + len);
                 }
                 r.skip(5);
             }
@@ -4969,6 +5013,35 @@ impl<'a> Ctx<'a> {
         };
         let offset = tracedraw_core::geometry::Vec2::new(dx, dy);
         let blur = feather * DROP_SHADOW_FEATHER_MM;
+        if inner {
+            // The same record serves a perspective shadow (a group after
+            // its object, #5506): its direction at 40 in millionths of a
+            // degree, counter-clockwise from straight up off the object's
+            // bottom edge, and at 44 an f64, how far it reaches across that
+            // edge for the object's height.
+            let turn = f64::from(self.reader_at(rec, 40).i32()?) / 1e6;
+            let reach = self.reader_at(rec, 44).f64()?;
+            let perspective = perspective_shadow(turn, reach);
+            return Some(CdrShadow::InnerOrPerspective(
+                Box::new(tracedraw_core::live::Effect::InnerShadow {
+                    offset,
+                    color,
+                    opacity,
+                    blur,
+                    merge,
+                    spread: 0.0,
+                }),
+                tracedraw_core::document::Shadow {
+                    offset: tracedraw_core::geometry::Vec2::ZERO,
+                    opacity,
+                    blur,
+                    color,
+                    merge,
+                    perspective,
+                    ..Default::default()
+                },
+            ));
+        }
         Some(if inner {
             CdrShadow::Inner(Box::new(tracedraw_core::live::Effect::InnerShadow {
                 offset,
@@ -6006,7 +6079,7 @@ impl<'a> Ctx<'a> {
         // their linked group's number (see `crate::artistic`).
         let mut strokes: Vec<(usize, usize, u32)> = Vec::new();
         // Drop shadows found in this list, and the object of each.
-        let mut shadows: Vec<(ShadowOwner, CdrShadow)> = Vec::new();
+        let mut shadows: Vec<(ShadowOwner, CdrShadow, usize)> = Vec::new();
         for c in &list.children {
             if c.is(b"obj ") {
                 let id = ids.shape();
@@ -6220,7 +6293,12 @@ impl<'a> Ctx<'a> {
                 // the perspectives as well, after they are read.
                 let perspective = self.own_perspective_chain(c);
                 let saved = self.outer_transform;
-                if perspective.is_none() {
+                // A contour's steps carry their whole transform; the
+                // group's own places the group (#5506: a move of 39, -2 mm
+                // in a version 27 file put the step that far off its
+                // object).
+                let contour = self.contour_record(c).is_some();
+                if perspective.is_none() && !contour {
                     self.outer_transform = saved * own;
                 }
                 let before = out.len();
@@ -6257,7 +6335,7 @@ impl<'a> Ctx<'a> {
                                 None => ShadowOwner::None,
                             },
                         };
-                        shadows.push((owner, shadow));
+                        shadows.push((owner, shadow, before));
                     } else if let Some((steps, settings)) = self.blend_steps(c) {
                         let steps = self.budget_blend_steps(steps);
                         // The path a blend follows, from the link table
@@ -6295,13 +6373,14 @@ impl<'a> Ctx<'a> {
                 }
             }
         }
-        for (owner, shadow) in shadows {
+        for (owner, shadow, at) in shadows {
             let id = match owner {
                 ShadowOwner::Number(n) => self.spnd_shapes.get(&n).copied(),
                 ShadowOwner::Shape(id) => Some(id),
                 ShadowOwner::None => None,
             };
-            let Some(s) = id.and_then(|id| out.iter_mut().find(|s| s.id == id)) else {
+            let index = id.and_then(|id| out.iter().position(|s| s.id == id));
+            let Some(s) = index.and_then(|i| out.get_mut(i)) else {
                 if !matches!(shadow, CdrShadow::Unread) {
                     self.report.warn("a drop shadow whose object was not found; left out");
                 }
@@ -6326,7 +6405,12 @@ impl<'a> Ctx<'a> {
                     sh.offset = carry(sh.offset);
                     s.shadow = Some(sh);
                 }
-                CdrShadow::Inner(mut effect) => {
+                // Kind 4 in a group after its object: a perspective shadow,
+                // laid on the page from the object's edge (#5506).
+                CdrShadow::InnerOrPerspective(_, sh) if index.is_some_and(|i| i < at) => {
+                    s.shadow = Some(sh);
+                }
+                CdrShadow::Inner(mut effect) | CdrShadow::InnerOrPerspective(mut effect, _) => {
                     if let tracedraw_core::live::Effect::InnerShadow { offset, .. } = effect.as_mut() {
                         *offset = carry(*offset);
                     }
@@ -14190,6 +14274,84 @@ pub(crate) mod tests {
             "{:?}",
             rep.warnings
         );
+    }
+
+    /// A drop shadow record of kind 4 whose group FOLLOWS its object is
+    /// a perspective shadow (#5506, a version 27 save): the turn in
+    /// millionths of a degree at 40 and the reach (a share of the
+    /// object's height) as a double at 44. 228 degrees and 0.614 lay it
+    /// from the bottom edge, down and to the right, about 0.9 of the
+    /// object's height long; no flat offset is kept.
+    #[test]
+    fn a_kind_4_shadow_after_its_object_is_a_perspective_shadow() {
+        use tracedraw_core::shadow::ShadowEdge;
+        let v = 24u16;
+        let identity = [1.0, 0.0, 0.0, 0.0, 1.0, 0.0];
+        let ellipse = |x: i32, number: u32| {
+            let mut c = i32s(&[x, -100_000, x + 200_000, 100_000]);
+            c.extend_from_slice(&u32s(&[0]));
+            list(
+                b"obj ",
+                &[
+                    chunk(b"spnd", &u32s(&[number])),
+                    chunk(b"loda", &loda(OBJ_ELLIPSE, &[(ARG_COORDS, c)])),
+                    chunk(b"trfd", &trfd(v, identity)),
+                ]
+                .concat(),
+            )
+        };
+        let mut record = u32s(&[0x898, 111]);
+        record.extend_from_slice(&i32s(&[0, 0]));
+        record.extend_from_slice(&u32s(&[125, 15, 4, 0, 15, 1]));
+        record.extend_from_slice(&i32s(&[227_990_839]));
+        record.extend_from_slice(&0.6138f64.to_le_bytes());
+        record.resize(61, 0);
+        record.extend_from_slice(&[2, 0, 5, 0, 0, 0, 0, 0, 0, 0, 0, 100]);
+        record.resize(107, 0);
+        record.extend_from_slice(&u32s(&[9]));
+        record.resize(119, 0);
+        let args = vec![(3000, record), (100, u32s(&[0x23c5e88]))];
+        let group = list(
+            b"lnkg",
+            &[chunk(b"spnd", &u32s(&[9])), list(b"lgob", &chunk(b"loda", &loda(23, &args)))]
+                .concat(),
+        );
+        let mut lnkt = u32s(&[52, 1, 12, 20, 52, 0x100, 9, 7]);
+        lnkt.resize(52, 0);
+        let objects = [ellipse(-600_000, 3), ellipse(0, 7), group].concat();
+        let body = [
+            chunk(b"mcfg", &mcfg(v, 2_540_000, 2_540_000)),
+            chunk(b"lnkt", &lnkt),
+            list(b"page", &list(b"layr", &objects)),
+        ]
+        .concat();
+        let (doc, rep) = parse(&riff(b"CDRU", &body), v);
+        assert!(rep.warnings.is_empty(), "{:?}", rep.warnings);
+        let shapes = &doc.pages[0].layers[0].shapes;
+        assert_eq!(shapes.len(), 2);
+        assert!(shapes[1].shadow.is_none());
+        let s = shapes[0].shadow.as_ref().expect("a perspective shadow");
+        assert!(shapes[0].effects.is_empty(), "{:?}", shapes[0].effects);
+        assert!(s.offset.x.abs() < 1e-9 && s.offset.y.abs() < 1e-9, "{:?}", s.offset);
+        assert!((s.opacity - 0.5).abs() < 1e-9);
+        let p = s.perspective.as_ref().expect("perspective");
+        assert_eq!(p.edge, ShadowEdge::Bottom);
+        assert!((p.angle - 317.99).abs() < 0.01, "{}", p.angle);
+        assert!((p.stretch - 0.9173).abs() < 0.001, "{}", p.stretch);
+    }
+
+    /// The turn's side picks the edge: under 90 degrees from straight up
+    /// (or past 270) the far side rises and the shadow is laid from the
+    /// top edge; the stretch is the reach over how steeply it falls.
+    #[test]
+    fn perspective_shadow_turn_picks_the_edge() {
+        use tracedraw_core::shadow::ShadowEdge;
+        let p = perspective_shadow(30.0, 0.5).unwrap();
+        assert_eq!(p.edge, ShadowEdge::Top);
+        assert!((p.angle - 120.0).abs() < 1e-9);
+        assert!((p.stretch - 0.5 / 120f64.to_radians().sin()).abs() < 1e-9);
+        assert_eq!(perspective_shadow(180.0, 1.0).unwrap().edge, ShadowEdge::Bottom);
+        assert!(perspective_shadow(f64::NAN, 1.0).is_none());
     }
 
     /// A step count field holding no count a blend can have (0, or a
