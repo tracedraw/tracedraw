@@ -13789,3 +13789,4 @@ options.styles_on_text_ranges = "Styly platí pro upravované znaky a odstavce" 
 options.styles_on_text_ranges_tip = "Při úpravě textu funguje styl s textovými částmi jako znakový a odstavcový styl: znaková část jde na vybrané znaky (nebo na to, co se napíše dál u kurzoru), odstavcová část na odstavce, v nichž je kurzor nebo výběr. Zbytek textu si ponechá vzhled a text se se stylem nepropojí. Vypnuto: styl jde na celý objekt." # mt
 layer_fx.halftone_garment = "Prosvítá oděv" # mt
 layer_fx.halftone_garment_color = "Barva oděvu:" # mt
+dialog.revert_question = "Vrátit {name} k naposledy uložené verzi? Všechny změny od té doby se ztratí a Zpět je nevrátí."

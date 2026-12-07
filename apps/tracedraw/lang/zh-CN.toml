@@ -13789,3 +13789,4 @@ options.styles_on_text_ranges = "样式应用于正在编辑的字符和段落" 
 options.styles_on_text_ranges_tip = "编辑文本时，带有文本部分的样式作为字符样式和段落样式使用：字符部分应用于所选字符（或光标处接下来输入的内容），段落部分应用于光标或所选内容所在的段落。文本的其余部分保持原样，文本不会链接到该样式。关闭：样式应用于整个对象。" # mt
 layer_fx.halftone_garment = "透出衣物颜色" # mt
 layer_fx.halftone_garment_color = "衣物颜色：" # mt
+dialog.revert_question = "将 {name} 恢复到上次保存的版本？此后的所有更改都将丢失，且无法撤销。"

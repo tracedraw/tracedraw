@@ -13789,3 +13789,4 @@ options.styles_on_text_ranges = "Gaya berlaku untuk karakter dan paragraf yang s
 options.styles_on_text_ranges_tip = "Saat teks diedit, gaya dengan bagian teks bekerja sebagai gaya karakter dan paragraf: bagian karakternya ke karakter yang dipilih (atau ke yang diketik berikutnya di kursor), bagian paragrafnya ke paragraf tempat kursor atau seleksi berada. Sisa teks tetap tampilannya, dan teks tidak ditautkan ke gaya. Mati: gaya berlaku untuk seluruh objek." # mt
 layer_fx.halftone_garment = "Warna kain terlihat" # mt
 layer_fx.halftone_garment_color = "Warna kain:" # mt
+dialog.revert_question = "Kembalikan {name} ke versi terakhir yang disimpan? Semua perubahan sejak itu akan hilang, dan Urungkan tidak dapat mengembalikannya."

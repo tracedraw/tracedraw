@@ -1685,4 +1685,43 @@ mod tests {
         assert_eq!(app.revert_path(), Some(crate::files::canonical(&path)));
         let _ = std::fs::remove_dir_all(&dir);
     }
+
+    /// #5442: File > Revert asks first; No keeps the changes, Revert
+    /// drops them.
+    #[test]
+    fn revert_asks_before_dropping_the_changes() {
+        use crate::ui::dialogs::{answer_revert, Dialog};
+        let fixture = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../crates/cdr/tests/fixtures/gaussian-blur.cdr");
+        let dir = std::env::temp_dir().join(format!("td_revert_ask_{}", std::process::id()));
+        let _ = std::fs::create_dir_all(&dir);
+        let path = dir.join("drawing.cdr");
+        std::fs::copy(&fixture, &path).expect("copy");
+        let mut app = App::headless();
+        app.open_path_with_password(path.clone(), "");
+        app.new_shape(tracedraw_core::ShapeKind::Rect {
+            rect: tracedraw_core::geometry::Rect::new(0.0, 0.0, 10.0, 10.0),
+            radius: 0.0,
+            corners: None,
+        })
+        .expect("rect");
+        // The File menu's item: the question, nothing dropped yet.
+        let ctx = crate::theme::ui_context();
+        let mut ran = false;
+        let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
+            ran = crate::ui::menus::run_command(&mut app, ui.ctx(), "menu.file.revert");
+        });
+        out.textures_delta.clear();
+        assert!(ran);
+        assert!(matches!(app.dialog, Dialog::ConfirmRevert), "{:?}", app.dialog);
+        assert!(app.engine.is_dirty());
+        answer_revert(&mut app, false);
+        assert!(matches!(app.dialog, Dialog::None));
+        assert!(app.engine.is_dirty(), "No keeps the changes");
+        app.dialog = Dialog::ConfirmRevert;
+        answer_revert(&mut app, true);
+        assert!(matches!(app.dialog, Dialog::None));
+        assert!(!app.engine.is_dirty(), "Revert drops them");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

@@ -1470,6 +1470,16 @@ pub use crate::ui::font_manager::FontManagerState;
 
 pub use crate::ui::palette_editor::PaletteEditorState;
 
+/// The answer to File > Revert's question (#5442): yes reads the saved
+/// drawing again, dropping the changes; no keeps them. The question goes
+/// either way.
+pub fn answer_revert(app: &mut App, yes: bool) {
+    app.dialog = Dialog::None;
+    if yes {
+        app.revert();
+    }
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub enum Dialog {
     None,
@@ -1687,6 +1697,9 @@ pub enum Dialog {
     /// Reset every preference to the defaults? (F8 while TraceDraw
     /// starts, Options > Global.)
     ConfirmResetSettings,
+    /// File > Revert asks first: it drops every change since the drawing
+    /// was saved, and Undo cannot bring them back (#5442).
+    ConfirmRevert,
     /// TraceDraw stopped responding (this run, or the last one, which was
     /// ended) or the last run ended with an error: send the report?
     /// (hang_watch.rs)
@@ -3722,6 +3735,22 @@ pub fn show(app: &mut App, ctx: &Context) {
                     }
                 }
                 Some(_) => close = true,
+                None => {}
+            }
+        }
+        Dialog::ConfirmRevert => {
+            let text = trf("dialog.revert_question", &[("name", &app.document_name())]);
+            let (revert, cancel) = (tr("menu.file.revert"), tr("dialog.cancel"));
+            match crate::ui::chrome::message_box(
+                ctx,
+                crate::ui::chrome::MessageIcon::Question,
+                &text,
+                &[&revert, &cancel],
+            ) {
+                Some(pick) => {
+                    answer_revert(app, pick == 0);
+                    return;
+                }
                 None => {}
             }
         }
@@ -11240,6 +11269,7 @@ pub(crate) mod tests {
                 reason: "content/riffData.cdr: Invalid checksum".into(),
             },
             Dialog::ConfirmResetSettings,
+            Dialog::ConfirmRevert,
             Dialog::Updates,
             Dialog::Benchmark,
             Dialog::Plugins,

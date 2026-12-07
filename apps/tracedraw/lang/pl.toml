@@ -13789,3 +13789,4 @@ options.styles_on_text_ranges = "Style dotyczą edytowanych znaków i akapitów"
 options.styles_on_text_ranges_tip = "Podczas edycji tekstu styl z częściami tekstowymi działa jak styl znakowy i akapitowy: część znakowa trafia do zaznaczonych znaków (lub do tego, co zostanie wpisane przy kursorze), część akapitowa do akapitów, w których jest kursor lub zaznaczenie. Reszta tekstu zachowuje wygląd, a tekst nie zostaje połączony ze stylem. Wyłączone: styl trafia do całego obiektu." # mt
 layer_fx.halftone_garment = "Widać kolor odzieży" # mt
 layer_fx.halftone_garment_color = "Kolor odzieży:" # mt
+dialog.revert_question = "Przywrócić {name} do ostatnio zapisanej wersji? Wszystkie zmiany od tego czasu zostaną utracone i Cofnij ich nie przywróci."

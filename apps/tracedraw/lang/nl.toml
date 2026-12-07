@@ -13789,3 +13789,4 @@ options.styles_on_text_ranges = "Stijlen gelden voor de tekens en alinea's die b
 options.styles_on_text_ranges_tip = "Terwijl een tekst bewerkt wordt, werkt een stijl met tekstdelen als teken- en alineastijl: het tekendeel gaat naar de geselecteerde tekens (of naar wat daarna bij de cursor getypt wordt), het alineadeel naar de alinea's waarin de cursor of de selectie staat. De rest van de tekst houdt zijn uiterlijk, en de tekst wordt niet aan de stijl gekoppeld. Uit: de stijl gaat naar het hele object." # mt
 layer_fx.halftone_garment = "Kledingstuk schijnt door" # mt
 layer_fx.halftone_garment_color = "Kleur van het kledingstuk:" # mt
+dialog.revert_question = "{name} terugzetten naar de laatst opgeslagen versie? Alle wijzigingen sindsdien gaan verloren en Ongedaan maken kan ze niet terughalen."

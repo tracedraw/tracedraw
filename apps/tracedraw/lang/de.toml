@@ -13789,3 +13789,4 @@ options.styles_on_text_ranges = "Stile gelten für die bearbeiteten Zeichen und 
 options.styles_on_text_ranges_tip = "Während ein Text bearbeitet wird, wirkt ein Stil mit Textteilen als Zeichen- und Absatzstil: sein Zeichenteil geht an die markierten Zeichen (oder an das, was an der Einfügemarke als Nächstes getippt wird), sein Absatzteil an die Absätze, in denen Einfügemarke oder Markierung stehen. Der übrige Text behält sein Aussehen, und der Text wird nicht mit dem Stil verknüpft. Aus: Der Stil geht an das ganze Objekt." # mt
 layer_fx.halftone_garment = "Textil scheint durch" # mt
 layer_fx.halftone_garment_color = "Textilfarbe:" # mt
+dialog.revert_question = "{name} auf die zuletzt gespeicherte Fassung zurücksetzen? Alle Änderungen seitdem gehen verloren und lassen sich nicht rückgängig machen."

@@ -13789,3 +13789,4 @@ options.styles_on_text_ranges = "Estilos se aplicam aos caracteres e parágrafos
 options.styles_on_text_ranges_tip = "Enquanto um texto é editado, um estilo com partes de texto funciona como estilo de caractere e de parágrafo: a parte de caractere vai para os caracteres selecionados (ou para o que for digitado a seguir no cursor), a parte de parágrafo para os parágrafos onde estão o cursor ou a seleção. O resto do texto mantém a aparência, e o texto não fica vinculado ao estilo. Desligado: o estilo vai para o objeto inteiro." # mt
 layer_fx.halftone_garment = "Cor da peça aparece" # mt
 layer_fx.halftone_garment_color = "Cor da peça:" # mt
+dialog.revert_question = "Reverter {name} para a última versão salva? Todas as alterações desde então serão perdidas, e Desfazer não poderá recuperá-las."

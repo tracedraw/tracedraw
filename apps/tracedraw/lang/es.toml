@@ -13789,3 +13789,4 @@ options.styles_on_text_ranges = "Los estilos se aplican a los caracteres y párr
 options.styles_on_text_ranges_tip = "Mientras se edita un texto, un estilo con partes de texto funciona como estilo de carácter y de párrafo: su parte de carácter va a los caracteres seleccionados (o a lo que se escriba a continuación en el cursor), su parte de párrafo a los párrafos donde están el cursor o la selección. El resto del texto conserva su aspecto y el texto no queda vinculado al estilo. Desactivado: el estilo va al objeto entero." # mt
 layer_fx.halftone_garment = "Se ve la prenda" # mt
 layer_fx.halftone_garment_color = "Color de la prenda:" # mt
+dialog.revert_question = "¿Volver {name} a la última versión guardada? Se perderán todos los cambios desde entonces y Deshacer no podrá recuperarlos."

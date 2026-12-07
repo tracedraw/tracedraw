@@ -13782,3 +13782,4 @@ options.styles_on_text_ranges = "Stiloj aplikiĝas al la redaktataj signoj kaj a
 options.styles_on_text_ranges_tip = "Dum teksto estas redaktata, stilo kun tekstaj partoj funkcias kiel signa kaj alinea stilo: ĝia signa parto iras al la elektitaj signoj (aŭ al tio, kio poste tajpiĝos ĉe la kursoro), ĝia alinea parto al la alineoj, kie estas la kursoro aŭ la elekto. La resto de la teksto gardas sian aspekton, kaj la teksto ne ligiĝas al la stilo. Malŝaltite: la stilo iras al la tuta objekto." # mt
 layer_fx.halftone_garment = "La vesto travideblas" # mt
 layer_fx.halftone_garment_color = "Koloro de la vesto:" # mt
+dialog.revert_question = "Ĉu reiri al la laste konservita versio de {name}? Ĉiuj ŝanĝoj ekde tiam perdiĝos, kaj Malfari ne povas revenigi ilin."

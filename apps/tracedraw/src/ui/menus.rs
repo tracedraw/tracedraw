@@ -3853,7 +3853,9 @@ fn file_menu(app: &mut App, ui: &mut Ui) {
         "",
         app.revert_path().is_some() && app.engine.is_dirty(),
     ) {
-        app.revert();
+        // It drops every change since the save, which Undo cannot
+        // bring back: asked first (#5442).
+        app.dialog = crate::ui::dialogs::Dialog::ConfirmRevert;
     }
     sep(ui);
     todo_sub(ui, "menu.file.acquire_image");

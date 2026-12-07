@@ -87,7 +87,7 @@ pub fn dialog_topic(d: &Dialog, options: OptionsPage) -> &'static str {
         Dialog::NameSymbol { .. } => "objects/symbols",
         Dialog::NudgeDistance { .. } => "pages-layout/document-options#rulers",
         Dialog::DocumentProperties(_) => "pages-layout/document-properties",
-        Dialog::ConfirmClose => "get-started/open-and-save#closing",
+        Dialog::ConfirmClose | Dialog::ConfirmRevert => "get-started/open-and-save#closing",
         Dialog::ConfirmResetSettings => "customize/reset-settings",
         #[cfg(not(target_arch = "wasm32"))]
         Dialog::ProblemReport(_) => "welcome/about-and-updates#problem-reports",
@@ -510,6 +510,7 @@ mod tests {
                 reason: "content/riffData.cdr: Invalid checksum".into(),
             },
             Dialog::ConfirmResetSettings,
+            Dialog::ConfirmRevert,
             Dialog::Updates,
             Dialog::Benchmark,
             Dialog::SizesAreas(Default::default()),

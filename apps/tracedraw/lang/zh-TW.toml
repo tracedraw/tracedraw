@@ -13789,3 +13789,4 @@ options.styles_on_text_ranges = "樣式套用於正在編輯的字元和段落" 
 options.styles_on_text_ranges_tip = "編輯文字時，帶有文字部分的樣式作為字元樣式和段落樣式使用：字元部分套用於所選字元（或游標處接下來輸入的內容），段落部分套用於游標或所選內容所在的段落。文字的其餘部分保持原樣，文字不會連結到該樣式。關閉：樣式套用於整個物件。" # mt
 layer_fx.halftone_garment = "透出衣物顏色" # mt
 layer_fx.halftone_garment_color = "衣物顏色：" # mt
+dialog.revert_question = "將 {name} 還原到上次儲存的版本？此後的所有變更都會遺失，且無法復原。"

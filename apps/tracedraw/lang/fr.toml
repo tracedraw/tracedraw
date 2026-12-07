@@ -13789,3 +13789,4 @@ options.styles_on_text_ranges = "Les styles s'appliquent aux caractères et para
 options.styles_on_text_ranges_tip = "Pendant l'édition d'un texte, un style avec des parties texte agit comme style de caractère et de paragraphe : sa partie caractère va aux caractères sélectionnés (ou à ce qui sera tapé au curseur), sa partie paragraphe aux paragraphes où se trouvent le curseur ou la sélection. Le reste du texte garde son aspect, et le texte n'est pas lié au style. Désactivé : le style va à l'objet entier." # mt
 layer_fx.halftone_garment = "Le vêtement transparaît" # mt
 layer_fx.halftone_garment_color = "Couleur du vêtement :" # mt
+dialog.revert_question = "Rétablir {name} à sa dernière version enregistrée ? Toutes les modifications depuis seront perdues, et Annuler ne pourra pas les rétablir."

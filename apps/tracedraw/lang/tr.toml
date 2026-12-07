@@ -13789,3 +13789,4 @@ options.styles_on_text_ranges = "Stiller düzenlenen karakterlere ve paragraflar
 options.styles_on_text_ranges_tip = "Bir metin düzenlenirken metin bölümleri olan bir stil, karakter ve paragraf stili gibi çalışır: karakter bölümü seçili karakterlere (ya da imleçte sonra yazılacaklara), paragraf bölümü imlecin veya seçimin bulunduğu paragraflara gider. Metnin geri kalanı görünümünü korur ve metin stile bağlanmaz. Kapalı: stil tüm nesneye uygulanır." # mt
 layer_fx.halftone_garment = "Kumaş görünür" # mt
 layer_fx.halftone_garment_color = "Kumaş rengi:" # mt
+dialog.revert_question = "{name} son kaydedilen sürümüne döndürülsün mü? O zamandan beri yapılan tüm değişiklikler kaybolur ve Geri Al bunları geri getiremez."

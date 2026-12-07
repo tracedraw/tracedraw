@@ -13789,3 +13789,4 @@ options.styles_on_text_ranges = "Gli stili si applicano ai caratteri e ai paragr
 options.styles_on_text_ranges_tip = "Mentre si modifica un testo, uno stile con parti di testo funziona come stile di carattere e di paragrafo: la parte carattere va ai caratteri selezionati (o a ciò che si digita dopo al cursore), la parte paragrafo ai paragrafi in cui si trovano il cursore o la selezione. Il resto del testo mantiene il suo aspetto e il testo non viene collegato allo stile. Spento: lo stile va all'intero oggetto." # mt
 layer_fx.halftone_garment = "Si vede il capo" # mt
 layer_fx.halftone_garment_color = "Colore del capo:" # mt
+dialog.revert_question = "Ripristinare {name} all'ultima versione salvata? Tutte le modifiche successive andranno perse e Annulla non potrà recuperarle."
