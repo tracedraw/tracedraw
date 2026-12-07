@@ -6,6 +6,7 @@ full, row-by-row status.
 
 ## Unreleased
 
+- Trace Bitmap: a picture that is an enlarged copy of a smaller one (a logo saved small and blown up, as blocks of pixels or smoothly) is traced at the size it was drawn at and the curves put back over it, so round edges come out as a few smooth curves instead of steps, specks or a row of small bumps (#4590).
 - Pick tool: Options > Nodes and Handles > "Selection handles turn with a turned object" puts the handles of one turned object on its own turned box, so a side handle changes its width or height along its own axes without slanting it, and a corner scales it on that box; off at first (#4535).
 - Text: Options > Text > Paragraph Text > "Styles apply to the characters and paragraphs being edited" makes a style with text parts, given while a text is being edited, work as a character and paragraph style: its character part goes to the selected characters, its paragraph part to the paragraphs at the caret, without linking the text; off at first (#5050).
 - Halftone effect: a new colour mode, "Garment shows through", for prints on garments of any colour (DTF, sublimation): each dot keeps the picture's colour and is as large as that colour is far from the garment colour chosen, so where the picture matches the garment no ink is printed and the garment shows (#4562).

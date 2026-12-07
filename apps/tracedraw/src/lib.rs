@@ -360,6 +360,7 @@ mod trace_fine;
 mod trace_fit;
 mod trace_fonts;
 mod trace_job;
+mod trace_native;
 mod trace_preview;
 mod trace_progress;
 mod trace_shapes;
