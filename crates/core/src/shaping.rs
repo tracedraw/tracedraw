@@ -2089,6 +2089,24 @@ fn simplify_points(points: &[Point], tol: f64) -> Vec<Point> {
 /// sweeps, each vertex the nib itself; the union of them is the outline
 /// (open subpaths get nib-shaped ends). `stretch` 1 is the round pen.
 pub fn calligraphic_band(path: &BezPath, width: f64, stretch: f64, nib_angle_deg: f64) -> BezPath {
+    calligraphic_band_capped(path, width, stretch, nib_angle_deg, crate::style::LineCap::Round)
+}
+
+/// [`calligraphic_band`] with the outline's line caps at the ends of open
+/// subpaths: round ones are the nib itself; butt ones end flat where the
+/// nib's edge passes the end point, and square ones as far again as the
+/// nib reaches along the line. A nib stretched along a line ended in
+/// points that ran past it by half the nib's width, whatever the caps
+/// (#5427: lines of a file, butt-ended there, came out longer and
+/// pointed).
+pub fn calligraphic_band_capped(
+    path: &BezPath,
+    width: f64,
+    stretch: f64,
+    nib_angle_deg: f64,
+    cap: crate::style::LineCap,
+) -> BezPath {
+    use crate::style::LineCap;
     if width <= 0.0 {
         return BezPath::new();
     }
@@ -2098,28 +2116,7 @@ pub fn calligraphic_band(path: &BezPath, width: f64, stretch: f64, nib_angle_deg
     let e1 = [ang.cos(), ang.sin()];
     let e2 = [-ang.sin(), ang.cos()];
     // Polylines of every subpath, closed ones with the first point repeated.
-    let mut lines: Vec<Vec<Point>> = Vec::new();
-    let mut cur: Vec<Point> = Vec::new();
-    kurbo::flatten(path.elements().iter().copied(), 0.05, &mut |el| match el {
-        PathEl::MoveTo(p) => {
-            if cur.len() >= 2 {
-                lines.push(std::mem::take(&mut cur));
-            } else {
-                cur.clear();
-            }
-            cur.push(p);
-        }
-        PathEl::LineTo(p) => cur.push(p),
-        PathEl::ClosePath => {
-            if let Some(f) = cur.first().copied() {
-                cur.push(f);
-            }
-        }
-        _ => {}
-    });
-    if !cur.is_empty() {
-        lines.push(cur);
-    }
+    let lines = polylines(path, 0.05);
     let ellipse = |c: Point| -> Vec<[f64; 2]> {
         (0..48)
             .map(|i| {
@@ -2129,10 +2126,20 @@ pub fn calligraphic_band(path: &BezPath, width: f64, stretch: f64, nib_angle_deg
             })
             .collect()
     };
+    // Half the nib's reach along the unit direction `u`.
+    let reach = |u: [f64; 2]| -> f64 {
+        let (u1, u2) = (u[0] * e1[0] + u[1] * e1[1], u[0] * e2[0] + u[1] * e2[1]);
+        ((a * u1).powi(2) + (b * u2).powi(2)).sqrt()
+    };
+    let flat = cap != LineCap::Round;
     let mut polys: Vec<Vec<[f64; 2]>> = Vec::new();
-    for line in &lines {
+    for (line, closed) in &lines {
+        let last = line.len().saturating_sub(1);
         for (i, p) in line.iter().enumerate() {
-            polys.push(ellipse(*p));
+            let end = !*closed && (i == 0 || i == last);
+            if !(flat && end) {
+                polys.push(ellipse(*p));
+            }
             let Some(q) = line.get(i + 1) else {
                 continue;
             };
@@ -2158,6 +2165,18 @@ pub fn calligraphic_band(path: &BezPath, width: f64, stretch: f64, nib_angle_deg
                 (a * a * ne1 * e1[0] + b * b * ne2 * e2[0]) / h,
                 (a * a * ne1 * e1[1] + b * b * ne2 * e2[1]) / h,
             ];
+            // Square caps carry the open ends on by the nib's reach.
+            let (mut p, mut q) = (*p, *q);
+            if cap == LineCap::Square && !*closed {
+                let u = [d.x / len, d.y / len];
+                let r = reach(u);
+                if i == 0 {
+                    p -= Vec2::new(u[0] * r, u[1] * r);
+                }
+                if i + 1 == last {
+                    q += Vec2::new(u[0] * r, u[1] * r);
+                }
+            }
             polys.push(vec![
                 [p.x + o[0], p.y + o[1]],
                 [q.x + o[0], q.y + o[1]],
@@ -3107,11 +3126,12 @@ fn outline_band_uncached(
     }
     let hair = stroke.width <= Stroke::HAIRLINE + 1e-9;
     if stroke.stretch < 0.999 && !hair {
-        return Some(calligraphic_band(
+        return Some(calligraphic_band_capped(
             path,
             stroke.width * scale,
             stroke.stretch,
             stroke.nib_angle,
+            stroke.cap,
         ));
     }
     if hair || !stroke.width.is_finite() {
@@ -5417,6 +5437,33 @@ mod tests {
                 assert!(band.contains(q), "{q:?} of the nib at {c:?}");
             }
         }
+    }
+
+    #[test]
+    fn calligraphic_band_ends_flat_for_butt_caps_and_further_for_square_ones() {
+        use super::calligraphic_band_capped;
+        use crate::geometry::{BezPath, Point, Shape as _};
+        use crate::style::LineCap;
+        // A nib 5 mm wide along the line, 0.6 mm across it (#5427).
+        let mut line = BezPath::new();
+        line.move_to(Point::new(0.0, 0.0));
+        line.line_to(Point::new(100.0, 0.0));
+        let band = |cap| calligraphic_band_capped(&line, 5.0, 0.12, 0.0, cap).bounding_box();
+        let butt = band(LineCap::Butt);
+        assert!(butt.x0.abs() < 1e-6 && (butt.x1 - 100.0).abs() < 1e-6, "{butt:?}");
+        assert!((butt.height() - 0.6).abs() < 0.01, "{butt:?}");
+        let square = band(LineCap::Square);
+        assert!((square.x0 + 2.5).abs() < 1e-6 && (square.x1 - 102.5).abs() < 1e-6, "{square:?}");
+        let round = band(LineCap::Round);
+        assert!((round.x0 + 2.5).abs() < 0.01 && (round.x1 - 102.5).abs() < 0.01, "{round:?}");
+        // A closed path has no ends to cap.
+        let mut ring = BezPath::new();
+        ring.move_to(Point::new(0.0, 0.0));
+        ring.line_to(Point::new(10.0, 0.0));
+        ring.line_to(Point::new(10.0, 10.0));
+        ring.close_path();
+        let closed = calligraphic_band_capped(&ring, 2.0, 0.5, 0.0, LineCap::Butt).bounding_box();
+        assert!((closed.x0 + 1.0).abs() < 0.01, "{closed:?}");
     }
 
     #[test]

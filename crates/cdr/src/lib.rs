@@ -91,6 +91,117 @@ pub(crate) fn turn_fountain(
     f.angle = angle;
 }
 
+/// Files give a calligraphic nib's angle as the way its narrow side
+/// (`width * stretch`) points: at 0 degrees a stretched nib draws
+/// horizontal lines at the full width and vertical ones thin (#5427).
+/// TraceDraw's `nib_angle` is the way its full width points, a quarter
+/// turn on. Kept within (-90, 90], as a nib is the same turned half way.
+pub(crate) fn nib_angle_from_file(file_deg: f64) -> f64 {
+    half_turn_angle(file_deg + 90.0)
+}
+
+/// The inverse of [`nib_angle_from_file`], for writing.
+pub(crate) fn nib_angle_to_file(nib_deg: f64) -> f64 {
+    half_turn_angle(nib_deg - 90.0)
+}
+
+/// [`nib_angle_from_file`] for a nib of `stretch` (0 to 1): a round one
+/// keeps the angle the file gives it, as files of round pens hold 0.
+pub(crate) fn nib_angle_read(file_deg: f64, stretch: f64) -> f64 {
+    if stretch >= 0.999 {
+        file_deg
+    } else {
+        nib_angle_from_file(file_deg)
+    }
+}
+
+/// [`nib_angle_to_file`] for a nib of `stretch`, round ones as they are.
+pub(crate) fn nib_angle_write(nib_deg: f64, stretch: f64) -> f64 {
+    if stretch >= 0.999 {
+        nib_deg
+    } else {
+        nib_angle_to_file(nib_deg)
+    }
+}
+
+fn half_turn_angle(deg: f64) -> f64 {
+    if !deg.is_finite() {
+        return 0.0;
+    }
+    let mut a = deg.rem_euclid(180.0);
+    if a > 90.0 {
+        a -= 180.0;
+    }
+    a
+}
+
+/// A calligraphic nib (full `width` along `angle_deg`, `width * stretch`
+/// across it) put through the linear part of `m`: the width, stretch and
+/// angle of the ellipse that comes out.
+fn nib_through(width: f64, stretch: f64, angle_deg: f64, m: [f64; 4]) -> (f64, f64, f64) {
+    let (a, b) = (width / 2.0, width / 2.0 * stretch);
+    let (s, c) = angle_deg.to_radians().sin_cos();
+    // E = R(angle) diag(a, b); N = m E (m = [m0 m2; m1 m3]).
+    let e = [c * a, s * a, -s * b, c * b];
+    let n = [
+        m[0] * e[0] + m[2] * e[1],
+        m[1] * e[0] + m[3] * e[1],
+        m[0] * e[2] + m[2] * e[3],
+        m[1] * e[2] + m[3] * e[3],
+    ];
+    // N Nᵀ: its eigenvalues are the squared half axes.
+    let sxx = n[0] * n[0] + n[2] * n[2];
+    let syy = n[1] * n[1] + n[3] * n[3];
+    let sxy = n[0] * n[1] + n[2] * n[3];
+    let mean = (sxx + syy) / 2.0;
+    let r = (((sxx - syy) / 2.0).powi(2) + sxy * sxy).sqrt();
+    let big = (mean + r).max(0.0).sqrt();
+    let small = (mean - r).max(0.0).sqrt();
+    let angle = 0.5 * (2.0 * sxy).atan2(sxx - syy);
+    if !(big.is_finite() && big > 1e-12) {
+        return (width, stretch, angle_deg);
+    }
+    (
+        2.0 * big,
+        (small / big).clamp(0.01, 1.0),
+        half_turn_angle(angle.to_degrees()),
+    )
+}
+
+/// A calligraphic outline that scales with its object: files draw the
+/// nib through the object's matrix, stretch and all (#5427: a 0.6 mm nib
+/// at 35 % on a line stretched 24.8 times along its length is a 0.6 mm
+/// thick line with flat ends, not one with ends 5 mm long), while
+/// TraceDraw scales the nib by the matrix's mean scale only. Read: the
+/// nib as the matrix makes it, over that mean scale.
+pub(crate) fn nib_on_page(s: &mut tracedraw_core::Stroke, t: tracedraw_core::Affine) {
+    let [a, b, c, d, ..] = t.as_coeffs();
+    let k = (a * d - b * c).abs().sqrt();
+    if !s.scale_with_object || s.stretch >= 0.999 || !(k.is_finite() && k > 1e-9) {
+        return;
+    }
+    let (w, st, ang) = nib_through(s.width, s.stretch, s.nib_angle, [a, b, c, d]);
+    s.width = w / k;
+    s.stretch = st;
+    s.nib_angle = ang;
+}
+
+/// The inverse of [`nib_on_page`], for writing: the nib that the
+/// object's matrix turns into the one TraceDraw draws.
+pub(crate) fn nib_in_object(s: &mut tracedraw_core::Stroke, t: tracedraw_core::Affine) {
+    let [a, b, c, d, ..] = t.as_coeffs();
+    let det = a * d - b * c;
+    let k = det.abs().sqrt();
+    if !s.scale_with_object || s.stretch >= 0.999 || !(k.is_finite() && k > 1e-9) {
+        return;
+    }
+    let inv = [d / det, -b / det, -c / det, a / det];
+    let (w, st, ang) = nib_through(s.width * k, s.stretch, s.nib_angle, inv);
+    s.width = w;
+    s.stretch = st;
+    s.nib_angle = ang;
+}
+
 /// Read a `.cdr` file into a document. The report lists what was skipped.
 pub fn open(path: impl AsRef<Path>) -> Result<(tracedraw_core::Document, ParseReport)> {
     let bytes = std::fs::read(path.as_ref())?;
@@ -286,4 +397,56 @@ pub fn open_bytes_keeping(
     let kept = raw::collect(&root, riff, version, &parse::known());
     doc_report.1.unknown = kept.summary();
     Ok((doc_report.0, doc_report.1, kept))
+}
+
+#[cfg(test)]
+mod nib_tests {
+    use tracedraw_core::{Affine, Color, Stroke};
+
+    #[test]
+    fn a_files_nib_angle_names_its_narrow_side() {
+        assert_eq!(super::nib_angle_from_file(0.0), 90.0);
+        assert_eq!(super::nib_angle_from_file(-90.0), 0.0);
+        assert_eq!(super::nib_angle_from_file(30.0), -60.0);
+        for a in [-89.0, -45.0, 0.0, 12.5, 90.0] {
+            let back = super::nib_angle_to_file(super::nib_angle_from_file(a));
+            assert!((back - a).abs() < 1e-9 || (back - a).abs() > 179.9, "{a} {back}");
+        }
+    }
+
+    /// The red lines of #5427: a 0.6 mm nib at 35 %, its narrow side
+    /// across, on a line stretched 24.8 times along its length, mirrored.
+    #[test]
+    fn a_nib_that_scales_with_its_object_goes_through_the_whole_matrix() {
+        let mut s = Stroke::new(Color::BLACK, 0.6);
+        s.stretch = 0.35;
+        s.nib_angle = super::nib_angle_from_file(0.0);
+        s.scale_with_object = true;
+        let t = Affine::new([-24.8234405402312, 0.0, 0.0, 1.0, 5.0, 7.0]);
+        let file = s.clone();
+        super::nib_on_page(&mut s, t);
+        let k = 24.8234405402312f64.sqrt();
+        // On the page: 0.21 x 24.8 = 5.2 mm along the line, 0.6 mm across.
+        let (major, minor) = (s.width * k, s.width * k * s.stretch);
+        assert!((major - 0.21 * 24.8234405402312).abs() < 1e-6, "{s:?}");
+        assert!((minor - 0.6).abs() < 1e-6, "{s:?}");
+        assert!(s.nib_angle.abs() < 1e-6, "{s:?}");
+        // Written back, the file's nib again.
+        super::nib_in_object(&mut s, t);
+        assert!((s.width - file.width).abs() < 1e-9, "{s:?}");
+        assert!((s.stretch - file.stretch).abs() < 1e-9, "{s:?}");
+        assert!((s.nib_angle - file.nib_angle).abs() < 1e-6, "{s:?}");
+        // A round pen, or one that keeps its size, is left as it is.
+        let mut round = Stroke::new(Color::BLACK, 0.6);
+        round.scale_with_object = true;
+        super::nib_on_page(&mut round, t);
+        assert_eq!(round.width, 0.6);
+        let mut fixed = file.clone();
+        fixed.scale_with_object = false;
+        let kept = fixed.clone();
+        super::nib_on_page(&mut fixed, t);
+        assert_eq!(fixed, kept);
+        assert_eq!(super::nib_angle_read(30.0, 1.0), 30.0);
+        assert_eq!(super::nib_angle_write(30.0, 1.0), 30.0);
+    }
 }

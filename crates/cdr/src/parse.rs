@@ -3207,7 +3207,7 @@ impl<'a> Ctx<'a> {
             };
             s.dash = dash;
             s.stretch = (stretch as f64 / 100.0).clamp(0.01, 1.0);
-            s.nib_angle = nib_angle;
+            s.nib_angle = crate::nib_angle_read(nib_angle, s.stretch);
             s.scale_with_object = line_type & 0x20 != 0;
             s.behind_fill = line_type & 0x10 != 0;
             s.start_arrow = self.marker_preset(markers.0, id);
@@ -4479,7 +4479,7 @@ impl<'a> Ctx<'a> {
             Stroke::hairline(color)
         };
         s.stretch = (stretch as f64 / 100.0).clamp(0.01, 1.0);
-        s.nib_angle = angle;
+        s.nib_angle = crate::nib_angle_read(angle, s.stretch);
         // Line caps at 32 and joins at 33 (0 butt or mitre, 1 round,
         // 2 square or bevel), then the start and end arrowhead ids (u32 at
         // 34 and 38, ids of the file's `arrw` chunks).
@@ -5557,6 +5557,11 @@ impl<'a> Ctx<'a> {
             apply_stop_opacity(f, &alphas);
         }
         shape.stroke = stroke;
+        // A calligraphic nib that scales with the object goes through the
+        // object's matrix, stretch and all (#5427).
+        if let Some(st) = shape.stroke.as_mut() {
+            crate::nib_on_page(st, shape.transform);
+        }
         // A drawn embedded object's objects carry their own colours.
         if matches!(shape.kind, ShapeKind::Group { .. }) {
             shape.fill = Fill::None;
@@ -11287,7 +11292,9 @@ pub(crate) mod tests {
         assert_eq!(s.join, LineJoin::Bevel);
         assert_eq!(s.dash, vec![3.0, 1.0, 1.0, 1.0]);
         assert!((s.stretch - 0.5).abs() < 1e-9);
-        assert!((s.nib_angle - 30.0).abs() < 1e-9);
+        // 30 degrees for the narrow side: the full width points at 120,
+        // the same as -60 (#5427).
+        assert!((s.nib_angle + 60.0).abs() < 1e-9);
         assert!(s.scale_with_object);
     }
 

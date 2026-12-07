@@ -2158,7 +2158,7 @@ fn outl(v: Ver, id: u32, s: Option<&Stroke>) -> Vec<u8> {
                 join,
                 width,
                 (s.stretch.clamp(0.01, 1.0) * 100.0).round() as u16,
-                (s.nib_angle * 1_000_000.0).round() as i32,
+                (crate::nib_angle_write(s.nib_angle, s.stretch) * 1_000_000.0).round() as i32,
                 s.color,
                 dash,
             )
@@ -6092,7 +6092,13 @@ impl<'a> Writer<'a> {
             _ => fill.clone(),
         };
         let fill_id = self.fill_id(&record_fill);
-        let outline_id = self.outline_id(s.stroke.as_ref());
+        // A calligraphic nib that scales with the object as the file holds
+        // it: before the object's matrix (#5427).
+        let record_stroke = s.stroke.clone().map(|mut st| {
+            crate::nib_in_object(&mut st, transform);
+            st
+        });
+        let outline_id = self.outline_id(record_stroke.as_ref());
         let id = self.next_object;
         self.next_object += 1;
         // An object with a transparency record has a `ttil` beside its
