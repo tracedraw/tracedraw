@@ -400,8 +400,10 @@ pub fn toolbox_window_id() -> egui::Id {
 pub const EDGE_ZONE: f32 = 56.0;
 
 /// The most rows the docked property bar wraps to (#4566); a bar longer
-/// than that slides on one row.
-pub const PROPERTY_MAX_ROWS: u8 = 3;
+/// than that slides on one row. Four: a text fitted to a path, with its
+/// path fields before the text fields, took four rows in a window 1100
+/// pixels wide and slid instead of wrapping (#5402).
+pub const PROPERTY_MAX_ROWS: u8 = 4;
 
 thread_local! {
     /// The rows the docked property bar took when it was last drawn: its
@@ -2773,6 +2775,62 @@ mod tests {
         }
         assert!(property_rows() >= 2);
         assert!(right <= width + 0.5, "an item reaches {right}");
+    }
+
+    /// #5402: a text fitted to a path, picked with the wrapping bar
+    /// on, wraps the property bar and keeps every item in the window.
+    #[test]
+    fn a_fitted_text_wraps_the_property_bar_in_the_window() {
+        tracedraw_text::install();
+        let mut app = App::headless();
+        app.show_welcome = false;
+        app.settings.autocorrect.enabled = false;
+        app.settings.bars.property_scroll = false;
+        let e = app
+            .new_shape(tracedraw_core::document::ShapeKind::Ellipse {
+                rect: tracedraw_core::geometry::Rect::new(40.0, 100.0, 140.0, 160.0),
+                arc: None,
+            })
+            .expect("ellipse");
+        app.start_text(tracedraw_core::geometry::Point::new(10.0, 20.0), None);
+        app.text_insert("Curve");
+        app.finish_text();
+        let t = app.selection[0];
+        app.selection = vec![t, e];
+        app.fit_text_to_path();
+        app.selection = vec![t];
+        assert!(app.fitted_text().is_some());
+        for width in [1100.0f32, 1366.0, 1600.0] {
+            let ctx = crate::theme::ui_context();
+            let mut right = 0.0f32;
+            for _ in 0..5 {
+                let input = egui::RawInput {
+                    screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(width, 900.0))),
+                    ..Default::default()
+                };
+                let mut out = ctx.run_ui(input, |ui| crate::ui::root(&mut app, ui));
+                out.textures_delta.clear();
+                let band = app
+                    .bar_rows
+                    .iter()
+                    .flat_map(|r| r.slots.iter())
+                    .find(|(bar, _)| *bar == Bar::Property)
+                    .map(|(_, rect)| *rect)
+                    .expect("the property bar");
+                right = out
+                    .shapes
+                    .iter()
+                    .filter(|c| c.clip_rect.intersects(band))
+                    .map(|c| c.shape.visual_bounding_rect())
+                    .filter(|r| {
+                        r.is_positive() && r.center().y > band.top() && r.center().y < band.bottom()
+                    })
+                    .map(|r| r.right())
+                    .fold(0.0, f32::max);
+            }
+            assert!(property_rows() >= 2, "{width}: wrapped");
+            assert!(right <= width + 0.5, "{width}: an item reaches {right}");
+        }
     }
 
     /// A property bar wrapped on to more rows has a red grip, which turns

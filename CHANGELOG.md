@@ -6,6 +6,7 @@ full, row-by-row status.
 
 ## Unreleased
 
+- Property bar: with Window > Toolbars > Wrap the Property Bar on, a text fitted to a path, whose bar holds the path fields as well as the text fields, wraps on to a fourth row when it needs one instead of sliding on one row (#5402).
 - Text: with Options > Text > Paragraph Text > "Styles apply to the characters and paragraphs being edited" on, characters picked out with the Shape tool take a style's character part too, the rest of the text as it is (#5418).
 - Mouse wheel: after Ctrl+S on a large drawing, Ctrl let go while it was being written stayed held, and the wheel scrolled sideways instead of zooming until Ctrl was pressed again (#5412).
 - Rulers: the dashed lines shown while the rulers' origin is dragged are one screen pixel wide wherever they are on a screen scaled to 125 % or 150 %, not one pixel here and two there (#5416).
