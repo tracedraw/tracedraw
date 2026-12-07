@@ -893,7 +893,10 @@ impl App {
             };
             let mut best = here.map(|a| (shared(&a), a));
             let mut seen: Vec<BezPath> = best.iter().map(|(_, a)| a.clone()).collect();
-            for q in tracedraw_core::live_paint::points_inside(&old).into_iter().take(64) {
+            for q in tracedraw_core::live_paint::uncovered_points(&old, bands)
+                .into_iter()
+                .take(80)
+            {
                 if seen.len() >= 8 {
                     break;
                 }

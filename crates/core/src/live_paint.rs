@@ -275,6 +275,47 @@ pub fn points_inside(area: &BezPath) -> Vec<Point> {
     found.into_iter().map(|(_, q)| q).collect()
 }
 
+/// Points of `area` to look for what is left of it once lines moved
+/// over it: first one in each piece of it no band covers, the largest
+/// pieces first, then the grid of [`points_inside`]. The grid alone
+/// looks at the middle of the area first, so when a line jumped over
+/// that middle and left only a strip at a side closed, the strip was
+/// never looked at and the area kept its old shape (#5165).
+pub fn uncovered_points(area: &BezPath, bands: &[BezPath]) -> Vec<Point> {
+    use crate::shaping::{filled_area, overlay_with, FillRule, Op};
+    use kurbo::Shape as _;
+    let b = area.bounding_box();
+    let mut rest = area.clone();
+    for band in bands {
+        if band.bounding_box().intersect(b).area() <= 0.0 {
+            continue;
+        }
+        rest = overlay_with(&rest, band, Op::Trim, FillRule::NonZero);
+        if rest.elements().is_empty() {
+            break;
+        }
+    }
+    let mut pieces: Vec<(f64, Point)> = crate::effects::subpaths(&rest)
+        .into_iter()
+        .filter_map(|(piece, _)| {
+            let size = filled_area(&piece, FillRule::NonZero);
+            // A point of the piece that is in what is left (not in a
+            // hole of it).
+            points_inside(&piece)
+                .into_iter()
+                .find(|q| rest.winding(*q) % 2 != 0)
+                .map(|q| (size, q))
+        })
+        .collect();
+    pieces.sort_by(|a, b| b.0.total_cmp(&a.0));
+    pieces
+        .into_iter()
+        .map(|(_, q)| q)
+        .take(16)
+        .chain(points_inside(area))
+        .collect()
+}
+
 /// After the lines of a group changed from `before` to `after` (a line
 /// moved, turned or resized), each fill takes, of the areas the lines now
 /// close over what it filled, the one covering most of it: a line moved
@@ -302,7 +343,7 @@ pub fn reseat_fills(
         let here = seed_area(&pa, &ba, p);
         let mut best = here.as_ref().map(|a| (shared(a, &old), None));
         let mut seen: Vec<BezPath> = here.into_iter().collect();
-        for q in points_inside(&old) {
+        for q in uncovered_points(&old, &ba) {
             if seen.iter().any(|a| kurbo::Shape::winding(a, q) != 0) {
                 continue;
             }

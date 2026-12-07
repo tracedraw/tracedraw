@@ -6,6 +6,7 @@ full, row-by-row status.
 
 ## Unreleased
 
+- Live Area Fill: a fill follows its lines also when a wide line jumps in one move over the middle of its area and leaves only a strip at a side closed; the fill took that strip only after small moves, and after a big one it kept its old shape and no longer followed (#5165).
 - Variable outline: one width node on a shape tapers to the base width half way round with straight sides on a rectangle or polygon; the sides between bowed, as the point it tapers to did not count as a node (#5065).
 - Print: turning off the preview beside the settings really makes the dialog narrow again; its separators and its row of buttons filled the width the window kept from before, so it stayed as wide (#5124).
 - .cdr: the drop shadow of an object scaled after the shadow was made sits as close to it as in the program that saved the file; its offset was taken at the object's size before the scale, so the shadow of a curve shrunk to a tenth lay ten times too far (#5482).
