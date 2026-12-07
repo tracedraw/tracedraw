@@ -646,6 +646,14 @@ pub struct Settings {
     /// first.
     #[serde(default)]
     pub drawing_bar_compact: bool,
+    /// Options > Appearance > "Gradient node bar: transparency only in
+    /// its colour picker" (D#5383): off at first. On, the bar shown at a
+    /// gradient's chosen node on the drawing leaves out its own
+    /// transparency slider, the picker under its colour button holding
+    /// the node's transparency already (the Transparency tool's bar keeps
+    /// its slider, having no colour button).
+    #[serde(default)]
+    pub node_bar_one_transparency: bool,
     /// Options > General: show the splash screen while TraceDraw starts.
     #[serde(default = "default_true")]
     pub show_splash: bool,
@@ -1155,6 +1163,13 @@ pub struct Settings {
     /// once the view rests. Exports are not changed.
     #[serde(default)]
     pub tiny_text_strips: bool,
+    /// Options > Tools > Zoom/Pan > Draw long curves simplified while
+    /// moving (#4925): off at first. On, while the view moves a curve of
+    /// many segments is drawn as slightly coarser straight pieces, its
+    /// nodes kept; it is drawn whole once the view rests. Exports are not
+    /// changed.
+    #[serde(default)]
+    pub quick_curves: bool,
     /// The last Help > Benchmark results, one with hardware acceleration
     /// on and one with it off, to compare them.
     #[serde(default)]
@@ -2098,6 +2113,11 @@ pub struct ClipFramePrefs {
     pub auto_center: AutoCenter,
     /// An empty frame shows crossing lines on screen.
     pub empty_lines: bool,
+    /// Objects dropped in the Objects docker onto an object inside a
+    /// group go inside it, the object becoming a clip frame, as onto one
+    /// on a layer (#5391).
+    /// Off at first: the drop is refused there.
+    pub grouped_frames: bool,
 }
 
 impl Default for ClipFramePrefs {
@@ -2105,6 +2125,7 @@ impl Default for ClipFramePrefs {
         ClipFramePrefs {
             auto_center: AutoCenter::WhenOutside,
             empty_lines: true,
+            grouped_frames: false,
         }
     }
 }
@@ -3309,6 +3330,7 @@ impl Default for Settings {
             light_zoom: false,
             sharpen_reduced: false,
             tiny_text_strips: false,
+            quick_curves: false,
             benchmarks: Vec::new(),
             benchmark_resume: None,
             wheel_zoom_step: default_wheel_zoom_step(),
@@ -3353,6 +3375,7 @@ impl Default for Settings {
             propbar_names_above: false,
             value_bars: false,
             drawing_bar_compact: false,
+            node_bar_one_transparency: false,
             show_splash: true,
             splash_seconds: 0.0,
             hardware_acceleration: true,

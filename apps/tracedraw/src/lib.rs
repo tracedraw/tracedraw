@@ -369,6 +369,8 @@ mod trace_text;
 mod curves_to_text;
 #[cfg(test)]
 mod tiny_text_strips_tests;
+#[cfg(test)]
+mod quick_curves_tests;
 mod tracecut;
 mod tracecut_cut;
 mod tracecut_make;

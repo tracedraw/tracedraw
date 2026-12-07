@@ -73,7 +73,7 @@ pub use document::{
     FollowBlack, FontVariation, Layer, LeadingUnit, LineStyle, UnderlineAdjust, MasterScope, Metadata, Numbering,
     ObjectDefaults, ObjectStyle, Page, ParagraphStyle, PathTextOrientation, PathTextVertical,
     EmbeddedFile, QrCode, QrEc, QrEyeStyle, QrFrame, QrKind, QrLogo, QrModuleStyle, QrSymbol, Shadow, Shape, ShapeKind, StyleParts, StyleText, Symbol, TabKind, TabStop, Table,
-    TableCell, TextAlign, TextDirection, Kashida, TextOnPath, CurvePreset, TextPosition, TextSpan, TimeTracker,
+    TableCell, TextAlign, TextDirection, Kashida, Digits, TextOnPath, CurvePreset, TextPosition, TextSpan, TimeTracker,
     TrackedTask, VerticalAlign, VerticalColumns, DEFAULT_TAB_STEP,
 };
 pub use document::{BulletPart, CommonShapeParams, LiveArea, MasterPage, MAX_LIST_LEVEL};

@@ -5986,6 +5986,8 @@ fn text_menu(app: &mut App, ui: &mut Ui) {
             ("menu.text.code_em_dash", "\u{2014}"),
             ("menu.text.code_en_dash", "\u{2013}"),
             ("menu.text.code_optional_hyphen", "\u{00AD}"),
+            // Keeps two letters of a Persian word apart (#5249).
+            ("menu.text.code_zwnj", "\u{200C}"),
             ("menu.text.code_column_break", "\u{000C}"),
             ("menu.text.code_line_break", "\u{2028}"),
         ] {

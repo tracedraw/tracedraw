@@ -4602,17 +4602,21 @@ fn frees_clip_contents(app: &App, ids: &[ShapeId], drop: RowDrop) -> bool {
 }
 
 /// Whether rows carrying `ids` can be dropped into `target` as a
-/// PowerClip (#3053): the target lies on a layer (not in a group), is no
-/// group, is not locked nor on a locked layer, and is not among them; the
-/// objects carried lie on layers and are not locked.
+/// clip frame (#3053): the target lies on a layer (not in a group, unless
+/// Options asks, #5391), is no group, is not locked nor on a locked
+/// layer, and is not among them; the objects carried lie on layers and
+/// are not locked.
 fn can_clip_into(app: &App, ids: &[ShapeId], target: ShapeId) -> bool {
     let doc = app.doc();
     // A clip frame inside another one takes objects too (#4227); other
-    // objects must lie on a layer to become a frame.
+    // objects must lie on a layer to become a frame, or in a group when
+    // Options > Clip Frames says so (#5391).
+    let grouped = app.settings.clip_frame.grouped_frames;
     let t = match doc.shape(target) {
         Ok((_, t)) => t,
         Err(_) => match doc.find_shape(target) {
             Some(t) if matches!(t.kind, ShapeKind::ClipFrame { .. }) => t,
+            Some(t) if grouped && doc.top_level_of(target).is_some() => t,
             _ => return false,
         },
     };
@@ -8293,6 +8297,37 @@ mod drag_tests {
         app2.run(Command::SetLocked { shapes: vec![x], locked: true });
         assert!(!can_clip_into(&app2, &[y], x));
         assert!(!can_clip_into(&app2, &[y], y), "not into itself");
+    }
+
+    /// #5391: an object inside a group takes rows dropped on it only
+    /// when Options > Clip Frames says so; then it becomes a clip frame
+    /// where it lies in the group, in one undo step.
+    #[test]
+    fn an_object_in_a_group_takes_dropped_rows_when_options_say_so() {
+        let mut app = App::headless();
+        let a = app.new_shape(rect_kind()).expect("a");
+        let b = app.new_shape(rect_kind()).expect("b");
+        let c = app.new_shape(rect_kind()).expect("c");
+        app.select(vec![a, b]);
+        app.group_selection();
+        let group = app.doc().top_level_of(a).expect("group");
+        assert_ne!(group, a);
+        assert!(!app.settings.clip_frame.grouped_frames, "off at first");
+        assert!(!can_clip_into(&app, &[c], a));
+        clip_rows(&mut app, &[c], a);
+        assert!(app.doc().shape(c).is_ok(), "refused while off");
+        app.settings.clip_frame.grouped_frames = true;
+        assert!(can_clip_into(&app, &[c], a));
+        assert!(!can_clip_into(&app, &[group], a), "not the group into its own object");
+        clip_rows(&mut app, &[c], a);
+        assert!(matches!(
+            app.doc().find_shape(a).map(|s| &s.kind),
+            Some(ShapeKind::ClipFrame { contents, .. }) if contents.len() == 1
+        ));
+        assert_eq!(app.doc().top_level_of(a), Some(group));
+        app.undo();
+        assert!(app.doc().shape(c).is_ok());
+        assert!(matches!(app.doc().find_shape(a).map(|s| &s.kind), Some(ShapeKind::Rect { .. })));
     }
 
     /// #3935: an object of the facing page selected with the current

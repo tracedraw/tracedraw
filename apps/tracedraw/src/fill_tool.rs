@@ -875,6 +875,14 @@ impl App {
     }
 }
 
+/// Whether the node bar shows its own transparency slider: always with
+/// the Transparency tool (its bar has no colour button); with a colour
+/// node, unless Options asks for the transparency only in the colour
+/// button's picker, which holds it too (D#5383).
+fn node_bar_own_slider(app: &App, mask: bool) -> bool {
+    mask || !app.settings.node_bar_one_transparency
+}
+
 /// The groove of the node bar's transparency slider, points.
 const NODE_BAR_RAIL: f32 = 70.0;
 
@@ -922,6 +930,7 @@ pub fn node_bar(app: &mut App, ui: &mut egui::Ui) {
     };
     let mut changed_color = false;
     let mut changed_opacity = false;
+    let own_slider = node_bar_own_slider(app, mask);
     let offset_id = id.with("offset");
     let mut offset = ui.data(|d| d.get_temp::<egui::Vec2>(offset_id).unwrap_or_default());
     egui::Area::new(id)
@@ -943,6 +952,9 @@ pub fn node_bar(app: &mut App, ui: &mut egui::Ui) {
                             );
                             changed_color = c;
                             changed_opacity |= t;
+                        }
+                        if !own_slider {
+                            return;
                         }
                         ui.label(
                             egui::RichText::new(crate::i18n::tr("toolbar.node_transparency"))
@@ -996,6 +1008,19 @@ mod tests {
 
     fn near(a: Point, b: Point) -> bool {
         (a - b).hypot() < 1e-6
+    }
+
+    /// D#5383: the node bar's own transparency slider stays at first; with
+    /// the option on it goes for colour nodes (the picker holds it), and
+    /// the Transparency tool's bar keeps it.
+    #[test]
+    fn the_node_bars_own_transparency_slider_goes_only_when_asked() {
+        let mut app = App::headless();
+        assert!(!app.settings.node_bar_one_transparency, "off at first");
+        assert!(node_bar_own_slider(&app, false));
+        app.settings.node_bar_one_transparency = true;
+        assert!(!node_bar_own_slider(&app, false));
+        assert!(node_bar_own_slider(&app, true));
     }
 
     /// #4465: after a gradient is dragged out its end node is chosen, so a

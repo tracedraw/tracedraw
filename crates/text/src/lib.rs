@@ -4545,6 +4545,11 @@ impl FontSystem {
         } else {
             text
         };
+        // Digits drawn as the paragraph asks (#5249): the shaper sees
+        // the Persian or Arabic-Indic digits, one character for each one
+        // typed, the text stays as typed.
+        let digits = para.digits.shown_text(text);
+        let text = digits.as_deref().unwrap_or(text);
         // A font with a script at the places of code page 1252 draws the
         // characters of 0x80 to 0x9F under the name it maps them by.
         let twins: Option<String> = text
@@ -12065,6 +12070,44 @@ mod tests {
         // Two spans alike but for all caps are shaped apart.
         let plain = TextSpan::new("ab", "Selawik", 30.0);
         assert!(!shapes_alike(&plain, &caps));
+    }
+
+    /// #5249: a paragraph set to Persian digits draws "1802" with the
+    /// glyphs of "۱۸۰۲", the text kept as typed; Arabic-Indic likewise,
+    /// and as typed draws the digits typed.
+    #[test]
+    fn paragraph_digits_draw_persian_or_arabic_indic_glyphs() {
+        use tracedraw_core::document::Digits;
+        let f = fonts();
+        let Some(family) = f.families().first().cloned() else {
+            return;
+        };
+        let ids = |text: &str, digits: Digits| {
+            let para = ParagraphStyle { digits, ..ParagraphStyle::default() };
+            let spans = [TextSpan::new(text, family.clone(), 20.0)];
+            f.glyph_layout(&TextRequest {
+                spans: &spans,
+                frame: None,
+                align: TextAlign::Left,
+                para: &para,
+                on_path: None,
+            })
+            .glyphs
+            .iter()
+            .map(|g| g.glyph_id)
+            .collect::<Vec<_>>()
+        };
+        let persian = ids("\u{06F1}\u{06F8}\u{06F0}\u{06F2}", Digits::AsTyped);
+        let indic = ids("\u{0661}\u{0668}\u{0660}\u{0662}", Digits::AsTyped);
+        let latin = ids("1802", Digits::AsTyped);
+        assert_eq!(ids("1802", Digits::Persian), persian);
+        assert_eq!(ids("1802", Digits::ArabicIndic), indic);
+        assert_eq!(ids("\u{0661}\u{0668}\u{0660}\u{0662}", Digits::Persian), persian);
+        // Words around the number keep their own glyphs.
+        assert_eq!(ids("a 1802 b", Digits::Persian).len(), latin.len() + 4);
+        if !persian.contains(&0) && persian != latin {
+            assert_ne!(ids("1802", Digits::Persian), latin);
+        }
     }
 
     /// #2171: a letter given tracking of its own (the letter spacing keys

@@ -1094,6 +1094,11 @@ fn draw_page(app: &App, painter: &Painter, rect: ERect, preview: Option<Affine>)
         tracedraw_render::set_tiny_text_strips(app.settings.tiny_text_strips);
         app.raster.borrow_mut().invalidate();
     }
+    // Long curves drawn simplified while the view moves (#4925).
+    if tracedraw_render::quick_curves() != app.settings.quick_curves {
+        tracedraw_render::set_quick_curves(app.settings.quick_curves);
+        app.raster.borrow_mut().invalidate();
+    }
     {
         let mut raster = app.raster.borrow_mut();
         raster.light_zoom = app.settings.light_zoom;

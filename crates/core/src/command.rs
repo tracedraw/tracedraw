@@ -2160,6 +2160,13 @@ impl Command {
                 // A clip frame inside another one (#4227): the objects
                 // join its contents where it lies, brought into its space.
                 if doc.shape(*frame).is_err() {
+                    let plain = doc
+                        .find_shape(*frame)
+                        .filter(|f| !matches!(f.kind, ShapeKind::ClipFrame { .. } | ShapeKind::Group { .. }))
+                        .is_some();
+                    if plain {
+                        return place_inside_grouped(doc, contents, *frame);
+                    }
                     let nested = doc
                         .find_shape(*frame)
                         .filter(|f| matches!(f.kind, ShapeKind::ClipFrame { .. }))
@@ -2490,6 +2497,57 @@ impl Command {
         }
         Ok(())
     }
+}
+
+/// [`Command::PlaceInside`] into `frame`, an object (no group, no clip
+/// frame) inside a group (#5391): it becomes a clip frame where it lies
+/// in the group, keeping its id, and the objects, taken from their
+/// layers in stacking order, go inside it brought into the group's space,
+/// so everything stays where it shows.
+fn place_inside_grouped(doc: &mut Document, contents: &[ShapeId], frame: ShapeId) -> Result<()> {
+    let top = doc.top_level_of(frame).ok_or(Error::ShapeNotFound(frame))?;
+    if contents.contains(&top) || contents.contains(&frame) {
+        return Ok(());
+    }
+    let space = doc.parent_transform(frame).unwrap_or(Affine::IDENTITY);
+    if space.determinant().abs() < 1e-12 {
+        return Ok(());
+    }
+    let back = space.inverse();
+    let mut ordered = Vec::with_capacity(contents.len());
+    for id in contents {
+        if !ordered.iter().any(|(_, o)| o == id) {
+            let (lid, i) = doc.locate(*id)?;
+            let li = doc.all_layers().position(|l| l.id == lid).unwrap_or(0);
+            ordered.push(((li, i), *id));
+        }
+    }
+    ordered.sort_by_key(|(at, _)| *at);
+    let mut inner = Vec::new();
+    for (_, id) in &ordered {
+        let (lid, i) = doc.locate(*id)?;
+        let mut s = doc.layer_mut(lid)?.shapes.remove(i);
+        s.transform_by(back);
+        inner.push(s);
+    }
+    let new_id = doc.ids_mut().shape();
+    let Some(slot) = doc.find_shape_mut(frame) else {
+        return Err(Error::ShapeNotFound(frame));
+    };
+    let mut frame_shape = slot.clone();
+    frame_shape.id = new_id;
+    let mut clip = Shape::new(
+        frame,
+        ShapeKind::ClipFrame {
+            frame: Box::new(frame_shape.clone()),
+            contents: inner,
+        },
+    );
+    clip.name = frame_shape.name.clone();
+    clip.data = frame_shape.data.clone();
+    clip.opacity = frame_shape.opacity;
+    *slot = clip;
+    Ok(())
 }
 
 /// Deep copy of a shape with fresh ids (groups included).
@@ -5456,6 +5514,45 @@ mod tests {
         let json = serde_json::json!({ "cmd": "duplicate_page", "page": page });
         let cmd: Command = serde_json::from_value(json).unwrap();
         assert_eq!(cmd, Command::duplicate_page(page));
+    }
+
+    /// #5391: objects placed inside an object that lies in a group: it
+    /// becomes a clip frame where it lies in the group, keeping its id,
+    /// the objects inside it where they showed, even with the group
+    /// moved; one undo puts everything back.
+    #[test]
+    fn place_inside_an_object_in_a_group() {
+        let mut doc = Document::default();
+        let layer = doc.pages[0].layers[0].id;
+        let a = rect(&mut doc, 0.0);
+        let b = rect(&mut doc, 20.0);
+        let c = rect(&mut doc, 3.0);
+        let (ia, ib, ic) = (a.id, b.id, c.id);
+        let mut e = crate::Engine::new(doc);
+        for s in [a, b, c] {
+            e.run(&Command::AddShape { layer, shape: s }).unwrap();
+        }
+        e.run(&Command::Group { shapes: vec![ia, ib] }).unwrap();
+        let group = e.document().top_level_of(ia).unwrap();
+        e.run(&Command::TransformShapes { shapes: vec![group], transform: Affine::translate((7.0, 0.0)) })
+            .unwrap();
+        let shown = e.document().shape_on_page(ic).unwrap().bounds();
+        e.run(&Command::PlaceInside { contents: vec![ic], frame: ia }).unwrap();
+        let d = e.document();
+        assert!(d.shape(ic).is_err(), "off the layer");
+        let clip = d.find_shape(ia).expect("clip frame keeps the id");
+        assert!(matches!(&clip.kind, ShapeKind::ClipFrame { contents, .. } if contents.len() == 1));
+        assert_eq!(d.top_level_of(ia), Some(group), "still in the group");
+        let now = d.shape_on_page(ic).unwrap().bounds();
+        assert!((now.x0 - shown.x0).abs() < 1e-9 && (now.y0 - shown.y0).abs() < 1e-9, "{now:?} {shown:?}");
+        e.undo().unwrap();
+        assert!(e.document().shape(ic).is_ok());
+        assert!(matches!(e.document().find_shape(ia).map(|s| &s.kind), Some(ShapeKind::Rect { .. })));
+        // The group itself can't go inside one of its own objects.
+        let mut d = e.document().clone();
+        Command::PlaceInside { contents: vec![group], frame: ib }.apply(&mut d).unwrap();
+        assert!(matches!(d.find_shape(ib).map(|s| &s.kind), Some(ShapeKind::Rect { .. })));
+        assert!(d.shape(group).is_ok());
     }
 
     #[test]

@@ -12,6 +12,8 @@ mod image_cache;
 mod render_memory;
 mod text_strips;
 pub use text_strips::{set_tiny_text_strips, tiny_text_strips, with_tiny_text_strips_here};
+mod quick_curves;
+pub use quick_curves::{quick_curves, set_quick_curves, with_quick_curves_here};
 pub use image_cache::{set_sharpen_reduced, set_smooth_bitmaps, sharpen_reduced, smooth_bitmaps};
 
 /// Cached system/process memory headroom after outstanding large render
@@ -762,6 +764,13 @@ pub fn page_has_draft_fills(doc: &Document, page: PageId) -> bool {
         // letters once the view rests.
         if text_strips::tiny_text_strips() && matches!(s.kind, ShapeKind::Text { .. }) {
             return true;
+        }
+        // Long curves drawn simplified (#4925): the full pass draws them
+        // whole once the view rests.
+        if let (true, ShapeKind::Path { path, .. }) = (quick_curves::quick_curves(), &s.kind) {
+            if quick_curves::is_long(path) {
+                return true;
+            }
         }
         match &s.kind {
             ShapeKind::Group { children } => children.iter().any(|c| walk(c, symbols, depth)),
@@ -2455,6 +2464,19 @@ impl Renderer<'_> {
         if self.flags.draft && !self.flags.wireframe && self.draw_tiny_text_strips(shape, parent) {
             return;
         }
+        // A long curve in the quick picture of a moving view, when
+        // Options asks (#4925): drawn without smoothing its edges, which
+        // takes a fraction of the time; the rested picture smooths it.
+        if self.flags.draft && self.flags.anti_alias && !self.flags.wireframe {
+            if let (true, ShapeKind::Path { path, .. }) = (quick_curves::quick_curves(), &shape.kind) {
+                if quick_curves::is_long(path) {
+                    self.flags.anti_alias = false;
+                    self.draw_shape(shape, parent);
+                    self.flags.anti_alias = true;
+                    return;
+                }
+            }
+        }
         // Halftone: the object as drawn with all its other effects, on a
         // layer of its own, turned into dots.
         if self.flags.complex_effects && !self.flags.wireframe {
@@ -2887,6 +2909,17 @@ impl Renderer<'_> {
         #[cfg(test)]
         PATHS_DRAWN.with(|n| n.set(n.get() + 1));
         let page_path = transform * local.as_ref();
+        // Long curves drawn as coarser straight pieces in the quick
+        // pictures of a moving view, when Options asks (#4925).
+        let page_path = match (self.flags.draft
+            && matches!(shape.kind, ShapeKind::Path { .. })
+            && quick_curves::quick_curves())
+            .then(|| quick_curves::simplified(&page_path, self.screen))
+            .flatten()
+        {
+            Some(quick) => quick,
+            None => page_path,
+        };
         let Some(sk) = to_sk_path_in(self.screen, &page_path) else {
             return;
         };

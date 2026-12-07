@@ -2275,6 +2275,12 @@ pub struct ParagraphStyle {
     /// between them. Off by default; not in older files.
     #[serde(default, skip_serializing_if = "Kashida::is_off")]
     pub kashida: Kashida,
+    /// The digits the paragraph's numbers are drawn with (#5249): as
+    /// typed, or 0 to 9 drawn as Persian or as Arabic-Indic digits. The
+    /// text keeps the digits typed (search, copy and the saved file see
+    /// them). As typed by default; not in older files.
+    #[serde(default, skip_serializing_if = "Digits::is_as_typed")]
+    pub digits: Digits,
     /// The paragraph frame's background; `None` = transparent.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub frame_fill: Option<Fill>,
@@ -2616,6 +2622,55 @@ impl Kashida {
     }
 }
 
+/// The digits a paragraph's numbers are drawn with (see
+/// [`ParagraphStyle::digits`], #5249).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Digits {
+    /// The digits as typed.
+    #[default]
+    AsTyped,
+    /// 0 to 9, and the Arabic-Indic digits, drawn as the Persian digits
+    /// (U+06F0 to U+06F9).
+    Persian,
+    /// 0 to 9, and the Persian digits, drawn as the Arabic-Indic digits
+    /// (U+0660 to U+0669).
+    ArabicIndic,
+}
+
+impl Digits {
+    /// Every setting, in the order a list shows them.
+    pub const ALL: [Digits; 3] = [Digits::AsTyped, Digits::Persian, Digits::ArabicIndic];
+
+    pub fn is_as_typed(&self) -> bool {
+        *self == Digits::AsTyped
+    }
+
+    /// The character `c` is drawn as: a digit of another script swapped
+    /// for the same digit of this one, everything else as it is.
+    pub fn shown(self, c: char) -> char {
+        let value = match c {
+            '0'..='9' => c as u32 - '0' as u32,
+            '\u{0660}'..='\u{0669}' => c as u32 - 0x0660,
+            '\u{06F0}'..='\u{06F9}' => c as u32 - 0x06F0,
+            _ => return c,
+        };
+        let base = match self {
+            Digits::AsTyped => return c,
+            Digits::Persian => 0x06F0,
+            Digits::ArabicIndic => 0x0660,
+        };
+        char::from_u32(base + value).unwrap_or(c)
+    }
+
+    /// `text` as drawn ([`Digits::shown`] for each character); the same
+    /// number of characters.
+    pub fn shown_text(self, text: &str) -> Option<String> {
+        (!self.is_as_typed() && text.chars().any(|c| self.shown(c) != c))
+            .then(|| text.chars().map(|c| self.shown(c)).collect())
+    }
+}
+
 /// Where paragraph text sits in its frame (the Text docker's Frame
 /// section): at the top, in the middle or at the bottom of the room its
 /// lines leave. Text that overflows the frame starts at the top.
@@ -2664,6 +2719,7 @@ impl Default for ParagraphStyle {
             vertical_columns: VerticalColumns::RightToLeft,
             direction: TextDirection::LeftToRight,
             kashida: Kashida::Off,
+            digits: Digits::AsTyped,
             frame_fill: None,
             bullet_part: None,
             flow: crate::text_flow::FrameFlow::default(),
@@ -12931,6 +12987,29 @@ mod tests {
         assert_eq!(p.direction, TextDirection::RightToLeft);
         let plain = serde_json::to_string(&crate::ParagraphFormat::default()).expect("writes");
         assert!(!plain.contains("direction"), "{plain}");
+    }
+
+    /// #5249: the digits a paragraph draws: as typed by default, not
+    /// saved then; Persian or Arabic-Indic swap every digit of the other
+    /// scripts, one character for one, and leave the rest.
+    #[test]
+    fn paragraph_digits_default_to_as_typed_and_round_trip() {
+        let p = ParagraphStyle::default();
+        assert_eq!(p.digits, Digits::AsTyped);
+        assert!(!serde_json::to_string(&p).unwrap().contains("digits"));
+        let q = ParagraphStyle { digits: Digits::Persian, ..ParagraphStyle::default() };
+        let json = serde_json::to_string(&q).unwrap();
+        assert!(json.contains("\"digits\":\"persian\""), "{json}");
+        let back: ParagraphStyle = serde_json::from_str(&json).unwrap();
+        assert_eq!(back.digits, Digits::Persian);
+        assert_eq!(Digits::Persian.shown_text("Year 1802.").as_deref(), Some("Year \u{06F1}\u{06F8}\u{06F0}\u{06F2}."));
+        assert_eq!(Digits::ArabicIndic.shown_text("\u{06F5}9").as_deref(), Some("\u{0665}\u{0669}"));
+        assert_eq!(Digits::AsTyped.shown_text("1802"), None);
+        assert_eq!(Digits::Persian.shown_text("no digits"), None);
+        let f = crate::paragraphs::ParagraphFormat::of(TextAlign::Left, &q);
+        let mut r = ParagraphStyle::default();
+        f.apply_to(&mut r);
+        assert_eq!(r.digits, Digits::Persian);
     }
 
     /// Kashida (#3827): older files read as off, which is not written;

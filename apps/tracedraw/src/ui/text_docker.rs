@@ -1835,6 +1835,31 @@ pub(crate) fn paragraph_panel(
                 .response
                 .rich_tip(&tip);
         });
+        // The digits numbers are drawn with (#5249): as typed at first.
+        use tracedraw_core::Digits as D;
+        ui.horizontal(|ui| {
+            let tip = crate::ui::tips::pair("docker.digits", "docker.digits_desc");
+            ui.label(tr("docker.digits")).rich_tip(&tip);
+            let name = |d: D| {
+                tr(match d {
+                    D::AsTyped => "docker.digits_as_typed",
+                    D::Persian => "docker.digits_persian",
+                    D::ArabicIndic => "docker.digits_arabic_indic",
+                })
+            };
+            crate::ui::keynav::ComboBox::from_id_salt(format!("{salt}_digits"))
+                .width(120.0)
+                .selected_text(name(p.digits))
+                .show_ui(ui, |ui| {
+                    for d in D::ALL {
+                        if ui.selectable_label(p.digits == d, name(d)).clicked() && p.digits != d {
+                            edit_paragraphs(app, move |q| q.digits = d);
+                        }
+                    }
+                })
+                .response
+                .rich_tip(&tip);
+        });
     }
     let before = p.clone();
     let mut pc = false;

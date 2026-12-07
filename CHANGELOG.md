@@ -6,6 +6,10 @@ full, row-by-row status.
 
 ## Unreleased
 
+- View: Options > Tools > Zoom/Pan > "Draw long curves faster while moving" draws curves of many segments without smoothed edges, as slightly coarser straight pieces, while the view pans or zooms (about 7 times faster on a page of 400 long curves) and at full quality once it rests; exports and prints are not changed; off at first (#4925).
+- Text: right-to-left and Arabic-script paragraphs can draw their numbers with Persian or Arabic-Indic digits (Text docker > Paragraph > Digits), the text keeping the digits typed; Text > Insert Formatting Code > Zero-width Non-joiner keeps two letters of a word apart (#5249).
+- Objects docker: Options > Clip Frames > "Objects docker: objects dropped onto an object inside a group go inside it" makes that object a clip frame where it lies in the group, in one undo step; off at first (#5391).
+- Interactive Fill: Options > Appearance > "Gradient node bar: transparency only in its colour picker" leaves out the node bar's own transparency slider, the picker under its colour button holding it already; off at first (D#5383).
 - Save As: Options > Global > File Formats > "Remember the save options of each format" brings back the colour profile and fonts last saved with a .cdr file and the fonts and version last saved with a .tdraw file; off at first (#5334).
 - Color management: a "Simulate color management off" preset sets every choice so colours go through untouched: no profile assigned or converted on opening or importing, no warnings (#5333).
 - Pattern Along Path: "Keep each copy's shape" places each copy moved and turned to follow the path without bending it; off at first, the copies bend with the path as before (#5327).

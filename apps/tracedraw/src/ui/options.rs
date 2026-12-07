@@ -2234,6 +2234,12 @@ fn clip_frame_page(app: &mut App, ui: &mut Ui) {
             "options.empty_frame_lines",
             "options.empty_frame_lines_tip",
         ));
+    // Objects docker: drop onto an object inside a group (#5391).
+    ui.checkbox(&mut p.grouped_frames, tr("options.clip_grouped_frames"))
+        .rich_tip(crate::ui::tips::pair(
+            "options.clip_grouped_frames",
+            "options.clip_grouped_frames_tip",
+        ));
     // Shaping a picture makes a new picture, not a clip frame (#4493).
     ui.checkbox(
         &mut app.settings.shaping_frees_pictures,
@@ -5597,6 +5603,12 @@ fn zoom_pan_page(app: &mut App, ui: &mut Ui) {
             "options.tiny_text_strips",
             "options.tiny_text_strips_tip",
         ));
+    // Long curves simplified while the view moves (#4925).
+    ui.checkbox(&mut app.settings.quick_curves, tr("options.quick_curves"))
+        .rich_tip(crate::ui::tips::pair(
+            "options.quick_curves",
+            "options.quick_curves_tip",
+        ));
     ui.horizontal(|ui| {
         ui.label(tr("options.wheel_zoom_step"));
         ui.add(
@@ -8913,6 +8925,7 @@ fn layout_choices(app: &mut App, ui: &mut Ui) {
         (&mut s.propbar_names_above, "options.propbar_names_above"),
         (&mut s.value_bars, "options.value_bars"),
         (&mut s.drawing_bar_compact, "options.drawing_bar_compact"),
+        (&mut s.node_bar_one_transparency, "options.node_bar_one_transparency"),
     ] {
         ui.checkbox(on, tr(key))
             .rich_tip(crate::ui::tips::pair(key, &format!("{key}_tip")));
