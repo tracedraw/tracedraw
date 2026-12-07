@@ -5,7 +5,8 @@
 //! sampled to the object under the pointer. Shift inverts the phase for one
 //! click, and Esc clears the sample. The Colour eyedropper reads a solid
 //! fill (or the pixel of a bitmap, averaged over the sample size) and
-//! applies it to the fill, or to the outline with Shift. The Attributes
+//! applies it to the fill, or to the outline when the click is on the
+//! outline or Shift is held. The Attributes
 //! eyedropper copies the ticked groups: object properties (outline, fill,
 //! text), transformations (size, rotation, position) and effects
 //! (opacity, drop shadow, live effects).
@@ -1071,11 +1072,7 @@ impl App {
         // On the outline of a filled object: the outline's colour, as
         // it shows there (#3784: the fill's colour was read).
         if let Some(st) = s.stroke.as_ref().filter(|_| !matches!(s.fill, Fill::None)) {
-            let reach = crate::interaction::outline_reach(s, s.transform);
-            let tol = self.object_pick_tol();
-            if reach > 0.0
-                && crate::canvas::path_within(&s.page_path(), p, reach.max(tol * 0.5))
-            {
+            if self.on_outline(s, p) {
                 return Some(st.color);
             }
         }
@@ -1097,21 +1094,64 @@ impl App {
         }
     }
 
+    /// Whether `p` (page space) is on the drawn outline of `s`: within
+    /// the outline's width, or half the click distance round a thin one;
+    /// a little farther where there is no fill to click beside it.
+    fn on_outline(&self, s: &tracedraw_core::Shape, p: Point) -> bool {
+        if s.stroke.is_none() {
+            return false;
+        }
+        let reach = crate::interaction::outline_reach(s, s.transform);
+        let tol = self.object_pick_tol();
+        let within = if matches!(s.fill, Fill::None) {
+            (tol * 1.5).max(reach + tol)
+        } else if reach > 0.0 {
+            reach.max(tol * 0.5)
+        } else {
+            return false;
+        };
+        crate::canvas::path_within(&s.page_path(), p, within)
+    }
+
+    /// Whether a click applying a colour at `p` is on the outline of what
+    /// it paints, so the colour goes to the outline (#5464): in a group
+    /// the outline of the part under the pointer; for a clip frame the
+    /// frame's own, as its contents are not painted.
+    fn click_on_outline(&self, p: Point) -> bool {
+        let Some(id) = self.hit_test_inside(p) else {
+            return false;
+        };
+        let Ok((_, s)) = self.doc().shape(id) else {
+            return false;
+        };
+        match &s.kind {
+            ShapeKind::Group { .. } => self
+                .leaf_of(id, p)
+                .is_some_and(|leaf| self.on_outline(&leaf, p)),
+            ShapeKind::ClipFrame { frame, .. } => {
+                let mut frame = (**frame).clone();
+                frame.transform_by(s.transform);
+                self.on_outline(&frame, p)
+            }
+            _ => self.on_outline(s, p),
+        }
+    }
+
     /// Apply a sampled colour to the object under `p`, to its outline when
-    /// `outline` (a hairline is created when the object has none).
+    /// `outline` (a hairline is created when the object has none). Each
+    /// outline, in a group too, keeps its width, dash and the rest.
     pub fn apply_color_at(&mut self, p: Point, c: Color, outline: bool) -> bool {
         let Some(id) = self.hit_test_inside(p) else {
             return false;
         };
         if outline {
-            let Ok((_, s)) = self.doc().shape(id) else {
-                return false;
-            };
-            let mut st = s.stroke.clone().unwrap_or_default();
-            st.color = c;
-            self.run(Command::SetStroke {
+            self.run(Command::PatchStroke {
                 shapes: vec![id],
-                stroke: Some(st),
+                stroke: Stroke {
+                    color: c,
+                    ..Stroke::default()
+                },
+                fields: vec![tracedraw_core::patch::StrokeField::Paint],
             });
         } else {
             self.run(Command::SetFill {
@@ -1305,7 +1345,9 @@ impl App {
             let to_outline = shift || self.eyedropper_to_outline;
             if apply {
                 if let Some(c) = self.eyedropper_color {
-                    self.apply_color_at(p, c, to_outline);
+                    // A plain click on an outline colours the outline, as
+                    // sampling reads it there (#5464).
+                    self.apply_color_at(p, c, to_outline || self.click_on_outline(p));
                 }
                 if self.settings.eyedropper_sample_after_apply {
                     self.eyedropper_apply = false;
@@ -1838,6 +1880,85 @@ mod tests {
             app.sample_color_at(Point::new(1.5, 20.0), false),
             Some(blue)
         );
+    }
+
+    /// #5464: in Apply mode a plain click on the outline colours the
+    /// outline, which keeps its width; a click inside fills.
+    #[test]
+    fn a_plain_click_on_an_outline_colours_the_outline() {
+        let mut app = App::headless();
+        let a = rect(&mut app, Rect::new(0.0, 0.0, 40.0, 40.0));
+        let b = rect(&mut app, Rect::new(60.0, 0.0, 100.0, 40.0));
+        let red = Color::rgb8(220, 0, 0);
+        let blue = Color::rgb8(0, 0, 200);
+        app.run(Command::SetFill {
+            shapes: vec![a],
+            fill: Fill::Solid(red),
+        });
+        app.run(Command::SetStroke {
+            shapes: vec![a],
+            stroke: Some(tracedraw_core::Stroke {
+                color: blue,
+                width: 4.0,
+                ..Default::default()
+            }),
+        });
+        app.run(Command::SetStroke {
+            shapes: vec![b],
+            stroke: None,
+        });
+        app.select(Vec::new());
+        app.eyedropper_click(Point::new(20.0, 20.0), false, false, false);
+        assert_eq!(app.eyedropper_color, Some(red));
+        app.eyedropper_click(Point::new(0.0, 20.0), false, false, false);
+        let s = app.doc().find_shape(a).expect("a");
+        assert_eq!(s.fill, Fill::Solid(red));
+        assert_eq!(
+            s.stroke.as_ref().map(|st| (st.color, st.width)),
+            Some((red, 4.0))
+        );
+        // No outline to click: the edge fills and none appears.
+        app.eyedropper_click(Point::new(60.0, 20.0), false, false, false);
+        let s = app.doc().find_shape(b).expect("b");
+        assert_eq!(s.fill, Fill::Solid(red));
+        assert!(s.stroke.is_none());
+        // Inside, the fill is painted, not the outline.
+        app.eyedropper_color = Some(blue);
+        app.eyedropper_click(Point::new(20.0, 20.0), false, false, false);
+        let s = app.doc().find_shape(a).expect("a");
+        assert_eq!(s.fill, Fill::Solid(blue));
+        assert_eq!(s.stroke.as_ref().map(|st| st.color), Some(red));
+    }
+
+    /// #5464: the outline of an object in a group: every outline of the
+    /// group takes the colour and keeps its own width.
+    #[test]
+    fn a_click_on_an_outline_in_a_group_keeps_each_width() {
+        let mut app = App::headless();
+        let a = rect(&mut app, Rect::new(0.0, 0.0, 40.0, 40.0));
+        let b = rect(&mut app, Rect::new(60.0, 0.0, 100.0, 40.0));
+        for (id, width) in [(a, 4.0), (b, 2.0)] {
+            app.run(Command::SetStroke {
+                shapes: vec![id],
+                stroke: Some(tracedraw_core::Stroke {
+                    width,
+                    ..Default::default()
+                }),
+            });
+        }
+        app.run(Command::Group { shapes: vec![a, b] });
+        app.select(Vec::new());
+        let red = Color::rgb8(220, 0, 0);
+        app.eyedropper_color = Some(red);
+        app.eyedropper_apply = true;
+        app.eyedropper_click(Point::new(0.0, 20.0), false, false, false);
+        for (id, width) in [(a, 4.0), (b, 2.0)] {
+            let s = app.doc().find_shape(id).expect("child");
+            assert_eq!(
+                s.stroke.as_ref().map(|st| (st.color, st.width)),
+                Some((red, width))
+            );
+        }
     }
 
     #[test]
