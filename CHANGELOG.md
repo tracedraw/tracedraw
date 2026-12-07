@@ -6,6 +6,7 @@ full, row-by-row status.
 
 ## Unreleased
 
+- Color Eyedropper: in Apply mode a plain click on an outline colors the outline, and a click inside fills as before; Shift+click still colors the outline from anywhere on the object. Outlines in a group keep their own widths (#5464).
 - .cdr: a text with a dashed outline keeps its outline in the program that opens the saved file: the characters keep the outline's pen and the object's record the dashes, as that program's own files hold them; the characters' outline was written with width 0, and the text showed no outline at all there (#5430).
 - Outline width list: each row is as wide as the list, so the highlight of the row under the pointer or picked with the keys reaches the list's right edge (#5434).
 - Drawing a half transparent object with a drop shadow takes less memory and time: its scratch layer covers only the object, not the whole view, as the shadow is drawn apart, and an object off the view whose shadow falls on it needs none (#5432).

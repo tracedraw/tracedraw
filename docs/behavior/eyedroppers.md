@@ -77,10 +77,20 @@ no key held and no press of Select Color, for a pen or a touch screen
     outline colour (each keeps its own width and dash), one undo step;
     locked objects keep theirs. Apply mode follows as usual (#2551,
     `eyedropper::tests::a_sampled_colour_is_applied_to_the_selection`).
-- Apply mode, click on an object: a solid fill with the sampled colour
-  (`SetFill`); Ctrl+click samples again (Ctrl+Shift+click: the outline
-  first); Shift+click sets the outline colour instead, creating a
-  hairline outline when the object has none (`SetStroke`).
+- Apply mode, click inside an object: a solid fill with the sampled
+  colour (`SetFill`); Ctrl+click samples again (Ctrl+Shift+click: the
+  outline first).
+- Apply mode, click on an outline, or Shift+click anywhere on the object:
+  the outline colour is set instead (`PatchStroke`, the paint only, so
+  each outline keeps its width and dash, in a group too); Shift+click
+  creates a hairline outline when the object has none (#5464,
+  `eyedropper::tests::a_plain_click_on_an_outline_colours_the_outline`).
+  "On an outline" is the reach sampling reads it at: the outline's width,
+  or half the object click distance round a thin one; for an unfilled
+  object the larger of 1.5 click distances and the width plus one. In a
+  group the outline of the part under the pointer counts and every
+  outline of the group takes the colour; for a clip frame only the
+  frame's own outline counts.
 - The object to paint is the usual hit test, else the topmost unfilled
   closed object whose interior contains the point, so an empty
   rectangle can be filled by clicking inside it.
