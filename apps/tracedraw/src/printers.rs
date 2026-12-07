@@ -815,6 +815,31 @@ pub fn print_sheets_windows(
     title: &str,
     progress: &PrintProgress,
 ) -> Result<String, String> {
+    // Straight through the spooler first (#5469); the script only when
+    // that could not reach the printer.
+    match crate::win_print::print_sheets(printer, sheets, dpi, copies, collate, title, progress) {
+        Ok(said) => {
+            for (_, _, tiles) in sheets {
+                for t in tiles {
+                    let _ = std::fs::remove_file(&t.path);
+                }
+            }
+            log::info!("print on {printer}: {said}");
+            return Ok(String::new());
+        }
+        Err(crate::win_print::PrintError::Failed(e)) => {
+            for (_, _, tiles) in sheets {
+                for t in tiles {
+                    let _ = std::fs::remove_file(&t.path);
+                }
+            }
+            log::warn!("print on {printer} failed: {e}");
+            return Err(e);
+        }
+        Err(crate::win_print::PrintError::NotSent(e)) => {
+            log::warn!("print on {printer} through the spooler did not start ({e}); trying the script");
+        }
+    }
     let script = dir.join("print.ps1");
     // With its byte order mark PowerShell reads the script as UTF-8, so
     // printer and file names in any script survive.
@@ -941,6 +966,23 @@ Write-Output ([TraceDrawRaw]::Send($p, {file}, {title}))
 /// was sent), Err with what went wrong.
 #[cfg(target_os = "windows")]
 pub fn print_postscript_windows(printer: &str, ps: &[u8], title: &str) -> Result<bool, String> {
+    // Straight through the spooler first (#5469); the script only when
+    // that could not reach the printer.
+    match crate::win_print::send_postscript(printer, ps, title) {
+        Ok(sent) => {
+            if !sent {
+                log::info!("{printer} is not a PostScript printer; sending pictures");
+            }
+            return Ok(sent);
+        }
+        Err(crate::win_print::PrintError::Failed(e)) => {
+            log::warn!("PostScript print on {printer} failed: {e}");
+            return Err(e);
+        }
+        Err(crate::win_print::PrintError::NotSent(e)) => {
+            log::warn!("PostScript print on {printer} through the spooler did not start ({e}); trying the script");
+        }
+    }
     let dir = std::env::temp_dir().join("tracedraw-print");
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
     let file = dir.join("print.ps");
