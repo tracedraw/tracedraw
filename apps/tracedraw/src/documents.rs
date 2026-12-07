@@ -326,8 +326,9 @@ impl App {
     }
 
     /// Open `doc` in a new tab after the others and make it active.
-    pub fn open_document(&mut self, doc: Document, file: Option<PathBuf>) {
+    pub fn open_document(&mut self, mut doc: Document, file: Option<PathBuf>) {
         self.end_transient_editing();
+        crate::page_names::localize_default_names(&mut doc);
         // A new drawing starts in the units in use.
         let units = self.units;
         if self.has_document() {
