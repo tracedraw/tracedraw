@@ -157,7 +157,7 @@ pub(crate) fn restore(
         let mut source = k.source.clone();
         source.id = main;
         renumber(&mut source, doc.ids_mut());
-        let Some(list) = find_list_mut(doc, main) else {
+        let Some((list, parent)) = find_list_mut(doc, main) else {
             continue;
         };
         let Some(at) = list.iter().position(|s| s.id == main) else {
@@ -175,10 +175,16 @@ pub(crate) fn restore(
         {
             continue;
         }
-        let drawn = list[at].bounds();
+        // The box on the page: a group keeps its own matrix (#5505), so
+        // what it holds is drawn through it, and the kept object, written
+        // on the page, is put back in the group's frame.
+        let drawn = parent.transform_rect_bbox(list[at].bounds());
         let written = Rect::new(k.bounds[0], k.bounds[1], k.bounds[2], k.bounds[3]);
         if !near(drawn, written) {
             continue;
+        }
+        if parent != tracedraw_core::geometry::Affine::IDENTITY {
+            source.transform = parent.inverse() * source.transform;
         }
         list.splice(first..end, std::iter::once(source));
         n += 1;
@@ -321,15 +327,24 @@ fn renumber(s: &mut Shape, ids: &mut tracedraw_core::id::IdSource) {
 }
 
 /// The list (a layer's shapes or a group's children) holding the shape
-/// `id`.
-fn find_list_mut(doc: &mut Document, id: ShapeId) -> Option<&mut Vec<Shape>> {
-    fn walk(shapes: &mut Vec<Shape>, id: ShapeId) -> Option<&mut Vec<Shape>> {
+/// `id`, with the matrix of the groups it lies in (#5505).
+fn find_list_mut(
+    doc: &mut Document,
+    id: ShapeId,
+) -> Option<(&mut Vec<Shape>, tracedraw_core::geometry::Affine)> {
+    use tracedraw_core::geometry::Affine;
+    fn walk(
+        shapes: &mut Vec<Shape>,
+        id: ShapeId,
+        parent: Affine,
+    ) -> Option<(&mut Vec<Shape>, Affine)> {
         if shapes.iter().any(|s| s.id == id) {
-            return Some(shapes);
+            return Some((shapes, parent));
         }
         for s in shapes {
+            let t = parent * s.transform;
             if let ShapeKind::Group { children } = &mut s.kind {
-                if let Some(l) = walk(children, id) {
+                if let Some(l) = walk(children, id, t) {
                     return Some(l);
                 }
             }
@@ -339,5 +354,5 @@ fn find_list_mut(doc: &mut Document, id: ShapeId) -> Option<&mut Vec<Shape>> {
     doc.pages
         .iter_mut()
         .flat_map(|p| &mut p.layers)
-        .find_map(|l| walk(&mut l.shapes, id))
+        .find_map(|l| walk(&mut l.shapes, id, Affine::IDENTITY))
 }

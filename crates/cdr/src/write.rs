@@ -5900,6 +5900,7 @@ impl<'a> Writer<'a> {
         &mut self,
         children: &[Shape],
         name: Option<&str>,
+        own: Affine,
         centre: Point,
         depth: usize,
     ) -> Placed {
@@ -5931,9 +5932,15 @@ impl<'a> Writer<'a> {
                     }
                     loda(0, args)
                 }),
+                // The group's own matrix, which its objects also carry in
+                // theirs, as the files hold it (#5505): a turned group
+                // keeps its angle.
                 list(
                     b"trfl",
-                    vec![chunk(b"trfd", trfd(self.v, Affine::IDENTITY))],
+                    vec![chunk(
+                        b"trfd",
+                        trfd(self.v, Affine::translate(-centre.to_vec2()) * own),
+                    )],
                 ),
             ],
         ));
@@ -6686,7 +6693,8 @@ impl<'a> Writer<'a> {
                 }
                 let start = ev.below.len();
                 let before = self.next_usdn;
-                let placed = self.group(&all, s.name.as_deref(), centre, depth + 1);
+                let placed =
+                    self.group(&all, s.name.as_deref(), Affine::IDENTITY, centre, depth + 1);
                 // A blend that is the object's only effect opens live
                 // again in TraceDraw: the package names the group (#986).
                 if let [blend @ tracedraw_core::live::Effect::Blend { end_id, .. }] =
@@ -6762,7 +6770,7 @@ impl<'a> Writer<'a> {
                         c
                     })
                     .collect();
-                return self.group(&kids, s.name.as_deref(), centre, depth);
+                return self.group(&kids, s.name.as_deref(), s.transform, centre, depth);
             }
             ShapeKind::SymbolInstance { index } if v.zip() && s.effects.is_empty() => {
                 if let Some(placed) = self.symbol_instance(s, *index, centre, depth) {
@@ -6776,7 +6784,7 @@ impl<'a> Writer<'a> {
                         c
                     })
                     .collect();
-                return self.group(&kids, s.name.as_deref(), centre, depth);
+                return self.group(&kids, s.name.as_deref(), Affine::IDENTITY, centre, depth);
             }
             ShapeKind::Table(_) | ShapeKind::SymbolInstance { .. } => {
                 let kids: Vec<Shape> = s
@@ -6787,7 +6795,7 @@ impl<'a> Writer<'a> {
                         c
                     })
                     .collect();
-                return self.group(&kids, s.name.as_deref(), centre, depth);
+                return self.group(&kids, s.name.as_deref(), Affine::IDENTITY, centre, depth);
             }
             ShapeKind::ClipFrame { frame, contents } if v.clip_containers() => {
                 return self.clip_container(s, frame, contents, centre, depth);
@@ -6834,7 +6842,7 @@ impl<'a> Writer<'a> {
                     f.shadow = None;
                     kids.push(f);
                 }
-                return self.group(&kids, s.name.as_deref(), centre, depth);
+                return self.group(&kids, s.name.as_deref(), Affine::IDENTITY, centre, depth);
             }
             ShapeKind::Bitmap { .. } => return self.bitmap_object(s, centre, None),
             _ => {}

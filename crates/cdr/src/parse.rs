@@ -3432,6 +3432,38 @@ impl<'a> Ctx<'a> {
         chain
     }
 
+    /// A version 4+ group's own matrix on the page (#5505), from the
+    /// `trfd` of its own `lgob`: the turn, scale and move given to the
+    /// group as a whole, which the files also hold in each of its
+    /// objects' matrices. None for the identity, a matrix that cannot be
+    /// undone, or a chain with envelopes or perspectives.
+    fn group_own_matrix(&mut self, list: &Chunk, outer: Affine, page_size: Size) -> Option<Affine> {
+        if self.v < 4 {
+            return None;
+        }
+        let lgob = list.children.iter().find(|k| k.is(b"lgob"))?;
+        let (trfd, envds) = transform_chunks(lgob);
+        if !envds.is_empty() {
+            return None;
+        }
+        let chain = self.read_transform_chain(trfd?, &[]);
+        if chain.projective.is_some() || !chain.warps.is_empty() || !chain.distortions.is_empty() {
+            return None;
+        }
+        let m = outer * chain.matrices();
+        let det = m.determinant();
+        let identity = m
+            .as_coeffs()
+            .iter()
+            .zip(Affine::IDENTITY.as_coeffs())
+            .all(|(a, b)| (a - b).abs() < 1e-9);
+        if identity || !det.is_finite() || det.abs() < 1e-9 {
+            return None;
+        }
+        let recenter = Affine::translate((page_size.width / 2.0, page_size.height / 2.0));
+        Some(recenter * m)
+    }
+
     /// The `trfd` of a group list's own `lgob` with the `envd` chunks
     /// after it (the list's objects are not searched); None without an
     /// `envd`.
@@ -6062,6 +6094,10 @@ impl<'a> Ctx<'a> {
                     self.outer_transform = saved * m;
                 }
                 let mut children = self.read_objects(c, ids, page_size, depth + 1);
+                // The group's own matrix (#5505): its objects carry it in
+                // theirs, so the group takes it and they keep only their
+                // own part; a turned group then shows its angle.
+                let mut group_transform = self.group_own_matrix(c, saved, page_size);
                 // A version 15+ group with an envelope (#3222 for version
                 // 15): its objects carry the matrices before the envelope;
                 // the envelope and the matrices after it are the group's
@@ -6069,6 +6105,7 @@ impl<'a> Ctx<'a> {
                 if self.v >= 15 {
                     if let Some(chain) = self.own_transform_chain(c) {
                         if !chain.warps.is_empty() {
+                            group_transform = None;
                             for child in children.iter_mut() {
                                 self.bend_group_object(child, Affine::IDENTITY, &chain, page_size);
                             }
@@ -6080,6 +6117,7 @@ impl<'a> Ctx<'a> {
                 // perspectives and the matrices after them are the group's.
                 if let Some(chain) = self.own_perspective_chain(c) {
                     if let Some(g) = chain.projective {
+                        group_transform = None;
                         let rest = mul3(&g, &affine3(chain.before.inverse()));
                         for child in children.iter_mut() {
                             self.perspective_group_object(
@@ -6100,7 +6138,14 @@ impl<'a> Ctx<'a> {
                     0 => {}
                     1 if mask.is_none() && !hidden => out.extend(children),
                     _ => {
+                        if let Some(t) = group_transform {
+                            let back = t.inverse();
+                            for child in children.iter_mut() {
+                                child.transform = back * child.transform;
+                            }
+                        }
                         let mut g = Shape::new(ids.shape(), ShapeKind::Group { children });
+                        g.transform = group_transform.unwrap_or(Affine::IDENTITY);
                         g.visible = !hidden;
                         g.fill = Fill::None;
                         g.stroke = None;

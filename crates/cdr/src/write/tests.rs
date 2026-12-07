@@ -6916,13 +6916,17 @@ fn fnv1a(bytes: &[u8]) -> u64 {
 /// that program saves do, and no longer lose their weight and slant
 /// there (#1139). Before: 0x6f15b56f9563faf2 for 14, 0x0128bfeccf21449c
 /// for 15.
+///
+/// And again: a group's own `trfd` holds the group's matrix, as the
+/// files hold it, so a turned group keeps its angle (#5505). Before:
+/// 0x4580a81671c98638 for 14, 0xad05770f3873d5db for 15.
 #[test]
 fn versions_14_and_15_are_written_as_before() {
     use std::io::Read as _;
     let doc = interop_document();
     for (v, want) in [
-        (14u16, 0x4580_a816_71c9_8638u64),
-        (15, 0xad05_770f_3873_d5db),
+        (14u16, 0xfab9_8028_f2c8_08abu64),
+        (15, 0xf2b5_ae1e_be5c_543b),
     ] {
         let bytes = document_to_cdr_version(&doc, v);
         let mut z = zip::ZipArchive::new(std::io::Cursor::new(&bytes)).expect("zip");
@@ -7551,9 +7555,10 @@ fn a_kept_effect_in_a_group_comes_back_and_a_moved_one_stays_drawn() {
         children[0].kind
     );
     assert_eq!(children[0].effects, vec![push]);
-    // The group's move went into the rectangle when it was written.
+    // The rectangle lies where it was on the page; the group keeps its
+    // move (#5505).
     assert!(near(
-        children[0].bounds(),
+        (read[0].transform * children[0].transform * children[0].local_path()).bounding_box(),
         Rect::new(25.0, 25.0, 65.0, 55.0),
         0.05
     ));
