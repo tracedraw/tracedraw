@@ -368,27 +368,91 @@ fn fnv1a(data: &[u8], seed: u64) -> u64 {
 
 /// RGB8 samples to CMYK8 with the built-in conversion.
 fn rgb_to_cmyk_bytes(rgb: &[u8]) -> Vec<u8> {
-    let mut out = Vec::with_capacity(rgb.len() / 3 * 4);
-    for px in rgb.chunks_exact(3) {
-        let (r, g, b) = (
-            px[0] as f32 / 255.0,
-            px[1] as f32 / 255.0,
-            px[2] as f32 / 255.0,
-        );
-        let k = 1.0 - r.max(g).max(b);
-        let q = |v: f32| (v.clamp(0.0, 1.0) * 255.0).round() as u8;
-        if k >= 1.0 - 1e-6 {
-            out.extend_from_slice(&[0, 0, 0, 255]);
-        } else {
-            out.extend_from_slice(&[
-                q((1.0 - r - k) / (1.0 - k)),
-                q((1.0 - g - k) / (1.0 - k)),
-                q((1.0 - b - k) / (1.0 - k)),
-                q(k),
-            ]);
+    // The inks the drawing's own RGB to CMYK conversion gives (the colour
+    // profiles, else the press model), as for vector colours: the plain
+    // formula put every dark into black ink alone, which prints and
+    // shows much lighter than the drawing (#5540).
+    let byte = |v: f32| (v.clamp(0.0, 1.0) * 255.0).round() as u8;
+    let ink = |r: u8, g: u8, b: u8| -> [u8; 4] {
+        match Color::rgb8(r, g, b).convert_to("CMYK") {
+            Color::Cmyk { c, m, y, k } => [byte(c), byte(m), byte(y), byte(k)],
+            _ => plain_cmyk(r, g, b),
+        }
+    };
+    let pixels = rgb.len() / 3;
+    let mut out = Vec::with_capacity(pixels * 4);
+    if pixels <= CMYK_EXACT_PIXELS {
+        let mut seen: std::collections::HashMap<[u8; 3], [u8; 4]> = std::collections::HashMap::new();
+        for px in rgb.chunks_exact(3) {
+            let key = [px[0], px[1], px[2]];
+            let v = *seen.entry(key).or_insert_with(|| ink(px[0], px[1], px[2]));
+            out.extend_from_slice(&v);
+        }
+        return out;
+    }
+    // A big picture: the conversion on a grid, each pixel blended from
+    // the 8 grid points around it.
+    let n = CMYK_GRID;
+    let step = 255.0 / (n - 1) as f32;
+    let mut grid: Vec<[f32; 4]> = Vec::with_capacity(n * n * n);
+    for r in 0..n {
+        for g in 0..n {
+            for b in 0..n {
+                let q = |i: usize| (i as f32 * step).round() as u8;
+                grid.push(ink(q(r), q(g), q(b)).map(f32::from));
+            }
         }
     }
+    let at = |r: usize, g: usize, b: usize| grid[(r * n + g) * n + b];
+    let pos = |v: u8| {
+        let x = f32::from(v) / step;
+        let i = (x.floor() as usize).min(n - 2);
+        (i, x - i as f32)
+    };
+    for px in rgb.chunks_exact(3) {
+        let (ri, rf) = pos(px[0]);
+        let (gi, gf) = pos(px[1]);
+        let (bi, bf) = pos(px[2]);
+        let mut acc = [0.0f32; 4];
+        for (dr, wr) in [(0, 1.0 - rf), (1, rf)] {
+            for (dg, wg) in [(0, 1.0 - gf), (1, gf)] {
+                for (db, wb) in [(0, 1.0 - bf), (1, bf)] {
+                    let w = wr * wg * wb;
+                    if w == 0.0 {
+                        continue;
+                    }
+                    let v = at(ri + dr, gi + dg, bi + db);
+                    for (a, x) in acc.iter_mut().zip(v) {
+                        *a += w * x;
+                    }
+                }
+            }
+        }
+        out.extend(acc.map(|v| v.round().clamp(0.0, 255.0) as u8));
+    }
     out
+}
+
+/// Pictures up to this many pixels have each colour converted on its
+/// own; bigger ones go through a grid ([`CMYK_GRID`] points a side).
+const CMYK_EXACT_PIXELS: usize = 1 << 16;
+const CMYK_GRID: usize = 33;
+
+/// CMYK of an RGB colour by the plain formula (all the grey in black).
+fn plain_cmyk(r: u8, g: u8, b: u8) -> [u8; 4] {
+    let (r, g, b) = (r as f32 / 255.0, g as f32 / 255.0, b as f32 / 255.0);
+    let k = 1.0 - r.max(g).max(b);
+    let q = |v: f32| (v.clamp(0.0, 1.0) * 255.0).round() as u8;
+    if k >= 1.0 - 1e-6 {
+        [0, 0, 0, 255]
+    } else {
+        [
+            q((1.0 - r - k) / (1.0 - k)),
+            q((1.0 - g - k) / (1.0 - k)),
+            q((1.0 - b - k) / (1.0 - k)),
+            q(k),
+        ]
+    }
 }
 
 /// PDF date string for now (UTC).
@@ -4974,6 +5038,49 @@ mod pdfx_tests {
         };
         let bytes = document_to_pdf_with(&doc_with(MergeMode::Screen), &opts);
         assert!(!String::from_utf8_lossy(&bytes).contains("/BM"));
+    }
+
+    /// #5540: a picture's pixels go to CMYK as the drawing's colours do,
+    /// darks with colour inks under the black, not black ink alone (which
+    /// shows and prints much lighter); a big picture's grid lands close.
+    #[test]
+    fn cmyk_pictures_get_the_drawings_own_inks() {
+        let px: [[u8; 3]; 4] = [[30, 30, 30], [60, 60, 60], [200, 40, 60], [250, 250, 250]];
+        let small: Vec<u8> = px.iter().flatten().copied().collect();
+        let got = rgb_to_cmyk_bytes(&small);
+        for (i, p) in px.iter().enumerate() {
+            let Color::Cmyk { c, m, y, k } = Color::rgb8(p[0], p[1], p[2]).convert_to("CMYK")
+            else {
+                panic!("not CMYK");
+            };
+            let want = [c, m, y, k].map(|v| (v * 255.0).round() as u8);
+            assert_eq!(&got[i * 4..i * 4 + 4], &want, "{p:?}");
+        }
+        // The darks show as dark as in the drawing: the plain formula's
+        // inks show lighter.
+        let shown = |v: &[u8]| {
+            let f = |i: usize| f32::from(v[i]) / 255.0;
+            let [r, g, b] = Color::Cmyk { c: f(0), m: f(1), y: f(2), k: f(3) }.to_rgb8();
+            (i32::from(r) + i32::from(g) + i32::from(b)) / 3
+        };
+        for (i, p) in [[30u8, 30, 30], [60, 60, 60], [200, 40, 60]].iter().enumerate() {
+            let ours = shown(&got[i * 4..i * 4 + 4]);
+            let plain = shown(&plain_cmyk(p[0], p[1], p[2]));
+            assert!(ours < plain, "{p:?}: {ours} vs {plain}");
+            let want = (i32::from(p[0]) + i32::from(p[1]) + i32::from(p[2])) / 3;
+            assert!((ours - want).abs() <= 6, "{p:?}: {ours}");
+        }
+        // A picture past the exact limit: the grid's inks show within a
+        // few steps of the same colours.
+        let mut big = Vec::with_capacity((CMYK_EXACT_PIXELS + 4) * 3);
+        for _ in 0..CMYK_EXACT_PIXELS / 4 + 1 {
+            big.extend_from_slice(&small);
+        }
+        let grid = rgb_to_cmyk_bytes(&big);
+        for i in 0..4 {
+            let (a, b) = (shown(&grid[i * 4..i * 4 + 4]), shown(&got[i * 4..i * 4 + 4]));
+            assert!((a - b).abs() <= 4, "{:?} {:?}", &grid[..16], got);
+        }
     }
 
     #[test]
