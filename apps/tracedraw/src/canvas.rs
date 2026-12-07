@@ -3652,7 +3652,13 @@ fn draw_text_frames(app: &App, painter: &Painter, preview: Option<Affine>) {
     // A text that does not fit: red, with a tab holding a down arrow
     // below the frame's middle.
     let red = OVERFLOW_RED;
-    for f in app.shown_text_frames(preview) {
+    // Only the frames the window shows, with room for their flow tabs
+    // and the empty frame's hint (#5466).
+    let reach = 3.0 * app.handle_size() + 24.0;
+    let seen = app
+        .view
+        .visible_page_rect(painter.clip_rect().expand(reach));
+    for f in app.shown_text_frames_in(preview, Some(seen)) {
         let mut pts: Vec<Pos2> = f.corners.iter().map(|p| app.view.to_screen(*p)).collect();
         pts.push(pts[0]);
         let color = text_frame_color(&f);

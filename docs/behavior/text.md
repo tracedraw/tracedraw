@@ -557,7 +557,10 @@ rings as curves).
   printed or exported; they show again when the frame grows, and flow
   into the next frame of a linked chain. Options > Text > Show Text Frames (on by default, kept between
   sessions) shows every frame; off, only the selected and edited ones
-  show.
+  show. Only frames reaching the window (with room for their tabs) are
+  worked out and drawn, so a page of many frames zoomed into a few pans
+  without laying out the others (#5466;
+  `text_frames::tests::frames_outside_the_window_are_left_out`).
 - An empty frame that is shown, with no text flowing into it and not
   being edited, has a grey hint in its middle ("Click here with the Text
   tool to add paragraph text", `canvas.empty_text_frame_hint`). It is

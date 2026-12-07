@@ -700,6 +700,14 @@ impl App {
     /// (resized for a scale, else moved, turned or slanted with the
     /// selection).
     pub fn shown_text_frames(&self, preview: Option<Affine>) -> Vec<ShownFrame> {
+        self.shown_text_frames_in(preview, None)
+    }
+
+    /// [`App::shown_text_frames`] reaching `seen` (page space) when given:
+    /// a frame wholly outside it is left out before its overflow is
+    /// worked out, so a page of many frames zoomed into a few pans
+    /// without laying out the rest (#5466).
+    pub fn shown_text_frames_in(&self, preview: Option<Affine>, seen: Option<Rect>) -> Vec<ShownFrame> {
         let editing = self.text_edit.as_ref().map(|te| te.shape);
         if !self.settings.show_text_frames && editing.is_none() && self.selection.is_empty() {
             return Vec::new();
@@ -730,6 +738,15 @@ impl App {
                 live = self.live_frame(s.id, t);
             } else if let Some(t) = preview.filter(|_| selected) {
                 c = c.map(|p| t * p);
+            }
+            if let Some(seen) = seen {
+                let mut b = Rect::from_points(c[0], c[0]);
+                for p in &c[1..] {
+                    b = b.union_pt(*p);
+                }
+                if !b.overlaps(seen) {
+                    return;
+                }
             }
             let receives = self.prev_frame(s.id).is_some();
             let empty = matches!(&s.kind, ShapeKind::Text { spans, .. }
@@ -1210,6 +1227,23 @@ mod tests {
         app.select(Vec::new());
         assert!(app.shown_text_frames(None).is_empty());
         assert!(app.doc().shape(id).is_ok());
+    }
+
+    /// #5466: only the frames reaching the window are worked out and
+    /// drawn; one wholly outside it is left out, one crossing its edge
+    /// stays.
+    #[test]
+    fn frames_outside_the_window_are_left_out() {
+        let mut app = App::headless();
+        paragraph(&mut app);
+        app.finish_text();
+        app.select(Vec::new());
+        assert_eq!(app.shown_text_frames(None).len(), 1);
+        // The frame is 20..80 x 20..50 mm.
+        let away = Rect::new(200.0, 200.0, 300.0, 300.0);
+        assert!(app.shown_text_frames_in(None, Some(away)).is_empty());
+        let crossing = Rect::new(70.0, 0.0, 150.0, 30.0);
+        assert_eq!(app.shown_text_frames_in(None, Some(crossing)).len(), 1);
     }
 
     /// #4941: past 4,000 frames the overflow answers are all kept, so a
