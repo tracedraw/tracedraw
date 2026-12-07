@@ -145,6 +145,10 @@ pub struct PixelEdit {
     /// the pixels between the pins give.
     pub warp_puppet: bool,
     pub warp_how: crate::pins::Stiffness,
+    /// When the warp's preview was last drawn and how long that took:
+    /// while a point is dragged the preview is drawn again once as much
+    /// time again has passed, so a large picture still follows (#5403).
+    pub warp_drawn: Option<(web_time::Instant, std::time::Duration)>,
     /// The picture as it was when the editing began (Restore paints it
     /// back).
     pub original: std::rc::Rc<image::RgbaImage>,
@@ -780,8 +784,26 @@ impl PixelEdit {
 
     pub fn refresh_warp(&mut self) {
         if let Some(w) = &self.warp {
+            let started = web_time::Instant::now();
             self.preview = Some(w.render(self.warp_box));
+            self.warp_drawn = Some((web_time::Instant::now(), started.elapsed()));
             self.view.borrow_mut().full = true;
+        }
+    }
+
+    /// [`Self::refresh_warp`] while a point is being dragged: the picture
+    /// follows the grid as it moves, instead of only once the point is
+    /// let go (#5403: on a touch screen it changed only when another tool
+    /// was taken or the warp applied). Drawn again once at least as long
+    /// has passed since the last drawing as that drawing took, so a large
+    /// picture does not hold up the drag.
+    pub fn refresh_warp_live(&mut self) {
+        let due = match self.warp_drawn {
+            Some((at, took)) => at.elapsed() >= took,
+            None => true,
+        };
+        if due {
+            self.refresh_warp();
         }
     }
 
@@ -1065,6 +1087,7 @@ impl App {
             warp_grid: 4,
             warp_puppet: false,
             warp_how: crate::pins::Stiffness::Rigid,
+            warp_drawn: None,
             clone_src: None,
             clone_offset: None,
             changed: false,
@@ -1485,7 +1508,8 @@ impl App {
                 } else if dragged {
                     w.drag_to(x, y);
                 }
-                let cursor = if w.drag.is_some() && dragged {
+                let moving = dragged && w.drag.is_some();
+                let cursor = if moving {
                     Some(egui::CursorIcon::Grabbing)
                 } else if w.pick(x, y, grab).is_some() {
                     Some(egui::CursorIcon::Grab)
@@ -1495,8 +1519,14 @@ impl App {
                 if let Some(c) = cursor {
                     response.ctx.set_cursor_icon(c);
                 }
+                if moving {
+                    pe.refresh_warp_live();
+                }
             }
-            if stopped {
+            // Let go: the drag stopped, or the finger or button came up
+            // without the drag being seen to stop.
+            let released = response.ctx.input(|i| i.pointer.any_released());
+            if stopped || (released && pe.warp.as_ref().is_some_and(|w| w.drag.is_some())) {
                 if let Some(w) = pe.warp.as_mut() {
                     w.drag = None;
                 }
@@ -3250,6 +3280,38 @@ mod tests {
         assert_eq!(pe.pi.img.get_pixel(7, 5)[0], 0);
         pe.undo();
         assert_eq!(pe.pi.img, before);
+    }
+
+    /// While a warp point is dragged the picture follows (#5403): the
+    /// preview is drawn again during the drag, but not before as long
+    /// has passed as the last drawing took.
+    #[test]
+    fn a_warp_preview_follows_the_drag() {
+        let (mut app, id) = app_with_picture();
+        app.edit_bitmap_inside(id);
+        let pe = app.pixel_edit.as_mut().unwrap();
+        pe.apply(false, |pi| {
+            for y in 0..10 {
+                pi.img.put_pixel(4, y, Rgba([0, 0, 0, 255]));
+            }
+            Some([4, 0, 5, 10])
+        });
+        pe.warp_grid = 2;
+        pe.start_warp();
+        for p in pe.warp.as_mut().unwrap().pts.iter_mut() {
+            p.0 += 3.0;
+        }
+        pe.refresh_warp_live();
+        assert_eq!(pe.preview.as_ref().unwrap().get_pixel(7, 5)[0], 0, "drawn during the drag");
+        // A drawing that took an hour: the next waits.
+        pe.warp_drawn = Some((web_time::Instant::now(), std::time::Duration::from_secs(3600)));
+        for p in pe.warp.as_mut().unwrap().pts.iter_mut() {
+            p.0 += 3.0;
+        }
+        pe.refresh_warp_live();
+        assert_eq!(pe.preview.as_ref().unwrap().get_pixel(7, 5)[0], 0, "not yet drawn again");
+        pe.refresh_warp();
+        assert_eq!(pe.preview.as_ref().unwrap().get_pixel(10, 5)[0], 0, "drawn when let go");
     }
 
     #[test]
