@@ -6,6 +6,9 @@ full, row-by-row status.
 
 ## Unreleased
 
+- .cdr: a text with a dashed outline keeps its outline in the program that opens the saved file: the characters keep the outline's pen and the object's record the dashes, as that program's own files hold them; the characters' outline was written with width 0, and the text showed no outline at all there (#5430).
+- Outline width list: each row is as wide as the list, so the highlight of the row under the pointer or picked with the keys reaches the list's right edge (#5434).
+- Drawing a half transparent object with a drop shadow takes less memory and time: its scratch layer covers only the object, not the whole view, as the shadow is drawn apart, and an object off the view whose shadow falls on it needs none (#5432).
 - Property bar: with Window > Toolbars > Wrap the Property Bar on, a text fitted to a path, whose bar holds the path fields as well as the text fields, wraps on to a fourth row when it needs one instead of sliding on one row (#5402).
 - Text: with Options > Text > Paragraph Text > "Styles apply to the characters and paragraphs being edited" on, characters picked out with the Shape tool take a style's character part too, the rest of the text as it is (#5418).
 - Mouse wheel: after Ctrl+S on a large drawing, Ctrl let go while it was being written stayed held, and the wheel scrolled sideways instead of zooming until Ctrl was pressed again (#5412).
