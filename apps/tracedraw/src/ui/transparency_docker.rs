@@ -660,7 +660,7 @@ pub fn section(app: &mut App, ui: &mut Ui) {
     }
 
     if let Some(f) = field {
-        app.transparency_default = set.clone();
+        app.remember_transparency(&set, has_selection);
         if has_selection {
             app.patch_transparency(&set, &[f]);
         }
