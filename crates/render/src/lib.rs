@@ -1015,6 +1015,43 @@ pub fn render_page_on_one_thread_cancellable(
     render_page_whole(doc, page, opts, Some(cancel))
 }
 
+/// The parts `parts` of one view of `page` (each a sub-view: its size
+/// and its origin moved), drawn one after another on the calling thread
+/// with the page's layers resolved and its object boxes worked out once
+/// for all of them (#5460): an object that cannot reach a part is passed
+/// over from the list, as in the bands of one render, and so is a plain
+/// polygon with a flat shadow when neither it nor its shadow can reach
+/// the part. The canvas draws the edge a pan uncovered this way (#5458),
+/// a strip or two of the window, where an object beside it, or one whose
+/// shadow falls beside it, was drawn in full for each. Each part is the
+/// same, pixel for pixel, as [`render_page_on_one_thread`] of its view.
+/// `None` when one of them cannot be drawn.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn render_page_parts(
+    doc: &Document,
+    page: PageId,
+    parts: &[RenderOptions],
+) -> Option<Vec<Pixmap>> {
+    if parts
+        .iter()
+        .any(|o| (o.width.max(1) as u64) * (o.height.max(1) as u64) > MAX_PIXELS)
+    {
+        return None;
+    }
+    let layers = doc.layers_drawn_for_page(page).ok()?;
+    let boxes = page_bounds_in(&layers, &doc.symbols);
+    parts
+        .iter()
+        .map(|o| {
+            let _surface = render_memory::reserve(render_memory::surface_bytes(
+                o.width.max(1),
+                o.height.max(1),
+            )?)?;
+            render_page_whole_layers(doc, page, o, None, Some(&boxes), Some(&layers[..]))
+        })
+        .collect()
+}
+
 /// Rows `y0..y1` of the image `opts` describes, the same as those rows of
 /// the whole image drawn at once: drawn with rows of margin above and
 /// below as far as shadow blurs reach (every row when the page has a
@@ -16279,6 +16316,78 @@ mod band_tests {
         assert_eq!(band.data(), legacy.data(), "the same pixels after skipping");
         assert!(band.pixel(29, 14).is_some_and(|p| p.alpha() > 0), "caster");
         assert!(band.pixel(85, 14).is_some_and(|p| p.alpha() > 0), "cast");
+    }
+
+    /// #5460: the parts of a view drawn together share the page's boxes,
+    /// so a polygon whose shadow and body both miss a part is passed over
+    /// there, while one seen only by its body, or only by its shadow, is
+    /// drawn; every part is the same as that view drawn alone.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn parts_skip_shadowed_polygons_that_cannot_reach_them() {
+        let polygon = |id, x, y, offset_y| {
+            let mut shape = Shape::new(
+                ShapeId(id),
+                ShapeKind::Polygon {
+                    rect: Rect::new(x, y, x + 12.0, y + 12.0),
+                    points: 5,
+                    sharpness: 0.0,
+                    complex: None,
+                    twist: 0.0,
+                    bend: 0.0,
+                },
+            );
+            shape.fill = Fill::Solid(Color::rgb8(30, 100, 170));
+            shape.stroke = Some(Stroke::new(Color::BLACK, 0.7));
+            shape.shadow = Some(tracedraw_core::Shadow {
+                offset: tracedraw_core::Vec2::new(0.0, offset_y),
+                opacity: 0.8,
+                blur: 0.0,
+                merge: tracedraw_core::live::MergeMode::Normal,
+                ..Default::default()
+            });
+            shape
+        };
+        let mut doc = Document::new("parts", tracedraw_core::geometry::Size::new(120.0, 150.0));
+        let page = doc.pages[0].id;
+        doc.pages[0].layers[0].shapes = vec![
+            polygon(1, 18.0, 80.0, -40.0),  // Seen by its body only.
+            polygon(2, 65.0, 115.0, -35.0), // Seen by its shadow only.
+            polygon(3, 18.0, 115.0, 12.0),  // Neither.
+        ];
+        let view = ViewTransform {
+            zoom: 1.2,
+            origin_x: 0.0,
+            origin_y: 180.0,
+            stretch_y: 1.0,
+        };
+        // A strip across the window, and a column beside it.
+        let part = |x0: u32, y0: u32, w: u32, h: u32| RenderOptions {
+            width: w,
+            height: h,
+            view: ViewTransform {
+                origin_x: view.origin_x - f64::from(x0),
+                origin_y: view.origin_y - f64::from(y0),
+                ..view
+            },
+            paper: false,
+            ..RenderOptions::default()
+        };
+        let parts = [part(0, 72, 144, 30), part(130, 0, 14, 72)];
+        PATHS_DRAWN.with(|n| n.set(0));
+        let alone: Vec<Pixmap> = parts
+            .iter()
+            .map(|o| render_page_on_one_thread(&doc, page, o).expect("drawn"))
+            .collect();
+        let alone_paths = PATHS_DRAWN.with(|n| n.replace(0));
+        let drawn = render_page_parts(&doc, page, &parts).expect("drawn");
+        assert!(PATHS_DRAWN.with(|n| n.get()) < alone_paths, "passed over");
+        assert_eq!(drawn.len(), 2);
+        for (a, b) in drawn.iter().zip(&alone) {
+            assert_eq!(a.data(), b.data(), "the same pixels as drawn alone");
+        }
+        assert!(drawn[0].pixel(29, 2).is_some_and(|p| p.alpha() > 0), "body");
+        assert!(drawn[0].pixel(85, 2).is_some_and(|p| p.alpha() > 0), "shadow");
     }
 
     /// Instances of a plain symbol off the band are skipped from the list

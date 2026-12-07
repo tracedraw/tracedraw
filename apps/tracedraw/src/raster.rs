@@ -959,8 +959,9 @@ impl Raster {
         });
         let t = web_time::Instant::now();
         let mut image = shifted_image(kept, dx, dy);
-        for (x0, y0, pw, ph) in parts {
-            let opts = RenderOptions {
+        let views: Vec<RenderOptions> = parts
+            .iter()
+            .map(|&(x0, y0, pw, ph)| RenderOptions {
                 width: pw,
                 height: ph,
                 view: ViewTransform {
@@ -978,8 +979,21 @@ impl Raster {
                 focus: None,
                 paper: true,
                 smooth_bitmaps: tracedraw_render::smooth_bitmaps(),
+            })
+            .collect();
+        // The edge drawn as parts of the one view, the page's boxes shared,
+        // so what cannot reach a strip, a shadowed polygon included, is
+        // passed over (#5460); a strip as large as a picture drawn in bands
+        // on all the cores is drawn so, the bands passing over it alike.
+        let large = |o: &RenderOptions| u64::from(o.width) * u64::from(o.height) >= PAN_EDGE_IN_BANDS;
+        let small: Vec<RenderOptions> = views.iter().filter(|o| !large(o)).cloned().collect();
+        let mut small = tracedraw_render::render_page_parts(doc, page, &small)?.into_iter();
+        for (&(x0, y0, pw, ph), opts) in parts.iter().zip(&views) {
+            let pixmap = if large(opts) {
+                render_page(doc, page, opts)?
+            } else {
+                small.next()?
             };
-            let pixmap = render_page(doc, page, &opts)?;
             let part = try_to_image(&pixmap, lut.as_deref())?;
             for row in 0..ph as usize {
                 let to = (y0 as usize + row) * w as usize + x0 as usize;
@@ -2506,10 +2520,12 @@ fn whole_device_pixels(rect: Rect, ppp: f32) -> Rect {
     )
 }
 
-/// The pixels of a `w` by `h` picture rendered with `vt` that the page
-/// rectangle `region` (page mm) covers, widened to whole pixels: their
-/// place in the picture, their size, and the view that renders exactly
-/// them. `None` when the region lies off the picture.
+/// An edge a pan uncovered this large (device pixels) is drawn as a
+/// picture is, in bands on all the cores; a smaller one on the window's
+/// thread with the other parts of the edge (#5460).
+#[cfg(not(target_arch = "wasm32"))]
+const PAN_EDGE_IN_BANDS: u64 = 250_000;
+
 /// The parts of a `w` x `h` picture a pan by `dx`, `dy` device pixels
 /// (the drawing moving right and down) uncovers, as `(x, y, width,
 /// height)`: the rows above or below the pixels kept, the whole width,
@@ -2551,6 +2567,10 @@ fn shifted_image(image: &ColorImage, dx: i64, dy: i64) -> ColorImage {
     out
 }
 
+/// The pixels of a `w` by `h` picture rendered with `vt` that the page
+/// rectangle `region` (page mm) covers, widened to whole pixels: their
+/// place in the picture, their size, and the view that renders exactly
+/// them. `None` when the region lies off the picture.
 fn sub_view(
     vt: ViewTransform,
     w: u32,

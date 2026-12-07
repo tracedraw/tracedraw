@@ -96,6 +96,12 @@
   the size of the picture); the whole picture is uploaded again
   (`raster::tests::a_pan_at_one_zoom_draws_only_the_uncovered_edge`:
   the result is the whole render of the new view, pixel for pixel).
+  The strips of the edge are drawn together with the page's object boxes
+  worked out once (`tracedraw_render::render_page_parts`, #5460), so an
+  object that cannot reach a strip is passed over, and so is a plain
+  polygon with a flat shadow when neither it nor its shadow reaches it;
+  a strip as large as a picture drawn in bands is drawn in bands
+  (`render::tests::parts_skip_shadowed_polygons_that_cannot_reach_them`).
 - Light zoom (Options > Tools > Zoom/Pan, off at first; Help >
   Benchmark turns it on when the score is under 4.0, see `benchmark.md`):
   for slow computers. A notch zooms its whole step at once, without the
