@@ -255,6 +255,9 @@ pub struct PixelEdit {
     /// The Text tool dragging a text layer: where the press was and
     /// where the text stood then.
     pub text_drag: Option<((f32, f32), (f32, f32))>,
+    /// Where the Text tool's press went down (picture pixels): a finger's
+    /// tap that moves a little is a drag to egui, not a click (#5404).
+    pub text_press: Option<(f32, f32)>,
     /// The settings a new text layer starts with (the property bar's).
     pub text_opts: crate::pixel_text::PixelText,
     /// A change of a text layer's settings is under way, its undo step
@@ -522,14 +525,21 @@ impl PixelEdit {
             self.sync_place_preview();
             return;
         }
-        // A text layer moved as a whole stays text: its place changes
-        // (scaled, turned or mirrored it becomes pixels) (#4370).
-        let shift_only = p.sx == 1.0 && p.sy == 1.0 && p.angle == 0.0 && !p.flip_h && !p.flip_v;
-        if shift_only && self.pi.sel.is_none() && self.active_text().is_some() {
+        // A text layer moved as a whole stays text: its place changes,
+        // and scaled the same both ways its letters' size too, so the
+        // Text tool still types into it (#5404); turned or mirrored, or
+        // stretched one way, it becomes pixels (#4370).
+        let even = p.sx == p.sy && p.sx > 0.0 && p.angle == 0.0 && !p.flip_h && !p.flip_v;
+        if even && self.pi.sel.is_none() && self.active_text().is_some() {
+            let s = p.sx;
+            let b = b.unwrap_or_else(|| self.move_box());
+            let (ox, oy) = (self.pi.origin.0 as f32, self.pi.origin.1 as f32);
+            let (cx, cy) = ((b[0] + b[2]) as f32 * 0.5 + ox, (b[1] + b[3]) as f32 * 0.5 + oy);
             self.text_undo_open = false;
             self.change_text(|t| {
-                t.at.0 += p.dx;
-                t.at.1 += p.dy;
+                t.at.0 = cx + (t.at.0 - cx) * s + p.dx;
+                t.at.1 = cy + (t.at.1 - cy) * s + p.dy;
+                t.size *= s;
             });
             self.text_undo_open = false;
             self.preview = None;
@@ -1267,6 +1277,7 @@ impl App {
             lights: Default::default(),
             text_edit: None,
             text_drag: None,
+            text_press: None,
             text_opts: crate::pixel_text::PixelText {
                 color: self.pixel_opts.color,
                 ..Default::default()
@@ -1502,6 +1513,7 @@ impl App {
                 && response.ctx.input(|i| i.pointer.primary_pressed());
             if pressed {
                 pe.text_drag = None;
+                pe.text_press = Some((x, y));
                 if let Some(i) = pe.text_layer_at(x, y, slack) {
                     let at = pe.pi.layers.get(i).and_then(|l| l.text.as_ref()).map(|t| t.at);
                     if let Some(at) = at {
@@ -1523,15 +1535,28 @@ impl App {
             } else {
                 response.ctx.set_cursor_icon(egui::CursorIcon::Text);
             }
-            if clicked && pe.text_drag.is_none() && inside {
+            // A finger's tap moves a little and egui takes it for a short
+            // drag: one that went no further than a tap goes is a click
+            // too, so a tap starts a text as a click does (#5404).
+            let tapped = clicked
+                || (stopped
+                    && pe.text_press.is_some_and(|(x0, y0)| {
+                        (x - x0).hypot(y - y0) * screen_per_px
+                            <= crate::touch_taps::MAX_TAP_TRAVEL * 2.0
+                    }));
+            if tapped && pe.text_drag.is_none() && inside {
                 pe.start_text(x, y);
-            } else if clicked {
+            } else if tapped || stopped {
+                // The box takes the keys again once the press is over: a
+                // press away from the box takes its focus away, and a tap
+                // on a text presses and lets go in one go on a phone.
                 if let Some(e) = pe.text_edit.as_mut() {
                     e.focus = true;
                 }
             }
             if stopped || clicked {
                 pe.text_drag = None;
+                pe.text_press = None;
             }
             return;
         }
@@ -3754,6 +3779,68 @@ mod tests {
         pe.pi.delete_layer();
         assert!(pe.pi.merge_down());
         assert_eq!(pe.pi.img.get_pixel(5, 4), &Rgba([0, 0, 255, 255]));
+    }
+
+    /// #5404: a finger's tap with the Text tool, which moves a little
+    /// and so reaches egui as a short drag, starts a text and gives its
+    /// box the keys, as a click does; a text scaled the same both ways
+    /// by the Move tool stays text, its letters scaled.
+    #[test]
+    fn a_tap_that_moves_a_little_starts_a_text() {
+        tracedraw_text::install();
+        let (mut app, id) = app_with_picture();
+        app.edit_bitmap_inside(id);
+        app.pixel_edit.as_mut().unwrap().tool = PixelTool::Text;
+        let ctx = egui::Context::default();
+        let area = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(200.0, 100.0));
+        let mut frame = |app: &mut App, events: Vec<egui::Event>| {
+            let raw = egui::RawInput {
+                events,
+                screen_rect: Some(area.expand(50.0)),
+                ..Default::default()
+            };
+            ctx.run_ui(raw, |ui| {
+                let resp = ui.allocate_rect(area, egui::Sense::click_and_drag());
+                let pos = ui
+                    .input(|i| i.pointer.latest_pos())
+                    .or_else(|| resp.interact_pointer_pos());
+                let px = pos.map(|p| (p.x / 10.0, p.y / 10.0));
+                app.pixel_px_input(&resp, px, egui::Modifiers::NONE, 10.0);
+            })
+            .textures_delta
+            .clear();
+        };
+        let button = |pos: egui::Pos2, pressed: bool| egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        };
+        let (a, b) = (egui::pos2(50.0, 50.0), egui::pos2(59.0, 51.0));
+        frame(&mut app, vec![]);
+        frame(&mut app, vec![egui::Event::PointerMoved(a), button(a, true)]);
+        frame(&mut app, vec![egui::Event::PointerMoved(b)]);
+        frame(&mut app, vec![button(b, false), egui::Event::PointerGone]);
+        let pe = app.pixel_edit.as_mut().unwrap();
+        let e = pe.text_edit.expect("the tap started a text");
+        assert!(e.focus, "its box takes the keys");
+        // Typed, then scaled twice as large about its middle: still text.
+        pe.change_text(|t| {
+            t.text = "Hi".into();
+            t.size = 4.0;
+        });
+        pe.end_text();
+        let before = pe.active_text().cloned().unwrap();
+        pe.placement.sx = 2.0;
+        pe.placement.sy = 2.0;
+        pe.apply_placement(None);
+        let after = pe.active_text().cloned().expect("still text");
+        assert_eq!(after.size, 8.0);
+        assert_ne!(after.at, before.at);
+        // Stretched one way it becomes pixels.
+        pe.placement.sx = 2.0;
+        pe.apply_placement(None);
+        assert!(pe.active_text().is_none());
     }
 
     /// #4370: the Text tool's layer keeps its text: changing it draws it
