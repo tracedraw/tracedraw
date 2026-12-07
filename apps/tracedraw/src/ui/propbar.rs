@@ -2450,16 +2450,27 @@ fn live_bounds(app: &App, b: GeoRect, t: Affine) -> GeoRect {
 /// transform (and the turn being dragged, #4468).
 fn selection_angle(app: &App) -> f64 {
     let shapes = app.selected_rc();
-    if shapes.len() != 1 {
+    let live = live_drag(app);
+    let angle_of = |t: Affine| {
+        let c = t.as_coeffs();
+        c[1].atan2(c[0]).to_degrees()
+    };
+    let tidy = |a: f64| if a.abs() < 1e-9 { 0.0 } else { a };
+    let Some(first) = shapes.first() else {
         return 0.0;
-    }
-    let t = live_drag(app).unwrap_or(Affine::IDENTITY) * shapes[0].transform;
-    let c = t.as_coeffs();
-    let a = c[1].atan2(c[0]).to_degrees();
-    if a.abs() < 1e-9 {
-        0.0
+    };
+    // Several objects show their angle when they all have the same one,
+    // and while being turned the angle they are turned by when they had
+    // different ones; the field stayed at 0 for several objects (#5504).
+    let lead = angle_of(live.unwrap_or(Affine::IDENTITY) * first.transform);
+    let same = shapes.iter().skip(1).all(|s| {
+        let d = (angle_of(live.unwrap_or(Affine::IDENTITY) * s.transform) - lead).rem_euclid(360.0);
+        d.min(360.0 - d) < 1e-3
+    });
+    if same {
+        tidy(lead)
     } else {
-        a
+        tidy(live.map_or(0.0, angle_of))
     }
 }
 
@@ -4965,6 +4976,33 @@ mod tests {
         );
         let after = corner(&app);
         assert!((after - before).hypot() < 1e-6, "{before:?} -> {after:?}");
+    }
+
+    /// #5504: with several objects selected the angle box shows their
+    /// angle when they all have the same one (it stayed at 0), and 0
+    /// when their angles differ.
+    #[test]
+    fn several_objects_show_their_shared_angle() {
+        let mut app = App::headless();
+        let rect = |app: &mut App, x: f64| {
+            app.new_shape(ShapeKind::Rect {
+                rect: R::new(x, 10.0, x + 20.0, 30.0),
+                radius: 0.0,
+                corners: None,
+            })
+            .expect("rect")
+        };
+        let a = rect(&mut app, 10.0);
+        let b = rect(&mut app, 50.0);
+        app.select(vec![a, b]);
+        assert_eq!(selection_angle(&app), 0.0);
+        app.transform_selection(Affine::rotate(30f64.to_radians()));
+        assert!((selection_angle(&app) - 30.0).abs() < 1e-6, "{}", selection_angle(&app));
+        // One turned on its own: the angles differ.
+        app.select(vec![b]);
+        app.transform_selection(Affine::rotate(10f64.to_radians()));
+        app.select(vec![a, b]);
+        assert_eq!(selection_angle(&app), 0.0);
     }
 
     /// #1331: the sharpness box takes a negative value, which inverts the

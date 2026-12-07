@@ -6,6 +6,7 @@ full, row-by-row status.
 
 ## Unreleased
 
+- Property bar: with several objects selected the rotation angle shows their angle when they all have the same one, and follows a turn while it is dragged; it always showed 0 for several objects (#5504).
 - Live Area Fill: a fill follows its lines also when a wide line jumps in one move over the middle of its area and leaves only a strip at a side closed; the fill took that strip only after small moves, and after a big one it kept its old shape and no longer followed (#5165).
 - Variable outline: one width node on a shape tapers to the base width half way round with straight sides on a rectangle or polygon; the sides between bowed, as the point it tapers to did not count as a node (#5065).
 - Print: turning off the preview beside the settings really makes the dialog narrow again; its separators and its row of buttons filled the width the window kept from before, so it stayed as wide (#5124).
