@@ -6,6 +6,7 @@ full, row-by-row status.
 
 ## Unreleased
 
+- Palettes: holding a spot colour swatch shows the tints of that ink, from full strength down, instead of nearby process colours, so the colour picked stays the spot ink (D#5379).
 - Plastic: the bevels and their softening grow with the picture, so a large picture (a group of objects made a picture at the document resolution) comes out as the preview showed it, instead of with a thin line along each edge (#5386).
 - Contour: steps close together on a small ellipse or circle keep their spacing all the way round; each could be off by as much as the gap between two steps, so the steps wavered, nearly touched and showed bands (#5351).
 - .cdr: an embedded spreadsheet whose picture shows question marks for characters its program could not draw (Cyrillic, sometimes digits) takes those texts from the workbook kept with it, where one cell alone matches (#5375).

@@ -2252,7 +2252,22 @@ fn clicked_outside(ctx: &egui::Context, r: Rect) -> bool {
 /// A 5 x 5 grid around a colour: lighter tints upwards, more black
 /// downwards, less colourful to the left, more to the right; the colour
 /// itself in the middle.
+/// A spot ink gives its own tints instead, from full strength down to
+/// 4 % in steps of 4 %, row by row: neighbouring colours would be process
+/// colours, and picking one lost the ink (D#5379).
 pub fn shades(c: Color) -> Vec<Color> {
+    if let Color::Spot { ink, c, m, y, k, .. } = c {
+        return (0..25)
+            .map(|i| Color::Spot {
+                ink,
+                tint: (100 - 4 * i) as f32 / 100.0,
+                c,
+                m,
+                y,
+                k,
+            })
+            .collect();
+    }
     let mut out = Vec::with_capacity(25);
     for row in -2i32..=2 {
         for col in -2i32..=2 {
@@ -2693,6 +2708,29 @@ mod tests {
         // Lighter above, darker below.
         assert!(g[2].luminance() > c.luminance());
         assert!(g[22].luminance() < c.luminance());
+    }
+
+    /// A spot ink's shades are its own tints, strongest first, all the
+    /// same ink (D#5379).
+    #[test]
+    fn spot_shades_are_tints_of_the_same_ink() {
+        let gold = Color::Spot {
+            ink: 3,
+            tint: 0.6,
+            c: 0.0,
+            m: 0.2,
+            y: 0.8,
+            k: 0.1,
+        };
+        let g = shades(gold);
+        assert_eq!(g.len(), 25);
+        for (i, s) in g.iter().enumerate() {
+            let Color::Spot { ink, tint, c, m, y, k } = *s else {
+                panic!("shade {i} is not the spot ink: {s:?}");
+            };
+            assert_eq!((ink, c, m, y, k), (3, 0.0, 0.2, 0.8, 0.1));
+            assert!((tint - (100 - 4 * i) as f32 / 100.0).abs() < 1e-6);
+        }
     }
 
     #[test]
