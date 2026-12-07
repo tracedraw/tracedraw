@@ -624,6 +624,11 @@ impl App {
         self.status.clear();
         if self.docs.is_empty() {
             self.active_doc = 0;
+            // The last drawing gone, however it was closed (File > Close,
+            // its tab, Close All): the kept pictures, fills, outlines and
+            // picture layers go with it, so the memory goes back (#5513).
+            tracedraw_render::clear_kept_memory();
+            self.pixel_kept.clear();
             // The Welcome Screen comes back unless its tab was closed:
             // then the workspace stays empty.
             self.show_welcome = !self.settings.welcome_tab_closed;

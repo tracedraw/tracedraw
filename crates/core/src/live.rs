@@ -5055,6 +5055,11 @@ fn cast_parts(
 type CastKept = (Shape, crate::shaping::FillRule, Vec<Shape>, BezPath);
 static CAST: std::sync::Mutex<Option<CastKept>> = std::sync::Mutex::new(None);
 
+/// Forget the kept cast area (when the last drawing closes, #5513).
+pub fn forget_kept_cast() {
+    *CAST.lock().unwrap_or_else(|e| e.into_inner()) = None;
+}
+
 /// What a block shadow is cast from, with the rule to read it by: the
 /// object's own outline, or, for a group and for an object whose effects
 /// have drawn objects of their own (`drawn`: the body of an extrusion,

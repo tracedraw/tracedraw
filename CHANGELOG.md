@@ -12,6 +12,7 @@ full, row-by-row status.
 - Print: turning off the preview beside the settings really makes the dialog narrow again; its separators and its row of buttons filled the width the window kept from before, so it stayed as wide (#5124).
 - .cdr: newer files keep an outline inside or outside its object, sharp corners on outlines of stretched objects, a paragraph text inside its shape, a text fitted to a pie on its arc, and a hooked arrowhead at a line's start facing the right way (#5502).
 - Arrowheads: a line no longer shows its end beside the tip of a slim custom arrowhead; it stops inside the head (#5502).
+- Memory: closing the last drawing lets go of the decoded pictures, fills, text strips and outlines kept for drawing it again, so the memory it took goes back instead of staying taken until the program closes (#5513).
 - .cdr: newer files open a perspective shadow as a perspective shadow (it was read as an inner shadow), a contour's steps stay around their object (they could sit far off it), and a fountain fill whose colours come from colour styles keeps its colours (#5506).
 - .cdr: the drop shadow of an object scaled after the shadow was made sits as close to it as in the program that saved the file; its offset was taken at the object's size before the scale, so the shadow of a curve shrunk to a tenth lay ten times too far (#5482).
 - Tables: a drag inside a cell with the Table or the Text tool selects its characters, and a palette colour (click or right click) then goes to the selected characters instead of the cell's fill or borders (#5484).

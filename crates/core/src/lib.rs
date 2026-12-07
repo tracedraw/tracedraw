@@ -94,6 +94,15 @@ pub use table::{
 };
 pub use text_flow::{TextWrap, WrapMode, WrapSide};
 
+/// Forget every picture and outline the core keeps between frames (when
+/// the last drawing closes, so the memory goes back, #5513).
+pub fn forget_kept() {
+    alpha_outline::forget_kept();
+    bitmap_warp::forget_kept();
+    live::forget_kept_cast();
+    shaping::forget_kept_bands();
+}
+
 /// Convenience result type for the core crate.
 pub type Result<T> = std::result::Result<T, Error>;
 

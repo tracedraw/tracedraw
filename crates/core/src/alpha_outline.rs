@@ -38,6 +38,12 @@ const MEMORY: usize = 8;
 type Kept = Vec<(SharedBytes, Option<Vec<Vec<(f64, f64)>>>)>;
 static KEPT: std::sync::Mutex<Kept> = std::sync::Mutex::new(Vec::new());
 
+/// Forget every kept outline and the pictures it keeps alive (when the
+/// last drawing closes, #5513).
+pub fn forget_kept() {
+    KEPT.lock().unwrap_or_else(|e| e.into_inner()).clear();
+}
+
 /// The outline of the opaque part of the picture `png` placed in `rect`
 /// (local space, y up), or `None` when the picture has no see-through
 /// pixel (or cannot be read): its box is its outline then.

@@ -3074,6 +3074,11 @@ fn band_cache() -> &'static std::sync::Mutex<BandCache> {
     CACHE.get_or_init(Default::default)
 }
 
+/// Forget every kept outline band (when the last drawing closes, #5513).
+pub fn forget_kept_bands() {
+    *band_cache().lock().unwrap_or_else(|e| e.into_inner()) = BandCache::default();
+}
+
 /// What an outline band depends on: the path, the outline and the scale.
 fn band_key(path: &BezPath, stroke: &crate::style::Stroke, scale: f64) -> u64 {
     use std::hash::{Hash, Hasher};

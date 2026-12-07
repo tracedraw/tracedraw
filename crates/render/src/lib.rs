@@ -511,6 +511,23 @@ fn shape_fill_rule(shape: &Shape, text_outline: bool) -> FillRule {
     }
 }
 
+/// A text outline kept by [`text_stroke_outline`]: the page path it was
+/// made from and the merged outline.
+type MergedOutline = (BezPath, Option<std::sync::Arc<BezPath>>);
+
+/// The merged text outlines kept, by the hash of their page paths.
+#[derive(Default)]
+struct Merged {
+    map: std::collections::HashMap<u64, std::sync::Arc<MergedOutline>>,
+    order: std::collections::VecDeque<u64>,
+    points: usize,
+}
+
+fn merged_kept() -> &'static std::sync::Mutex<Merged> {
+    static KEPT: std::sync::OnceLock<std::sync::Mutex<Merged>> = std::sync::OnceLock::new();
+    KEPT.get_or_init(Default::default)
+}
+
 /// The outline a text's stroke runs along: its letters' contours merged
 /// as they are filled (nonzero), so contours that overlap (the joins of
 /// script fonts) get no outline inside the letters (#4379). `None` for
@@ -524,17 +541,9 @@ fn text_stroke_outline(kind: &ShapeKind, page_path: &BezPath) -> Option<std::syn
         return None;
     }
     use std::hash::{Hash, Hasher};
-    type Kept = (BezPath, Option<std::sync::Arc<BezPath>>);
-    #[derive(Default)]
-    struct Merged {
-        map: std::collections::HashMap<u64, std::sync::Arc<Kept>>,
-        order: std::collections::VecDeque<u64>,
-        points: usize,
-    }
     /// Path elements kept, sources and merged outlines together.
     const MERGED_POINTS: usize = 1_000_000;
-    static KEPT: std::sync::OnceLock<std::sync::Mutex<Merged>> = std::sync::OnceLock::new();
-    let kept = KEPT.get_or_init(Default::default);
+    let kept = merged_kept();
     let mut h = std::collections::hash_map::DefaultHasher::new();
     for el in page_path.elements() {
         std::mem::discriminant(el).hash(&mut h);
@@ -7811,6 +7820,19 @@ fn procedural_cached(
 /// so the memory goes back).
 pub fn clear_procedural_cache() {
     PROCEDURAL.lock().unwrap_or_else(|e| e.into_inner()).clear();
+}
+
+/// Forget every picture and outline kept between frames, here and in the
+/// core: decoded pictures, procedural fills, text strips, drag pixels,
+/// merged outlines (when the last drawing closes, so the memory goes
+/// back, #5513).
+pub fn clear_kept_memory() {
+    clear_procedural_cache();
+    image_cache::clear();
+    text_strips::clear();
+    drag_dest::clear();
+    *merged_kept().lock().unwrap_or_else(|e| e.into_inner()) = Merged::default();
+    tracedraw_core::forget_kept();
 }
 
 fn procedural_cache_put(key: String, pm: std::sync::Arc<Pixmap>) {

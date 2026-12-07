@@ -400,6 +400,13 @@ fn cache() -> std::sync::MutexGuard<'static, Cache> {
         .unwrap_or_else(|e| e.into_inner())
 }
 
+/// Forget every decoded picture (when the last drawing closes, so the
+/// memory goes back, #5513). A picture still being drawn keeps its own
+/// copy until it is done.
+pub(crate) fn clear() {
+    *cache() = Cache::default();
+}
+
 /// A fingerprint of `png`: its length and bytes taken from its start, its
 /// end and evenly in between, and, for a PNG, the checksum of every one
 /// of its chunks. Two pictures whose bytes differ only between the
@@ -833,6 +840,29 @@ mod tests {
         assert!(decode_png_for_cache(&truncated).is_none());
     }
 
+    /// Held by tests that count decodes, taken whole by the one that
+    /// empties the cache, so it never empties it under them.
+    static CLEARING: std::sync::RwLock<()> = std::sync::RwLock::new(());
+
+    /// #5513: the memory of the decoded pictures stayed taken after the
+    /// last drawing closed; emptied, the cache holds none of them and the
+    /// picture is decoded again when drawn next.
+    #[test]
+    fn emptied_the_cache_holds_no_picture() {
+        let _all = CLEARING.write().unwrap_or_else(|e| e.into_inner());
+        let a = png(24, 20, 211);
+        let shown = decode(&a).expect("decoded");
+        assert!(cache().map.contains_key(&fingerprint(&a)));
+        clear();
+        assert!(!cache().map.contains_key(&fingerprint(&a)));
+        assert_eq!(cache().bytes, 0);
+        // A picture still drawn keeps its own copy.
+        assert_eq!(shown.width(), 24);
+        let before = decodes_of(&a);
+        decode(&a).expect("decoded again");
+        assert_eq!(decodes_of(&a), before + 1);
+    }
+
     fn png(w: u32, h: u32, shade: u8) -> Vec<u8> {
         let mut p = Pixmap::new(w, h).expect("pixmap");
         p.fill(tiny_skia::Color::from_rgba8(shade, 0, 0, 255));
@@ -1023,6 +1053,7 @@ mod tests {
     /// Threads asking for one picture at once share a single decode.
     #[test]
     fn threads_share_one_decode() {
+        let _kept = CLEARING.read().unwrap_or_else(|e| e.into_inner());
         let a = png(64, 64, 77);
         let all: Vec<Arc<Pixmap>> = std::thread::scope(|sc| {
             let hs: Vec<_> = (0..8).map(|_| sc.spawn(|| decode(&a))).collect();
@@ -1208,6 +1239,7 @@ mod tests {
         if system_budget_recent().is_none() {
             return; // the free memory cannot be read here
         }
+        let _kept = CLEARING.read().unwrap_or_else(|e| e.into_inner());
         let a = png(48, 40, 123);
         let first = decode_in(&a, 16).expect("decoded");
         let again = decode_in(&a, 16).expect("decoded");
