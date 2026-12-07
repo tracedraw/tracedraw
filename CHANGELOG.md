@@ -6,6 +6,10 @@ full, row-by-row status.
 
 ## Unreleased
 
+- Mouse wheel: after Ctrl+S on a large drawing, Ctrl let go while it was being written stayed held, and the wheel scrolled sideways instead of zooming until Ctrl was pressed again (#5412).
+- Rulers: the dashed lines shown while the rulers' origin is dragged are one screen pixel wide wherever they are on a screen scaled to 125 % or 150 %, not one pixel here and two there (#5416).
+- Edit Inside: a finger's tap with the Text tool starts a text and brings up the keyboard (a tap that moved a little was taken for a drag), and a text scaled the same both ways with the Move tool stays text, so the Text tool still types into it (#5404).
+- Remove Background and the other dialogs with a before and after preview: on a screen too narrow for both, such as a phone held upright, the settings go under the preview, as wide as the dialog, instead of being cut off at the right (#5400).
 - Trace Bitmap: a picture that is an enlarged copy of a smaller one (a logo saved small and blown up, as blocks of pixels or smoothly) is traced at the size it was drawn at and the curves put back over it, so round edges come out as a few smooth curves instead of steps, specks or a row of small bumps (#4590).
 - Pick tool: Options > Nodes and Handles > "Selection handles turn with a turned object" puts the handles of one turned object on its own turned box, so a side handle changes its width or height along its own axes without slanting it, and a corner scales it on that box; off at first (#4535).
 - Text: Options > Text > Paragraph Text > "Styles apply to the characters and paragraphs being edited" makes a style with text parts, given while a text is being edited, work as a character and paragraph style: its character part goes to the selected characters, its paragraph part to the paragraphs at the caret, without linking the text; off at first (#5050).
