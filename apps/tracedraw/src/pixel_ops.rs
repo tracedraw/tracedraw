@@ -390,6 +390,31 @@ fn whole_pixel_move(p: &Placement) -> bool {
         && p.dy.fract() == 0.0
 }
 
+/// The pixels of `img` that `sel` takes (all with no selection), lifted
+/// out of it, and what stays.
+pub fn lift(img: &RgbaImage, sel: Option<&GrayImage>) -> (RgbaImage, RgbaImage) {
+    let (w, h) = img.dimensions();
+    let weight = |x: u32, y: u32| -> f32 {
+        sel.map(|m| m.get_pixel(x, y)[0] as f32 / 255.0)
+            .unwrap_or(1.0)
+    };
+    let mut lifted = img.clone();
+    let mut stays = img.clone();
+    for y in 0..h {
+        for x in 0..w {
+            let k = weight(x, y);
+            let q = *img.get_pixel(x, y);
+            lifted.put_pixel(x, y, Rgba([q[0], q[1], q[2], (q[3] as f32 * k).round() as u8]));
+            stays.put_pixel(
+                x,
+                y,
+                Rgba([q[0], q[1], q[2], (q[3] as f32 * (1.0 - k)).round() as u8]),
+            );
+        }
+    }
+    (lifted, stays)
+}
+
 /// The pixels of `img` that `sel` takes (all with no selection) placed
 /// about the middle of box `b`, and the selection moved with them.
 pub fn place_image(
@@ -421,25 +446,7 @@ pub fn place_image(
         let (u, v) = (u * cos + v * sin, -u * sin + v * cos);
         (c.0 + u / sx, c.1 + v / sy)
     };
-    let weight = |x: u32, y: u32| -> f32 {
-        sel.map(|m| m.get_pixel(x, y)[0] as f32 / 255.0)
-            .unwrap_or(1.0)
-    };
-    // The pixels that move (lifted out of the layer) and what stays.
-    let mut lifted = img.clone();
-    let mut stays = img.clone();
-    for y in 0..h {
-        for x in 0..w {
-            let k = weight(x, y);
-            let q = *img.get_pixel(x, y);
-            lifted.put_pixel(x, y, Rgba([q[0], q[1], q[2], (q[3] as f32 * k).round() as u8]));
-            stays.put_pixel(
-                x,
-                y,
-                Rgba([q[0], q[1], q[2], (q[3] as f32 * (1.0 - k)).round() as u8]),
-            );
-        }
-    }
+    let (lifted, stays) = lift(img, sel);
     let whole = whole_pixel_move(p);
     let mut out = stays;
     let mut new_sel = sel.map(|_| GrayImage::new(w, h));
@@ -482,6 +489,80 @@ fn placed_from(b: Dirty, p: &Placement, x: f32, y: f32) -> (f32, f32) {
     let (u, v) = (x - c.0 - p.dx, y - c.1 - p.dy);
     let (u, v) = (u * cos + v * sin, -u * sin + v * cos);
     (c.0 + u / sx, c.1 + v / sy)
+}
+
+/// Where the pixel at (`x`, `y`) goes with placement `p` about box `b`:
+/// the inverse of [`placed_from`].
+pub fn placed_to(b: Dirty, p: &Placement, x: f32, y: f32) -> (f32, f32) {
+    let c = ((b[0] + b[2]) as f32 / 2.0, (b[1] + b[3]) as f32 / 2.0);
+    let (sin, cos) = p.angle.to_radians().sin_cos();
+    let sx = if p.flip_h { -p.sx } else { p.sx };
+    let sy = if p.flip_v { -p.sy } else { p.sy };
+    let (u, v) = ((x - c.0) * sx, (y - c.1) * sy);
+    (c.0 + p.dx + u * cos - v * sin, c.1 + p.dy + u * sin + v * cos)
+}
+
+/// The part of a picture of size `w` by `h` that the pixels of an image
+/// of the same size reach once placed by `steps` one after another: the
+/// corners of that part in the picture and, for each, the point of the
+/// image it shows (0 to 1 across and down). Empty when nothing of it
+/// stays on the picture. The screen draws the Move tool's pixels so
+/// while its box is dragged (#5397).
+pub fn placed_quad(w: u32, h: u32, steps: &[(Dirty, Placement)]) -> Vec<((f32, f32), (f32, f32))> {
+    let (fw, fh) = (w as f32, h as f32);
+    if fw <= 0.0 || fh <= 0.0 {
+        return Vec::new();
+    }
+    let forward = |x: f32, y: f32| {
+        steps
+            .iter()
+            .fold((x, y), |(x, y), (b, p)| placed_to(*b, p, x, y))
+    };
+    let back = |x: f32, y: f32| {
+        steps
+            .iter()
+            .rev()
+            .fold((x, y), |(x, y), (b, p)| placed_from(*b, p, x, y))
+    };
+    let mut poly: Vec<(f32, f32)> = [(0.0, 0.0), (fw, 0.0), (fw, fh), (0.0, fh)]
+        .iter()
+        .map(|&(x, y)| forward(x, y))
+        .collect();
+    // Cut to the picture, one of its sides at a time.
+    let sides: [(usize, f32, bool); 4] = [(0, 0.0, true), (0, fw, false), (1, 0.0, true), (1, fh, false)];
+    for (axis, at, keep_above) in sides {
+        let inside = |q: (f32, f32)| {
+            let v = if axis == 0 { q.0 } else { q.1 };
+            if keep_above {
+                v >= at
+            } else {
+                v <= at
+            }
+        };
+        let mut out = Vec::with_capacity(poly.len() + 2);
+        for i in 0..poly.len() {
+            let (a, b) = (poly[i], poly[(i + 1) % poly.len()]);
+            let (ia, ib) = (inside(a), inside(b));
+            if ia {
+                out.push(a);
+            }
+            if ia != ib {
+                let (va, vb) = if axis == 0 { (a.0, b.0) } else { (a.1, b.1) };
+                let t = (at - va) / (vb - va);
+                out.push((a.0 + (b.0 - a.0) * t, a.1 + (b.1 - a.1) * t));
+            }
+        }
+        poly = out;
+        if poly.len() < 3 {
+            return Vec::new();
+        }
+    }
+    poly.into_iter()
+        .map(|q| {
+            let (u, v) = back(q.0, q.1);
+            (q, (u / fw, v / fh))
+        })
+        .collect()
 }
 
 /// A whole layer `src` with the Move tool's placements `steps` applied
@@ -691,6 +772,55 @@ mod tests {
 
     fn pic(w: u32, h: u32, c: [u8; 4]) -> PixelImage {
         PixelImage::new(RgbaImage::from_pixel(w, h, Rgba(c)))
+    }
+
+    /// #5397: the screen draws the Move tool's pixels where the drag puts
+    /// them, cut to the picture, each corner showing the pixel that lands
+    /// there.
+    #[test]
+    fn the_placed_quad_follows_the_placements_and_stays_on_the_picture() {
+        let b = [0, 0, 100, 50];
+        let turned = Placement {
+            dx: 7.0,
+            dy: -3.0,
+            sx: 1.5,
+            sy: 0.5,
+            angle: 30.0,
+            flip_h: true,
+            flip_v: false,
+        };
+        let (x, y) = placed_to(b, &turned, 12.0, 34.0);
+        let (u, v) = placed_from(b, &turned, x, y);
+        assert!((u - 12.0).abs() < 1e-3 && (v - 34.0).abs() < 1e-3, "{u} {v}");
+        // Not moved: the whole picture, the whole image.
+        let q = placed_quad(100, 50, &[]);
+        assert_eq!(q.len(), 4);
+        assert!(q.contains(&((100.0, 50.0), (1.0, 1.0))));
+        // Half of it moved off to the right: its left half on the right.
+        let half = Placement {
+            dx: 50.0,
+            ..Placement::default()
+        };
+        let q = placed_quad(100, 50, &[(b, half)]);
+        assert_eq!(q.len(), 4);
+        for ((x, _), (u, _)) in &q {
+            assert!((50.0..=100.0).contains(x), "{x}");
+            assert!((u - (x - 50.0) / 100.0).abs() < 1e-5, "{u}");
+        }
+        // Two steps make one: moved back, all of it shows again.
+        let back = Placement {
+            dx: -50.0,
+            ..Placement::default()
+        };
+        let q = placed_quad(100, 50, &[(b, half), (b, back)]);
+        assert!(q.iter().all(|((x, y), (u, v))| (x / 100.0 - u).abs() < 1e-5
+            && (y / 50.0 - v).abs() < 1e-5));
+        // Moved off the picture: nothing.
+        let off = Placement {
+            dx: 150.0,
+            ..Placement::default()
+        };
+        assert!(placed_quad(100, 50, &[(b, off)]).is_empty());
     }
 
     #[test]

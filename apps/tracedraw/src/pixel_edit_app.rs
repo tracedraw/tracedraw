@@ -54,7 +54,48 @@ pub struct PixelTextures {
     pub upload_cost: f64,
     /// The Layers panel's miniatures.
     pub thumbs: crate::ui::pixel_layers::LayerThumbs,
+    /// The Move tool's pixels and what stays, made when a drag of its
+    /// box begins on a big picture and not yet sent to the screen.
+    pub live_images: Option<LiveImages>,
+    /// Those pictures on the screen while the drag lasts.
+    pub live_tex: Option<LiveTextures>,
 }
+
+/// While the Move tool's box is dragged on a big picture, the pixels that
+/// move are turned with it on the screen, over what stays beneath them and
+/// under the layers above, all as they were when the drag began: nothing
+/// is put together again until it ends (#5397: every step of a drag on a
+/// picture of some millions of pixels froze a tablet).
+#[derive(Debug, Clone, PartialEq)]
+pub struct LiveMove {
+    /// The placements the moving pixels already had (the Move tool's
+    /// memory of the layer), before the one being dragged.
+    pub steps: Vec<(Dirty, crate::pixel_ops::Placement)>,
+    /// The layer's opacity.
+    pub opacity: f32,
+}
+
+/// The pictures of a [`LiveMove`]: what is seen beneath the moving pixels
+/// (the layers below and what the layer keeps), the moving pixels (`None`:
+/// the picture already on the screen) and the layers above.
+#[derive(Default)]
+pub struct LiveImages {
+    pub below: Option<image::RgbaImage>,
+    pub moving: Option<image::RgbaImage>,
+    pub above: Option<image::RgbaImage>,
+}
+
+/// The pictures of a [`LiveMove`] on the screen.
+#[derive(Default)]
+pub struct LiveTextures {
+    pub below: Option<egui::TextureHandle>,
+    pub moving: Option<egui::TextureHandle>,
+    pub above: Option<egui::TextureHandle>,
+}
+
+/// Pictures of at least this many pixels have the Move tool's pixels
+/// turned on the screen while its box is dragged (see [`LiveMove`]).
+pub const LIVE_MOVE_PX: u64 = 1_000_000;
 
 /// A drag of the Move tool's box.
 #[derive(Debug, Clone, Copy)]
@@ -105,6 +146,9 @@ pub struct PixelEdit {
     /// that allows, so the window keeps up with the pointer (#4427).
     pub placed_at: Option<web_time::Instant>,
     pub place_cost: f64,
+    /// The drag of the Move tool's box shown on the screen alone, on a
+    /// big picture (#5397).
+    pub live_move: Option<LiveMove>,
     /// When the effect preview was last made and how long that took: a
     /// slider dragged on a big picture asks for it only as often as that
     /// allows, the last setting once the drag stops (#4631).
@@ -308,6 +352,13 @@ impl PixelEdit {
     /// set (by a drag of the box or by the numbers on the property bar),
     /// and taken off once it is put in or reset.
     pub fn sync_place_preview(&mut self) {
+        if self.move_drag.is_none() {
+            self.end_live_move();
+        }
+        // The drag shown on the screen alone puts nothing together.
+        if self.live_move.is_some() {
+            return;
+        }
         let want = (self.tool == PixelTool::Move
             && self.warp.is_none()
             && !self.placement.is_identity())
@@ -354,8 +405,112 @@ impl PixelEdit {
         crate::pixel_ops::place_chain(&m.source, &steps)
     }
 
+    /// Whether a drag of the Move tool's box can be shown on the screen
+    /// alone (see [`LiveMove`]): a big picture whose layer in use shows
+    /// its pixels as they are over what is beneath, under layers above
+    /// that do the same.
+    pub fn live_move_ok(&self) -> bool {
+        use crate::pixel_edit::PixelLayer;
+        use crate::pixel_edit::MergeMode;
+        let (w, h) = self.pi.img.dimensions();
+        if (w as u64) * (h as u64) < LIVE_MOVE_PX || self.warp.is_some() {
+            return false;
+        }
+        let Some(l) = self.pi.layers.get(self.pi.active) else {
+            return false;
+        };
+        let plain = |l: &PixelLayer| l.merge == MergeMode::Normal && !l.clip && l.adjust.is_none();
+        l.visible
+            && plain(l)
+            && l.mask.is_none()
+            && l.shown_style().is_none()
+            && self.pi.layers[self.pi.active + 1..]
+                .iter()
+                .all(|a| !a.visible || plain(a))
+    }
+
+    /// Begin showing the drag of the Move tool's box on the screen alone:
+    /// the moving pixels, what stays beneath them and the layers above,
+    /// put together once (see [`LiveMove`]).
+    pub fn start_live_move(&mut self) {
+        let (w, h) = self.pi.img.dimensions();
+        let active = self.pi.active;
+        let layered = self.pi.is_layered();
+        let (moving, stays, steps) = match self.live_move_memory() {
+            Some(m) => (Some(m.source.clone()), None, m.steps.clone()),
+            None => match self.pi.sel.as_ref() {
+                Some(sel) => {
+                    let (lifted, stays) = crate::pixel_ops::lift(&self.pi.img, Some(sel));
+                    (Some(lifted), Some(stays), Vec::new())
+                }
+                None => (None, None, Vec::new()),
+            },
+        };
+        let (below, above) = if layered {
+            let upper = self.pi.layers.split_off(active + 1);
+            let kept = stays.unwrap_or_else(|| image::RgbaImage::new(w, h));
+            let below = self.pi.composite_region([0, 0, w, h], Some(&kept));
+            let above = if upper.iter().any(|l| l.visible) {
+                let mut top = PixelImage::new(image::RgbaImage::new(w, h));
+                top.layers.extend(upper);
+                let seen = top.composite();
+                self.pi.layers.extend(top.layers.drain(1..));
+                Some(seen)
+            } else {
+                self.pi.layers.extend(upper);
+                None
+            };
+            (below, above)
+        } else {
+            (stays, None)
+        };
+        // The moving pixels are those on the screen when they are the
+        // layer's own as last sent there.
+        let moving = {
+            let v = self.view.borrow();
+            let current = !layered
+                && self.preview.is_none()
+                && !v.full
+                && v.dirty.is_none()
+                && v.tex.as_ref().is_some_and(|t| t.size() == [w as usize, h as usize]);
+            match moving {
+                None if !current => Some(self.pi.img.clone()),
+                m => m,
+            }
+        };
+        if self.preview.take().is_some() {
+            self.placed_for = None;
+            self.view.borrow_mut().full = true;
+        }
+        let opacity = self
+            .pi
+            .layers
+            .get(active)
+            .map(|l| l.opacity)
+            .unwrap_or(1.0);
+        self.live_move = Some(LiveMove { steps, opacity });
+        let mut v = self.view.borrow_mut();
+        v.live_images = Some(LiveImages {
+            below,
+            moving,
+            above,
+        });
+        v.live_tex = None;
+    }
+
+    /// Stop showing a drag of the Move tool's box on the screen alone.
+    pub fn end_live_move(&mut self) {
+        if self.live_move.take().is_some() {
+            let mut v = self.view.borrow_mut();
+            v.live_images = None;
+            v.live_tex = None;
+            v.full = true;
+        }
+    }
+
     /// The Move tool's placement put in the layer in use, one undo step.
     pub fn apply_placement(&mut self, b: Option<Dirty>) {
+        self.end_live_move();
         let p = self.placement;
         self.placement = Default::default();
         self.move_drag = None;
@@ -1047,6 +1202,7 @@ impl App {
             placed_for: None,
             placed_at: None,
             place_cost: 0.0,
+            live_move: None,
             fx_at: None,
             fx_cost: 0.0,
             fx_due: false,
@@ -2074,6 +2230,9 @@ fn move_input(
                 lock != mods.shift,
                 mods.shift,
             );
+            if pe.live_move.is_none() && pe.placement != d.start && pe.live_move_ok() {
+                pe.start_live_move();
+            }
         }
     }
     if released {
@@ -2087,6 +2246,10 @@ fn move_input(
     // While the box is dragged on a big picture, the preview is made
     // again only once the time it took has passed twice over; the box
     // follows the pointer meanwhile (#4427: a tablet froze on every move).
+    // A big picture's drag is shown on the screen alone (#5397).
+    if pe.move_drag.is_some() && pe.live_move.is_some() {
+        return;
+    }
     if pe.move_drag.is_some() {
         let since = pe.placed_at.map(|t| t.elapsed().as_secs_f64());
         let cost = pe.place_cost + pe.view.borrow().upload_cost;
@@ -2253,7 +2416,31 @@ pub fn draw_mapped(
     // and once when it goes, not again every frame it shows: on a big
     // picture that froze a tablet while a layer was moved (#4427).
     let preview_changed = preview != v.showed_preview || (preview && v.dirty.is_some());
-    if v.tex.is_none() || v.full || size_changed || preview_changed {
+    // A drag of the Move tool's box on a big picture: its own pictures,
+    // the moving pixels turned on the screen (#5397).
+    let live = pe.live_move.as_ref().zip(pe.move_drag);
+    if live.is_none() {
+        v.live_images = None;
+        v.live_tex = None;
+    }
+    if live.is_some() {
+        if let Some(imgs) = v.live_images.take() {
+            let up = |img: Option<image::RgbaImage>, name: &str, o: egui::TextureOptions| {
+                img.map(|i| {
+                    let c = egui::ColorImage::from_rgba_unmultiplied(
+                        [i.width() as usize, i.height() as usize],
+                        i.as_raw(),
+                    );
+                    ctx.load_texture(name, c, o)
+                })
+            };
+            v.live_tex = Some(LiveTextures {
+                below: up(imgs.below, "pixel_edit_below", opts),
+                moving: up(imgs.moving, "pixel_edit_moving", egui::TextureOptions::LINEAR),
+                above: up(imgs.above, "pixel_edit_above", opts),
+            });
+        }
+    } else if v.tex.is_none() || v.full || size_changed || preview_changed {
         let started = web_time::Instant::now();
         let composed = layered
             .then(|| pe.pi.composite_region([0, 0, w, h], pe.preview.as_ref()))
@@ -2298,7 +2485,9 @@ pub fn draw_mapped(
             }
         }
     }
-    v.showed_preview = preview;
+    if live.is_none() {
+        v.showed_preview = preview;
+    }
     if v.sel_changed {
         v.edges = pe
             .pi
@@ -2333,8 +2522,40 @@ pub fn draw_mapped(
         mesh.indices.extend_from_slice(&[0, 1, 2, 0, 2, 3]);
         egui::Shape::mesh(mesh)
     };
-    if let Some(t) = &v.tex {
-        painter.add(quad(t.id()));
+    match (live, &v.live_tex) {
+        (Some((lm, d)), Some(lt)) => {
+            if let Some(t) = &lt.below {
+                painter.add(quad(t.id()));
+            }
+            let moving = lt.moving.as_ref().or(v.tex.as_ref());
+            if let Some(t) = moving {
+                let mut steps = lm.steps.clone();
+                steps.push((d.b, pe.placement));
+                let a = (lm.opacity.clamp(0.0, 1.0) * 255.0).round() as u8;
+                let tint = egui::Color32::from_rgba_premultiplied(a, a, a, a);
+                let mut mesh = egui::Mesh::with_texture(t.id());
+                let corners = crate::pixel_ops::placed_quad(w, h, &steps);
+                for ((x, y), (u, uv)) in &corners {
+                    mesh.vertices.push(egui::epaint::Vertex {
+                        pos: map(*x, *y),
+                        uv: egui::pos2(*u, *uv),
+                        color: tint,
+                    });
+                }
+                for i in 1..corners.len().saturating_sub(1) as u32 {
+                    mesh.indices.extend_from_slice(&[0, i, i + 1]);
+                }
+                painter.add(egui::Shape::mesh(mesh));
+            }
+            if let Some(t) = &lt.above {
+                painter.add(quad(t.id()));
+            }
+        }
+        _ => {
+            if let Some(t) = &v.tex {
+                painter.add(quad(t.id()));
+            }
+        }
     }
     // The mask being painted, in red where it hides or leaves out.
     match pe.target_mask() {
@@ -2761,6 +2982,81 @@ mod tests {
         // Later on they have moved on along the line.
         assert_eq!(dashes(2.0), vec![(2.0, 6.0), (10.0, 14.0)]);
         assert_eq!(dashes(6.0), vec![(0.0, 2.0), (6.0, 10.0), (14.0, 16.0)]);
+    }
+
+    /// #5397: a drag of the Move tool's box on a big picture puts the
+    /// layers together once, when it begins (what stays beneath, the
+    /// moving pixels and the layers above), and the screen turns the
+    /// moving pixels with the box; letting go puts the move in as before.
+    #[test]
+    fn a_big_pictures_move_drag_is_shown_without_putting_it_together_again() {
+        let (mut app, id) = app_with_picture();
+        app.edit_bitmap_inside(id);
+        let pe = app.pixel_edit.as_mut().unwrap();
+        pe.tool = PixelTool::Move;
+        assert!(!pe.live_move_ok(), "a small picture is put together as before");
+        let (w, h) = (1000u32, 1000u32);
+        let mut layer = RgbaImage::new(w, h);
+        for y in 100..200 {
+            for x in 100..200 {
+                layer.put_pixel(x, y, Rgba([0, 255, 0, 255]));
+            }
+        }
+        let mut below = pixel_edit::PixelLayer::new("below");
+        below.img = RgbaImage::from_pixel(w, h, Rgba([255, 0, 0, 255]));
+        let mut above = pixel_edit::PixelLayer::new("above");
+        above.img = RgbaImage::new(w, h);
+        above.img.put_pixel(500, 500, Rgba([0, 0, 255, 255]));
+        pe.pi.img = layer;
+        pe.pi.layers = vec![below, pixel_edit::PixelLayer::new("in use"), above];
+        pe.pi.active = 1;
+        pe.view.borrow_mut().full = true;
+        assert!(pe.live_move_ok());
+        let b = pe.move_box();
+        assert_eq!(b, [100, 100, 200, 200]);
+        pe.move_drag = Some(MoveDrag {
+            handle: crate::pixel_ops::BoxHandle::Move,
+            from: (150.0, 150.0),
+            start: pe.placement,
+            b,
+        });
+        pe.placement.dx = 300.5;
+        pe.start_live_move();
+        assert!(pe.live_move.is_some() && pe.preview.is_none());
+        {
+            let v = pe.view.borrow();
+            let imgs = v.live_images.as_ref().expect("made once");
+            let under = imgs.below.as_ref().unwrap();
+            assert_eq!(*under.get_pixel(150, 150), Rgba([255, 0, 0, 255]), "lifted out");
+            assert_eq!(imgs.moving.as_ref().unwrap().get_pixel(150, 150)[1], 255);
+            let top = imgs.above.as_ref().unwrap();
+            assert_eq!(top.get_pixel(500, 500)[2], 255);
+            assert_eq!(top.get_pixel(10, 10)[3], 0);
+        }
+        let names: Vec<&str> = pe.pi.layers.iter().map(|l| l.name.as_str()).collect();
+        assert_eq!(names, ["below", "in use", "above"], "the layers stay");
+        // Further steps of the drag put nothing together.
+        pe.sync_place_preview();
+        assert!(pe.preview.is_none() && pe.live_move.is_some());
+        // The screen takes the pictures once and draws the moving pixels
+        // where the box is.
+        let ctx = egui::Context::default();
+        let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
+            let painter = ui.painter().clone();
+            draw_mapped(pe, &painter, &|x, y| egui::pos2(x, y), None);
+        });
+        out.textures_delta.clear();
+        {
+            let v = pe.view.borrow();
+            assert!(v.live_images.is_none());
+            let t = v.live_tex.as_ref().expect("sent to the screen");
+            assert!(t.below.is_some() && t.moving.is_some() && t.above.is_some());
+        }
+        // Letting go puts the move in.
+        pe.apply_placement(Some(b));
+        assert!(pe.live_move.is_none() && pe.view.borrow().live_images.is_none());
+        assert_eq!(pe.pi.img.get_pixel(460, 150)[1], 255);
+        assert_eq!(pe.pi.img.get_pixel(150, 150)[3], 0);
     }
 
     /// An app with one 20 x 10 pixel picture, 40 x 20 mm at (10, 10).
