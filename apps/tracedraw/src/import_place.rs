@@ -77,10 +77,13 @@ pub struct WaitingPlacement {
 
 /// What else a contact sheet's cell asks of the file placed in it
 /// (#5063): the page it is on, and whether what comes is made a bitmap.
-#[derive(Debug, Clone, Copy, PartialEq, Default)]
+/// A PDF of several pages gives each page a cell of its own (#5511):
+/// the file as read and the page the cell holds.
+#[derive(Debug, Clone, Default)]
 pub struct CellJob {
     pub page: Option<tracedraw_core::PageId>,
     pub rasterize: Option<crate::bitmap_modes::ConvertOptions>,
+    pub pdf_page: Option<(std::sync::Arc<tracedraw_io::pdf_import::ImportedPdf>, usize)>,
 }
 
 /// Several files coming in from one File > Import.
@@ -203,6 +206,7 @@ impl App {
                 }
             }
             self.import_rasterize = job.rasterize;
+            self.import_pdf_page = job.pdf_page;
             self.import_placing = Some(ImportPlacing {
                 path: path.to_path_buf(),
                 drag_from: None,
@@ -294,7 +298,11 @@ impl App {
     pub(crate) fn import_at_placement(&mut self, path: &Path, placement: Placement) {
         let before = self.selection.clone();
         let rasterize = self.import_rasterize.take();
-        self.import_path_as_in_file(path);
+        match self.import_pdf_page.take() {
+            // One page of a PDF the contact sheet read (#5511).
+            Some((pdf, page)) => self.import_pdf_pages(path, &pdf, &[page], false),
+            None => self.import_path_as_in_file(path),
+        }
         if self.selection != before && !self.selection.is_empty() {
             self.apply_import_placement(placement);
             if let Some(o) = rasterize {

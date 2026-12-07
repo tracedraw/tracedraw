@@ -2179,6 +2179,9 @@ pub struct App {
     pub import_cell_jobs: std::collections::VecDeque<crate::import_place::CellJob>,
     /// The Rasterize of the cell being placed (#5063).
     pub import_rasterize: Option<crate::bitmap_modes::ConvertOptions>,
+    /// The page of a PDF the contact sheet read that the next placed
+    /// import brings, instead of reading the file (#5511).
+    pub import_pdf_page: Option<(std::sync::Arc<tracedraw_io::pdf_import::ImportedPdf>, usize)>,
     /// Weld, Trim or Intersect waiting for a click on the target, with
     /// what it leaves of the source and the target (#562).
     pub pending_shaping: Option<(crate::ops::Shaping, bool, bool)>,
@@ -4121,6 +4124,7 @@ impl App {
             import_cells: Default::default(),
             import_cell_jobs: Default::default(),
             import_rasterize: None,
+            import_pdf_page: None,
             autofit_preview: None,
             last_export: None,
             last_bg_remove: None,

@@ -25,6 +25,7 @@ use tracedraw_core::document::{Shape, ShapeKind};
 use tracedraw_core::geometry::{Point, Rect};
 use tracedraw_core::style::{Fill, Stroke};
 use tracedraw_core::{Color, Command, TextAlign, TextSpan};
+use tracedraw_io::pdf_import::ImportedPdf;
 
 /// The dialog's settings, kept for the next sheet. Lengths in mm.
 #[derive(Debug, Clone, PartialEq)]
@@ -221,12 +222,7 @@ impl ContactSheet {
     }
 
     /// The objects a cell has besides its picture: the frame (its fill
-    /// behind the picture) and the name.
-    fn cell_shapes(&self, app: &mut App, cell: &Cell, path: &std::path::Path) -> Vec<Shape> {
-        self.cell_shapes_named(app, cell, &file_name(path))
-    }
-
-    /// [`Self::cell_shapes`] with `name` as the caption.
+    /// behind the picture) and `name` as the caption.
     fn cell_shapes_named(&self, app: &mut App, cell: &Cell, name: &str) -> Vec<Shape> {
         let mut out = Vec::new();
         if self.frame {
@@ -421,6 +417,10 @@ impl App {
         let Some(layer) = self.active_layer() else {
             return 0;
         };
+        // A PDF of several pages: a cell for each page (#5511: the
+        // pages all came on the file's one cell, on top of each other).
+        let entries = self.contact_sheet_entries(paths);
+        let paths: Vec<std::path::PathBuf> = entries.iter().map(|e| e.0.clone()).collect();
         let cells = cs.cells(paths.len(), self.page_rect());
         if cells.is_empty() {
             return 0;
@@ -435,11 +435,18 @@ impl App {
         let mut cmds: Vec<Command> = Vec::new();
         let mut extra: Vec<Vec<Shape>> = vec![Vec::new(); pages];
         let base = cs.caption_folders.then(|| shared_folder(&paths)).flatten();
-        for (p, cell) in paths.iter().zip(&cells) {
-            let shapes = match &base {
-                Some(b) => cs.cell_shapes_named(self, cell, &name_below(p, b)),
-                None => cs.cell_shapes(self, cell, p),
+        for ((p, page), cell) in entries.iter().zip(&cells) {
+            let mut name = match &base {
+                Some(b) => name_below(p, b),
+                None => file_name(p),
             };
+            if let Some((_, i)) = page {
+                name = format!(
+                    "{name} ({})",
+                    crate::i18n::trf("doc.page_n", &[("n", &(i + 1).to_string())])
+                );
+            }
+            let shapes = cs.cell_shapes_named(self, cell, &name);
             if cell.page == 0 {
                 cmds.extend(shapes.into_iter().map(|shape| Command::AddShape { layer, shape }));
             } else {
@@ -468,9 +475,11 @@ impl App {
         let n = paths.len();
         self.import_cell_jobs = cells
             .iter()
-            .map(|c| CellJob {
+            .zip(entries)
+            .map(|(c, (_, pdf_page))| CellJob {
                 page: page_ids.get(c.page).copied(),
                 rasterize,
+                pdf_page,
             })
             .collect();
         self.import_cells = cells.into_iter().map(|c| c.pic).collect();
@@ -478,6 +487,59 @@ impl App {
         n
     }
 }
+
+impl App {
+    /// The contact sheet's cells: each file, or each page of a PDF of
+    /// several pages, read here with the import options the preferences
+    /// give. A PDF that cannot be read so (a password) keeps one cell
+    /// and asks as File > Import does.
+    fn contact_sheet_entries(&self, paths: Vec<std::path::PathBuf>) -> Vec<ContactEntry> {
+        let mut out = Vec::with_capacity(paths.len());
+        for path in paths {
+            match self.pdf_of_several_pages(&path) {
+                Some(pdf) => {
+                    let pdf = std::sync::Arc::new(pdf);
+                    for i in 0..pdf.pages.len() {
+                        out.push((path.clone(), Some((pdf.clone(), i))));
+                    }
+                }
+                None => out.push((path, None)),
+            }
+        }
+        out
+    }
+
+    /// `path` read as a PDF when it is one of more than one page.
+    fn pdf_of_several_pages(&self, path: &std::path::Path) -> Option<ImportedPdf> {
+        let ext = path.extension()?.to_string_lossy().to_ascii_lowercase();
+        if ext != "pdf" && ext != "ai" {
+            return None;
+        }
+        let bytes = crate::files::read(path).ok()?;
+        if !tracedraw_io::pdf_import::is_pdf(&bytes) {
+            return None;
+        }
+        let options = self.pdf_options();
+        let mut pdf = tracedraw_io::pdf_import::parse_with_options(
+            &bytes,
+            &mut tracedraw_core::id::IdSource::default(),
+            "",
+            options,
+        )
+        .ok()?;
+        if pdf.pages.len() < 2 {
+            return None;
+        }
+        if options.text_as_curves {
+            crate::ui::pdf_import_dialog::remaining_text_to_curves(&mut pdf.pages);
+        }
+        Some(pdf)
+    }
+}
+
+/// A contact sheet's cell: the file, and for a PDF of several pages the
+/// file as read and the page.
+type ContactEntry = (std::path::PathBuf, Option<(std::sync::Arc<ImportedPdf>, usize)>);
 
 /// A copy of page `idx` of `doc` as it shows, on a white sheet of its
 /// size with a thin grey edge, fitted in `cell` with its proportions kept
@@ -1071,6 +1133,64 @@ mod tests {
             assert!(grown.union(b) == grown, "{b:?} in {cell:?}");
         }
         assert_eq!(app.last_contact_sheet, cs);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// #5511: a PDF of three pages gives three cells, each page fitted in
+    /// its own with its page number in the caption, instead of all three
+    /// on the file's one cell.
+    #[test]
+    fn each_page_of_a_pdf_takes_a_cell() {
+        let dir = std::env::temp_dir().join(format!("tracedraw-cs-pdf-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("dir");
+        let pdf = crate::ui::pdf_pages::tests::three_page_pdf(&dir);
+        let mut app = App::headless();
+        app.settings.formats.import_with_cursor = false;
+        app.settings.formats.pdf_ask_text = false;
+        let cs = ContactSheet {
+            columns: 2,
+            ..Default::default()
+        };
+        let cells = cs.cells(3, app.page_rect());
+        assert_eq!(app.import_contact_sheet(&cs, vec![pdf]), 3);
+        for _ in 0..10 {
+            app.advance_import_queue();
+        }
+        assert!(matches!(app.dialog, crate::ui::dialogs::Dialog::None));
+        assert!(app.import_cells.is_empty());
+        let layer = app.active_layer().expect("layer");
+        let shapes: Vec<Shape> = app
+            .doc()
+            .pages
+            .iter()
+            .flat_map(|p| p.layers.iter())
+            .filter(|l| l.id == layer)
+            .flat_map(|l| l.shapes.iter().cloned())
+            .collect();
+        let names: Vec<String> = shapes
+            .iter()
+            .filter_map(|s| match &s.kind {
+                ShapeKind::Text { spans, .. } => Some(spans[0].text.clone()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(names.len(), 3, "{names:?}");
+        assert!(names.iter().all(|n| n.starts_with("three.pdf (")), "{names:?}");
+        assert_ne!(names[0], names[1]);
+        // The pages' objects: one, two and three rectangles, each page's in
+        // its own cell.
+        let pictures: Vec<&Shape> = shapes
+            .iter()
+            .filter(|s| !matches!(s.kind, ShapeKind::Text { .. }))
+            .collect();
+        assert_eq!(pictures.len(), 1 + 2 + 3, "{pictures:?}");
+        for (k, s) in pictures.iter().enumerate() {
+            let cell = cells[[0, 1, 1, 2, 2, 2][k]].pic;
+            let b = s.bounds();
+            let grown = Rect::new(cell.x0 - 1e-6, cell.y0 - 1e-6, cell.x1 + 1e-6, cell.y1 + 1e-6);
+            assert!(grown.union(b) == grown, "{b:?} in {cell:?}");
+        }
         let _ = std::fs::remove_dir_all(&dir);
     }
 
