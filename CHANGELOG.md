@@ -58,6 +58,7 @@ full, row-by-row status.
 - Add Dimensions (Object > Insert, the right-click menu, Tools > Sizes and Areas): a label too large for the distance set, such as one of 20 pt or more, no longer sits over the object measured; its line moves out until the label clears the object's box (#5445).
 - Edit Text box (Ctrl+Shift+T): white or pale text, which could not be seen on the box's white background, shows on a grey one when most of the characters are that pale (#5449).
 - Eyedropper: on the outline of an object with a transparency, the colour is read as it shows, what lies beneath coming through, in the outline's own colour model; the outline's colour was read as if it had no transparency (#5369).
+- Text: an outline colour, width or no outline given to a whole text reaches every character, also the ones that had an outline of their own (from a .cdr file's character style, or set while editing the text); they kept their old outline and the text looked unchanged (#5463).
 - Shape Builder and Segment Delete: segments of objects beside the page (on the desktop layer, where objects drawn off the page go) are found and taken as those on the page are; they were missed (#5365).
 - Shape Builder: parts cut by an open curve follow the curve, the new object and what is left of the others, instead of many short lines along it; the curve itself is no longer cut into pieces where it bounds the new object (#5356).
 - Shape Builder: cells of a grid merged make one outline, with no line left across it or step where two cells met (#5359).

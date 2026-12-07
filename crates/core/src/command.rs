@@ -1506,7 +1506,19 @@ impl Command {
                     any(doc, *id)?;
                 }
                 for id in shapes {
-                    for_group_deep(any_mut(doc, *id)?, &mut |s| s.stroke = stroke.clone());
+                    // A text takes the outline on every character, like a
+                    // fill (#4131): characters with their own outline
+                    // (from a file's character style, or outlined while
+                    // editing) kept it and the text looked unchanged
+                    // (#5463).
+                    for_group_deep(any_mut(doc, *id)?, &mut |s| {
+                        s.stroke = stroke.clone();
+                        if let ShapeKind::Text { spans, .. } = &mut s.kind {
+                            for sp in spans {
+                                sp.outline = None;
+                            }
+                        }
+                    });
                 }
             }
             Command::PatchStroke {
@@ -1523,7 +1535,16 @@ impl Command {
                             s.stroke.as_ref(),
                             stroke,
                             fields,
-                        ))
+                        ));
+                        // Characters with their own outline take the
+                        // changed parts too, and keep the rest (#5463).
+                        if let ShapeKind::Text { spans, .. } = &mut s.kind {
+                            for sp in spans {
+                                if let Some(o) = sp.outline.as_mut() {
+                                    *o = crate::patch::patch_stroke(Some(o), stroke, fields);
+                                }
+                            }
+                        }
                     });
                 }
             }
@@ -4614,6 +4635,66 @@ mod tests {
             panic!("text")
         };
         assert!(spans.iter().all(|sp| sp.fill.is_none()), "{spans:?}");
+    }
+
+    /// #5463: an outline given to a whole text reaches the characters
+    /// that had an outline of their own.
+    #[test]
+    fn an_outline_given_to_a_text_reaches_every_character() {
+        let mut doc = Document::default();
+        let layer = doc.pages[0].layers[0].id;
+        let id = doc.ids_mut().shape();
+        use crate::document::TextSpan;
+        use crate::geometry::Point;
+        let grey = Stroke {
+            color: Color::rgb8(128, 128, 128),
+            width: 0.5,
+            ..Stroke::default()
+        };
+        let mut outlined = TextSpan::new("Grey", "Arial", 24.0);
+        outlined.outline = Some(grey.clone());
+        let shape = Shape::new(
+            id,
+            ShapeKind::Text {
+                spans: vec![outlined],
+                origin: Point::new(1.0, 1.0),
+                frame: None,
+                align: Default::default(),
+                para: Default::default(),
+                on_path: None,
+            },
+        );
+        Command::AddShape { layer, shape }.apply(&mut doc).unwrap();
+        let span_outline = |doc: &Document| {
+            let ShapeKind::Text { spans, .. } = &doc.find_shape(id).unwrap().kind else {
+                panic!("text")
+            };
+            spans[0].outline.clone()
+        };
+        // A colour only: the characters turn black and keep their width.
+        let black = Stroke {
+            color: Color::BLACK,
+            ..Stroke::default()
+        };
+        Command::PatchStroke {
+            shapes: vec![id],
+            stroke: black.clone(),
+            fields: vec![crate::patch::StrokeField::Paint],
+        }
+        .apply(&mut doc)
+        .unwrap();
+        let o = span_outline(&doc).expect("own outline kept");
+        assert_eq!(o.color, Color::BLACK);
+        assert_eq!(o.width, 0.5);
+        // A whole outline (or none) replaces the characters' own.
+        Command::SetStroke {
+            shapes: vec![id],
+            stroke: None,
+        }
+        .apply(&mut doc)
+        .unwrap();
+        assert!(span_outline(&doc).is_none());
+        assert!(doc.find_shape(id).unwrap().stroke.is_none());
     }
 
     #[test]
