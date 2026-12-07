@@ -445,10 +445,12 @@ impl App {
     /// moved by another program while they are open (#2130; Windows only,
     /// see `file_hold.rs`): the active drawing's file and the files of the
     /// drawings in the other tabs, each for as long as its drawing is
-    /// open under that name. A drawing opened from a file it does not
-    /// save to (a `.cdr`, an SVG) holds that file until it is saved under
-    /// a name of its own. Called every frame; it only compares the paths
-    /// while the open drawings stay the same.
+    /// open under that name. Only TraceDraw's own drawings are held: a
+    /// `.cdr`, an SVG, a PDF are there to be opened in other programs too,
+    /// and a program that asks for a file to itself could not open one
+    /// TraceDraw held, saved or only opened, until the drawing was closed
+    /// (#5541). Called every frame; it only compares the paths while the
+    /// open drawings stay the same.
     pub fn sync_file_holds(&mut self) {
         let active = self.docs.get(self.active_doc).map(|d| d.drawing);
         let files = active
@@ -459,7 +461,8 @@ impl App {
                     .iter()
                     .filter(|d| d.holds && Some(d.drawing) != active)
                     .filter_map(|d| d.file.as_deref().or(d.opened_from.as_deref())),
-            );
+            )
+            .filter(|p| crate::file_hold::held_kind(p));
         self.file_holds.sync(files);
     }
 
@@ -1043,8 +1046,9 @@ mod tests {
         app.close_active_document();
         app.sync_file_holds();
         assert!(!app.file_holds.holds(&three));
-        // A drawing opened from a file it does not save to holds that
-        // file until it is saved under a name of its own.
+        // A drawing opened from a file in another program's format (an
+        // SVG, a .cdr) leaves that file free for other programs (#5541);
+        // saved as a drawing of its own, that file is held.
         let svg = dir.join("mark.svg");
         std::fs::write(
             &svg,
@@ -1055,7 +1059,8 @@ mod tests {
         assert_eq!(app.file, None);
         let from = app.opened_from.clone().expect("opened from the SVG");
         app.sync_file_holds();
-        assert!(app.file_holds.holds(&from));
+        assert!(!app.file_holds.holds(&from), "an SVG stays free");
+        assert_eq!(app.file_holds.len(), 0);
         let mark = dir.join("mark.tdraw");
         app.save_to(mark.clone());
         app.sync_file_holds();
