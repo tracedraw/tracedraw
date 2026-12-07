@@ -3334,7 +3334,15 @@ impl Renderer<'_> {
     /// not double up where they overlap. The layer covers only what the
     /// object can reach (#1335).
     fn draw_in_opacity_layer(&mut self, shape: &Shape, parent: Affine, opacity: f32) {
-        let (x, y, w, h) = self.layer_area(shape, parent);
+        let mut opaque = shape.clone();
+        opaque.opacity = 1.0;
+        // The shadow is drawn once, above; left on the clone it came a
+        // second time (#4766).
+        opaque.shadow = None;
+        // The layer holds the copy without its shadow, so it is sized
+        // from that copy: with the shadow it took the whole target, and
+        // an object whose body is off the target needs none (#5432).
+        let (x, y, w, h) = self.layer_area(&opaque, parent);
         if w == 0 || h == 0 {
             return;
         }
@@ -3342,11 +3350,6 @@ impl Renderer<'_> {
             let mut sub = self.sub(&mut layer);
             sub.screen = Affine::translate((-(x as f64), -(y as f64))) * self.screen;
             sub.origin = (self.origin.0 + x as i32, self.origin.1 + y as i32);
-            let mut opaque = shape.clone();
-            opaque.opacity = 1.0;
-            // The shadow is drawn once, above; left on the clone it
-            // came a second time (#4766).
-            opaque.shadow = None;
             // A simulated overprint multiplies with what lies beneath:
             // the layer starts as a copy of it, and is then mixed in
             // by the opacity. On a clear layer the overprint saw
@@ -10377,6 +10380,36 @@ mod tests {
         let (full, half) = (shadow_px(1.0), shadow_px(0.5));
         assert!(full < 200, "a shadow shows: {full}");
         assert!(half.abs_diff(full) <= 2, "{full} vs {half}");
+    }
+
+    /// #5432: the scratch layer of a half transparent object with a
+    /// shadow is sized from the object without it: the body still shows
+    /// half way over its shadow's spot, and a body off the page still
+    /// casts its shadow onto it.
+    #[test]
+    fn a_partly_transparent_object_with_a_shadow_keeps_its_look() {
+        let shadowed = |body: Rect| {
+            let mut s = rect(1, body, Color::BLACK);
+            s.opacity = 0.5;
+            s.shadow = Some(tracedraw_core::Shadow {
+                offset: tracedraw_core::geometry::Vec2::new(45.0, -45.0),
+                opacity: 0.5,
+                blur: 0.0,
+                color: Color::BLACK,
+                ..Default::default()
+            });
+            let (doc, page) = doc_with(vec![s]);
+            render_page_image(&doc, page, 25.4).unwrap()
+        };
+        let pm = shadowed(Rect::new(10.0, 50.0, 40.0, 90.0));
+        let (r, g, b) = px(&pm, 25, 30);
+        assert!((120..=135).contains(&r) && r == g && g == b, "body {r} {g} {b}");
+        assert!(px(&pm, 70, 70).0 < 200, "shadow");
+        assert_eq!(px(&pm, 5, 95), (255, 255, 255));
+        // The body left of the page, its shadow on it.
+        let pm = shadowed(Rect::new(-40.0, 50.0, -10.0, 90.0));
+        assert!(px(&pm, 20, 70).0 < 200, "shadow of a body off the page");
+        assert_eq!(px(&pm, 2, 30), (255, 255, 255));
     }
 
     /// #4767: a simulated overprint at half opacity multiplies with what
