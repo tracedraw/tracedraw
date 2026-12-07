@@ -1389,10 +1389,12 @@ impl Raster {
             // would give up before any of them is done, and the one for
             // the zoom the wheel stopped at would start over from nothing.
             // Each step re-arms the wait, so a wheel that goes on never
-            // rests it.
+            // rests it. The size it was started for does not matter: a
+            // canvas resized while the wheel turns leaves that render just
+            // as unwanted, and it held the render turn to the end (#5467).
             let stale_zoom = self.job.as_ref().is_some_and(|job| {
                 job.key != key
-                    && job.key.same_but_view(&key, self.follows_zoom)
+                    && job.key.same_but_view(&key, true)
                     && self.zooms_at_once(&job.key, &key)
             });
             // A render for an earlier revision of the main canvas is
@@ -3848,6 +3850,50 @@ mod tests {
         assert_eq!(raster.levels.len(), 1, "the zoomed-out picture kept in turn");
         raster.invalidate();
         assert!(raster.levels.is_empty());
+    }
+
+    /// #5467: a zoom step while a render runs, and the canvas resized
+    /// before the wheel settles: the render, for a zoom the view has
+    /// left, still gives up once the view has settled; the size it was
+    /// started for does not keep it alive.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn a_left_zoom_gives_up_also_when_the_canvas_was_resized() {
+        static TURNS: Turns = Turns::new();
+        let ctx = Context::default();
+        let doc = Document::new("t", Size::new(100.0, 50.0));
+        let rect = Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(320.0, 200.0));
+        let hold = std::sync::Arc::new(std::sync::Mutex::new(()));
+        let mut raster = Raster {
+            turns: Some(&TURNS),
+            hold: Some(hold.clone()),
+            ..Default::default()
+        };
+        let mut view = View::default();
+        pass(&ctx, &mut raster, &doc, &view, rect, 0.0);
+        let renders = raster.render_count();
+        let held = hold.lock().expect("lock");
+        let at = egui::pos2(160.0, 100.0);
+        view.zoom_at(at, 1.15);
+        let first_step = view.zoom;
+        pass(&ctx, &mut raster, &doc, &view, rect, 0.01);
+        assert_eq!(raster.render_count(), renders + 1);
+        // Another step, and the canvas grows (a panel closed).
+        view.zoom_at(at, 1.15);
+        let wider = Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(400.0, 200.0));
+        pass(&ctx, &mut raster, &doc, &view, wider, 0.03);
+        let mut told = false;
+        for i in 0..400 {
+            pass(&ctx, &mut raster, &doc, &view, wider, 0.4 + 0.001 * i as f64);
+            told = raster.job.as_ref().is_some_and(|j| {
+                j.key.zoom == first_step && j.cancel.load(std::sync::atomic::Ordering::Relaxed)
+            });
+            if told {
+                break;
+            }
+        }
+        drop(held);
+        assert!(told, "the render for the left zoom was never told to give up");
     }
 
     /// A burst of zoom steps while a render runs: no render is started
