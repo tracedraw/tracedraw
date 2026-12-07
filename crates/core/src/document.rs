@@ -6453,7 +6453,7 @@ impl StyleText {
     }
 
     /// Give every run of `spans` the character part, keeping its text.
-    fn apply_character(&self, spans: &mut [TextSpan]) {
+    pub fn apply_character(&self, spans: &mut [TextSpan]) {
         let c = &self.character;
         for s in spans {
             s.font_family = c.font_family.clone();

@@ -6639,6 +6639,7 @@ mod tests {
             snapped: (false, false),
             flat: (false, false),
             start_geometry: None,
+            frame: None,
         };
         let t = app.preview_transform_of(&app.drag).expect("a preview");
         // The objects go to the new size...

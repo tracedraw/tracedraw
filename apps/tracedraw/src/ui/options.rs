@@ -2053,6 +2053,15 @@ fn nodes_page(app: &mut App, ui: &mut Ui) {
 
         ui.end_row();
     });
+    // One turned object's handles on its own turned box (#4535).
+    ui.checkbox(
+        &mut app.settings.handles_turn_with_object,
+        tr("options.handles_turn_with_object"),
+    )
+    .rich_tip(crate::ui::tips::pair(
+        "options.handles_turn_with_object",
+        "options.handles_turn_with_object_tip",
+    ));
     chrome::section(ui, &tr("options.node_shape"));
     grid("node_shapes").show(ui, |ui| {
         row_label(ui, &tr("options.node_cusp"));
@@ -3056,6 +3065,17 @@ fn paragraph_text_tab(app: &mut App, ui: &mut Ui) {
     if let Some(f) = found {
         ui.data_mut(|d| d.insert_temp(cache, f));
     }
+    // Character and paragraph styles (#5050), at the end so the rows
+    // above keep their places.
+    ui.add_space(6.0);
+    ui.checkbox(
+        &mut app.settings.styles_on_text_ranges,
+        tr("options.styles_on_text_ranges"),
+    )
+    .rich_tip(crate::ui::tips::pair(
+        "options.styles_on_text_ranges",
+        "options.styles_on_text_ranges_tip",
+    ));
 }
 
 fn fonts_tab(app: &mut App, ui: &mut Ui) {

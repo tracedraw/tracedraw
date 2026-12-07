@@ -277,8 +277,15 @@ pub(crate) fn drag_info(app: &App) -> Option<String> {
                 ("a", &format!("{:.1}", total.y.atan2(total.x).to_degrees())),
             ],
         ),
-        drag @ Drag::Scale { .. } => {
-            let t = app.preview_transform_of(drag)?.as_coeffs();
+        drag @ Drag::Scale { frame, .. } => {
+            let t = app.preview_transform_of(drag)?;
+            // A turned object's own box: its scale along its own axes
+            // (#4535).
+            let t = match frame {
+                Some(f) => f.inverse() * t * *f,
+                None => t,
+            }
+            .as_coeffs();
             trf(
                 "status.drag_scale",
                 &[

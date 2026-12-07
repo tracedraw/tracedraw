@@ -431,6 +431,11 @@ pub enum Drag {
         /// handle then snaps to the selection's own nodes and edges as
         /// they were, as a move does (#3074, #1765).
         start_geometry: Option<std::rc::Rc<crate::snap::StillGeometry>>,
+        /// One turned object scaled on its own turned box (#4535): the
+        /// map from that box's space to the page. `anchor`,
+        /// `start_bounds`, `current` and `grab` are then in the box's
+        /// space, and the scale is carried back onto the page by it.
+        frame: Option<Affine>,
     },
     /// Skewing the selection with a side handle in rotate mode: the
     /// opposite side stays (the centre line with Shift).

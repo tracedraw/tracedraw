@@ -1004,6 +1004,7 @@ mod tests {
             snapped: (false, false),
             flat: (false, false),
             start_geometry: None,
+            frame: None,
         };
         assert!(glyph_scale_drag(&drag));
         let t = app.preview_transform_of(&drag).expect("a scale");

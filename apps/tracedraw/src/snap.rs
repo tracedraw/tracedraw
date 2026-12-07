@@ -1801,6 +1801,7 @@ impl App {
                 anchor,
                 start_bounds,
                 mods,
+                frame: None,
                 ..
             } => {
                 let (anchor, factor) = if mods.from_center {
@@ -2108,6 +2109,8 @@ impl App {
                 total,
                 ..
             } => *start_bounds + *total,
+            // A turned object's own box: no guideline lies along it (#4535).
+            Drag::Scale { frame: Some(_), .. } => return Vec::new(),
             Drag::Scale { start_bounds, .. } => match self.preview_transform_of(&self.drag) {
                 Some(t) => t.transform_rect_bbox(*start_bounds),
                 None => return Vec::new(),
@@ -3150,6 +3153,7 @@ mod tests {
             snapped: (false, false),
             flat: (false, false),
             start_geometry: g,
+            frame: None,
         };
         // Without its start geometry the right side passes the middle of
         // the box freely.
@@ -3315,6 +3319,7 @@ mod tests {
             snapped: (false, false),
             flat: (false, false),
             start_geometry: None,
+            frame: None,
         };
         let q = app.snap_point_excluding(Point::new(49.0, 21.0), &[id]);
         assert_eq!(q, Point::new(50.0, 21.0));
@@ -3483,6 +3488,7 @@ mod tests {
             snapped: (false, false),
             flat: (false, false),
             start_geometry: None,
+            frame: None,
         };
         app.drag = scale(b, 20.0);
         let (q, axes) = app.snap_scale_handle(Point::new(49.0, 20.0));
@@ -3569,6 +3575,7 @@ mod tests {
                 snapped: (false, false),
                 flat: (false, false),
                 start_geometry: None,
+                frame: None,
             };
             let (q, snapped) = app.snap_scale_handle(Point::new(49.5, y));
             assert_eq!(snapped, (true, false), "{y}");

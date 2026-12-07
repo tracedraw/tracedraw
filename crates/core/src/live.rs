@@ -452,7 +452,9 @@ pub enum Effect {
         /// 0 RGB (red, green and blue light dots, each as large as its
         /// channel), 1 CMYK (cyan, magenta, yellow and black ink dots on
         /// white, screens at 15, 75, 0 and 45 degrees), 2 one colour
-        /// (dots of `color` as large as the darkness).
+        /// (dots of `color` as large as the darkness), 3 the garment's
+        /// colour `color` shows through (dots in the picture's colours, as
+        /// large as they are far from it, none where they match, #4562).
         mode: u8,
         /// Distance between dots, millimetres.
         size: f64,
@@ -468,7 +470,7 @@ pub enum Effect {
         /// Cut the dots by the object's own edge (else whole dots sized by
         /// how much of their cell the object covers).
         clip: bool,
-        /// One colour mode: the dots' colour.
+        /// One colour mode: the dots' colour; garment mode: the garment's.
         color: Color,
     },
     /// Gaussian blur (#1141): the object drawn blurred by `radius` mm.

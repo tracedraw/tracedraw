@@ -1582,6 +1582,9 @@ impl App {
     /// The handles of one side stand at least [`HANDLE_GAP`] points
     /// apart, however thin the box is on screen.
     pub fn handle_positions(&self, b: Rect) -> [(Handle, egui::Pos2); 8] {
+        if let Some((f, lb)) = self.turned_frame() {
+            return self.turned_handle_positions(f, lb);
+        }
         let off = if self.rotate_mode {
             ROTATE_HANDLE_OFFSET
         } else {
@@ -1608,6 +1611,63 @@ impl App {
             (Handle::S, r.center_bottom()),
             (Handle::SE, r.right_bottom()),
         ]
+    }
+
+    /// With Options > Nodes and Handles > "Selection handles turn with a turned object"
+    /// on (#4535), one turned object picked with a Pick tool, outside
+    /// rotate mode: the map from its own space to the page, and its box
+    /// there. Its handles then stand on that turned box and scale it
+    /// along its own axes. `None` for an object square to the page (its
+    /// own box is the page box), several objects, texts (their frames
+    /// resize in their own way) and the other tools.
+    pub fn turned_frame(&self) -> Option<(Affine, Rect)> {
+        if !self.settings.handles_turn_with_object
+            || self.rotate_mode
+            || !matches!(self.tool, Tool::Pick | Tool::FreeformPick)
+            || self.selection.len() != 1
+        {
+            return None;
+        }
+        let shapes = self.selected_rc();
+        let shape = shapes.first()?;
+        if matches!(shape.kind, ShapeKind::Text { .. }) {
+            return None;
+        }
+        // The selected objects come with their groups' transforms.
+        let f = shape.transform;
+        let lb = shape.local_bounds();
+        turned_box(f, lb).then_some((f, lb))
+    }
+
+    /// The handles of a turned object's own box `lb` (in the space `f`
+    /// maps to the page), each pushed out from the box by the handle
+    /// offset along the box's own sides, on the screen (#4535).
+    fn turned_handle_positions(&self, f: Affine, lb: Rect) -> [(Handle, egui::Pos2); 8] {
+        let off = self.handle_offset();
+        let screen = |p: Point| self.view.to_screen(f * p);
+        let c = screen(lb.center());
+        let out = |h: Handle| {
+            let p = screen(handle_point(lb, h));
+            let d = p - c;
+            let len = d.length();
+            let reach = if h.is_corner() { off * std::f32::consts::SQRT_2 } else { off };
+            if len > 1e-3 {
+                p + d / len * reach
+            } else {
+                p
+            }
+        };
+        [
+            Handle::NW,
+            Handle::N,
+            Handle::NE,
+            Handle::W,
+            Handle::E,
+            Handle::SW,
+            Handle::S,
+            Handle::SE,
+        ]
+        .map(|h| (h, out(h)))
     }
 
     /// The centre of rotation of the selection: where it was moved to in
@@ -2170,6 +2230,12 @@ impl App {
     /// A scale of the selection by handle `h` of its box `b`, pressed at
     /// `p`: the opposite side or corner stays put.
     fn start_handle_scale(&mut self, h: Handle, b: Rect, p: Point, mods: Modifiers) {
+        // One turned object: its own box, in its own space (#4535).
+        let frame = self.turned_frame();
+        let (b, p) = match frame {
+            Some((f, lb)) => (lb, f.inverse() * p),
+            None => (b, p),
+        };
         // The point of the box the handle stands for, and how far the
         // pointer is from it.
         let grab = p - handle_point(b, h);
@@ -2191,8 +2257,13 @@ impl App {
             grab,
             mods: crate::app::HandleMods::of(mods),
             snapped: (false, false),
-            flat: self.selection_flat_axes(),
+            flat: if frame.is_some() {
+                (b.width().abs() <= 1e-9, b.height().abs() <= 1e-9)
+            } else {
+                self.selection_flat_axes()
+            },
             start_geometry: None,
+            frame: frame.map(|(f, _)| f),
         };
     }
 
@@ -3472,6 +3543,7 @@ impl App {
                 start_bounds,
                 grab,
                 start_geometry: None,
+                frame: None,
                 ..
             } => {
                 self.snap_enabled()
@@ -3531,6 +3603,13 @@ impl App {
         // follows the axis that snapped (#2004).
         let mut scale_snapped = (false, false);
         let snapped_handle = match &self.drag {
+            // A turned object's own box: the pointer in its space, not
+            // snapped (#4535).
+            Drag::Scale {
+                grab,
+                frame: Some(f),
+                ..
+            } => f.inverse() * p - *grab,
             Drag::Scale { grab, .. } => {
                 let (q, axes) = self.snap_scale_handle(p - *grab);
                 scale_snapped = axes;
@@ -5301,6 +5380,7 @@ impl App {
                 mods,
                 snapped,
                 flat,
+                frame,
                 ..
             } => {
                 let b = *start_bounds;
@@ -5385,11 +5465,15 @@ impl App {
                 if !(sx.is_finite() && sy.is_finite()) || sx.abs() < 1e-3 || sy.abs() < 1e-3 {
                     return None;
                 }
-                Some(
-                    Affine::translate(anchor.to_vec2())
-                        * Affine::scale_non_uniform(sx, sy)
-                        * Affine::translate(-anchor.to_vec2()),
-                )
+                let local = Affine::translate(anchor.to_vec2())
+                    * Affine::scale_non_uniform(sx, sy)
+                    * Affine::translate(-anchor.to_vec2());
+                // On a turned object's own box the scale is along its own
+                // axes, carried onto the page (#4535).
+                Some(match frame {
+                    Some(f) => *f * local * f.inverse(),
+                    None => local,
+                })
             }
             Drag::Rotate {
                 center,
@@ -7501,3 +7585,102 @@ fn letters_path(app: &App, s: &tracedraw_core::Shape) -> tracedraw_core::geometr
     out
 }
 
+/// Whether the box `lb`, mapped to the page by `f`, stands turned: its
+/// sides not along the page's (a turn other than a whole number of
+/// quarter turns, or a slant). A box square to the page keeps the usual
+/// handles (#4535).
+pub fn turned_box(f: Affine, lb: Rect) -> bool {
+    if lb.width() <= 1e-9 && lb.height() <= 1e-9 {
+        return false;
+    }
+    let [a, b, c, d, ..] = f.as_coeffs();
+    let off = |x: f64, y: f64| x.abs().min(y.abs()) / x.hypot(y).max(1e-12);
+    // Each axis lies along the page when one of its parts is (nearly) 0.
+    off(a, b) > 1e-6 || off(c, d) > 1e-6
+}
+
+#[cfg(test)]
+mod turned_handle_tests {
+    use super::*;
+
+    /// A 40 x 20 rectangle turned 30 degrees about its centre, picked.
+    fn turned_rect(app: &mut App) -> ShapeId {
+        let id = app
+            .new_shape(ShapeKind::Rect {
+                rect: Rect::new(0.0, 0.0, 40.0, 20.0),
+                radius: 0.0,
+                corners: None,
+            })
+            .expect("a rectangle");
+        app.select(vec![id]);
+        let c = Point::new(20.0, 10.0);
+        app.finish_transform(
+            Affine::translate(c.to_vec2())
+                * Affine::rotate(30f64.to_radians())
+                * Affine::translate(-c.to_vec2()),
+        );
+        app.select(vec![id]);
+        id
+    }
+
+    /// #4535: with the option on, a turned object's side handle widens it
+    /// along its own axis: it stays a rectangle turned 30 degrees, 60
+    /// wide and 20 high, its left side where it was. Off at first, and
+    /// then the handles stand on the page box.
+    #[test]
+    fn a_turned_objects_handles_scale_it_along_its_own_axes() {
+        let mut app = App::headless();
+        assert!(!app.settings.handles_turn_with_object);
+        let id = turned_rect(&mut app);
+        assert!(app.turned_frame().is_none(), "off at first");
+        app.settings.handles_turn_with_object = true;
+        let (f, lb) = app.turned_frame().expect("a turned box");
+        assert!((lb.width() - 40.0).abs() < 1e-6 && (lb.height() - 20.0).abs() < 1e-6);
+        // The E handle stands beyond the turned box's right side, along
+        // its own x axis.
+        let e = app
+            .handle_positions(app.selection_bounds().unwrap())
+            .into_iter()
+            .find(|(h, _)| *h == Handle::E)
+            .unwrap()
+            .1;
+        let side = app.view.to_screen(f * Point::new(40.0, 10.0));
+        let centre = app.view.to_screen(f * Point::new(20.0, 10.0));
+        let (a, b) = (e - centre, side - centre);
+        assert!((a.angle() - b.angle()).abs() < 1e-3, "{a:?} {b:?}");
+        assert!(a.length() > b.length());
+        // Drag the E side 20 further along the object's own axis.
+        let grab_at = f * Point::new(40.0, 10.0);
+        app.start_handle_scale(Handle::E, lb, grab_at, Modifiers::NONE);
+        if let Drag::Scale { current, .. } = &mut app.drag {
+            *current = Point::new(60.0, 10.0);
+        }
+        let t = app.preview_transform_of(&app.drag).expect("a scale");
+        app.drag = Drag::None;
+        app.finish_transform(t);
+        let shape = app.doc().find_shape(id).expect("the rectangle").clone();
+        let m = shape.transform.as_coeffs();
+        // Still a rectangle turned 30 degrees: its axes stay square.
+        let (x, y) = ((m[0], m[1]), (m[2], m[3]));
+        assert!((x.0 * y.0 + x.1 * y.1).abs() < 1e-6, "no slant: {m:?}");
+        let w = x.0.hypot(x.1) * shape.local_bounds().width();
+        let h = y.0.hypot(y.1) * shape.local_bounds().height();
+        assert!((w - 60.0).abs() < 1e-6 && (h - 20.0).abs() < 1e-6, "{w} x {h}");
+        assert!((x.1.atan2(x.0).to_degrees() - 30.0).abs() < 1e-6);
+        // Its left side stayed.
+        let left = shape.transform * Point::new(0.0, 10.0);
+        assert!((left - f * Point::new(0.0, 10.0)).hypot() < 1e-6, "{left:?}");
+    }
+
+    /// A box square to the page, or turned by a quarter turn, keeps the
+    /// usual handles.
+    #[test]
+    fn a_box_square_to_the_page_is_not_turned() {
+        let r = Rect::new(0.0, 0.0, 10.0, 5.0);
+        assert!(!turned_box(Affine::IDENTITY, r));
+        assert!(!turned_box(Affine::rotate(std::f64::consts::FRAC_PI_2), r));
+        assert!(!turned_box(Affine::scale_non_uniform(-2.0, 3.0), r));
+        assert!(turned_box(Affine::rotate(0.3), r));
+        assert!(turned_box(Affine::skew(0.2, 0.0), r));
+    }
+}

@@ -6,6 +6,9 @@ full, row-by-row status.
 
 ## Unreleased
 
+- Pick tool: Options > Nodes and Handles > "Selection handles turn with a turned object" puts the handles of one turned object on its own turned box, so a side handle changes its width or height along its own axes without slanting it, and a corner scales it on that box; off at first (#4535).
+- Text: Options > Text > Paragraph Text > "Styles apply to the characters and paragraphs being edited" makes a style with text parts, given while a text is being edited, work as a character and paragraph style: its character part goes to the selected characters, its paragraph part to the paragraphs at the caret, without linking the text; off at first (#5050).
+- Halftone effect: a new colour mode, "Garment shows through", for prints on garments of any colour (DTF, sublimation): each dot keeps the picture's colour and is as large as that colour is far from the garment colour chosen, so where the picture matches the garment no ink is printed and the garment shows (#4562).
 - Property bar: Options > Customization > Command Bars > "Keep the wrapped property bar at two rows" keeps the wrapping bar two rows high whatever tool or object is picked, so the drawing below does not move when they change (with Wrap the Property Bar off it stays on one shorter row); off at first (#4719, #4888, #4892).
 - Touch bars: Options > Display > "Touch bar buttons" puts the column of Duplicate, Group, Delete and the rest along the drawing's left edge, top or bottom instead of beside the selection, out of the way of a thumb on a phone held upright; beside the selection at first (#5042).
 - Toolbox "+" menu: unticking the last tool a flyout shows hides the whole flyout, and ticking a tool of a hidden flyout shows it with that tool (#4473).

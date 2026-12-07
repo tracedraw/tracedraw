@@ -1259,6 +1259,7 @@ fn handle_modifiers_shape_the_scale() {
             snapped: (false, false),
             flat: (false, false),
             start_geometry: None,
+            frame: None,
         })
         .expect("transform")
     };
@@ -1590,6 +1591,7 @@ fn the_status_bar_tells_how_far_how_much_and_what_angle() {
         snapped: (false, false),
         flat: (false, false),
         start_geometry: None,
+        frame: None,
     };
     let text = info(&app);
     assert!(text.contains("150.0") && text.contains("100.0"), "{text}");

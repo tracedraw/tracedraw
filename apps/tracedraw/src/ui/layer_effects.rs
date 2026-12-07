@@ -1381,10 +1381,15 @@ fn settings(app: &App, ui: &mut Ui, e: &mut Effect) -> bool {
                         "layer_fx.halftone_rgb",
                         "layer_fx.halftone_cmyk",
                         "layer_fx.halftone_mono",
+                        "layer_fx.halftone_garment",
                     ],
                 );
                 if *mode == 2 {
                     changed |= color(ui, "layer_fx.color", c);
+                }
+                // The garment's colour, which shows through (#4562).
+                if *mode == 3 {
+                    changed |= color(ui, "layer_fx.halftone_garment_color", c);
                 }
             });
             ui.horizontal(|ui| {

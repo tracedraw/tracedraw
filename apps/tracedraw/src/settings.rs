@@ -855,6 +855,17 @@ pub struct Settings {
     /// touched the screen (#3456). Off at first.
     #[serde(default)]
     pub selection_bar_mouse: bool,
+    /// Options > Nodes and Handles: the handles of one turned object stand on its
+    /// own turned box, so a side handle changes its width or height along
+    /// its own axes without slanting it (#4535). Off at first.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub handles_turn_with_object: bool,
+    /// Options > Text: a style with text parts given while a text is
+    /// being edited goes to the selected characters (its character part)
+    /// and to the paragraphs at the caret (its paragraph part) instead of
+    /// the whole object (#5050). Off at first.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub styles_on_text_ranges: bool,
     /// Options > Display: where the touch bars' column stands (#5042):
     /// beside the selection at first, or along the drawing's left edge,
     /// top or bottom.
@@ -3274,6 +3285,8 @@ impl Default for Settings {
             touch_keys: true,
             touch_selection_bar: true,
             selection_bar_mouse: false,
+            handles_turn_with_object: false,
+            styles_on_text_ranges: false,
             touch_bar_place: crate::touch_bars::BarPlace::BesideSelection,
             preview_page_border: true,
             page_border_above: false,
