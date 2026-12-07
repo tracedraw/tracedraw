@@ -13790,3 +13790,4 @@ options.styles_on_text_ranges_tip = "Saat teks diedit, gaya dengan bagian teks b
 layer_fx.halftone_garment = "Warna kain terlihat" # mt
 layer_fx.halftone_garment_color = "Warna kain:" # mt
 dialog.revert_question = "Kembalikan {name} ke versi terakhir yang disimpan? Semua perubahan sejak itu akan hilang, dan Urungkan tidak dapat mengembalikannya."
+menu.file.revert_desc = "Membaca ulang gambar seperti terakhir disimpan, membuang semua perubahan sejak itu."

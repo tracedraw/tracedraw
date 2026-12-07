@@ -13783,3 +13783,4 @@ options.styles_on_text_ranges_tip = "Dum teksto estas redaktata, stilo kun tekst
 layer_fx.halftone_garment = "La vesto travideblas" # mt
 layer_fx.halftone_garment_color = "Koloro de la vesto:" # mt
 dialog.revert_question = "Ĉu reiri al la laste konservita versio de {name}? Ĉiuj ŝanĝoj ekde tiam perdiĝos, kaj Malfari ne povas revenigi ilin."
+menu.file.revert_desc = "Relegi la desegnaĵon kiel ĝi estis laste konservita, forĵetante ĉiujn ŝanĝojn ekde tiam."

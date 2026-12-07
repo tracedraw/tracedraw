@@ -13790,3 +13790,4 @@ options.styles_on_text_ranges_tip = "Při úpravě textu funguje styl s textový
 layer_fx.halftone_garment = "Prosvítá oděv" # mt
 layer_fx.halftone_garment_color = "Barva oděvu:" # mt
 dialog.revert_question = "Vrátit {name} k naposledy uložené verzi? Všechny změny od té doby se ztratí a Zpět je nevrátí."
+menu.file.revert_desc = "Znovu načte kresbu tak, jak byla naposledy uložena, a zahodí všechny změny od té doby."

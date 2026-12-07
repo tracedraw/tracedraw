@@ -13790,3 +13790,4 @@ options.styles_on_text_ranges_tip = "Pendant l'édition d'un texte, un style ave
 layer_fx.halftone_garment = "Le vêtement transparaît" # mt
 layer_fx.halftone_garment_color = "Couleur du vêtement :" # mt
 dialog.revert_question = "Rétablir {name} à sa dernière version enregistrée ? Toutes les modifications depuis seront perdues, et Annuler ne pourra pas les rétablir."
+menu.file.revert_desc = "Relit le dessin tel qu'il a été enregistré la dernière fois, en abandonnant toutes les modifications depuis."

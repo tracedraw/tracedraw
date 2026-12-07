@@ -13790,3 +13790,4 @@ options.styles_on_text_ranges_tip = "Während ein Text bearbeitet wird, wirkt ei
 layer_fx.halftone_garment = "Textil scheint durch" # mt
 layer_fx.halftone_garment_color = "Textilfarbe:" # mt
 dialog.revert_question = "{name} auf die zuletzt gespeicherte Fassung zurücksetzen? Alle Änderungen seitdem gehen verloren und lassen sich nicht rückgängig machen."
+menu.file.revert_desc = "Liest die Zeichnung erneut so ein, wie sie zuletzt gespeichert wurde, und verwirft alle Änderungen seitdem."

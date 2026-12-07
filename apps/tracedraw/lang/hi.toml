@@ -13790,3 +13790,4 @@ options.styles_on_text_ranges_tip = "टेक्स्ट संपादित
 layer_fx.halftone_garment = "कपड़े का रंग दिखे" # mt
 layer_fx.halftone_garment_color = "कपड़े का रंग:" # mt
 dialog.revert_question = "{name} को उसके पिछले सहेजे गए संस्करण पर लौटाएँ? तब से किए गए सभी बदलाव खो जाएँगे, और पूर्ववत से वे वापस नहीं आएँगे।"
+menu.file.revert_desc = "ड्रॉइंग को वैसा ही फिर से पढ़ें जैसा वह पिछली बार सहेजा गया था, उसके बाद के सभी बदलाव छोड़कर।"

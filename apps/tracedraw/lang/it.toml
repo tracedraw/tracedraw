@@ -13790,3 +13790,4 @@ options.styles_on_text_ranges_tip = "Mentre si modifica un testo, uno stile con 
 layer_fx.halftone_garment = "Si vede il capo" # mt
 layer_fx.halftone_garment_color = "Colore del capo:" # mt
 dialog.revert_question = "Ripristinare {name} all'ultima versione salvata? Tutte le modifiche successive andranno perse e Annulla non potrà recuperarle."
+menu.file.revert_desc = "Rilegge il disegno com'era all'ultimo salvataggio, scartando tutte le modifiche successive."

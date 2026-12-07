@@ -13790,3 +13790,4 @@ options.styles_on_text_ranges_tip = "テキストの編集中、テキスト部�
 layer_fx.halftone_garment = "生地の色を透かす" # mt
 layer_fx.halftone_garment_color = "生地の色:" # mt
 dialog.revert_question = "{name} を最後に保存した状態に戻しますか？ それ以降の変更はすべて失われ、元に戻すことはできません。"
+menu.file.revert_desc = "最後に保存した状態で図面を読み込み直し、それ以降の変更をすべて破棄します。"

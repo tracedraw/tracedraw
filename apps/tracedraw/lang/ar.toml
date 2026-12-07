@@ -13790,3 +13790,4 @@ options.styles_on_text_ranges_tip = "أثناء تحرير نص، يعمل ال�
 layer_fx.halftone_garment = "يظهر لون القماش" # mt
 layer_fx.halftone_garment_color = "لون القماش:" # mt
 dialog.revert_question = "هل تريد إرجاع {name} إلى آخر نسخة محفوظة؟ ستُفقد كل التغييرات منذ ذلك الحين، ولا يمكن استعادتها بالتراجع."
+menu.file.revert_desc = "إعادة قراءة الرسم كما حُفظ آخر مرة، مع التخلي عن كل التغييرات منذ ذلك الحين."

@@ -13790,3 +13790,4 @@ options.styles_on_text_ranges_tip = "Enquanto um texto é editado, um estilo com
 layer_fx.halftone_garment = "Cor da peça aparece" # mt
 layer_fx.halftone_garment_color = "Cor da peça:" # mt
 dialog.revert_question = "Reverter {name} para a última versão salva? Todas as alterações desde então serão perdidas, e Desfazer não poderá recuperá-las."
+menu.file.revert_desc = "Lê o desenho de novo como foi salvo pela última vez, descartando todas as alterações desde então."

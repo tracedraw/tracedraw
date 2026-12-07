@@ -13790,3 +13790,4 @@ options.styles_on_text_ranges_tip = "编辑文本时，带有文本部分的样�
 layer_fx.halftone_garment = "透出衣物颜色" # mt
 layer_fx.halftone_garment_color = "衣物颜色：" # mt
 dialog.revert_question = "将 {name} 恢复到上次保存的版本？此后的所有更改都将丢失，且无法撤销。"
+menu.file.revert_desc = "按上次保存时的样子重新读取绘图，放弃此后的所有更改。"

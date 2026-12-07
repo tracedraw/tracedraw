@@ -13790,3 +13790,4 @@ options.styles_on_text_ranges_tip = "ຂະນະແກ້ໄຂຂໍ້ຄວ�
 layer_fx.halftone_garment = "ເຫັນສີຜ້າ" # mt
 layer_fx.halftone_garment_color = "ສີຜ້າ:" # mt
 dialog.revert_question = "ກັບຄືນ {name} ໄປເປັນສະບັບທີ່ບັນທຶກລ່າສຸດບໍ? ການປ່ຽນແປງທັງໝົດນັບແຕ່ນັ້ນຈະເສຍໄປ ແລະ ບໍ່ສາມາດຍົກເລີກເພື່ອເອົາຄືນໄດ້."
+menu.file.revert_desc = "ອ່ານຮູບແຕ້ມຄືນຕາມທີ່ບັນທຶກໄວ້ລ່າສຸດ ແລະ ຖິ້ມການປ່ຽນແປງທັງໝົດນັບແຕ່ນັ້ນ."

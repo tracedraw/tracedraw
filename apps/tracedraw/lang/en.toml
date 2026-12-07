@@ -13791,3 +13791,4 @@ options.styles_on_text_ranges_tip = "While a text is being edited, a style with 
 layer_fx.halftone_garment = "Garment shows through"
 layer_fx.halftone_garment_color = "Garment color:"
 dialog.revert_question = "Revert {name} to its last saved version? Every change since then is lost, and Undo cannot bring it back."
+menu.file.revert_desc = "Read the drawing again as it was last saved, dropping every change since then."

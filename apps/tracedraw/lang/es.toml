@@ -13790,3 +13790,4 @@ options.styles_on_text_ranges_tip = "Mientras se edita un texto, un estilo con p
 layer_fx.halftone_garment = "Se ve la prenda" # mt
 layer_fx.halftone_garment_color = "Color de la prenda:" # mt
 dialog.revert_question = "¿Volver {name} a la última versión guardada? Se perderán todos los cambios desde entonces y Deshacer no podrá recuperarlos."
+menu.file.revert_desc = "Vuelve a leer el dibujo tal como se guardó por última vez y descarta todos los cambios desde entonces."
