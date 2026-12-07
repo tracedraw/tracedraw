@@ -197,7 +197,7 @@ fn paste_event_modifiers(events: &[egui::Event], fallback: Modifiers) -> Modifie
 }
 
 /// The paste shortcuts: Ctrl+V (Cmd+V), Shift+Insert and the Paste key.
-fn is_paste_key(key: egui::Key, mods: Modifiers) -> bool {
+pub(crate) fn is_paste_key(key: egui::Key, mods: Modifiers) -> bool {
     key == Key::Paste || (mods.command && key == Key::V) || (mods.shift && key == Key::Insert)
 }
 
@@ -5944,6 +5944,12 @@ impl App {
             self.text_view_keys(ctx);
             if self.text_command_keys(ctx) {
                 return;
+            }
+            // Ctrl+V let go with no paste event and no press before it
+            // (the windowing layer could not read the clipboard, #5526):
+            // the text is read from the system here, as on the page.
+            if pasted_without_text.is_some() {
+                self.text_paste(None);
             }
             self.text_keyboard(ctx);
             return;

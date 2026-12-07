@@ -10,6 +10,7 @@ full, row-by-row status.
 - Live Area Fill: a fill follows its lines also when a wide line jumps in one move over the middle of its area and leaves only a strip at a side closed; the fill took that strip only after small moves, and after a big one it kept its old shape and no longer followed (#5165).
 - Variable outline: one width node on a shape tapers to the base width half way round with straight sides on a rectangle or polygon; the sides between bowed, as the point it tapers to did not count as a node (#5065).
 - Print: turning off the preview beside the settings really makes the dialog narrow again; its separators and its row of buttons filled the width the window kept from before, so it stayed as wide (#5124).
+- Linux: Ctrl+V pastes while a text is being edited also when the system sends only the key and no paste event; it pasted on the page but did nothing inside a text (#5526).
 - Opening a file: pages without a name of their own show the default page name in the interface's language ("Página 1" in Portuguese), as in a new drawing, instead of "Page 1" in English (#5520).
 - .cdr: newer files keep an outline inside or outside its object, sharp corners on outlines of stretched objects, a paragraph text inside its shape, a text fitted to a pie on its arc, and a hooked arrowhead at a line's start facing the right way (#5502).
 - Arrowheads: a line no longer shows its end beside the tip of a slim custom arrowhead; it stops inside the head (#5502).

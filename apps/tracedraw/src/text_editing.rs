@@ -607,6 +607,19 @@ impl App {
                 self.alt_composed = Some(ch);
             }
         }
+        // Ctrl+V (Shift+Insert, the Paste key) that comes as a key press
+        // and not as a paste event, as on some Linux desktops (#5526):
+        // the text is read from the system clipboard, else the
+        // characters copied here. It was lost while the page pasted.
+        let key_paste = !altgr_held
+            && !events.iter().any(|e| matches!(e, Event::Paste(_)))
+            && events.iter().any(|e| {
+                matches!(e, Event::Key { key, pressed: true, modifiers, .. }
+                    if crate::interaction::is_paste_key(*key, *modifiers))
+            });
+        if key_paste {
+            self.text_paste(None);
+        }
         for ev in &events {
             // An input method composing text owns the keys until it
             // commits (Enter, Backspace and the arrows edit the
@@ -3262,6 +3275,21 @@ mod tests {
         app.text_move(CaretMove::LineStart, false);
         send(&mut app, vec![egui::Event::Paste("bcde".into())]);
         assert_eq!(app.edit_text(), "bcdeabcdef");
+        // #5526: Ctrl+V as a key press with no paste event pastes too,
+        // once (the characters copied here, as no system clipboard
+        // answers in a test).
+        app.text_move(CaretMove::LineStart, false);
+        send(
+            &mut app,
+            vec![egui::Event::Key {
+                key: egui::Key::V,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: egui::Modifiers::COMMAND,
+            }],
+        );
+        assert_eq!(app.edit_text(), "bcdebcdeabcdef");
         assert_eq!(
             char_fills(&app).get(1).cloned(),
             Some(('c', Some(Fill::Solid(Color::rgb8(255, 0, 0)))))
