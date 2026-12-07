@@ -6,6 +6,7 @@ full, row-by-row status.
 
 ## Unreleased
 
+- Tables: a drag inside a cell with the Table or the Text tool selects its characters, and a palette colour (click or right click) then goes to the selected characters instead of the cell's fill or borders (#5484).
 - Reuse pixels when panning: the edge a pan uncovered is drawn with the page's object boxes shared by its strips, so objects that cannot reach a strip, a polygon with a shadow included when neither it nor its shadow does, are passed over instead of drawn in full (#5460).
 - Reuse pixels when panning (Options > Tools > Zoom/Pan, off at first): a pan that rests at the same zoom keeps the pixels still in view and draws only the edge it uncovered, instead of the whole window (#5458).
 - .cdr: CMYK pictures in a file saved without its colour profile show through the default CMYK profile loaded in Colour Management, else as the drawing's CMYK colours do; they were converted with a plain formula and looked brighter and yellower, gold tones most of all, than in the program that saved the file (#5450).

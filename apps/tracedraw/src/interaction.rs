@@ -3769,6 +3769,22 @@ impl App {
     }
 
     fn text_input(&mut self, response: &Response, p: Point, mods: Modifiers) {
+        // A drag selecting the characters of a table cell (#5484).
+        if let Some(d) = self.table_ui.drag {
+            let primary_down = response.ctx.input(|i| i.pointer.primary_down());
+            let tf = self
+                .doc()
+                .shape(d.shape)
+                .map(|(_, s)| s.transform)
+                .unwrap_or(Affine::IDENTITY);
+            if response.dragged_by(PointerButton::Primary) || response.drag_stopped_by(PointerButton::Primary) {
+                self.table_drag_to(tf.inverse() * p);
+            }
+            if response.drag_stopped_by(PointerButton::Primary) || !primary_down {
+                self.table_drag_end();
+            }
+            return;
+        }
         // A frame's flow tabs link frames with the Text tool as with the
         // Pick tool: a click on one, then a click where the text flows,
         // or a drag from it there (#1914).
@@ -3805,6 +3821,9 @@ impl App {
                 let extend = mods.shift && self.table_edit.as_ref().is_some_and(|e| e.shape == id);
                 if extend {
                     self.table_range_to(id, local);
+                } else if response.drag_started_by(PointerButton::Primary) {
+                    // A drag selects the characters of the cell (#5484).
+                    self.table_text_drag_begin(id, local);
                 } else {
                     self.table_click(id, local, false);
                 }

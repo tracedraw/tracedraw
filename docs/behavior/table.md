@@ -35,6 +35,10 @@ The reach of its lines and edge pointers is 4 screen points.
 
 - Click in a cell: it becomes the active cell (the caret goes to the
   character under the pointer) and the only selected cell.
+- Drag inside a cell (Table tool, or Text tool): the caret goes where
+  the drag starts and the drag selects the cell's characters up to the
+  pointer; once the pointer leaves the cell it selects cells as below
+  (#5484).
 - Drag across cells: the block from the cell where the drag began to
   the cell under the pointer; past the table's edge the edge cells are
   taken. A block always grows to take in whole merged cells.
@@ -170,6 +174,10 @@ With cells selected (the active cell counts), the property bar shows:
   table is the selection. A right click on a palette colour gives every
   border of those cells that colour, keeping the width and style the
   bar shows (No Color takes them away; "Cell Borders" undo step) (#2707).
+  With characters selected in the cell being edited (a drag in it, or
+  Shift+arrows), a palette colour goes to those characters instead: a
+  click their fill ("Character Fill"), a right click their outline
+  ("Character Outline"), each its own undo step (#5484).
 - Border: which borders of the selected cells to set (All, Outside,
   Inside, Top, Bottom, Left, Right, Inner horizontal, Inner vertical),
   then the width (0 = no border), colour and style. Outside, Top,

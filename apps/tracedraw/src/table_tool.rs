@@ -37,6 +37,10 @@ pub struct TablePrefs {
 pub enum TableDragKind {
     /// Selecting the block of cells from this cell to the pointer.
     Select { start: (u32, u32) },
+    /// Selecting characters of the text of this cell, from where the
+    /// drag started to the pointer; leaving the cell selects cells
+    /// instead (#5484).
+    SelectText { cell: (u32, u32) },
     /// Moving the vertical line `k` (1..=cols).
     ColLine(u32),
     /// Moving the horizontal line `k` (1..=rows).
@@ -333,9 +337,11 @@ impl App {
                 ) {
                     (true, Some((first, count)), _) => TableDragKind::MoveRows { first, count },
                     (true, _, Some((first, count))) => TableDragKind::MoveCols { first, count },
+                    // In a cell, the drag selects its characters (the
+                    // caret where it starts) until it leaves the cell.
                     _ => {
-                        self.set_table_cells(id, vec![rc]);
-                        TableDragKind::Select { start: rc }
+                        self.table_click(id, local, false);
+                        TableDragKind::SelectText { cell: rc }
                     }
                 }
             }
@@ -349,13 +355,49 @@ impl App {
         true
     }
 
+    /// The Text tool pressed in a cell of table `id` at a local point and
+    /// dragging: the caret goes there and the drag selects the cell's
+    /// characters, as with the Table tool (#5484).
+    pub fn table_text_drag_begin(&mut self, id: ShapeId, local: Point) {
+        let Some(t) = self.table_of(id) else {
+            return;
+        };
+        let Some(rc) = t.cell_at(local).and_then(|i| t.cells.get(i)).map(|c| (c.row, c.col)) else {
+            return;
+        };
+        self.table_click(id, local, false);
+        self.table_ui.drag = Some(TableDrag {
+            shape: id,
+            kind: TableDragKind::SelectText { cell: rc },
+            start: local,
+            current: local,
+        });
+    }
+
     /// The drag went on to a local point.
     pub fn table_drag_to(&mut self, local: Point) {
         let Some(d) = self.table_ui.drag.as_mut() else {
             return;
         };
         d.current = local;
-        let d = *d;
+        let mut d = *d;
+        if let TableDragKind::SelectText { cell } = d.kind {
+            let Some(t) = self.table_of(d.shape) else {
+                return;
+            };
+            if Self::cell_near(&t, local) == Some(cell) {
+                if let Some(i) = self.cell_hit_char(local) {
+                    self.set_cell_caret(i, true);
+                }
+                return;
+            }
+            // Out of the cell: the block of cells from it to the pointer.
+            d.kind = TableDragKind::Select { start: cell };
+            if let Some(drag) = self.table_ui.drag.as_mut() {
+                drag.kind = d.kind;
+            }
+            self.set_table_cells(d.shape, vec![cell]);
+        }
         if let TableDragKind::Select { start } = d.kind {
             let Some(t) = self.table_of(d.shape) else {
                 return;
@@ -409,7 +451,7 @@ impl App {
             return;
         };
         match d.kind {
-            TableDragKind::Select { .. } => {}
+            TableDragKind::Select { .. } | TableDragKind::SelectText { .. } => {}
             TableDragKind::ColLine(_) | TableDragKind::RowLine(_) => {
                 if (d.current - d.start).hypot() < 1e-9 {
                     return;
@@ -580,6 +622,7 @@ impl App {
                     ToolCursor::System(egui::CursorIcon::Grabbing)
                 }
                 TableDragKind::Select { .. } => ToolCursor::System(egui::CursorIcon::Cell),
+                TableDragKind::SelectText { .. } => ToolCursor::System(egui::CursorIcon::Text),
             };
         }
         let Some(pos) = pos else {
@@ -1197,7 +1240,7 @@ pub fn draw_table_drag(app: &App, painter: &egui::Painter) {
                 line(Point::new(x, r.y0), Point::new(x, r.y1));
             }
         }
-        TableDragKind::Select { .. } => {}
+        TableDragKind::Select { .. } | TableDragKind::SelectText { .. } => {}
     }
 }
 
@@ -1331,6 +1374,72 @@ mod tests {
         let mut c = app.table_edit.as_ref().unwrap().cells.clone();
         c.sort_unstable();
         c
+    }
+
+    /// #5484: a drag inside a cell selects its characters (with the
+    /// Table and the Text tool), leaving the cell it selects cells; a
+    /// palette colour then goes to the selected characters, not to the
+    /// cell, one undo step of its own.
+    #[test]
+    fn a_drag_in_a_cell_selects_its_characters_and_they_take_the_colour() {
+        use tracedraw_core::{Color, Fill};
+        let (mut app, id) = app_with_table();
+        app.table_click(id, at(0, 0), false);
+        app.cell_insert("Hello world");
+        let y = at(0, 0).y;
+        let from = app.cell_hit_char(Point::new(1.0, y)).expect("a character");
+        let to = app.cell_hit_char(Point::new(12.0, y)).expect("a character");
+        assert!(to > from, "the text runs past the drag");
+        // The Table tool: press near the start, drag along the text.
+        assert!(app.table_drag_begin(id, Point::new(1.0, y), 0.5));
+        app.table_drag_to(Point::new(6.0, y));
+        app.table_drag_to(Point::new(12.0, y));
+        app.table_drag_end();
+        let e = app.table_edit.clone().expect("editing");
+        assert_eq!(e.cells, vec![(0, 0)]);
+        assert_eq!(e.selection(), (from, to));
+        let steps = app.engine.history_labels().0.len();
+        let red = Color::rgb8(220, 0, 0);
+        app.apply_fill(Fill::Solid(red));
+        let t = table(&app);
+        let cell = &t.cells[t.cell_index(0, 0).unwrap()];
+        assert_eq!(cell.fill, None, "the cell keeps its fill");
+        let mut i = 0;
+        for sp in &cell.text {
+            let n = sp.text.chars().count();
+            let inside = i >= from && i + n <= to;
+            let outside = i + n <= from || i >= to;
+            if inside {
+                assert_eq!(sp.fill, Some(Fill::Solid(red)), "{:?}", sp.text);
+            } else {
+                assert!(outside, "a span across the selection's edge");
+                assert_ne!(sp.fill, Some(Fill::Solid(red)), "{:?}", sp.text);
+            }
+            i += n;
+        }
+        assert_eq!(app.engine.history_labels().0.len(), steps + 1);
+        assert_eq!(app.engine.undo_label(), Some("Character Fill"));
+        // A right click: their outline.
+        app.apply_outline_color(Some(red));
+        let t = table(&app);
+        let cell = &t.cells[t.cell_index(0, 0).unwrap()];
+        assert!(cell.text.iter().any(|sp| sp.outline.as_ref().is_some_and(|o| o.color == red)));
+        assert_eq!(app.engine.undo_label(), Some("Character Outline"));
+        // Leaving the cell, the drag selects cells as before.
+        assert!(app.table_drag_begin(id, Point::new(1.0, y), 0.5));
+        app.table_drag_to(at(1, 1));
+        app.table_drag_end();
+        assert_eq!(cells(&app), vec![(0, 0), (0, 1), (1, 0), (1, 1)]);
+        assert!(!app.table_edit.as_ref().unwrap().has_selection());
+        // The Text tool: a drag in a cell selects its characters too.
+        app.tool = Tool::Text;
+        app.table_text_drag_begin(id, Point::new(1.0, y));
+        app.table_drag_to(Point::new(12.0, y));
+        app.table_drag_end();
+        let e = app.table_edit.clone().expect("editing");
+        assert_eq!(e.cells, vec![(0, 0)]);
+        assert_eq!(e.selection(), (from, to));
+        assert!(app.palette_goes_to_cells());
     }
 
     #[test]

@@ -9713,6 +9713,21 @@ impl App {
                 return;
             }
         }
+        // Characters selected in a table cell take the colour, not the
+        // cell (#5484).
+        if self.palette_goes_to_cells() {
+            let used = match &fill {
+                Fill::Solid(c) => Some(*c),
+                _ => None,
+            };
+            if self.cell_chars_apply_fill(fill.clone()) {
+                if let (Some(c), true) = (used, remember) {
+                    self.add_ink_for(c);
+                    self.remember_color(c);
+                }
+                return;
+            }
+        }
         // With the Table tool, a colour fills the selected cells; so it
         // does for cells chosen with the Pick or the Shape tool (#2707).
         if self.palette_goes_to_cells() && self.table_set_cell_fill(Some(fill.clone())) {
@@ -9901,6 +9916,14 @@ impl App {
                     self.add_ink_for(c);
                     self.remember_color(c);
                 }
+            }
+            return;
+        }
+        // Characters selected in a table cell take it (#5484).
+        if self.palette_goes_to_cells() && self.cell_chars_apply_outline_color(color) {
+            if let Some(c) = color {
+                self.add_ink_for(c);
+                self.remember_color(c);
             }
             return;
         }

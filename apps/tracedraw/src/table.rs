@@ -344,6 +344,12 @@ impl App {
     /// Replace the active cell's spans; keystrokes collapse into one undo
     /// step per cell.
     fn set_cell_spans(&mut self, spans: Vec<TextSpan>) {
+        self.set_cell_spans_as(spans, "Edit Cell");
+    }
+
+    /// [`Self::set_cell_spans`] as a step named `label`: only steps named
+    /// "Edit Cell" (keystrokes) collapse into one.
+    fn set_cell_spans_as(&mut self, spans: Vec<TextSpan>, label: &'static str) {
         let Some(e) = self.table_edit.clone() else {
             return;
         };
@@ -373,7 +379,10 @@ impl App {
         // Not during a preview (a font pointed at in a list): undoing the
         // typing there took it out of the preview's reach, and ending the
         // preview took back everything, the table included (#4102).
-        if self.engine.undo_label() == Some("Edit Cell") && !self.engine.in_preview() {
+        if label == "Edit Cell"
+            && self.engine.undo_label() == Some("Edit Cell")
+            && !self.engine.in_preview()
+        {
             let _ = self.engine.undo();
         }
         let _ = self.engine.run_with_label(
@@ -381,11 +390,11 @@ impl App {
                 shape: e.shape,
                 kind: ShapeKind::Table(t),
             },
-            "Edit Cell",
+            label,
         );
     }
 
-    fn set_cell_caret(&mut self, caret: usize, extend: bool) {
+    pub(crate) fn set_cell_caret(&mut self, caret: usize, extend: bool) {
         let len = self.cell_text().chars().count();
         if let Some(e) = self.table_edit.as_mut() {
             e.caret = caret.min(len);
@@ -544,6 +553,51 @@ impl App {
             }
         }
         self.set_cell_spans(spans);
+    }
+
+    /// The characters selected in the cell being edited take `f`, as an
+    /// undo step named `label`. False (nothing done) when no characters
+    /// are selected in it: a palette colour then goes to the cells.
+    pub fn cell_style_selection(&mut self, label: &'static str, f: impl Fn(&mut TextSpan)) -> bool {
+        let Some(e) = self.table_edit.clone().filter(TableEdit::has_selection) else {
+            return false;
+        };
+        let Some(mut spans) = self.cell_spans_for_edit() else {
+            return false;
+        };
+        let (a, b) = e.selection();
+        tracedraw_core::spans_apply(&mut spans, a, b, f);
+        self.set_cell_spans_as(spans, label);
+        true
+    }
+
+    /// A palette colour on the characters selected in a cell (#5484):
+    /// their fill, as a text's selected characters take it.
+    pub fn cell_chars_apply_fill(&mut self, fill: tracedraw_core::Fill) -> bool {
+        self.cell_style_selection("Character Fill", move |sp| sp.fill = Some(fill.clone()))
+    }
+
+    /// Their outline in `color` (from their own, else the default pen);
+    /// `None` takes the outline off them (#5484).
+    pub fn cell_chars_apply_outline_color(&mut self, color: Option<tracedraw_core::Color>) -> bool {
+        use tracedraw_core::Stroke;
+        self.cell_style_selection("Character Outline", move |sp| {
+            sp.outline = Some(match color {
+                Some(c) => {
+                    let mut st = sp
+                        .outline
+                        .clone()
+                        .filter(|o| o.width > 0.0)
+                        .unwrap_or_default();
+                    st.color = c;
+                    st
+                }
+                None => Stroke {
+                    width: 0.0,
+                    ..Stroke::default()
+                },
+            });
+        })
     }
 
     /// The selected text of the cell.
