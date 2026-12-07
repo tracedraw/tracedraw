@@ -3083,6 +3083,21 @@ impl<'a> Ctx<'a> {
                 para.columns = n;
                 para.gutter = gap * 25.4 / 254000.0;
             }
+            // Where the lines sit in the frame from top to bottom (#5423).
+            // The lines spread over the frame's height (3) have no
+            // setting of their own here and stay at the top.
+            let valign = parsed
+                .frame_style
+                .as_deref()
+                .and_then(text::frame_v_justify)
+                .map(|v| match v {
+                    1 => tracedraw_core::VerticalAlign::Center,
+                    2 => tracedraw_core::VerticalAlign::Bottom,
+                    _ => tracedraw_core::VerticalAlign::Top,
+                });
+            if let (Some(va), ShapeKind::Text { para, .. }) = (valign, &mut kind) {
+                para.vertical_align = va;
+            }
         }
         Some(kind)
     }
@@ -3688,6 +3703,7 @@ impl<'a> Ctx<'a> {
             border: Option<Stroke>,
             text: Vec<TextSpan>,
             align: TextAlign,
+            valign: tracedraw_core::VerticalAlign,
             /// From the cell's edge to its text, left and top.
             inset: Option<(f64, f64)>,
         }
@@ -3739,6 +3755,7 @@ impl<'a> Ctx<'a> {
             // which is not a text left out.
             let mut text = Vec::new();
             let mut align = TextAlign::Left;
+            let mut valign = tracedraw_core::VerticalAlign::Top;
             let mut inset = None;
             if let Some(oc) = c.children.iter().find(|k| k.is(b"obj ")) {
                 let warned = self.report.warnings.len();
@@ -3766,7 +3783,7 @@ impl<'a> Ctx<'a> {
                     Some(Shape {
                         kind:
                             ShapeKind::Text {
-                                spans, align: a, ..
+                                spans, align: a, para, ..
                             },
                         ..
                     }) => {
@@ -3775,6 +3792,7 @@ impl<'a> Ctx<'a> {
                             text = spans;
                         }
                         align = a;
+                        valign = para.vertical_align;
                     }
                     Some(_) => {}
                     None => {
@@ -3796,6 +3814,7 @@ impl<'a> Ctx<'a> {
                 border,
                 text,
                 align,
+                valign,
                 inset,
             });
         }
@@ -3858,6 +3877,7 @@ impl<'a> Ctx<'a> {
             cell.col_span = (col_end - col) as u32;
             cell.text = c.text;
             cell.align = c.align;
+            cell.valign = c.valign;
             cell.fill = c.fill;
             if c.border != border {
                 let side = match c.border {

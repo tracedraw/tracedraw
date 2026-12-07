@@ -2625,6 +2625,28 @@ pub(crate) fn object_miter_limit(style: &str) -> Option<f64> {
         })
 }
 
+/// The vertical place of a paragraph text frame's lines in a version 16+
+/// style string: `frame.v_justify`, 0 top, 1 centre, 2 bottom and 3 the
+/// lines spread over the frame's height (#5423: table cells of a version 27
+/// file, each with its setting named in its text). `None` when the string
+/// does not give it.
+pub(crate) fn frame_v_justify(style: &str) -> Option<u32> {
+    let t = style.trim_matches(|c: char| c == '\0' || c.is_whitespace());
+    let json = parse_json(t)?;
+    let Json::Obj(items) = &*json else {
+        return None;
+    };
+    let Json::Obj(frame) = &items.iter().find(|(k, _)| k == "frame")?.1 else {
+        return None;
+    };
+    frame
+        .iter()
+        .find(|(k, _)| k == "v_justify")
+        .and_then(|(_, v)| v.num())
+        .filter(|v| v.is_finite() && *v >= 0.0)
+        .map(|v| v as u32)
+}
+
 /// Whether an object's version 16+ style string fills it with the
 /// nonzero rule: `fill.winding` "1" (#1919: a version 27 file whose traced
 /// lettering is made of overlapping parts, drawn filled where they overlap
@@ -3604,6 +3626,30 @@ mod tests {
         assert_eq!(frame_width_units(two), Some(556846.0 * 2.0 + 127000.0));
         assert_eq!(frame_width_units(r#"{"frame":{"columns":"x"}}"#), None);
         assert_eq!(frame_width_units("not json"), None);
+    }
+
+    /// #5423: a version 27 table whose four cells name their vertical
+    /// placement in their text: each frame record's settings, pretty
+    /// printed as the file holds them, give 0 top, 1 centre, 2 bottom and
+    /// 3 the lines spread over the height.
+    #[test]
+    fn the_frame_settings_give_the_vertical_place_of_the_lines() {
+        let at = |v: &str| {
+            frame_v_justify(&format!(
+                "{{\n  \"frame\": {{\n    \"v_justify\": \"{v}\"\n  }}\n}}"
+            ))
+        };
+        assert_eq!(at("0"), Some(0));
+        assert_eq!(at("1"), Some(1));
+        assert_eq!(at("2"), Some(2));
+        assert_eq!(at("3"), Some(3));
+        assert_eq!(
+            frame_v_justify(r#"{"frame":{"baselineGridSpacing":"49389","v_justify":"0"}}"#),
+            Some(0)
+        );
+        assert_eq!(frame_v_justify(r#"{"frame":{}}"#), None);
+        assert_eq!(frame_v_justify(r#"{"paragraph":{"justify":"2"}}"#), None);
+        assert_eq!(frame_v_justify("not json"), None);
     }
 
     /// A version 24 run's own outline (#4055): 5000 units is 0.5 mm, the
