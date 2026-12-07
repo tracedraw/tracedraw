@@ -757,27 +757,40 @@ fn checker_texture(ctx: &Context) -> egui::TextureHandle {
 /// `body` gets the two columns, left then right.
 pub fn columns(ui: &mut Ui, right_w: f32, bottom_h: f32, body: impl FnOnce(&mut Ui, &mut Ui)) {
     let total = ui.available_rect_before_wrap();
-    let body_h = (total.height() - bottom_h).max(200.0);
-    let left_w = (total.width() - right_w - 12.0).max(300.0);
-    let left_rect = Rect::from_min_size(total.min, Vec2::new(left_w, body_h));
-    let right_rect = Rect::from_min_size(
-        total.min + Vec2::new(left_w + 8.0, 0.0),
-        Vec2::new(right_w, body_h),
-    );
+    let (left_rect, right_rect) = column_rects(total, right_w, bottom_h);
     let column = |r: Rect| {
         egui::UiBuilder::new()
             .max_rect(r)
             .layout(egui::Layout::top_down(egui::Align::Min))
     };
     let mut left = ui.new_child(column(left_rect));
-    left.set_width(left_w);
+    left.set_width(left_rect.width());
     let mut right = ui.new_child(column(right_rect));
-    right.set_width(right_w);
+    right.set_width(right_rect.width());
     body(&mut left, &mut right);
-    ui.allocate_rect(
-        Rect::from_min_size(total.min, Vec2::new(total.width(), body_h)),
-        Sense::hover(),
-    );
+    ui.allocate_rect(left_rect.union(right_rect), Sense::hover());
+}
+
+/// The narrowest the preview column is beside the settings.
+const MIN_LEFT_W: f32 = 300.0;
+
+/// Where [`columns`] puts the preview and the settings in `total`: side
+/// by side, or on a screen too narrow for both (a phone held upright,
+/// #5400) the preview above and the settings under it, as wide as the
+/// dialog, so no slider is cut off at the right.
+fn column_rects(total: Rect, right_w: f32, bottom_h: f32) -> (Rect, Rect) {
+    let body_h = (total.height() - bottom_h).max(200.0);
+    if total.width() >= MIN_LEFT_W + 12.0 + right_w {
+        let left_w = total.width() - right_w - 12.0;
+        let left = Rect::from_min_size(total.min, Vec2::new(left_w, body_h));
+        let right = Rect::from_min_size(total.min + Vec2::new(left_w + 8.0, 0.0), Vec2::new(right_w, body_h));
+        return (left, right);
+    }
+    let w = total.width().max(100.0);
+    let top_h = (body_h * 0.4).clamp(140.0, body_h - 100.0).max(100.0);
+    let left = Rect::from_min_size(total.min, Vec2::new(w, top_h));
+    let right = Rect::from_min_size(total.min + Vec2::new(0.0, top_h + 8.0), Vec2::new(w, (body_h - top_h - 8.0).max(100.0)));
+    (left, right)
 }
 
 /// The room left for the panes under the toolbar, and over the status
@@ -1195,6 +1208,23 @@ pub fn steps_for<T: Clone + PartialEq + Send + Sync + 'static>(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// #5400: on a phone held upright the settings go under the preview,
+    /// as wide as the dialog; on a wide window they stay at the right.
+    #[test]
+    fn narrow_dialogs_put_the_settings_under_the_preview() {
+        let wide = Rect::from_min_size(Pos2::ZERO, Vec2::new(930.0, 600.0));
+        let (l, r) = column_rects(wide, RIGHT_W, BOTTOM_H);
+        assert_eq!(r.width(), RIGHT_W);
+        assert!(l.right() < r.left() && r.right() <= wide.right() + 0.5, "{l:?} {r:?}");
+        let phone = Rect::from_min_size(Pos2::ZERO, Vec2::new(360.0, 700.0));
+        let (l, r) = column_rects(phone, RIGHT_W, BOTTOM_H);
+        assert!(l.bottom() < r.top(), "{l:?} {r:?}");
+        assert!(r.right() <= phone.right() + 0.5 && l.right() <= phone.right() + 0.5);
+        assert_eq!(r.width(), 360.0);
+        assert!(l.height() >= 140.0 && r.height() >= 200.0, "{l:?} {r:?}");
+        assert!(r.bottom() <= phone.bottom() - BOTTOM_H + 0.5);
+    }
 
     #[test]
     fn turned_points_map_back() {
