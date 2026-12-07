@@ -2390,7 +2390,15 @@ fn page_properties(app: &mut App, ui: &mut Ui) {
 /// finish a curve.
 fn curve_tool_properties(app: &mut App, ui: &mut Ui) {
     use crate::ui::propbar::{pic_button, sep, Pic};
-    object_properties(app, ui);
+    // The leaner bar (#5358): no page controls or nudge distances, only
+    // the selection's (or the drawn shape's) position and size.
+    if app.settings.drawing_bar_compact {
+        if app.selection_bounds().is_some() || crate::ui::propbar::drawn_box(app).is_some() {
+            crate::ui::propbar::object_bar(app, ui);
+        }
+    } else {
+        object_properties(app, ui);
+    }
     let selected = !app.selection.is_empty();
     // Nothing selected: the outline width, line style and arrowheads of
     // the next curve, set before drawing it (#1892).
@@ -5371,6 +5379,32 @@ mod tests {
         });
         assert!(save_button_lit(&app), "changed again: lit");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Customization > Appearance > Leaner drawing tools' bar (#5358):
+    /// the Freehand bar with nothing selected leaves out the page's
+    /// controls and nudge distances; off, they are there as before.
+    #[test]
+    fn the_leaner_drawing_bar_leaves_out_the_page_and_nudge_controls() {
+        let ctx = crate::theme::ui_context();
+        let nudge = crate::ui::tips::keyed("toolbar.nudge_tip");
+        for lean in [false, true] {
+            let mut app = App::headless();
+            app.show_welcome = false;
+            app.settings.drawing_bar_compact = lean;
+            app.choose_tool(Tool::Freehand);
+            frame(&ctx, &mut app, Vec::new());
+            crate::ui::tips::start_recording();
+            frame(&ctx, &mut app, Vec::new());
+            let seen = crate::ui::tips::recorded();
+            assert_eq!(seen.contains(&nudge), !lean, "lean: {lean}");
+            // The Freehand's own controls stay.
+            let own = crate::ui::tips::pair(
+                "toolbar.freehand_edit_selected",
+                "toolbar.freehand_edit_selected_desc",
+            );
+            assert!(seen.contains(&own), "lean: {lean}");
+        }
     }
 
     /// The Pick tool's bar shows the Nudge, Super nudge and Micro nudge

@@ -372,7 +372,8 @@ pub fn draw_canvas(app: &App, painter: &Painter, rect: ERect) {
             Tool::ThreePointEllipse => mods.ctrl || mods.command,
             _ => false,
         };
-        let preview = three_point_preview(app.tool, a, b, c, arc);
+        let preview =
+            three_point_preview(app.tool, a, b, c, arc, app.settings.curves.three_point_round);
         for (pts, closed) in flatten(&preview, view) {
             if pts.len() > 1 {
                 haloed_polyline(painter, &pts, closed, Color32::BLACK);
@@ -1693,6 +1694,7 @@ fn three_point_preview(
     b: Point,
     c: Point,
     arc: bool,
+    round: bool,
 ) -> tracedraw_core::geometry::BezPath {
     use tracedraw_core::geometry::Vec2;
     let base = b - a;
@@ -1704,7 +1706,7 @@ fn three_point_preview(
         height = crate::app::circle_on_base_height(len, height);
     }
     match tool {
-        Tool::ThreePointCurve => crate::app::three_point_curve(a, b, c, arc),
+        Tool::ThreePointCurve => crate::app::three_point_curve(a, b, c, arc, round),
         _ => {
             let local = crate::app::three_point_box(tool, len, height);
             let t = Affine::translate(a.to_vec2()) * Affine::rotate(base.atan2());

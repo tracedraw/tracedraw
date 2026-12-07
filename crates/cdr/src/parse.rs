@@ -43,6 +43,10 @@ pub struct ParseReport {
     /// uninterpreted, with their counts (RIFF files only; see
     /// [`crate::open_bytes_keeping`] for the records themselves).
     pub unknown: tracedraw_cdr_format::raw::UnknownTags,
+    /// The embedded spreadsheets read as pictures: each picture group's
+    /// id with the workbook (`.xlsx` bytes) kept beside it, for the app
+    /// to turn into an editable table when asked (#5375).
+    pub workbooks: Vec<(tracedraw_core::ShapeId, Vec<u8>)>,
 }
 
 impl ParseReport {
@@ -674,6 +678,8 @@ struct Ctx<'a> {
     /// The cells of the workbooks kept beside the embedded objects'
     /// pictures, by storage name (#5375).
     embedded_workbooks: HashMap<String, Vec<String>>,
+    embedded_workbook_files: HashMap<String, Vec<u8>>,
+    pending_workbook: Option<String>,
     /// Labels of embedded packages (wrapped files with no picture), by
     /// storage name.
     embedded_packages: HashMap<String, String>,
@@ -840,6 +846,8 @@ impl<'a> Ctx<'a> {
             embedded: HashMap::new(),
             embedded_metafiles: HashMap::new(),
             embedded_workbooks: HashMap::new(),
+            embedded_workbook_files: HashMap::new(),
+            pending_workbook: None,
             embedded_packages: HashMap::new(),
             embedded_package_files: HashMap::new(),
             embedded_any_files: HashMap::new(),
@@ -1068,6 +1076,8 @@ pub(crate) fn parse_document_kept_data(
             ctx.embedded_metafiles.extend(metafiles);
             let workbooks = crate::ole::embedded_workbook_cells(ctx.data(c));
             ctx.embedded_workbooks.extend(workbooks);
+            let books = crate::ole::embedded_workbooks(ctx.data(c));
+            ctx.embedded_workbook_files.extend(books);
             let packages = crate::ole::embedded_packages(ctx.data(c));
             ctx.embedded_packages.extend(packages);
             let drawings = crate::ole::embedded_package_files(ctx.data(c), |label| {
@@ -4053,6 +4063,9 @@ impl<'a> Ctx<'a> {
                     ));
                 }
             }
+            if self.embedded_workbook_files.contains_key(name) {
+                self.pending_workbook = Some(name.to_string());
+            }
             self.pending_renumber = true;
             return Some(ShapeKind::Group { children: shapes });
         };
@@ -5903,6 +5916,13 @@ impl<'a> Ctx<'a> {
                                     name: label,
                                     data: bytes.clone().into(),
                                 });
+                            }
+                        }
+                        // An embedded spreadsheet's picture: its workbook
+                        // kept for an editable table (#5375).
+                        if let Some(name) = self.pending_workbook.take() {
+                            if let Some(bytes) = self.embedded_workbook_files.get(&name) {
+                                self.report.workbooks.push((shape.id, bytes.clone()));
                             }
                         }
                         if std::mem::take(&mut self.pending_cmyk) {

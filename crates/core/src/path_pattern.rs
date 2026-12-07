@@ -119,6 +119,10 @@ pub struct PathPatternOptions {
     /// Tiled brush: the pattern is laid again from every sharp corner, so
     /// each side is fitted on its own.
     pub fit_sides: bool,
+    /// Each copy keeps its own shape (#5327): it is only moved and turned
+    /// to follow the path at its middle, never bent or stretched along
+    /// the curve. The width scales the copy as a whole. Off at first.
+    pub keep_shape: bool,
 }
 
 impl Default for PathPatternOptions {
@@ -142,6 +146,7 @@ impl Default for PathPatternOptions {
             hue_jitter: 0.0,
             seed: 0,
             fit_sides: false,
+            keep_shape: false,
         }
     }
 }
@@ -609,7 +614,19 @@ pub fn lay(path: &BezPath, pattern: &Shape, o: &PathPatternOptions) -> Option<Ve
                 (1.0, 0.0, 0.0, 0.0, 0.0)
             };
             let (sn, cs) = turn.sin_cos();
+            // Keep shape (#5327): the copy is moved and turned as a whole
+            // to the point of the path under its middle.
+            let rigid = o.keep_shape.then(|| {
+                let (q, n) = track.at(s0 + shift + art_along(c.x - b.x0, pw, k, e));
+                (q, n, Vec2::new(n.y, -n.x))
+            });
             let map = |p: Point| {
+                if let Some((q, n, t)) = rigid {
+                    let d = (p - c) * sc * wf.abs();
+                    let d = Vec2::new(d.x * cs - d.y * sn, d.x * sn + d.y * cs);
+                    let across = (c.y - cy) * wf * side + no + lift;
+                    return q + t * d.x + n * (d.y * side + across);
+                }
                 let p = if scatter {
                     let d = (p - c) * sc;
                     c + Vec2::new(d.x * cs - d.y * sn, d.x * sn + d.y * cs)
@@ -920,6 +937,50 @@ mod tests {
             ..Default::default()
         });
         assert!((b[0].width() - 4.0).abs() < 1e-6, "{:?}", b[0]);
+    }
+
+    /// #5327: with "Keep each copy's shape" each copy is moved and turned
+    /// along the path but never bent: round a circle every copy keeps the
+    /// size of the pattern.
+    #[test]
+    fn kept_shapes_turn_round_a_circle_without_bending() {
+        // A 10 x 4 rectangle along a circle of radius 30: kept whole, each
+        // copy is still a rectangle of the same size, only turned.
+        let path = crate::geometry::ellipse_path(Rect::new(20.0, 20.0, 80.0, 80.0));
+        let o = PathPatternOptions {
+            keep_shape: true,
+            ..Default::default()
+        };
+        let parts = lay(&path, &rect(0.0, 0.0, 10.0, 4.0), &o).expect("copies");
+        assert!(parts.len() > 10);
+        let side = |a: Point, b: Point| (b - a).hypot();
+        for s in &parts {
+            let ShapeKind::Path { path, .. } = &s.kind else {
+                panic!("a path");
+            };
+            let pts: Vec<Point> = path
+                .elements()
+                .iter()
+                .filter_map(|e| match e {
+                    PathEl::MoveTo(p) | PathEl::LineTo(p) => Some(*p),
+                    PathEl::CurveTo(_, _, p) => Some(*p),
+                    _ => None,
+                })
+                .collect();
+            // The corners of the rectangle are among the points, and the
+            // pieces between them are straight: the longest distance is
+            // the diagonal of the 10 x 4 rectangle.
+            let mut far = 0.0f64;
+            for a in &pts {
+                for b in &pts {
+                    far = far.max(side(*a, *b));
+                }
+            }
+            assert!((far - (116.0f64).sqrt()).abs() < 1e-6, "kept size: {far}");
+        }
+        // Bent (the default), the outer edge of a copy is longer.
+        let bent = lay(&path, &rect(0.0, 0.0, 10.0, 4.0), &Default::default()).expect("copies");
+        assert_eq!(bent.len(), parts.len());
     }
 
     /// Round a circle the copies bend with it: every point of each copy

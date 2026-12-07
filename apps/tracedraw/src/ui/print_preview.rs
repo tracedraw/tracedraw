@@ -1101,7 +1101,7 @@ pub fn show(app: &mut App, ui: &mut Ui) {
                                     || st.densitometer
                                     || st.page_info
                                     || st.page_numbers
-                                    || st.fold_arrows;
+                                    || (st.fold_arrows && !st.fold_arrows_inside);
                                 let extra = if marks {
                                     crate::imposition::MARK_MARGIN
                                         + if st.bleed {

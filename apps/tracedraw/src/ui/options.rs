@@ -1911,6 +1911,15 @@ fn edit_page(app: &mut App, ui: &mut Ui) {
                 "options.pattern_brush_tip",
             ));
         ui.end_row();
+        // Convert to Curves takes a Grid's and a Transform's copies too
+        // (#5373).
+        ui.label("");
+        ui.checkbox(&mut app.settings.curves_with_copies, tr("options.curves_with_copies"))
+            .rich_tip(crate::ui::tips::pair(
+                "options.curves_with_copies",
+                "options.curves_with_copies_tip",
+            ));
+        ui.end_row();
     });
     // Focus mode.
     crate::ui::chrome::section(ui, &tr("options.focus_inactive"));
@@ -2927,6 +2936,12 @@ fn paragraph_text_tab(app: &mut App, ui: &mut Ui) {
         "options.text_click_inside_shape",
         "options.text_click_inside_shape_tip",
     ));
+    // Frames grow with their text (#5339, off at first).
+    ui.checkbox(&mut app.settings.text_frames_grow, tr("options.text_frames_grow"))
+        .rich_tip(crate::ui::tips::pair(
+            "options.text_frames_grow",
+            "options.text_frames_grow_tip",
+        ));
     // Where a tab goes in a paragraph with no stops of its own (#1852).
     grid("default_tab_spacing").show(ui, |ui| {
         row_label(ui, &tr("options.default_tab_spacing"));
@@ -4065,6 +4080,9 @@ pub struct ShortcutEditor {
     /// keys that hold only with the Shape tool) instead of the main one
     /// (#3243).
     pub node_table: bool,
+    /// Which tool table `node_table` shows (#5343): 1 Node editing, 2
+    /// Text editing, 3 Effects.
+    pub table: u8,
     /// The list scrolls to the command picked once, next frame (a bar's
     /// button clicked while the Customization pages are open, #3890).
     pub scroll_to_selected: bool,
@@ -4370,6 +4388,28 @@ const LIST_W: f32 = 240.0;
 const LIST_H: f32 = 330.0;
 const ROW_H: f32 = 24.0;
 
+/// The tool shortcut table that holds with `tool` (#3243 #5343): 1 Node
+/// editing (the Shape tool), 2 Text editing (the Text tool), 3 Effects
+/// (the interactive effect tools), 0 none (the main table alone).
+pub fn shortcut_table_of(tool: crate::tools::Tool) -> u8 {
+    use crate::tools::Tool;
+    match tool {
+        Tool::Shape => 1,
+        Tool::Text => 2,
+        Tool::DropShadow
+        | Tool::InnerShadow
+        | Tool::Contour
+        | Tool::Blend
+        | Tool::Distort
+        | Tool::Envelope
+        | Tool::Extrude
+        | Tool::BlockShadow
+        | Tool::Transparency
+        | Tool::UniformTransparency => 3,
+        _ => 0,
+    }
+}
+
 /// Options > Customization > Commands: a category and a search above the
 /// list of commands (with their pictures); beside it the picked
 /// command's General and Shortcut Keys tabs.
@@ -4377,44 +4417,62 @@ fn commands_page(app: &mut App, ui: &mut Ui) {
     // The shortcut table shown (#3243): Main, or Node editing, whose keys
     // hold only while the Shape tool is chosen. The page edits the table
     // shown as `Settings::shortcuts` while it draws.
+    // Text editing and Effects (#5343) hold with the Text tool and the
+    // effect tools as Node editing does with the Shape tool.
     ui.horizontal(|ui| {
         ui.label(tr("options.shortcut_table"));
-        let mut node = app.shortcut_editor.node_table;
-        let name = |n: bool| {
-            tr(if n {
-                "options.shortcut_table_node"
-            } else {
-                "options.shortcut_table_main"
+        let shown = if app.shortcut_editor.node_table {
+            app.shortcut_editor.table.clamp(1, 3)
+        } else {
+            0
+        };
+        let mut pick = shown;
+        let name = |n: u8| {
+            tr(match n {
+                1 => "options.shortcut_table_node",
+                2 => "options.shortcut_table_text",
+                3 => "options.shortcut_table_effects",
+                _ => "options.shortcut_table_main",
             })
         };
         crate::ui::keynav::ComboBox::from_id_salt("shortcut_table")
-            .selected_text(name(node))
+            .selected_text(name(shown))
             .width(200.0)
             .show_ui(ui, |ui| {
-                ui.selectable_value(&mut node, false, name(false));
-                ui.selectable_value(&mut node, true, name(true));
+                for n in 0..=3u8 {
+                    ui.selectable_value(&mut pick, n, name(n));
+                }
             })
             .response
             .rich_tip(crate::ui::tips::pair(
                 "options.shortcut_table",
                 "options.shortcut_table_tip",
             ));
-        if node != app.shortcut_editor.node_table {
-            app.shortcut_editor.node_table = node;
+        if pick != shown {
+            app.shortcut_editor.node_table = pick != 0;
+            app.shortcut_editor.table = pick.max(1);
             app.shortcut_editor.capture = None;
             app.shortcut_editor.note = None;
             app.shortcut_editor.confirm_reset_all = false;
         }
     });
     if app.shortcut_editor.node_table {
+        let table = app.shortcut_editor.table.clamp(1, 3);
+        let hint = match table {
+            2 => "options.shortcut_table_text_hint",
+            3 => "options.shortcut_table_effects_hint",
+            _ => "options.shortcut_table_node_hint",
+        };
         ui.label(
-            egui::RichText::new(tr("options.shortcut_table_node_hint"))
+            egui::RichText::new(tr(hint))
                 .color(Tokens::text_dim())
                 .size(11.0),
         );
-        std::mem::swap(&mut app.settings.shortcuts, &mut app.settings.node_shortcuts);
+        let mut own = std::mem::take(app.settings.shortcut_table_mut(table));
+        std::mem::swap(&mut app.settings.shortcuts, &mut own);
         commands_page_body(app, ui);
-        std::mem::swap(&mut app.settings.shortcuts, &mut app.settings.node_shortcuts);
+        std::mem::swap(&mut app.settings.shortcuts, &mut own);
+        *app.settings.shortcut_table_mut(table) = own;
     } else {
         commands_page_body(app, ui);
     }
@@ -6283,6 +6341,14 @@ fn curves_page(app: &mut App, ui: &mut Ui) {
                 "options.freehand_click_ends_tip",
             ));
         ui.end_row();
+        // Change selected curve on rectangles and ellipses too (#5368).
+        ui.label("");
+        ui.checkbox(&mut c.freehand_edit_shapes, tr("options.freehand_edit_shapes"))
+            .rich_tip(crate::ui::tips::pair(
+                "options.freehand_edit_shapes",
+                "options.freehand_edit_shapes_tip",
+            ));
+        ui.end_row();
         row_label(ui, &tr("options.pen"));
         ui.checkbox(&mut c.pen_preview, tr("options.pen_preview"))
             .rich_tip(crate::ui::tips::pair(
@@ -6299,6 +6365,21 @@ fn curves_page(app: &mut App, ui: &mut Ui) {
             "options.pen_auto_add_delete",
             "options.pen_auto_add_delete_tip",
         ));
+        ui.end_row();
+        // The 3-Point Curve's joins and handles (#5342 #5381).
+        row_label(ui, &tr("options.three_point_curve"));
+        ui.checkbox(&mut c.three_point_join_any_end, tr("options.three_point_join_any_end"))
+            .rich_tip(crate::ui::tips::pair(
+                "options.three_point_join_any_end",
+                "options.three_point_join_any_end_tip",
+            ));
+        ui.end_row();
+        ui.label("");
+        ui.checkbox(&mut c.three_point_round, tr("options.three_point_round"))
+            .rich_tip(crate::ui::tips::pair(
+                "options.three_point_round",
+                "options.three_point_round_tip",
+            ));
         ui.end_row();
         // A mitre limit of the user's for new outlines (#3907).
         ui.label("");
@@ -7740,6 +7821,37 @@ mod tests {
         assert!(app.settings.node_shortcuts.is_empty());
     }
 
+    /// The Text editing and Effects tables (#5343): a key set there holds
+    /// with the Text tool or with an effect tool alone, over the main
+    /// table, and goes with the workspace's shortcuts.
+    #[test]
+    fn text_and_effects_tables_hold_with_their_tools() {
+        use crate::tools::Tool;
+        let mut app = app_with_commands();
+        app.settings.text_shortcuts = vec![("ellipse".into(), "Ctrl+D".into())];
+        app.settings.effect_shortcuts = vec![("rectangle".into(), "Ctrl+D".into())];
+        assert_eq!(shortcut_table_of(Tool::Text), 2);
+        assert_eq!(shortcut_table_of(Tool::Contour), 3);
+        assert_eq!(shortcut_table_of(Tool::Pick), 0);
+        let held = |app: &App, tool: Tool| {
+            app.settings
+                .tool_shortcuts(tool)
+                .and_then(|t| t.iter().find(|(_, v)| v == "Ctrl+D").map(|(k, _)| k.clone()))
+        };
+        assert_eq!(held(&app, Tool::Text).as_deref(), Some("ellipse"));
+        assert_eq!(held(&app, Tool::Blend).as_deref(), Some("rectangle"));
+        assert_eq!(held(&app, Tool::Pick), None);
+        assert_eq!(held(&app, Tool::Shape), None);
+        let file = app.export_workspace(Default::default());
+        let mut to = App::headless();
+        to.import_workspace(&file, Default::default());
+        assert_eq!(to.settings.text_shortcuts, app.settings.text_shortcuts);
+        assert_eq!(to.settings.effect_shortcuts, app.settings.effect_shortcuts);
+        // The page's table swap leaves each table where it was.
+        assert_eq!(app.settings.shortcut_table_mut(2).len(), 1);
+        assert!(app.settings.shortcut_table_mut(0).is_empty());
+    }
+
     /// A shortcut given to a command is taken from the command or tool
     /// that had it built in: that one is left without keys (an empty
     /// shortcut, as Delete leaves it) and the key runs the new command
@@ -8800,6 +8912,7 @@ fn layout_choices(app: &mut App, ui: &mut Ui) {
         (&mut s.properties_compact, "options.properties_compact"),
         (&mut s.propbar_names_above, "options.propbar_names_above"),
         (&mut s.value_bars, "options.value_bars"),
+        (&mut s.drawing_bar_compact, "options.drawing_bar_compact"),
     ] {
         ui.checkbox(on, tr(key))
             .rich_tip(crate::ui::tips::pair(key, &format!("{key}_tip")));

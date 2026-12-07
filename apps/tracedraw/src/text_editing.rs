@@ -460,6 +460,18 @@ impl App {
         {
             align = tracedraw_core::TextAlign::Right;
         }
+        // Options > Text > Frames grow with their text (#5339): the frame
+        // takes the height of its lines, its top edge kept.
+        let (origin, frame) = match frame {
+            Some(f)
+                if self.settings.text_frames_grow
+                    && !self.is_linked_frame(te.shape) =>
+            {
+                crate::text_frames::grown_frame(&spans, origin, f, align, &para)
+                    .map_or((origin, frame), |(o, f)| (o, Some(f)))
+            }
+            _ => (origin, frame),
+        };
         // The text keeps its own hyphenation: typing took the setting for
         // new text, turning it on or off for the text edited (#470).
         let kind = ShapeKind::Text {

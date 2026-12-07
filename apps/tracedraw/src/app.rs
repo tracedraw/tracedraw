@@ -8234,10 +8234,16 @@ impl App {
                 }
             }
             Tool::ThreePointCurve => {
-                let path = three_point_curve(a, b, c, arc);
+                let path = three_point_curve(a, b, c, arc, self.settings.curves.three_point_round);
                 // The curve continues the selected curve when it starts
                 // or ends on one of its end nodes (closing it when it
                 // joins both ends), else it is a curve of its own.
+                // A chord kept the selection for a join at its far end
+                // (#5342): when it does not reach one, the curve stands
+                // alone.
+                if self.settings.curves.three_point_join_any_end && !self.would_join(&path) {
+                    self.select(Vec::new());
+                }
                 let joined = self.join_candidate().map(|c| c.id);
                 if let Some(id) = self.add_drawn_line(path) {
                     if joined != Some(id) {
@@ -9426,6 +9432,26 @@ impl App {
     /// or distortion becomes part of the curves (#647). Bitmaps are left as
     /// they are, with a note in the status bar.
     pub fn convert_to_curves(&mut self) {
+        // Options > Edit > Convert the copies of Grid and Transform too
+        // (#5373): such objects are flattened into their copies first,
+        // then every piece becomes curves, as one undo step.
+        let copies = self.settings.curves_with_copies
+            && self.selected_shapes().iter().any(|s| {
+                s.effects.iter().any(|e| {
+                    matches!(
+                        e,
+                        tracedraw_core::live::Effect::Transform { .. }
+                            | tracedraw_core::live::Effect::Grid { .. }
+                    )
+                })
+            });
+        if copies {
+            let mark = self.engine.begin_group();
+            self.flatten_effects();
+            self.convert_selection_to_curves(true);
+            self.engine.end_group(mark, "Convert To Curves");
+            return;
+        }
         self.convert_selection_to_curves(true);
     }
 
@@ -9486,6 +9512,23 @@ impl App {
 
     /// Something selected that Convert to Curves would change.
     pub fn can_convert_to_curves(&self) -> bool {
+        // A Grid's or Transform's copies count with the option (#5373).
+        if self.settings.curves_with_copies {
+            return *self.from_selection("converts_to_curves_copies", |shapes| {
+                shapes.iter().any(|s| {
+                    s.converts_to_curves()
+                        || s.has_outline_warp()
+                        || crate::dimensions::is_dimension(s)
+                        || s.effects.iter().any(|e| {
+                            matches!(
+                                e,
+                                tracedraw_core::live::Effect::Transform { .. }
+                                    | tracedraw_core::live::Effect::Grid { .. }
+                            )
+                        })
+                })
+            });
+        }
         *self.from_selection("converts_to_curves", |shapes| {
             shapes.iter().any(|s| {
                 s.converts_to_curves() || s.has_outline_warp() || crate::dimensions::is_dimension(s)
@@ -11113,6 +11156,7 @@ impl App {
             }
         } else if ext == "cdr" {
             let anyway = std::mem::take(&mut self.open_damaged_anyway);
+            let workbook_tables = self.settings.formats.cdr_workbook_tables;
             let read = match opened_read {
                 Some(Ok(crate::opening::OpenedFile::Cdr(mut doc, report))) => {
                     // Text that continues in other frames flows on into them (#4104).
@@ -11134,7 +11178,12 @@ impl App {
                 damaged = why;
                 e
             })
-            .map(|(doc, report)| {
+            .map(|(mut doc, mut report)| {
+                // Embedded spreadsheets as editable tables, when asked (#5375).
+                if workbook_tables {
+                    let books = std::mem::take(&mut report.workbooks);
+                    crate::spreadsheet_import::workbook_tables(&mut doc, &books);
+                }
                 Self::cdr_opened(
                     doc,
                     report,
@@ -14394,9 +14443,20 @@ pub fn circle_on_base_height(len: f64, height: f64) -> f64 {
 /// (the constrain key held, #934) the arc of the circle through the
 /// three points, a bow standing evenly on its chord wherever `c` is
 /// (the quadratic when the points are in a line or nearly).
-pub fn three_point_curve(a: Point, b: Point, c: Point, arc: bool) -> tracedraw_core::BezPath {
+pub fn three_point_curve(
+    a: Point,
+    b: Point,
+    c: Point,
+    arc: bool,
+    round: bool,
+) -> tracedraw_core::BezPath {
     if arc {
         if let Some(p) = three_point_arc(a, b, c) {
+            return p;
+        }
+    }
+    if round {
+        if let Some(p) = three_point_round(a, b, c) {
             return p;
         }
     }
@@ -14409,6 +14469,60 @@ pub fn three_point_curve(a: Point, b: Point, c: Point, arc: bool) -> tracedraw_c
         b,
     );
     path
+}
+
+/// Options > Tools > Curves > Smoother 3-point curves (#5381): one cubic
+/// from `a` to `b` whose handles leave along the circle through the three
+/// points, their lengths chosen so the curve passes through `c` where it
+/// lies along the span (at the share of the way its distances to the ends
+/// give). The bend is shared evenly instead of gathering at `c`. None when
+/// the points are in a line or the handles would turn back or grow past
+/// twice the chord (the usual curve is drawn then).
+fn three_point_round(a: Point, b: Point, c: Point) -> Option<tracedraw_core::BezPath> {
+    let chord = (b - a).hypot();
+    let d = 2.0 * (a.x * (b.y - c.y) + b.x * (c.y - a.y) + c.x * (a.y - b.y));
+    if !(chord > 1e-9) || !d.is_finite() || d.abs() <= 2e-3 * chord * chord {
+        return None;
+    }
+    let (a2, b2, c2) = (a.to_vec2().hypot2(), b.to_vec2().hypot2(), c.to_vec2().hypot2());
+    let center = Point::new(
+        (a2 * (b.y - c.y) + b2 * (c.y - a.y) + c2 * (a.y - b.y)) / d,
+        (a2 * (c.x - b.x) + b2 * (a.x - c.x) + c2 * (b.x - a.x)) / d,
+    );
+    // The circle's tangent at an end, pointing toward the third point.
+    let tangent = |p: Point| {
+        let r = p - center;
+        let t = Vec2::new(-r.y, r.x);
+        let len = t.hypot();
+        if !(len > 1e-12) {
+            return None;
+        }
+        let t = t / len;
+        Some(if t.dot(c - p) < 0.0 { -t } else { t })
+    };
+    let (ua, ub) = (tangent(a)?, tangent(b)?);
+    let (da, db) = ((c - a).hypot(), (b - c).hypot());
+    let t = da / (da + db).max(1e-12);
+    let s = 1.0 - t;
+    // c = s³a + 3s²t(a + α·ua) + 3st²(b + β·ub) + t³b, for α and β.
+    let rest = c.to_vec2() - a.to_vec2() * (s * s * s + 3.0 * s * s * t)
+        - b.to_vec2() * (3.0 * s * t * t + t * t * t);
+    let (ka, kb) = (3.0 * s * s * t, 3.0 * s * t * t);
+    let (m00, m01, m10, m11) = (ka * ua.x, kb * ub.x, ka * ua.y, kb * ub.y);
+    let det = m00 * m11 - m01 * m10;
+    if !(det.abs() > 1e-12) {
+        return None;
+    }
+    let alpha = (rest.x * m11 - m01 * rest.y) / det;
+    let beta = (m00 * rest.y - m10 * rest.x) / det;
+    let ok = |v: f64| v.is_finite() && v > 0.0 && v <= 2.0 * chord;
+    if !(ok(alpha) && ok(beta)) {
+        return None;
+    }
+    let mut path = tracedraw_core::BezPath::new();
+    path.move_to(a);
+    path.curve_to(a + ua * alpha, b + ub * beta, b);
+    Some(path)
 }
 
 /// The arc from `a` to `b` through `c` of the circle through all three,

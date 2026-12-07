@@ -403,6 +403,15 @@ pub struct Settings {
     /// what it does elsewhere.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub node_shortcuts: Vec<(String, String)>,
+    /// The Text editing shortcut table (#5343): keys that hold only while
+    /// the Text tool is chosen, looked at before [`Settings::shortcuts`].
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub text_shortcuts: Vec<(String, String)>,
+    /// The Effects shortcut table (#5343): keys that hold only while an
+    /// effect tool (shadows, contour, blend, distort, envelope, extrude,
+    /// transparency) is chosen, looked at before [`Settings::shortcuts`].
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub effect_shortcuts: Vec<(String, String)>,
     /// Pictures the user chose for menu commands (#2100): the command's
     /// key and the picture's source, another command's key or a tool
     /// ("tool:" and its id). Shown in the menus and on toolbar buttons.
@@ -630,6 +639,13 @@ pub struct Settings {
     /// and a double click typing one. Off at first.
     #[serde(default)]
     pub value_bars: bool,
+    /// Customization > Appearance > Leaner drawing tools' bar (#5358):
+    /// the Freehand, Bezier, Pen and other curve tools' property bar
+    /// leaves out the page's controls (size, units, nudge) when nothing
+    /// is selected and the nudge distances with a selection. Off at
+    /// first.
+    #[serde(default)]
+    pub drawing_bar_compact: bool,
     /// Options > General: show the splash screen while TraceDraw starts.
     #[serde(default = "default_true")]
     pub show_splash: bool,
@@ -904,6 +920,12 @@ pub struct Settings {
     /// makes it (D#3238). Off by default: the click starts a text there.
     #[serde(default)]
     pub text_click_inside_shape: bool,
+    /// Options > Text > Paragraph Text: a paragraph text frame grows and
+    /// shrinks in height with its text while it is typed, its top edge
+    /// and width staying (#5339). Off by default: the frame keeps its
+    /// size and the text past it is hidden.
+    #[serde(default)]
+    pub text_frames_grow: bool,
     /// Options > TraceDraw > Edit: how visible the objects outside the
     /// one in focus stay, in percent.
     #[serde(default = "default_focus_visibility")]
@@ -1040,6 +1062,12 @@ pub struct Settings {
     /// sides fitted from corner to corner. Off by default.
     #[serde(default)]
     pub pattern_brush: bool,
+    /// Options > Edit: Convert to Curves on an object with a Grid or
+    /// Transform effect makes every copy a curve of its own (the effects
+    /// flattened first, in the same undo step), not the object alone
+    /// (#5373). Off by default.
+    #[serde(default)]
+    pub curves_with_copies: bool,
     /// Options > Display: the Crop tool's pointer over a handle of the
     /// crop area shows the resize arrows of the way it drags. Off by
     /// default (#4918).
@@ -1621,6 +1649,29 @@ fn default_wheel_zoom_step() -> f32 {
 }
 
 impl Settings {
+    /// The shortcut table of tool `tool` looked at before the main one
+    /// (#3243 #5343): Node editing with the Shape tool, Text editing with
+    /// the Text tool, Effects with an effect tool.
+    pub fn tool_shortcuts(&self, tool: crate::tools::Tool) -> Option<&Vec<(String, String)>> {
+        match crate::ui::options::shortcut_table_of(tool) {
+            1 => Some(&self.node_shortcuts),
+            2 => Some(&self.text_shortcuts),
+            3 => Some(&self.effect_shortcuts),
+            _ => None,
+        }
+    }
+
+    /// The tool shortcut table `table` (1 Node editing, 2 Text editing,
+    /// 3 Effects; anything else the main one).
+    pub fn shortcut_table_mut(&mut self, table: u8) -> &mut Vec<(String, String)> {
+        match table {
+            1 => &mut self.node_shortcuts,
+            2 => &mut self.text_shortcuts,
+            3 => &mut self.effect_shortcuts,
+            _ => &mut self.shortcuts,
+        }
+    }
+
     /// The factor one wheel notch zooms by: 1 plus the wheel zoom step,
     /// kept between 1 and 100 percent (the default for a value that is
     /// not a number).
@@ -3139,6 +3190,8 @@ impl Default for Settings {
             snap: SnapPrefs::default(),
             shortcuts: Vec::new(),
             node_shortcuts: Vec::new(),
+            text_shortcuts: Vec::new(),
+            effect_shortcuts: Vec::new(),
             command_icons: Vec::new(),
             bitmap_editor: String::new(),
             spreadsheet_editor: String::new(),
@@ -3206,6 +3259,7 @@ impl Default for Settings {
             treat_all_filled: true,
             text_on_letters: false,
             text_click_inside_shape: false,
+            text_frames_grow: false,
             focus_visibility: default_focus_visibility(),
             focus_double_click: true,
             comment_author: String::new(),
@@ -3237,6 +3291,7 @@ impl Default for Settings {
             copy_target_pointer: false,
             lean_property_bar: false,
             pattern_brush: false,
+            curves_with_copies: false,
             crop_handle_arrows: false,
             builder_minus_cursor: false,
             one_transparency_tool: false,
@@ -3297,6 +3352,7 @@ impl Default for Settings {
             properties_compact: false,
             propbar_names_above: false,
             value_bars: false,
+            drawing_bar_compact: false,
             show_splash: true,
             splash_seconds: 0.0,
             hardware_acceleration: true,
@@ -3606,6 +3662,8 @@ impl Settings {
         self.migrate_ai();
         migrate_command_keys(&mut self.shortcuts);
         migrate_command_keys(&mut self.node_shortcuts);
+        migrate_command_keys(&mut self.text_shortcuts);
+        migrate_command_keys(&mut self.effect_shortcuts);
         self
     }
 

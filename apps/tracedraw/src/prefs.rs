@@ -72,6 +72,8 @@ pub struct PrintPrefs {
     pub page_numbers: bool,
     /// Booklet fold arrows (#5052).
     pub fold_arrows: bool,
+    /// The fold marks on the pages (#5245).
+    pub fold_arrows_inside: bool,
     pub ps_level: u8,
     /// PostScript to a PostScript printer (#4052).
     pub ps_to_printer: bool,
@@ -124,6 +126,7 @@ impl Default for PrintPrefs {
             bleed_limit: st.bleed_limit,
             page_numbers: st.page_numbers,
             fold_arrows: st.fold_arrows,
+            fold_arrows_inside: st.fold_arrows_inside,
             ps_level: st.ps_level,
             ps_to_printer: st.ps_to_printer,
             keep_size: st.keep_size,
@@ -177,6 +180,7 @@ impl PrintPrefs {
             },
             page_numbers: self.page_numbers,
             fold_arrows: self.fold_arrows,
+            fold_arrows_inside: self.fold_arrows_inside,
             ps_level: self.ps_level.clamp(2, 3),
             ps_to_printer: self.ps_to_printer,
             keep_size: self.keep_size,
@@ -222,6 +226,7 @@ impl PrintPrefs {
         self.bleed_limit = st.bleed_limit;
         self.page_numbers = st.page_numbers;
         self.fold_arrows = st.fold_arrows;
+        self.fold_arrows_inside = st.fold_arrows_inside;
         self.ps_level = st.ps_level;
         self.ps_to_printer = st.ps_to_printer;
         self.keep_size = st.keep_size;
@@ -302,6 +307,20 @@ pub struct FormatPrefs {
     /// Save As starts at `.cdr` rather than TraceDraw for a drawing
     /// without a file (#613).
     pub save_new_as_cdr: bool,
+    /// Save As brings back the options last saved with each format (the
+    /// colour profile and fonts of a `.cdr` file, the fonts and version
+    /// of a `.tdraw` file, #5334). Off at first: every save starts at the
+    /// usual choices.
+    pub remember_save_options: bool,
+    /// The `.cdr` options of the last save (profile, fonts) while
+    /// `remember_save_options` is on.
+    pub saved_cdr_options: Option<(bool, bool)>,
+    /// The `.tdraw` options of the last save (fonts, format version).
+    pub saved_tdraw_options: Option<(bool, u32)>,
+    /// Opening a `.cdr` file: an embedded spreadsheet comes in as an
+    /// editable table made from the workbook kept with it, in place of
+    /// its picture (#5375). Off at first: the picture, as drawn.
+    pub cdr_workbook_tables: bool,
     /// File > Export goes straight to the file with the last choices
     /// ("Do not show filter dialog").
     pub skip_export_dialog: bool,
@@ -358,6 +377,10 @@ impl Default for FormatPrefs {
             import_link_pictures: true,
             cdr_version: tracedraw_cdr::write::NEWEST_VERSION,
             save_new_as_cdr: false,
+            remember_save_options: false,
+            saved_cdr_options: None,
+            saved_tdraw_options: None,
+            cdr_workbook_tables: false,
             skip_export_dialog: false,
             export_selected_only: false,
             pdf_text_as_curves: false,
@@ -1283,6 +1306,16 @@ pub struct CurvePrefs {
     /// Pen: a click on a segment (of the curve being drawn or of the
     /// selected curve) adds a node there, a click on a node deletes it.
     pub pen_auto_add_delete: bool,
+    /// 3-Point Curve: a curve whose chord starts away from the selected
+    /// curve and ends on one of its end nodes joins it too, as one that
+    /// starts there does (#5342). Off at first: only a chord started on
+    /// an end node goes on from it.
+    pub three_point_join_any_end: bool,
+    /// 3-Point Curve: the handles follow the circle through the three
+    /// points and the curve passes through the third one, so the bend is
+    /// shared evenly along the span (#5381). Off at first: the usual
+    /// curve, its bend gathered where the third point is.
+    pub three_point_round: bool,
     /// The key held to keep the next segment (and a pulled handle) to
     /// steps of the constrain angle while a curve is drawn.
     #[serde(default)]
@@ -1317,6 +1350,11 @@ pub struct CurvePrefs {
     /// drawing a new line (#4852). Off at first.
     #[serde(default)]
     pub freehand_edit_selected: bool,
+    /// Freehand, Change selected curve also changes a rectangle, ellipse
+    /// or polygon, which becomes a curve in the same step (#5368). Off at
+    /// first: only curves are changed.
+    #[serde(default)]
+    pub freehand_edit_shapes: bool,
     /// Parallel Lines on the curve tools' property bar (#3626): lines
     /// drawn alongside each new curve. Off at first.
     #[serde(default)]
@@ -1405,6 +1443,8 @@ impl Default for CurvePrefs {
             join_px: 5.0,
             pen_preview: true,
             pen_auto_add_delete: true,
+            three_point_join_any_end: false,
+            three_point_round: false,
             constrain_key: ConstrainKey::Ctrl,
             pen_pressure: true,
             pen_ignores_hand: true,
@@ -1412,6 +1452,7 @@ impl Default for CurvePrefs {
             straight_threshold: 0,
             freehand_click_ends: false,
             freehand_edit_selected: false,
+            freehand_edit_shapes: false,
             parallel: ParallelLines::default(),
         }
     }

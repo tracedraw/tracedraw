@@ -3771,6 +3771,7 @@ pub fn print_layout(app: &App, st: &PrintState, doc: &Document) -> crate::imposi
             page_info: st.page_info,
             page_numbers: st.page_numbers,
             fold_arrows: st.fold_arrows,
+            fold_arrows_inside: st.fold_arrows_inside,
         },
         crop: crate::imposition::CropStyle {
             length: st.crop_length,

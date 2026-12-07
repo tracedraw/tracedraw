@@ -6742,6 +6742,68 @@ fn a_three_point_curve_continues_and_closes_the_selected_curve() {
     assert_eq!(shape_count(&app), before + 2);
 }
 
+/// Options > Tools > Curves > Join at either end of the chord (#5342):
+/// a chord started away from the selected curve that ends on one of its
+/// end nodes continues that curve; one that ends away from it makes a
+/// curve of its own. Off, the second curve stands alone.
+#[test]
+fn a_three_point_curve_may_join_the_curve_with_its_far_end() {
+    for on in [false, true] {
+        let (ctx, mut app, first) = setup();
+        app.select(vec![first]);
+        app.delete_selection();
+        app.settings.curves.three_point_join_any_end = on;
+        app.set_tool(Tool::ThreePointCurve);
+        let before = shape_count(&app);
+        let (a, b) = (Point::new(100.0, 150.0), Point::new(160.0, 150.0));
+        pull(&ctx, &mut app, a, b);
+        click_page(&ctx, &mut app, Point::new(130.0, 170.0));
+        let id = app.selection[0];
+        // From a point away from the curve back to its end node b.
+        pull(&ctx, &mut app, Point::new(200.0, 120.0), b);
+        click_page(&ctx, &mut app, Point::new(185.0, 150.0));
+        if on {
+            assert_eq!(shape_count(&app), before + 1, "joined");
+            assert_eq!(app.selection, vec![id]);
+            assert_eq!(last_path(&app).segments().count(), 2);
+        } else {
+            assert_eq!(shape_count(&app), before + 2, "a curve of its own");
+        }
+        // A chord far from every end node: a curve of its own either way.
+        let count = shape_count(&app);
+        pull(&ctx, &mut app, Point::new(200.0, 220.0), Point::new(240.0, 220.0));
+        click_page(&ctx, &mut app, Point::new(220.0, 240.0));
+        assert_eq!(shape_count(&app), count + 1, "on: {on}");
+    }
+}
+
+/// Options > Tools > Curves > Smoother 3-point curves (#5381): the curve
+/// passes through the third point and its handles leave along the circle
+/// through the three points, at sensible lengths, also when the third
+/// point lies near one end.
+#[test]
+fn smoother_three_point_curves_pass_through_the_third_point() {
+    use tracedraw_core::geometry::ParamCurve as _;
+    let (a, b) = (Point::new(0.0, 0.0), Point::new(100.0, 0.0));
+    for c in [Point::new(50.0, 30.0), Point::new(15.0, 25.0), Point::new(85.0, -40.0)] {
+        let path = crate::app::three_point_curve(a, b, c, false, true);
+        let segs: Vec<_> = path.segments().collect();
+        assert_eq!(segs.len(), 1, "one segment: {path:?}");
+        let seg = cubic(segs[0]);
+        let near = (0..=20_000)
+            .map(|i| (seg.eval(i as f64 / 20_000.0) - c).hypot())
+            .fold(f64::INFINITY, f64::min);
+        assert!(near < 0.05, "through {c:?}: {near}");
+        let (h1, h2) = ((seg.p1 - a).hypot(), (seg.p2 - b).hypot());
+        assert!(h1 > 1.0 && h1 < 200.0 && h2 > 1.0 && h2 < 200.0, "{seg:?}");
+        // The handles lean to the side of the third point.
+        assert!((seg.p1.y - a.y).signum() == c.y.signum(), "{seg:?}");
+    }
+    // In a line: the usual curve (a straight one).
+    let line = crate::app::three_point_curve(a, b, Point::new(50.0, 0.0), false, true);
+    assert_eq!(line.segments().count(), 1);
+}
+
 /// Ctrl keeps the chord of a 3-point curve (and the base of a 3-point
 /// rectangle) to steps of the constrain angle, so a bow drawn with Ctrl
 /// stands level; Ctrl did nothing there (#934). (With the 3-point

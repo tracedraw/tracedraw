@@ -488,6 +488,13 @@ fn default_tab(ui: &mut Ui, st: &mut ColorManagementState, load: &mut Option<Spa
                         set_names(d, p.rgb, p.cmyk, p.gray, &found);
                     }
                 }
+                if ui
+                    .selectable_label(d.preset == CM_OFF, tr(CM_OFF))
+                    .rich_tip(crate::ui::tips::pair(CM_OFF, "color_mgmt.preset_cm_off_tip"))
+                    .clicked()
+                {
+                    simulate_cm_off(d);
+                }
                 for name in &custom {
                     if ui
                         .selectable_label(&d.preset == name, name.as_str())
@@ -706,6 +713,32 @@ fn default_tab(ui: &mut Ui, st: &mut ColorManagementState, load: &mut Option<Spa
     // alone, so a choice of Lab or RGB values changed nothing.
 }
 
+/// The preset "Simulate color management off" (#5333).
+const CM_OFF: &str = "color_mgmt.preset_cm_off";
+
+/// "Simulate color management off" (#5333): colours keep the numbers
+/// they were given. The built-in formulas replace the ICC engine, opened
+/// and imported drawings keep their values (their profiles assigned, never
+/// converted), no mismatch or missing-profile question comes up and greys
+/// show at their own value. The profiles stay as they were, so a later
+/// preset brings colour management back; the choice is kept in the
+/// settings like any preset.
+pub(crate) fn simulate_cm_off(d: &mut ColorPrefs) {
+    d.preset = CM_OFF.to_string();
+    d.builtin_engine = true;
+    d.open_rgb = 1;
+    d.open_cmyk = 1;
+    d.open_gray = 1;
+    d.import_rgb = 1;
+    d.import_cmyk = 1;
+    d.import_gray = 1;
+    d.warn_open_mismatch = false;
+    d.warn_open_missing = false;
+    d.warn_import_mismatch = false;
+    d.warn_import_missing = false;
+    d.apply_gray_profile = false;
+}
+
 fn preset_label(key: &str) -> String {
     if key.starts_with("color_mgmt.") {
         tr(key)
@@ -893,6 +926,21 @@ mod tests {
         assert_eq!(count(&tr("color_mgmt.grayscale")), 0, "{texts:?}");
         assert_eq!(count("CMYK:"), 2, "open and import: {texts:?}");
         assert_eq!(count(&tr("color_mgmt.spot_definition")), 0);
+    }
+
+    #[test]
+    fn simulate_color_management_off_keeps_every_value() {
+        let mut d = ColorPrefs::default();
+        let rgb = d.rgb_profile.clone();
+        simulate_cm_off(&mut d);
+        assert_eq!(d.preset, CM_OFF);
+        assert!(d.builtin_engine, "no ICC conversion on screen");
+        assert_eq!((d.open_rgb, d.open_cmyk, d.open_gray), (1, 1, 1));
+        assert_eq!((d.import_rgb, d.import_cmyk, d.import_gray), (1, 1, 1));
+        assert!(!d.warn_open_mismatch && !d.warn_import_mismatch);
+        assert!(!d.apply_gray_profile);
+        assert_eq!(d.rgb_profile, rgb, "the profiles stay");
+        assert_eq!(preset_label(CM_OFF), tr(CM_OFF));
     }
 
     #[test]

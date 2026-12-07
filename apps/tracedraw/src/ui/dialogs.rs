@@ -810,6 +810,8 @@ pub struct PrintState {
     /// Booklets: an arrow and the fold's number at each fold of the
     /// sheet, outside the pages (#5052).
     pub fold_arrows: bool,
+    /// The fold marks go on the pages, taking no room round them (#5245).
+    pub fold_arrows_inside: bool,
     /// PostScript language level of a PostScript file (2 or 3).
     pub ps_level: u8,
     /// Printing on a PostScript printer (Windows) sends it PostScript,
@@ -1169,6 +1171,7 @@ impl Default for PrintState {
             info_text: String::new(),
             page_numbers: false,
             fold_arrows: false,
+            fold_arrows_inside: false,
             ps_level: 2,
             ps_to_printer: false,
             screens: false,
@@ -7785,6 +7788,22 @@ fn booklet_fields(ui: &mut Ui, st: &mut PrintState) {
     // on the Prepress tab (#5232).
     ui.checkbox(&mut st.fold_arrows, tr("print.fold_arrows"))
         .rich_tip(crate::ui::tips::pair("print.fold_arrows", "print.fold_arrows_tip"));
+    fold_arrows_inside_box(ui, st);
+}
+
+/// "On the pages" under Fold arrows (#5245): offered while the arrows
+/// are on.
+fn fold_arrows_inside_box(ui: &mut Ui, st: &mut PrintState) {
+    if st.fold_arrows {
+        ui.horizontal(|ui| {
+            ui.add_space(18.0);
+            ui.checkbox(&mut st.fold_arrows_inside, tr("print.fold_arrows_inside"))
+                .rich_tip(crate::ui::tips::pair(
+                    "print.fold_arrows_inside",
+                    "print.fold_arrows_inside_tip",
+                ));
+        });
+    }
 }
 
 fn booklet_rows(ui: &mut Ui, st: &mut PrintState) {
@@ -8624,6 +8643,7 @@ fn print_tab_prepress(app: &App, ui: &mut Ui, st: &mut PrintState) {
                 // Which way and in what order a booklet's sheet folds (#5052).
                 ui.checkbox(&mut st.fold_arrows, tr("print.fold_arrows"))
                     .rich_tip(crate::ui::tips::pair("print.fold_arrows", "print.fold_arrows_tip"));
+                fold_arrows_inside_box(ui, st);
             });
         });
         ui.vertical(|ui| {

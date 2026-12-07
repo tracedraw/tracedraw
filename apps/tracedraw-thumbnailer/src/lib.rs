@@ -10,6 +10,12 @@
 //! another at the width of the pane, scrolled with the scroll bar, the
 //! mouse wheel or the keys.
 //!
+//! It also holds a property handler (`IPropertyStore`, #5344), registered
+//! only when the setup's "Show drawing tags in Explorer" task is ticked:
+//! Explorer's Tags, Authors, Subject, Comments, Copyright and Rating
+//! columns and Details pane show what File > Document Properties keeps in
+//! a `.tdraw` file ([`file_properties`]). Read only.
+//!
 //! The pictures are made by [`thumbnail_rgba`], [`preview_layout`] and
 //! [`page_bgra`], which every platform builds and tests; only the COM glue
 //! and the pane's window are Windows code.
@@ -23,6 +29,62 @@ pub const CLSID_TEXT: &str = "{6B1E5D3A-2F41-4C8E-9B7A-1D2C3E4F5A60}";
 /// The preview handler's class id (Preview Pane, #4455), registered under
 /// `.tdraw\ShellEx\{8895b1c6-b41f-4c1c-a562-0d564250836f}`.
 pub const PREVIEW_CLSID_TEXT: &str = "{3C9B0727-3F4F-4DFB-9993-68CAF8283667}";
+
+/// The property handler's class id (#5344), registered under
+/// `PropertySystem\PropertyHandlers\.tdraw` when the setup task asks.
+pub const PROPERTIES_CLSID_TEXT: &str = "{5AD640E7-E716-4FF3-9671-85DC6BF28EA6}";
+
+/// What File > Document Properties keeps in a drawing, as Explorer's
+/// columns show it (#5344): the keywords as tags, one per entry.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct FileProperties {
+    pub keywords: Vec<String>,
+    pub author: String,
+    pub subject: String,
+    pub notes: String,
+    pub copyright: String,
+    /// Explorer's 1 to 99 scale (1, 25, 50, 75, 99 for one to five
+    /// stars); 0 when the drawing has no rating.
+    pub rating: u32,
+}
+
+impl FileProperties {
+    /// The properties of `doc`: the keywords split at semicolons and
+    /// commas, each trimmed, empty ones left out.
+    pub fn of(doc: &Document) -> Self {
+        let md = &doc.metadata;
+        FileProperties {
+            keywords: md
+                .keywords
+                .split([';', ','])
+                .map(str::trim)
+                .filter(|k| !k.is_empty())
+                .map(str::to_string)
+                .collect(),
+            author: md.author.trim().to_string(),
+            subject: md.subject.trim().to_string(),
+            notes: md.notes.trim().to_string(),
+            copyright: md.copyright.trim().to_string(),
+            rating: match md.rating {
+                0 => 0,
+                1 => 1,
+                2 => 25,
+                3 => 50,
+                4 => 75,
+                _ => 99,
+            },
+        }
+    }
+}
+
+/// The document properties of the `.tdraw` file in `bytes` (#5344);
+/// `None` when it is not one. Never panics on what the file holds.
+pub fn file_properties(bytes: &[u8]) -> Option<FileProperties> {
+    std::panic::catch_unwind(|| Document::from_tdraw_bytes(bytes).ok())
+        .ok()
+        .flatten()
+        .map(|doc| FileProperties::of(&doc))
+}
 
 /// Pixels round and between the pages in the Preview Pane.
 pub const PREVIEW_GAP: i32 = 12;
@@ -175,6 +237,8 @@ mod com {
     const CLSID: GUID = GUID::from_u128(0x6B1E5D3A_2F41_4C8E_9B7A_1D2C3E4F5A60);
     /// The preview handler's, the same as [`super::PREVIEW_CLSID_TEXT`].
     const PREVIEW_CLSID: GUID = GUID::from_u128(0x3C9B0727_3F4F_4DFB_9993_68CAF8283667);
+    /// The property handler's, the same as [`super::PROPERTIES_CLSID_TEXT`].
+    const PROPERTIES_CLSID: GUID = GUID::from_u128(0x5AD640E7_E716_4FF3_9671_85DC6BF28EA6);
 
     /// Objects alive, for `DllCanUnloadNow`.
     pub(crate) static LIVE: AtomicI32 = AtomicI32::new(0);
@@ -295,10 +359,17 @@ mod com {
         }
     }
 
+    /// What a factory makes.
+    #[derive(Clone, Copy, PartialEq, Eq)]
+    enum Made {
+        Thumbnails,
+        Preview,
+        Properties,
+    }
+
     #[implement(IClassFactory)]
     struct Factory {
-        /// The preview handler's factory, else the thumbnail provider's.
-        preview: bool,
+        made: Made,
     }
 
     impl IClassFactory_Impl for Factory_Impl {
@@ -315,10 +386,10 @@ mod com {
             if !punkouter.is_null() {
                 return Err(CLASS_E_NOAGGREGATION.into());
             }
-            let unknown: windows::core::IUnknown = if self.preview {
-                super::pane::Previewer::new().into()
-            } else {
-                Provider::new().into()
+            let unknown: windows::core::IUnknown = match self.made {
+                Made::Preview => super::pane::Previewer::new().into(),
+                Made::Properties => super::props::Properties::new().into(),
+                Made::Thumbnails => Provider::new().into(),
             };
             unsafe { unknown.query(&*riid, ppvobject).ok() }
         }
@@ -340,11 +411,16 @@ mod com {
             return E_POINTER;
         }
         *ppv = std::ptr::null_mut();
-        let preview = *rclsid == PREVIEW_CLSID;
-        if *rclsid != CLSID && !preview {
+        let made = if *rclsid == PREVIEW_CLSID {
+            Made::Preview
+        } else if *rclsid == PROPERTIES_CLSID {
+            Made::Properties
+        } else if *rclsid == CLSID {
+            Made::Thumbnails
+        } else {
             return CLASS_E_CLASSNOTAVAILABLE;
-        }
-        let factory: IClassFactory = Factory { preview }.into();
+        };
+        let factory: IClassFactory = Factory { made }.into();
         factory.query(&*riid, ppv)
     }
 
@@ -366,6 +442,9 @@ mod com {
 
 #[cfg(windows)]
 mod pane;
+
+#[cfg(windows)]
+mod props;
 
 #[cfg(test)]
 mod tests {
@@ -615,5 +694,58 @@ mod tests {
             .and_then(|s| s.split("</uap:FileTypeAssociation>").next())
             .expect("the .tdraw association");
         assert!(tdraw.contains("desktop2:ThumbnailHandler"));
+    }
+
+    /// #5344: Document Properties come out as Explorer shows them: the
+    /// keywords as one tag each, the stars on its 1 to 99 scale; a file
+    /// that is not a drawing gives none, without a panic.
+    #[test]
+    fn document_properties_come_out_as_explorer_shows_them() {
+        let mut doc = Document::new("t", tracedraw_core::geometry::Size::new(100.0, 100.0));
+        doc.metadata.keywords = " logo; red ,, final ".into();
+        doc.metadata.author = "Ana".into();
+        doc.metadata.rating = 4;
+        let bytes = doc.to_json().expect("saved").into_bytes();
+        let p = file_properties(&bytes).expect("read");
+        assert_eq!(p.keywords, vec!["logo", "red", "final"]);
+        assert_eq!(p.author, "Ana");
+        assert_eq!(p.rating, 75);
+        assert!(p.subject.is_empty());
+        doc.metadata.rating = 0;
+        assert_eq!(FileProperties::of(&doc).rating, 0);
+        assert!(file_properties(b"not a drawing").is_none());
+        for cut in (0..bytes.len()).step_by(97) {
+            let _ = file_properties(&bytes[..cut]);
+        }
+    }
+
+    /// #5344: the setup registers the property handler only when its task
+    /// is ticked (unticked at first), in the machine's keys Explorer
+    /// reads, under the class id the DLL answers to.
+    #[test]
+    fn the_setup_registers_the_property_handler_only_when_asked() {
+        let iss = repo_file("packaging/windows/tracedraw.iss");
+        let lines: Vec<&str> = iss.lines().map(str::trim).collect();
+        let task = lines
+            .iter()
+            .find(|l| l.starts_with("Name: \"explorertags\""))
+            .expect("the task");
+        assert!(task.contains("Flags: unchecked"), "{task}");
+        let clsid = PROPERTIES_CLSID_TEXT.replacen('{', "{{", 1);
+        let handler = lines
+            .iter()
+            .find(|l| l.contains("PropertySystem\\PropertyHandlers\\.tdraw"))
+            .expect("the handler key");
+        assert!(handler.starts_with("Root: HKLM;"), "{handler}");
+        assert!(handler.contains(&format!("ValueData: \"{clsid}\"")), "{handler}");
+        let class = format!("Software\\Classes\\CLSID\\{clsid}\\InprocServer32");
+        assert!(lines.iter().any(|l| l.contains(&class)
+            && l.contains("ValueData: \"{app}\\tracedraw_thumbnailer.dll\"")));
+        for l in lines.iter().filter(|l| l.contains(&clsid) || l.contains("System.Keywords")) {
+            assert!(l.contains("Tasks: explorertags"), "{l}");
+        }
+        let src = repo_file("apps/tracedraw-thumbnailer/src/lib.rs");
+        let hex = PROPERTIES_CLSID_TEXT.trim_matches(['{', '}']).replace('-', "_");
+        assert!(src.contains(&format!("GUID::from_u128(0x{hex})")), "{hex}");
     }
 }

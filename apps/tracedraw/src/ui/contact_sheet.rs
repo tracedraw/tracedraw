@@ -64,6 +64,11 @@ pub struct ContactSheet {
     pub subfolders: bool,
     /// The pages of the active drawing instead of files (#5234).
     pub doc_pages: bool,
+    /// With `doc_pages`: each page's design comes at its own size (its
+    /// objects, not scaled to the cell), the cells as large as the
+    /// largest design and as many across as the page holds (#5321). Off:
+    /// each page is fitted to its cell.
+    pub keep_size: bool,
     /// The kinds of file a folder gives, by extension ("cdr; jpg",
     /// "*.cdr;*.jpg"); empty for every kind File > Import reads (#5230).
     pub types: String,
@@ -98,6 +103,7 @@ impl Default for ContactSheet {
             from_folder: false,
             subfolders: false,
             doc_pages: false,
+            keep_size: false,
             types: String::new(),
             caption_folders: false,
             rasterize: false,
@@ -476,21 +482,54 @@ impl App {
 /// A copy of page `idx` of `doc` as it shows, on a white sheet of its
 /// size with a thin grey edge, fitted in `cell` with its proportions kept
 /// and centred there; none for a page that is not there.
-fn page_thumbnail(
-    app: &mut App,
-    idx: usize,
-    cell: Rect,
-) -> Option<Shape> {
+/// The visible objects of page `idx` (not the desktop's).
+fn page_objects(app: &App, idx: usize) -> Option<(Rect, Vec<Shape>)> {
     let doc = app.doc();
     let page = doc.pages.get(idx)?;
-    let pr = page.rect();
-    let mut children: Vec<Shape> = doc
+    let shapes = doc
         .layers_for_page(page.id)
         .ok()?
         .into_iter()
         .filter(|l| l.visible && !l.desktop)
         .flat_map(|l| l.shapes.iter().filter(|s| s.visible).cloned())
         .collect();
+    Some((page.rect(), shapes))
+}
+
+/// The box of `shapes` on the page.
+fn design_box(shapes: &[Shape]) -> Option<Rect> {
+    shapes
+        .iter()
+        .map(Shape::bounds)
+        .filter(|r| [r.x0, r.y0, r.x1, r.y1].iter().all(|v| v.is_finite()))
+        .reduce(|a, b| a.union(b))
+}
+
+/// Page `idx`'s design at its own size, its box centred in `cell`
+/// (#5321): its objects only, without the page's sheet.
+fn page_design(app: &mut App, idx: usize, cell: Rect) -> Option<Shape> {
+    let (_, mut children) = page_objects(app, idx)?;
+    let b = design_box(&children)?;
+    let kids: Vec<Shape> = children
+        .drain(..)
+        .map(|c| {
+            let id = app.engine.new_shape_id();
+            crate::app::reid_pub(c, id, &mut app.engine)
+        })
+        .collect();
+    let mut g = Shape::new(app.engine.new_shape_id(), ShapeKind::Group { children: kids });
+    g.fill = Fill::None;
+    g.stroke = None;
+    g.transform_by(tracedraw_core::geometry::Affine::translate(cell.center() - b.center()));
+    Some(g)
+}
+
+fn page_thumbnail(
+    app: &mut App,
+    idx: usize,
+    cell: Rect,
+) -> Option<Shape> {
+    let (pr, mut children) = page_objects(app, idx)?;
     let mut sheet = Shape::new(
         app.engine.new_shape_id(),
         ShapeKind::Rect {
@@ -541,7 +580,27 @@ impl App {
         self.last_contact_sheet = cs.clone();
         let n = self.doc().pages.len();
         let page = self.page_rect();
-        let cells = cs.cells(n, page);
+        // Keep each design's size (#5321): cells of the largest design,
+        // as many across as fit inside the margins.
+        let cells = if cs.keep_size {
+            let (mut w, mut h) = (0.0f64, 0.0f64);
+            for idx in 0..n {
+                if let Some(b) = page_objects(self, idx).and_then(|(_, s)| design_box(&s)) {
+                    w = w.max(b.width());
+                    h = h.max(b.height());
+                }
+            }
+            let mut sized = cs.clone();
+            sized.thumb_w = w.max(1.0);
+            sized.thumb_h = h.max(1.0);
+            let room = page.width() - 2.0 * fin(cs.margin_x) + fin(cs.gap);
+            let across = (room / (sized.thumb_w + fin(cs.gap))).floor().max(1.0) as u32;
+            sized.columns = across.min(cs.columns.max(1));
+            sized.rows = 0;
+            sized.cells(n, page)
+        } else {
+            cs.cells(n, page)
+        };
         if cells.is_empty() {
             return 0;
         }
@@ -561,7 +620,12 @@ impl App {
             if let Some(f) = frame {
                 shapes[cell.page].push(f);
             }
-            if let Some(t) = page_thumbnail(self, idx, cell.pic) {
+            let pic = if cs.keep_size {
+                page_design(self, idx, cell.pic)
+            } else {
+                page_thumbnail(self, idx, cell.pic)
+            };
+            if let Some(t) = pic {
                 shapes[cell.page].push(t);
             }
             shapes[cell.page].extend(extra);
@@ -629,6 +693,14 @@ pub fn dialog(app: &mut App, ctx: &Context, st: &mut ContactSheet, close: &mut b
         };
         ui.checkbox(&mut st.doc_pages, tr("contact_sheet.doc_pages"))
             .rich_tip(crate::ui::tips::keyed("contact_sheet.doc_pages"));
+        // Each page's design at its own size (#5321).
+        if st.doc_pages {
+            ui.horizontal(|ui| {
+                ui.add_space(18.0);
+                ui.checkbox(&mut st.keep_size, tr("contact_sheet.keep_size"))
+                    .rich_tip(crate::ui::tips::keyed("contact_sheet.keep_size"));
+            });
+        }
         ui.add_enabled_ui(!st.doc_pages, |ui| ui.horizontal(|ui| {
             ui.checkbox(&mut st.from_folder, tr("contact_sheet.from_folder"))
                 .rich_tip(match crate::files::FolderUse::ContactSheet.tip() {
@@ -812,6 +884,62 @@ mod tests {
         assert!((pic.y1 - bare.y1).abs() < 1e-9);
         assert!(at.y < pic.y0 && at.y > bare.y0, "{at:?} {pic:?}");
         assert!((at.x - pic.center().x).abs() < 1e-9);
+    }
+
+    /// #5321: with Keep original size, each page's design comes at its
+    /// own size (not scaled), inside its cell; off, the same design is
+    /// shrunk to fit a cell.
+    #[test]
+    fn keep_original_size_lays_each_design_unscaled() {
+        use tracedraw_core::geometry::Shape as _;
+        let mut app = App::headless();
+        let size = app.page_size();
+        app.run(Command::InsertPage {
+            at: 1,
+            name: None,
+            size,
+            layer: None,
+            shapes: Vec::new(),
+        });
+        app.new_shape(ShapeKind::Rect {
+            rect: Rect::new(10.0, 10.0, 90.0, 50.0),
+            radius: 0.0,
+            corners: None,
+        })
+        .expect("rect");
+        let cs = ContactSheet {
+            columns: 4,
+            doc_pages: true,
+            keep_size: true,
+            ..Default::default()
+        };
+        assert_eq!(app.contact_sheet_of_pages(&cs), 2);
+        let sheet = app.doc().pages.last().expect("sheet");
+        let groups: Vec<_> = sheet
+            .layers
+            .iter()
+            .flat_map(|l| l.shapes.iter())
+            .filter(|s| matches!(s.kind, ShapeKind::Group { .. }))
+            .collect();
+        assert_eq!(groups.len(), 1, "the empty page has no design");
+        let b = groups[0].page_path().bounding_box();
+        assert!((b.width() - 80.0).abs() < 0.01 && (b.height() - 40.0).abs() < 0.01, "{b:?}");
+        // Fitted (off), four across an A4 page: smaller than 80 mm.
+        app.engine.undo().expect("undo");
+        let fitted = ContactSheet {
+            keep_size: false,
+            ..cs
+        };
+        app.contact_sheet_of_pages(&fitted);
+        let sheet = app.doc().pages.last().expect("sheet");
+        let g = sheet
+            .layers
+            .iter()
+            .flat_map(|l| l.shapes.iter())
+            .find(|s| matches!(s.kind, ShapeKind::Group { .. }))
+            .expect("group");
+        // The whole page, fitted to its cell: not the design's 80 mm.
+        assert!((g.page_path().bounding_box().width() - 80.0).abs() > 1.0);
     }
 
     /// #5234: "All pages of the active document" lays each page out in

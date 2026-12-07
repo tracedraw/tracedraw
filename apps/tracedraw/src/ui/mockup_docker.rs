@@ -782,6 +782,20 @@ pub fn mockup(app: &mut App, ui: &mut Ui) {
     row(ui, &tr("docker.mockup_opacity"), |ui| {
         percent(ui, &mut a.opacity, 0.0, 100.0, "docker.mockup_opacity")
     });
+    // The design in one colour of the user's, beside the opacity (#5377).
+    row(ui, &tr("docker.mockup_color"), |ui| {
+        let mut on = a.color.is_some();
+        if ui
+            .checkbox(&mut on, "")
+            .rich_tip(crate::ui::tips::keyed("docker.mockup_color"))
+            .changed()
+        {
+            a.color = on.then_some(a.color.unwrap_or(tracedraw_core::Color::BLACK));
+        }
+        if let Some(c) = &mut a.color {
+            crate::ui::color_picker::color_button(ui, c);
+        }
+    });
     row(ui, &tr("docker.mockup_light"), |ui| {
         choice(ui, "mockup_light", &mut a.light, &Light::ALL, |l| tr(l.key()), "docker.mockup_light");
     });

@@ -354,6 +354,16 @@ pub fn file_formats_page(app: &mut App, ui: &mut Ui) {
             "options.save_new_as_cdr_tip",
         ));
     hint(ui, "options.cdr_version_hint");
+    ui.checkbox(&mut f.remember_save_options, tr("options.remember_save_options"))
+        .rich_tip(crate::ui::tips::pair(
+            "options.remember_save_options",
+            "options.remember_save_options_tip",
+        ));
+    ui.checkbox(&mut f.cdr_workbook_tables, tr("options.cdr_workbook_tables"))
+        .rich_tip(crate::ui::tips::pair(
+            "options.cdr_workbook_tables",
+            "options.cdr_workbook_tables_tip",
+        ));
 }
 
 /// Options > Global > Bitmap Tracing: the automatic trace's preset and what every

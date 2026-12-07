@@ -236,6 +236,21 @@ impl SaveAsState {
             recent: Vec::new(),
             sort: (ListSort::Name, false),
         };
+        // Options > File Formats > Remember the save options of each
+        // format (#5334): the choices of the last save of each format.
+        let f = &app.settings.formats;
+        if f.remember_save_options {
+            if let Some((profile, fonts)) = f.saved_cdr_options {
+                st.embed_profile = profile;
+                st.embed_fonts = fonts;
+            }
+            if let Some((fonts, version)) = f.saved_tdraw_options {
+                st.tdraw_embed_fonts = fonts;
+                if version <= TDRAW_FORMAT_VERSION {
+                    st.tdraw_version = version;
+                }
+            }
+        }
         if !files::WEB && !files::ANDROID {
             st.places = files::places();
             st.desktop_bookmarks = files::desktop_bookmarks();
@@ -643,6 +658,15 @@ impl App {
         self.settings.formats.save_new_as_cdr = st.cdr;
         if st.cdr {
             self.settings.formats.cdr_version = st.version;
+        }
+        // Each format keeps the options it was saved with (#5334).
+        let f = &mut self.settings.formats;
+        if f.remember_save_options {
+            if st.cdr {
+                f.saved_cdr_options = Some((st.embed_profile, st.embed_fonts));
+            } else {
+                f.saved_tdraw_options = Some((st.tdraw_embed_fonts, st.tdraw_version));
+            }
         }
     }
 
@@ -2760,6 +2784,35 @@ mod tests {
         assert!(!state(&mut app).tdraw_embed_fonts);
         let _ = std::fs::remove_dir_all(&dir);
     }
+    /// Options > File Formats > Remember the save options of each format
+    /// (#5334): Save As starts at what the last save of each format
+    /// chose, kept in the settings; off, the remembered ones are ignored.
+    #[test]
+    fn save_as_remembers_each_formats_options_when_asked() {
+        let mut app = App::headless();
+        app.settings.formats.saved_cdr_options = Some((false, true));
+        app.settings.formats.saved_tdraw_options = Some((true, 1));
+        app.save_as_dialog();
+        let st = state(&mut app).clone();
+        assert!(st.embed_profile && !st.embed_fonts, "off: the usual choices");
+        assert!(!st.tdraw_embed_fonts);
+        app.dialog = Dialog::None;
+        app.settings.formats.remember_save_options = true;
+        app.save_as_dialog();
+        let mut st = state(&mut app).clone();
+        assert!(!st.embed_profile && st.embed_fonts, "the last .cdr save's");
+        assert!(st.tdraw_embed_fonts);
+        assert_eq!(st.tdraw_version, 1);
+        app.dialog = Dialog::None;
+        // A save keeps its format's options, the other format's stay.
+        st.cdr = true;
+        st.embed_profile = true;
+        st.embed_fonts = false;
+        app.remember_save_type(&st);
+        assert_eq!(app.settings.formats.saved_cdr_options, Some((true, false)));
+        assert_eq!(app.settings.formats.saved_tdraw_options, Some((true, 1)));
+    }
+
     /// Save As with Package ticked (#852): the drawing goes into a
     /// folder of its name, its linked picture into Pictures with the
     /// link pointing to the copy, and a report beside it; the drawing's

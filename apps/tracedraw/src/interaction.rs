@@ -3984,7 +3984,13 @@ impl App {
             // on from it (the curve stays selected for the join); else
             // the selection is dropped, as a new object is about to be
             // drawn.
-            if !(self.tool == Tool::ThreePointCurve && self.on_join_end(p)) {
+            // With "Join at either end" (#5342) the selected curve stays
+            // too: the chord may end on one of its end nodes instead.
+            let keep = self.tool == Tool::ThreePointCurve
+                && (self.on_join_end(p)
+                    || (self.settings.curves.three_point_join_any_end
+                        && self.join_candidate().is_some()));
+            if !keep {
                 self.select(Vec::new());
             }
             self.drag = Drag::ThreePointBase {
@@ -5640,8 +5646,8 @@ impl App {
                 .find(|(_, v)| crate::shortcuts::same(v, text))
                 .map(|(id, _)| id.clone())
         };
-        if self.tool == Tool::Shape {
-            if let Some(id) = find(&self.settings.node_shortcuts) {
+        if let Some(table) = self.settings.tool_shortcuts(self.tool) {
+            if let Some(id) = find(table) {
                 return Some(id);
             }
         }

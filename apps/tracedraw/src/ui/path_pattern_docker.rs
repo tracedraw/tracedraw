@@ -170,6 +170,7 @@ pub fn path_pattern(app: &mut App, ui: &mut Ui) {
         o.normal_offset = conv(o.normal_offset, ph, o.relative);
     }
     check(ui, &mut o.vertical, "path_pattern.vertical");
+    check(ui, &mut o.keep_shape, "path_pattern.keep_shape");
     check(ui, &mut o.flip, "path_pattern.flip");
     check(ui, &mut o.reverse, "path_pattern.reverse");
     check(ui, &mut o.show_path, "path_pattern.show_path");

@@ -543,9 +543,23 @@ pub struct Marks {
     /// folds there and the fold's number in the order they are made
     /// (#5052). See [`fold_arrows`].
     pub fold_arrows: bool,
+    /// The fold marks go on the pages themselves, just inside the edge,
+    /// over the artwork (#5245): they take no room round the pages, so
+    /// the pages print at the same size as without them. Off at first.
+    pub fold_arrows_inside: bool,
 }
 
 impl Marks {
+    /// Some mark needs the band round the pages ([`MARK_MARGIN`]): fold
+    /// marks drawn on the pages alone need none (#5245).
+    pub fn need_room(self) -> bool {
+        Marks {
+            fold_arrows: self.fold_arrows && !self.fold_arrows_inside,
+            ..self
+        }
+        .any()
+    }
+
     pub fn any(self) -> bool {
         self.crop
             || self.bleed
@@ -944,7 +958,7 @@ fn plan_side_bound(sizes: &[Size], o: &Options) -> Vec<SheetPlan> {
             }
         })
         .collect();
-    let margin = if o.marks.any() { MARK_MARGIN } else { 0.0 } + o.bleed.max(0.0);
+    let margin = if o.marks.need_room() { MARK_MARGIN } else { 0.0 } + o.bleed.max(0.0);
     let pm = o
         .paper_margins
         .map(|m| if m.is_finite() { m.max(0.0) } else { 0.0 });
@@ -1019,7 +1033,7 @@ fn plan_side_bound(sizes: &[Size], o: &Options) -> Vec<SheetPlan> {
                         // bleed runs out past the pages' edges (to the
                         // paper's edge if need be), so a wider bleed never
                         // makes the pages smaller (#3919).
-                        let marks = if o.marks.any() { MARK_MARGIN } else { 0.0 };
+                        let marks = if o.marks.need_room() { MARK_MARGIN } else { 0.0 };
                         let room_w = (sheet.width - ml - mr - 2.0 * marks).max(1.0);
                         let room_h = (sheet.height - mt - mb - 2.0 * marks).max(1.0);
                         let pages_w = grid_w - 2.0 * cols as f64 * inner_bleed;
@@ -1338,7 +1352,9 @@ pub fn fold_steps(b: &Booklet) -> Vec<(u8, usize)> {
 /// columns, right of the last column for one across the rows, where the
 /// part left face up meets the sheet's edge), an arrow across the tick
 /// pointing the way the other part folds over, and the fold's number.
-pub fn fold_arrows(sheet: &SheetPlan, b: &Booklet, bleed: f64) -> Vec<Shape> {
+/// With `inside` they go just inside the pages' edge instead, over the
+/// artwork, in the same order (#5245).
+pub fn fold_arrows(sheet: &SheetPlan, b: &Booklet, bleed: f64, inside: bool) -> Vec<Shape> {
     let (cols, rows) = b.grid();
     let (cols, rows) = (cols as usize, rows as usize);
     let cell = |r: usize, c: usize| sheet.cells.get(r * cols + c).map(|x| x.trim);
@@ -1369,7 +1385,11 @@ pub fn fold_arrows(sheet: &SheetPlan, b: &Booklet, bleed: f64) -> Vec<Shape> {
         };
         let (Some(p), Some(q)) = (p, q) else { continue };
         let mid = p.center().midpoint(q.center());
-        let edge = mid + out_dir * (reach(p, out_dir) + bleed.max(0.0));
+        let (edge, out_dir) = if inside {
+            (mid + out_dir * reach(p, out_dir), -out_dir)
+        } else {
+            (mid + out_dir * (reach(p, out_dir) + bleed.max(0.0)), out_dir)
+        };
         let mut tick = BezPath::new();
         tick.move_to(edge + out_dir * 1.5);
         tick.line_to(edge + out_dir * 7.5);
@@ -1558,7 +1578,7 @@ pub fn marks(
     }
     // Fold instructions on the front of each booklet sheet (#5052).
     if m.fold_arrows && o.layout == Layout::Booklet && sheet_no.is_multiple_of(2) {
-        out.extend(fold_arrows(sheet, &o.booklet, bleed));
+        out.extend(fold_arrows(sheet, &o.booklet, bleed, m.fold_arrows_inside));
     }
     if m.page_numbers {
         for c in &sheet.cells {
@@ -2907,6 +2927,7 @@ mod tests {
                 page_info: true,
                 page_numbers: true,
                 fold_arrows: false,
+                fold_arrows_inside: false,
             },
             title: "t".into(),
             when: "now".into(),
@@ -3446,7 +3467,39 @@ mod tests {
         o.booklet = eight;
         o.sheet = Some(Size::new(700.0, 500.0));
         let sheets = plan(&[page; 16], &o);
-        assert_eq!(fold_arrows(&sheets[0], &o.booklet, 0.0).len(), 9);
+        assert_eq!(fold_arrows(&sheets[0], &o.booklet, 0.0, false).len(), 9);
+    }
+
+    /// Fold marks on the pages (#5245): just inside the pages' edge, on
+    /// the fold, and the pages keep the size they have without marks.
+    #[test]
+    fn fold_arrows_on_the_pages_keep_their_size() {
+        let page = Size::new(148.5, 210.0);
+        let mut o = Options {
+            layout: Layout::Booklet,
+            sheet: Some(Size::new(297.0, 210.0)),
+            ..Default::default()
+        };
+        let plain = plan(&[page; 4], &o);
+        o.marks.fold_arrows = true;
+        let outside = plan(&[page; 4], &o);
+        o.marks.fold_arrows_inside = true;
+        let inside = plan(&[page; 4], &o);
+        let w = |s: &[SheetPlan]| s[0].cells[0].trim.width();
+        assert!(w(&outside) < w(&plain) - 1.0, "the band shrinks the pages");
+        assert!((w(&inside) - w(&plain)).abs() < 1e-9, "same size as without");
+        let front = marks(&inside[0], &o, 0, inside.len(), &[]);
+        assert_eq!(front.len(), 3, "a tick, an arrow and a number");
+        let content = inside[0].cells.iter().map(|c| c.trim).reduce(|a, b| a.union(b)).unwrap();
+        use tracedraw_core::geometry::Shape as _;
+        for m in &front {
+            let b = match &m.kind {
+                ShapeKind::Text { origin, .. } => Rect::from_points(*origin, *origin),
+                ShapeKind::Path { path, .. } => path.bounding_box(),
+                k => panic!("unexpected mark {k:?}"),
+            };
+            assert!(b.y0 >= content.y0 - 1e-6 && b.y1 <= content.y1, "on the pages: {b:?}");
+        }
     }
 
     #[test]

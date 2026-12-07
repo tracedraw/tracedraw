@@ -348,6 +348,19 @@ pub fn embedded_workbook_cells(buf: &[u8]) -> HashMap<String, Vec<String>> {
         .collect()
 }
 
+/// The workbooks themselves (`.xlsx` bytes) kept beside the embedded
+/// objects' pictures in the compound file `buf`, by storage name: what
+/// an editable table is made of when the user asks (#5375).
+pub fn embedded_workbooks(buf: &[u8]) -> HashMap<String, Vec<u8>> {
+    let Some(c) = Compound::parse(buf) else {
+        return HashMap::new();
+    };
+    c.streams_named("Package")
+        .into_iter()
+        .filter(|(_, data)| workbook_cells(data).is_some_and(|cells| !cells.is_empty()))
+        .collect()
+}
+
 /// The values of every cell of the `.xlsx` workbook `zip`: shared and
 /// inline strings and the cells' own values (numbers as written). `None`
 /// when it is not such a workbook.
@@ -631,6 +644,20 @@ pub mod tests {
         for cut in (0..z.len()).step_by(7) {
             let _ = workbook_cells(&z[..cut]);
         }
+    }
+
+    /// #5375: the workbook kept beside an embedded spreadsheet's picture
+    /// is handed back whole, for an editable table; other streams are not.
+    #[test]
+    fn embedded_workbooks_are_kept_whole() {
+        let mut book = workbook("x");
+        book.resize(4096, 0);
+        let books = embedded_workbooks(&compound_named("Package", &book));
+        assert_eq!(books.len(), 1);
+        let kept = books.values().next().expect("a workbook");
+        assert_eq!(workbook_cells(kept).expect("cells")[0], "x");
+        assert!(embedded_workbooks(&compound_named("Package", &[7; 4096])).is_empty());
+        assert!(embedded_workbooks(b"not a compound file").is_empty());
     }
 
     /// A 2 by 2 bottom-up 24-bit `.bmp`: red, green / blue, white.

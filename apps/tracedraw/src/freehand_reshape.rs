@@ -257,7 +257,13 @@ impl App {
             return None;
         }
         let s = self.doc().shape_on_page(self.selection[0])?;
-        matches!(s.kind, ShapeKind::Path { .. }).then_some(s.id)
+        // A rectangle, ellipse or polygon too, with the option (#5368).
+        let shape = self.settings.curves.freehand_edit_shapes
+            && matches!(
+                s.kind,
+                ShapeKind::Rect { .. } | ShapeKind::Ellipse { .. } | ShapeKind::Polygon { .. }
+            );
+        (matches!(s.kind, ShapeKind::Path { .. }) || shape).then_some(s.id)
     }
 
     /// The freehand `stroke` (page space) changes the selected curve as
@@ -271,9 +277,16 @@ impl App {
         let Some(shape) = doc.shape_on_page(id) else {
             return false;
         };
-        let ShapeKind::Path { path, closed } = &shape.kind else {
-            return false;
+        // A rectangle, ellipse or polygon is changed as its outline, and
+        // becomes a curve in the same step (#5368).
+        let (path, closed) = match &shape.kind {
+            ShapeKind::Path { path, closed } => (path.clone(), *closed),
+            ShapeKind::Rect { .. } | ShapeKind::Ellipse { .. } | ShapeKind::Polygon { .. } => {
+                (shape.local_path(), true)
+            }
+            _ => return false,
         };
+        let (path, closed) = (&path, &closed);
         let to_page = doc.parent_transform(id).unwrap_or(Affine::IDENTITY) * shape.transform;
         if to_page.determinant().abs() < 1e-12 {
             return false;
@@ -401,5 +414,34 @@ mod tests {
         app.undo();
         let back = app.doc().shape_on_page(id).expect("s").page_path().area().abs();
         assert!((back - before).abs() < 1e-6, "one undo step");
+    }
+
+    /// #5368: with "Also rectangles and ellipses", the stroke changes a
+    /// rectangle too, which becomes a curve in the same undo step; off,
+    /// the rectangle is left alone.
+    #[test]
+    fn a_freehand_stroke_changes_a_rectangle_when_asked() {
+        let mut app = App::headless();
+        let id = app
+            .new_shape(ShapeKind::Rect {
+                rect: tracedraw_core::geometry::Rect::new(0.0, 0.0, 100.0, 100.0),
+                radius: 0.0,
+                corners: None,
+            })
+            .expect("rect");
+        app.select(vec![id]);
+        app.settings.curves.freehand_edit_selected = true;
+        let cut = polyline(&[(30.0, 100.0), (50.0, 50.0), (70.0, 100.0)]);
+        assert!(!app.reshape_selected_with(&cut), "only curves by default");
+        app.settings.curves.freehand_edit_shapes = true;
+        let before = app.doc().shape_on_page(id).expect("s").page_path().area().abs();
+        assert!(app.reshape_selected_with(&cut));
+        let s = app.doc().shape_on_page(id).expect("s");
+        assert!(matches!(s.kind, ShapeKind::Path { closed: true, .. }), "now a curve");
+        let after = s.page_path().area().abs();
+        assert!((before - after - 1000.0).abs() < 1.0, "{before} {after}");
+        app.undo();
+        let s = app.doc().shape_on_page(id).expect("s");
+        assert!(matches!(s.kind, ShapeKind::Rect { .. }), "one undo step");
     }
 }

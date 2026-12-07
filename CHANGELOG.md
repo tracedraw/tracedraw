@@ -6,6 +6,21 @@ full, row-by-row status.
 
 ## Unreleased
 
+- Save As: Options > Global > File Formats > "Remember the save options of each format" brings back the colour profile and fonts last saved with a .cdr file and the fonts and version last saved with a .tdraw file; off at first (#5334).
+- Color management: a "Simulate color management off" preset sets every choice so colours go through untouched: no profile assigned or converted on opening or importing, no warnings (#5333).
+- Pattern Along Path: "Keep each copy's shape" places each copy moved and turned to follow the path without bending it; off at first, the copies bend with the path as before (#5327).
+- Print: fold marks can sit on the pages, inside their edges ("On the pages, without shrinking them"), so the pages keep their size when no margin is left for marks outside; off at first (#5245).
+- Text: Options > Text > Paragraph Text > "Paragraph text frames grow with their text" makes a paragraph text frame as tall as its text while typing, its top edge kept, shrinking again when text is taken out; linked frames keep their size; off at first (#5339).
+- 3-Point Curve: Options > Tools > Freehand/Bézier > "Join at either end of the chord" lets a new 3-point curve join the selected curve at its first point as well as its last; off at first (#5342).
+- 3-Point Curve: Options > Tools > Freehand/Bézier > "Smoother 3-point curves" draws the curve as a round arc through the third point, with handles of even weight; off at first, the curve is drawn as before (#5381).
+- Customization > Shortcut Keys: tables for Text editing and Effects besides Main and Node editing; a key set there works only while the text tool or one of the interactive effect tools is in use (#5343).
+- Contact Sheet: "Preserve original design size" lays each design at its own size, one per cell, as many to a row as fit the page; off at first, designs are fitted to the cells as before (#5321).
+- Freehand: Options > Tools > Freehand/Bézier > "Change selected curve also on rectangles and ellipses" lets a freehand stroke along a rectangle, ellipse or polygon change its outline as it does a curve's (the shape becomes a curve); off at first (#5368).
+- Freehand: Options > Appearance > "Leaner drawing tools' bar" leaves the page and nudge controls out of the property bar of the freehand and curve tools while nothing is selected; off at first (#5358).
+- Grid and Transform effects: Options > Edit > "Convert to Curves includes Grid and Transform copies" makes Convert To Curves turn every copy into its own curve in one undo step; off at first, the object alone is converted as before (#5373).
+- Mockup: an area can print the design in one colour of choice (the picker takes a HEX value too); off at first, the design keeps its colours (#5377).
+- .cdr: Options > Global > File Formats > "Open embedded spreadsheets of .cdr files as editable tables" brings an embedded spreadsheet in as a table made from the workbook kept with it, in its picture's place and size, the workbook kept with the table; off at first, the picture shows as drawn (#5375).
+- Windows setup: a task, unticked at first, "Show drawing tags, authors and rating in Explorer" lets Explorer's Tags, Authors, Subject, Comments, Copyright and Rating show what File > Document Properties keeps in a .tdraw drawing (installs for all users) (#5344).
 - Palettes: holding a spot colour swatch shows the tints of that ink, from full strength down, instead of nearby process colours, so the colour picked stays the spot ink (D#5379).
 - Plastic: the bevels and their softening grow with the picture, so a large picture (a group of objects made a picture at the document resolution) comes out as the preview showed it, instead of with a thin line along each edge (#5386).
 - Contour: steps close together on a small ellipse or circle keep their spacing all the way round; each could be off by as much as the gap between two steps, so the steps wavered, nearly touched and showed bands (#5351).

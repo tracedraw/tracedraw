@@ -29,6 +29,52 @@ pub const LIVE_REFLOW_OVER: u32 = 3;
 /// milliseconds of shaping.
 pub const LIVE_SHAPE_BYTES: usize = 4000;
 
+/// The frame of a paragraph text made as tall as its lines (#5339):
+/// laid out in a frame of the same width and room to spare, the bottom
+/// of its last line gives the height, one line at least; the top edge
+/// stays where it was (the origin is the frame's bottom left). None
+/// when the height would not change, or for vertical text.
+pub fn grown_frame(
+    spans: &[TextSpan],
+    origin: Point,
+    frame: Size,
+    align: tracedraw_core::TextAlign,
+    para: &tracedraw_core::ParagraphStyle,
+) -> Option<(Point, Size)> {
+    if !(frame.width > 0.0 && frame.height.is_finite()) || para.vertical {
+        return None;
+    }
+    let tall = Size::new(frame.width, frame.height.max(1.0) * 4.0 + 10_000.0);
+    // Laid from the top, wherever the text sits in its frame.
+    let para = tracedraw_core::ParagraphStyle {
+        vertical_align: tracedraw_core::document::VerticalAlign::Top,
+        ..para.clone()
+    };
+    let req = TextRequest {
+        spans,
+        frame: Some(tall),
+        align,
+        para: &para,
+        on_path: None,
+    };
+    let layout = tracedraw_text::fonts().layout(&req);
+    if layout.vertical {
+        return None;
+    }
+    let size_mm = spans.first().map_or(12.0, |s| s.size_pt) * 25.4 / 72.0;
+    let need = layout
+        .lines
+        .iter()
+        .map(|l| l.descent - l.baseline)
+        .fold(0.0f64, f64::max)
+        .max(size_mm * 1.2);
+    if !need.is_finite() || (need - frame.height).abs() < 1e-3 {
+        return None;
+    }
+    let top = origin.y + frame.height;
+    Some((Point::new(origin.x, top - need), Size::new(frame.width, need)))
+}
+
 /// A paragraph text flowed in the frame a drag would give it.
 #[derive(Debug, Clone)]
 pub struct LiveFrame {
@@ -718,6 +764,43 @@ mod tests {
         app.finish_text();
         app.select(vec![id]);
         id
+    }
+
+    /// Options > Text > Frames grow with their text (#5339): typing into
+    /// a frame takes it to the height of its lines, its top edge and
+    /// width kept; off, the frame keeps its size.
+    #[test]
+    fn a_frame_grows_and_shrinks_with_its_text_when_asked() {
+        for on in [false, true] {
+            let mut app = App::headless();
+            tracedraw_text::install();
+            app.settings.text_frames_grow = on;
+            app.start_text(Point::new(20.0, 20.0), Some(Size::new(30.0, 8.0)));
+            for c in "Some words to flow in the frame on many lines".chars() {
+                app.text_insert(&c.to_string());
+            }
+            let id = app.selection[0];
+            let (top_left, size) = frame_of(&app, id);
+            let corners = app.doc().find_shape(id).and_then(|s| s.text_frame_corners());
+            let top = corners.map(|c| c[3].y.max(c[0].y)).expect("corners");
+            if on {
+                assert!(size.height > 8.0 + 1.0, "grown: {size:?}");
+                assert!((size.width - 30.0).abs() < 1e-9);
+                assert!(!app.text_overflows(app.doc().find_shape(id).expect("text")));
+                // Deleting the words shrinks it back, the top staying.
+                for _ in 0..40 {
+                    app.text_delete_backward();
+                }
+                let (_, small) = frame_of(&app, id);
+                assert!(small.height < size.height, "{small:?} {size:?}");
+                let c2 = app.doc().find_shape(id).and_then(|s| s.text_frame_corners());
+                let top2 = c2.map(|c| c[3].y.max(c[0].y)).expect("corners");
+                assert!((top2 - top).abs() < 1e-6, "top kept: {top} {top2}");
+            } else {
+                assert!((size.height - 8.0).abs() < 1e-9, "kept: {size:?}");
+            }
+            let _ = top_left;
+        }
     }
 
     #[test]
