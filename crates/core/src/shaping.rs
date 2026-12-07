@@ -2475,7 +2475,15 @@ pub fn variable_band_joined(
     // (#1322).
     let closed = is_single_loop(path);
     let eased = |s: f64| crate::style::width_around(base, nodes, s / total, closed);
-    let straight = straight_spans(&lines, nodes, total, closed);
+    // A lone node on a loop tapers to the base width half way round: that
+    // point counts as a node for the straight sides, else every side
+    // between the two bowed (#5065).
+    let with_anchor: Vec<crate::style::WidthNode> = nodes
+        .iter()
+        .copied()
+        .chain(crate::style::loop_anchor(base, nodes, closed))
+        .collect();
+    let straight = straight_spans(&lines, &with_anchor, total, closed);
     // Between two width nodes along straight sides the reach changes
     // evenly, so the band's edges run straight; eased there they bowed in
     // and out (#5065). Elsewhere it eases in and out (#492).
@@ -2499,7 +2507,10 @@ pub fn variable_band_joined(
     // Short pieces so the width can change along long straight segments,
     // split at the nodes so their reach is met exactly.
     let step = (total / 256.0).max(0.05);
-    let mut marks: Vec<f64> = nodes.iter().map(|n| n.at.clamp(0.0, 1.0) * total).collect();
+    let mut marks: Vec<f64> = with_anchor
+        .iter()
+        .map(|n| n.at.clamp(0.0, 1.0) * total)
+        .collect();
     marks.sort_by(|a, b| a.total_cmp(b));
     // Between neighbouring nodes whose reach differs the width eases in
     // and out: sampled finely there, however short the span, so the band
@@ -4801,6 +4812,30 @@ mod tests {
         assert!(!band.contains(Point::new(10.0, -2.05)));
         assert!(band.contains(Point::new(30.0, -3.95)));
         assert!(!band.contains(Point::new(30.0, -4.05)));
+    }
+
+    /// #5065 again: one width node on a corner of a rectangle tapers to
+    /// the base width half way round, and the sides between ran bowed:
+    /// the point it tapers to was not counted as a node, so no side
+    /// counted as straight. The reach now changes evenly along them.
+    #[test]
+    fn a_lone_variable_width_node_tapers_with_straight_sides() {
+        use crate::style::WidthNode;
+        let mut r = BezPath::new();
+        r.move_to((0.0, 0.0));
+        r.line_to((40.0, 0.0));
+        r.line_to((40.0, 20.0));
+        r.line_to((0.0, 20.0));
+        r.close_path();
+        let nodes = [WidthNode::symmetric(0.0, 10.0)];
+        let band = variable_band(&r, 2.0, &nodes);
+        // From a reach of 5 at the node to 1 at the far corner, 60 on:
+        // at 20 along the bottom, 5 - 4 / 3; eased it was about 3.96.
+        assert!(band.contains(Point::new(20.0, -3.6)));
+        assert!(!band.contains(Point::new(20.0, -3.75)));
+        // Coming back up the left side, 10 before the node: 5 - 4 / 6.
+        assert!(band.contains(Point::new(-4.27, 10.0)));
+        assert!(!band.contains(Point::new(-4.40, 10.0)));
     }
 
     /// #5065: width nodes partway along the sides of a rectangle, the
