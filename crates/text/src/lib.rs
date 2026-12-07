@@ -1028,9 +1028,9 @@ pub struct FamilyInfo {
     /// The folders its font files are in, sorted.
     pub folders: Vec<std::path::PathBuf>,
     /// What the Font Manager's Favorites and collections remember its
-    /// faces by: each face's PostScript name, else its family and style
-    /// as `family|style` (see `catalog::FaceRecord::key`), sorted
-    /// (#867).
+    /// faces by: each face's PostScript name (see
+    /// `catalog::FaceRecord::key`, #867) and its family and style as
+    /// `family|style`, as a collection file names it (#5479), sorted.
     pub face_keys: Vec<String>,
     /// A face of it is a font of the operating system's own folders,
     /// which the Font Manager never uninstalls (#867).
@@ -3722,11 +3722,14 @@ impl FontSystem {
                 }
                 .to_string()
             });
-            face_keys.push(if info.post_script_name.is_empty() {
-                format!("{family}|{name}")
-            } else {
-                info.post_script_name.clone()
-            });
+            // Collections read from a collection file name a face by its
+            // family and style, not its PostScript name, so a face is
+            // known by both: the filter showed none of such a
+            // collection's fonts (#5479).
+            if !info.post_script_name.is_empty() {
+                face_keys.push(info.post_script_name.clone());
+            }
+            face_keys.push(format!("{family}|{name}"));
             if !faces.iter().any(|f| f.name == name) {
                 faces.push(FaceStyle {
                     name,
@@ -12489,8 +12492,12 @@ mod tests {
         assert!(selawik.faces[1].weight >= 600 && !selawik.faces[1].italic);
         assert!(!selawik.embedded && !selawik.symbol);
         // What the Font Manager's collections remember each face by, and
-        // fonts loaded from memory are none of the system's (#867).
-        assert_eq!(selawik.face_keys, ["Selawik-Bold", "Selawik-Regular"]);
+        // fonts loaded from memory are none of the system's (#867); a
+        // collection file names them by family and style (#5479).
+        assert_eq!(
+            selawik.face_keys,
+            ["Selawik-Bold", "Selawik-Regular", "Selawik|Bold", "Selawik|Regular"]
+        );
         assert!(!selawik.system);
         let quicksand = f.family_info("Quicksand").expect("installed");
         assert_eq!(quicksand.kind, FontKind::Variable);
