@@ -6262,9 +6262,31 @@ impl<'a> Ctx<'a> {
                 }
                 continue;
             };
+            // The record's offset is in the object's own coordinates, as
+            // they are before its transform: a curve drawn large and
+            // scaled to a tenth casts its shadow a tenth as far (#5482:
+            // 6.9 mm in the record, 0.84 mm on the page, as the linked
+            // group's own transform also places it).
+            let [a, b, c, d, _, _] = s.transform.as_coeffs();
+            let carry = |v: tracedraw_core::geometry::Vec2| {
+                let w = tracedraw_core::geometry::Vec2::new(a * v.x + c * v.y, b * v.x + d * v.y);
+                if w.x.is_finite() && w.y.is_finite() {
+                    w
+                } else {
+                    v
+                }
+            };
             match shadow {
-                CdrShadow::Outer(sh) => s.shadow = Some(sh),
-                CdrShadow::Inner(effect) => s.effects.push(*effect),
+                CdrShadow::Outer(mut sh) => {
+                    sh.offset = carry(sh.offset);
+                    s.shadow = Some(sh);
+                }
+                CdrShadow::Inner(mut effect) => {
+                    if let tracedraw_core::live::Effect::InnerShadow { offset, .. } = effect.as_mut() {
+                        *offset = carry(*offset);
+                    }
+                    s.effects.push(*effect);
+                }
                 CdrShadow::Unread => {}
             }
         }
@@ -13959,18 +13981,19 @@ pub(crate) mod tests {
     fn version_15_drop_shadow_goes_to_the_object_before_it() {
         let v = 15u16;
         let identity = [1.0, 0.0, 0.0, 0.0, 1.0, 0.0];
-        let ellipse = |x: i32| {
+        let scaled = |x: i32, m: [f64; 6]| {
             let mut c = i32s(&[x, -100_000, x + 200_000, 100_000]);
             c.extend_from_slice(&u32s(&[0]));
             list(
                 b"obj ",
                 &[
                     chunk(b"loda", &loda(OBJ_ELLIPSE, &[(ARG_COORDS, c)])),
-                    chunk(b"trfd", &trfd(v, identity)),
+                    chunk(b"trfd", &trfd(v, m)),
                 ]
                 .concat(),
             )
         };
+        let ellipse = |x: i32| scaled(x, identity);
         let record = |merge: u32| {
             let mut r = u32s(&[0x514, 111]);
             r.extend_from_slice(&i32s(&[69_478, -31_429]));
@@ -14018,6 +14041,20 @@ pub(crate) mod tests {
             assert_eq!(s.merge, mode);
             assert!(s.perspective.is_none());
         }
+        // The offset is in the object's own coordinates: an object scaled
+        // to a tenth casts its shadow a tenth as far (#5482).
+        let objects = [scaled(0, [0.1, 0.0, 0.0, 0.0, 0.1, 0.0]), group(9)].concat();
+        let body = [
+            chunk(b"mcfg", &mcfg(v, 2_540_000, 2_540_000)),
+            list(b"page", &list(b"layr", &objects)),
+        ]
+        .concat();
+        let (doc, _) = parse(&riff(b"CDRD", &body), v);
+        let shapes = &doc.pages[0].layers[0].shapes;
+        assert_eq!(shapes.len(), 1);
+        let s = shapes[0].shadow.expect("the shadow of the scaled ellipse");
+        assert!((s.offset.x - 0.69478).abs() < 1e-9, "{:?}", s.offset);
+        assert!((s.offset.y + 0.31429).abs() < 1e-9, "{:?}", s.offset);
     }
 
     /// Versions 23 and 24 keep a drop shadow as an empty linked group too,

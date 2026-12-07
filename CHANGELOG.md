@@ -6,6 +6,7 @@ full, row-by-row status.
 
 ## Unreleased
 
+- .cdr: the drop shadow of an object scaled after the shadow was made sits as close to it as in the program that saved the file; its offset was taken at the object's size before the scale, so the shadow of a curve shrunk to a tenth lay ten times too far (#5482).
 - Tables: a drag inside a cell with the Table or the Text tool selects its characters, and a palette colour (click or right click) then goes to the selected characters instead of the cell's fill or borders (#5484).
 - Reuse pixels when panning: the edge a pan uncovered is drawn with the page's object boxes shared by its strips, so objects that cannot reach a strip, a polygon with a shadow included when neither it nor its shadow does, are passed over instead of drawn in full (#5460).
 - Reuse pixels when panning (Options > Tools > Zoom/Pan, off at first): a pan that rests at the same zoom keeps the pixels still in view and draws only the edge it uncovered, instead of the whole window (#5458).
