@@ -3258,7 +3258,7 @@ fn transparency_controls(app: &mut App, ui: &mut Ui, stacked: bool) {
         }
     });
     if let Some(f) = field {
-        app.transparency_default = set.clone();
+        app.remember_transparency(&set, has_selection);
         if has_selection {
             app.patch_transparency(&set, &[f]);
         }

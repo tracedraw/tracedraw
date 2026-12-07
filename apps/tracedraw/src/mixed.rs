@@ -630,6 +630,21 @@ impl App {
         }
     }
 
+    /// Keep `set`, changed on the bar or in the docker, as the settings
+    /// the next transparency starts from. The merge mode and target of a
+    /// selected object belong to it: a new transparency on another object
+    /// starts in the Normal mode again (#5537), not in the
+    /// Multiply of the object picked before. Chosen with nothing selected,
+    /// they are kept for the next object, as before (#3581).
+    pub fn remember_transparency(&mut self, set: &TransparencySettings, has_selection: bool) {
+        let (merge, target) = (self.transparency_default.merge, self.transparency_default.target);
+        self.transparency_default = set.clone();
+        if has_selection {
+            self.transparency_default.merge = merge;
+            self.transparency_default.target = target;
+        }
+    }
+
     /// Set the transparency `fields` from `settings` on every selected
     /// object, each keeping its other transparency settings (one undo
     /// step; a run of slider changes stays one step).
@@ -1473,5 +1488,55 @@ mod merge_tests {
         app.patch_transparency(&set, &[TransparencyField::Kind]);
         let t = ShapeTransparency::of(app.doc().find_shape(other).unwrap());
         assert_eq!((t.kind, t.merge), (2, MergeMode::Difference));
+    }
+
+    /// #5537: Multiply picked on one object's uniform transparency no
+    /// longer comes with the next object's new transparency; that starts
+    /// Normal. Picked with nothing selected, it is kept for the next one.
+    #[test]
+    fn a_new_transparency_starts_normal_after_another_objects_merge() {
+        let mut app = App::headless();
+        let square = |app: &mut App, x: f64| {
+            app.new_shape(ShapeKind::Rect {
+                rect: Rect::new(x, 10.0, x + 20.0, 30.0),
+                radius: 0.0,
+                corners: None,
+            })
+            .unwrap()
+        };
+        let (a, b, c) = (square(&mut app, 10.0), square(&mut app, 40.0), square(&mut app, 70.0));
+        // Through the bar, as a click there does it: uniform, then Multiply.
+        let bar = |app: &mut App, f: TransparencyField, edit: &dyn Fn(&mut TransparencySettings)| {
+            let (mut set, _, _, has) = crate::ui::toolbar::transparency_state(app);
+            edit(&mut set);
+            app.remember_transparency(&set, has);
+            if has {
+                app.patch_transparency(&set, &[f]);
+            }
+        };
+        app.select(vec![a]);
+        bar(&mut app, TransparencyField::Kind, &|s| s.set_kind(0));
+        bar(&mut app, TransparencyField::Merge, &|s| s.merge = MergeMode::Multiply);
+        let t = ShapeTransparency::of(app.doc().find_shape(a).unwrap());
+        assert_eq!((t.kind, t.merge), (1, MergeMode::Multiply));
+        // Another object: the bar shows Normal, and its transparency is so.
+        app.select(vec![b]);
+        assert_eq!(crate::ui::toolbar::transparency_state(&app).0.merge, MergeMode::Normal);
+        bar(&mut app, TransparencyField::Kind, &|s| s.set_kind(0));
+        let t = ShapeTransparency::of(app.doc().find_shape(b).unwrap());
+        assert_eq!((t.kind, t.merge), (1, MergeMode::Normal));
+        // The Transparency tool's uniform way does the same.
+        app.select(vec![c]);
+        app.tool_uniform_transparency();
+        let t = ShapeTransparency::of(app.doc().find_shape(c).unwrap());
+        assert_eq!((t.kind, t.merge), (1, MergeMode::Normal));
+        // Chosen with nothing selected, it waits for the next object.
+        app.select(vec![]);
+        bar(&mut app, TransparencyField::Merge, &|s| s.merge = MergeMode::Screen);
+        let d = square(&mut app, 100.0);
+        app.select(vec![d]);
+        bar(&mut app, TransparencyField::Kind, &|s| s.set_kind(0));
+        let t = ShapeTransparency::of(app.doc().find_shape(d).unwrap());
+        assert_eq!((t.kind, t.merge), (1, MergeMode::Screen));
     }
 }
