@@ -790,6 +790,24 @@ impl App {
         (parts, bands)
     }
 
+    /// Live area objects follow their outlines whatever changed them:
+    /// once per change of the drawing, the new shapes joining the step
+    /// that made it. Changes made outside [`App::run`] (the property
+    /// bar's outline width, the Shape tool's nodes) left them as they
+    /// were until the lines were moved (#5435).
+    pub fn refresh_live_areas(&mut self) {
+        let revision = self.engine.revision();
+        if revision == self.live_areas_checked {
+            return;
+        }
+        if let Some(k) = self.refit_live_areas() {
+            if let Err(e) = self.engine.amend(&k) {
+                self.status = e.to_string();
+            }
+        }
+        self.live_areas_checked = self.engine.revision();
+    }
+
     /// After a change, each live area object on the page whose outlines
     /// moved takes the shape of the area they now close (#5064): the area
     /// around its point, or, where a line crossed the point, the area

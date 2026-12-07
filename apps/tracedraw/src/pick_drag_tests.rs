@@ -24167,6 +24167,75 @@ fn live_smart_fill_paints_a_cell_that_follows_its_lines() {
     assert!(painted(&app).is_empty());
 }
 
+/// Live area objects follow an outline made thicker on the property bar
+/// and nodes moved with the Shape tool, not only lines moved (#5435):
+/// with Outline Detection the area ends at the edge of the outline.
+#[test]
+fn live_area_objects_follow_outline_width_and_node_edits() {
+    let (ctx, mut app, _) = setup();
+    app.select(Vec::new());
+    let line = |a: (f64, f64), b: (f64, f64)| {
+        let mut p = tracedraw_core::BezPath::new();
+        p.move_to(a);
+        p.line_to(b);
+        ShapeKind::Path {
+            path: p,
+            closed: false,
+        }
+    };
+    let mut ids = Vec::new();
+    for (a, b) in [
+        ((100.0, 100.0), (130.0, 100.0)),
+        ((130.0, 100.0), (130.0, 130.0)),
+        ((130.0, 130.0), (100.0, 130.0)),
+        ((100.0, 130.0), (100.0, 100.0)),
+        ((110.0, 95.0), (110.0, 135.0)),
+    ] {
+        ids.push(app.new_shape(line(a, b)).expect("line"));
+    }
+    app.select(Vec::new());
+    app.settings.live_fills_as_objects = true;
+    app.set_tool(Tool::AreaFill);
+    app.area_fill_live = true;
+    app.area_fill_outline_edges = true;
+    app.area_fill_mode = 1;
+    click_page(&ctx, &mut app, Point::new(105.0, 115.0));
+    let [fill] = app.selection[..] else {
+        panic!("the fill selected: {:?}", app.selection);
+    };
+    app.refresh_live_areas();
+    let right = |app: &App| {
+        let s = app.doc().find_shape(fill).expect("fill");
+        assert!(s.live_area.is_some());
+        tracedraw_core::geometry::Shape::bounding_box(&s.page_path()).x1
+    };
+    let w0 = app.doc().find_shape(ids[4]).and_then(|s| s.stroke.clone()).expect("outline").width;
+    assert!((right(&app) - (110.0 - w0 / 2.0)).abs() < 0.05, "{}", right(&app));
+    // The middle line 4 mm thick on the property bar.
+    app.set_tool(Tool::Pick);
+    app.select(vec![ids[4]]);
+    app.apply_outline_width(4.0);
+    app.refresh_live_areas();
+    assert!((right(&app) - 108.0).abs() < 0.05, "{}", right(&app));
+    // One undo takes back the width and the area's new shape.
+    app.undo();
+    app.refresh_live_areas();
+    assert!((right(&app) - (110.0 - w0 / 2.0)).abs() < 0.05, "{}", right(&app));
+    // Its nodes moved 6 mm right, as the Shape tool moves them.
+    let moved = line((116.0, 95.0), (116.0, 135.0));
+    app.engine
+        .run_batch(
+            "Move Nodes",
+            &[tracedraw_core::Command::SetShapeKind {
+                shape: ids[4],
+                kind: moved,
+            }],
+        )
+        .expect("nodes");
+    app.refresh_live_areas();
+    assert!((right(&app) - (116.0 - w0 / 2.0)).abs() < 0.05, "{}", right(&app));
+}
+
 /// Live fills as objects of their own (#5064): with the option on, a
 /// live Area Fill click makes an object listed with the others, the
 /// lines left ungrouped; when a line moves the object takes the new

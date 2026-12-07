@@ -1407,6 +1407,8 @@ impl eframe::App for Shell {
         app.refresh_connectors();
         // Callouts follow their text.
         app.refresh_callouts();
+        // Live area objects follow their outlines (#5435).
+        app.refresh_live_areas();
         // Blends follow their end objects.
         app.refresh_blends();
         // Live fits follow their paths and objects.
