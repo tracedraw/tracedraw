@@ -536,10 +536,16 @@ pub fn parse_xml(bytes: &[u8]) -> Result<Vec<(String, Color)>, String> {
         let tag = &tail[..end];
         rest = &tail[end..];
         let cs = xml_attribute(tag, "cs").unwrap_or_default();
-        if let Some(look) = inks.get(&cs.trim().to_lowercase()) {
+        if let Some(&(look, process)) = inks.get(&cs.trim().to_lowercase()) {
             let name = xml_attribute(tag, "name")
                 .filter(|n| !n.trim().is_empty())
                 .unwrap_or_else(|| cs.trim().to_string());
+            if process {
+                // A named colour space marked process="true" is a process
+                // colour with a name, not an ink of its own (#5252).
+                colors.push((name, look));
+                continue;
+            }
             let tint = xml_attribute(tag, "tints")
                 .and_then(|t| {
                     t.split(',')
@@ -548,7 +554,7 @@ pub fn parse_xml(bytes: &[u8]) -> Result<Vec<(String, Color)>, String> {
                 })
                 .filter(|v| v.is_finite())
                 .map_or(1.0, |v| v.clamp(0.0, 1.0));
-            let mut c = spot_color(cs.trim(), *look);
+            let mut c = spot_color(cs.trim(), look);
             if let Color::Spot { tint: t, .. } = &mut c {
                 *t = tint;
             }
@@ -572,8 +578,10 @@ pub fn parse_xml(bytes: &[u8]) -> Result<Vec<(String, Color)>, String> {
 
 /// The spot inks an XML palette names in `<colorspaces>`, by their names
 /// in lower case, each with its look (CMYK when given, else the first look
-/// that can be read), and the rest of the file without that section.
-fn xml_colorspaces(text: &str) -> (std::collections::HashMap<String, Color>, String) {
+/// that can be read) and whether it is marked `process="true"` (a named
+/// process colour, not an ink), and the rest of the file without that
+/// section.
+fn xml_colorspaces(text: &str) -> (std::collections::HashMap<String, (Color, bool)>, String) {
     let mut inks = std::collections::HashMap::new();
     let Some(start) = text.find("<colorspaces") else {
         return (inks, text.to_string());
@@ -603,8 +611,10 @@ fn xml_colorspaces(text: &str) -> (std::collections::HashMap<String, Color>, Str
             .find(|(_, c)| matches!(c, Color::Cmyk { .. }))
             .or(looks.first())
             .map(|(_, c)| *c);
+        let process = xml_attribute(open, "process")
+            .is_some_and(|v| v.trim().eq_ignore_ascii_case("true") || v.trim() == "1");
         if let Some(look) = look {
-            inks.entry(name.trim().to_lowercase()).or_insert(look);
+            inks.entry(name.trim().to_lowercase()).or_insert((look, process));
         }
     }
     let page = format!("{}{}", &text[..start], &text[end..]);
@@ -1301,6 +1311,27 @@ mod tests {
         );
         assert_eq!(p.colors[1].1.to_rgb8(), [255, 128, 0]);
         assert!(matches!(p.colors[2].1, Color::Lab { .. }));
+    }
+
+    /// A named colour space marked process="true" is a process colour with
+    /// a name: it opens as that colour, not as a spot ink (#5252).
+    #[test]
+    fn process_colour_spaces_in_xml_open_as_process_colours() {
+        let xml = br#"<?xml version="1.0"?>
+<palette name="Mixed.xml"><colorspaces><cs name="Ink Red" fixedID="1"><color cs="CMYK" tints="0,1,1,0"/></cs><cs name="Proc Blue" fixedID="2" process="true"><color cs="CMYK" tints="1,0.5,0,0"/></cs></colorspaces><colors><page><color cs="Ink Red" name="Ink Red" tints="1"/><color cs="Proc Blue" name="Proc Blue" tints="1"/></page></colors></palette>"#;
+        let colors = parse_xml(xml).unwrap();
+        assert_eq!(colors.len(), 2);
+        assert!(matches!(colors[0].1, Color::Spot { .. }));
+        assert_eq!(colors[1].0, "Proc Blue");
+        assert_eq!(
+            colors[1].1,
+            Color::Cmyk {
+                c: 1.0,
+                m: 0.5,
+                y: 0.0,
+                k: 0.0
+            }
+        );
     }
 
     /// A spot colour library as CorelDRAW writes it (a Pantone palette):
