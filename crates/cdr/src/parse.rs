@@ -527,6 +527,12 @@ const OBJ_CONTOUR_GROUP: u32 = 15;
 const OBJ_DROP_SHADOW: u32 = 23;
 /// Length of the drop shadow record (argument 3000 of its linked group).
 const DROP_SHADOW_RECORD_LEN: usize = 107;
+/// The margin between a paragraph text placed inside an object and the
+/// object's box (#5502: the three squares of a version 27 file show their
+/// texts 0.7 mm in from the square's edges at the left and top, outline
+/// inside, centred or outside alike; 2 points).
+const TEXT_IN_OBJECT_MARGIN_MM: f64 = 2.0 * 25.4 / 72.0;
+
 /// Length of the newer drop shadow record (versions 23 and 24, #4301).
 const DROP_SHADOW_RECORD_LEN_NEWER: usize = 111;
 
@@ -852,6 +858,9 @@ struct Ctx<'a> {
     /// Blends along a path from the link table (#5111): the blend's
     /// linked group's number to the number of the path it follows.
     blend_paths: HashMap<u32, u32>,
+    /// Paragraph texts placed inside objects, from the link table
+    /// (#5502): the two numbers of each pair, the text's and the object's.
+    texts_in_objects: Vec<(u32, u32)>,
     /// While `links` has any: the objects read, by their numbers
     /// (`spnd`), and the file's identities (`spid`) of each.
     spnd_shapes: HashMap<u32, tracedraw_core::ShapeId>,
@@ -958,6 +967,7 @@ impl<'a> Ctx<'a> {
             facing_pages: false,
             links: HashMap::new(),
             blend_paths: HashMap::new(),
+            texts_in_objects: Vec::new(),
             spnd_shapes: HashMap::new(),
             spids: HashMap::new(),
             text_chains: HashMap::new(),
@@ -1137,6 +1147,8 @@ pub(crate) fn parse_document_kept_data(
             ctx.links.extend(pairs);
             let paths = crate::artistic::blend_paths(ctx.data(c));
             ctx.blend_paths.extend(paths);
+            let inside = crate::artistic::texts_in_objects(ctx.data(c));
+            ctx.texts_in_objects.extend(inside);
         } else if c.is(b"ole2") {
             let pictures = crate::ole::embedded_pictures(ctx.data(c));
             ctx.embedded.extend(pictures);
@@ -3303,7 +3315,10 @@ impl<'a> Ctx<'a> {
             s.nib_angle = crate::nib_angle_read(nib_angle, s.stretch);
             s.scale_with_object = line_type & 0x20 != 0;
             s.behind_fill = line_type & 0x10 != 0;
-            s.start_arrow = self.marker_preset(markers.0, id);
+            // The start head is the end head's mirror image across the
+            // line's normal, as in the exchange format (#5502: a hook at
+            // the start of a line rose where TraceDraw turned it down).
+            s.start_arrow = crate::cmx::start_head(self.marker_preset(markers.0, id));
             s.end_arrow = self.marker_preset(markers.1, id);
             Some(s)
         };
@@ -5544,6 +5559,15 @@ impl<'a> Ctx<'a> {
             s.miter_limit = a;
         }
 
+        // Version 16+: the outline's place (inside, centred, outside) is
+        // in the style string only (#5502).
+        if let (Some(s), Some(p)) = (
+            stroke.as_mut(),
+            style_string.as_deref().and_then(text::object_outline_position),
+        ) {
+            s.position = p;
+        }
+
         // Version 16+: a graded transparency in the object's style string
         // becomes a mask; otherwise its uniform transparency an opacity.
         let style_fill_type = style_string
@@ -6049,7 +6073,57 @@ impl<'a> Ctx<'a> {
         self.collect_objects(list, ids, page_size, depth, &mut out);
         out.reverse();
         self.fit_texts_to_paths(&mut out, list.is(b"grp "));
+        self.place_texts_in_objects(&mut out);
         out
+    }
+
+    /// A paragraph text placed inside an object (#5502) lies in the
+    /// object's box less [`TEXT_IN_OBJECT_MARGIN_MM`] on every side: the
+    /// file keeps its frame as large as the object with its outline, so
+    /// the text of a square with a 2.5 mm outline outside it started on
+    /// the outline. Texts turned or skewed keep their frame.
+    fn place_texts_in_objects(&mut self, shapes: &mut [Shape]) {
+        if self.texts_in_objects.is_empty() {
+            return;
+        }
+        let index = |n: u32| {
+            let id = self.spnd_shapes.get(&n)?;
+            shapes.iter().position(|s| s.id == *id)
+        };
+        let pairs: Vec<(usize, usize)> = self
+            .texts_in_objects
+            .iter()
+            .filter_map(|&(a, b)| {
+                let (i, j) = (index(a)?, index(b)?);
+                let is_text = |k: usize| {
+                    matches!(shapes[k].kind, ShapeKind::Text { frame: Some(_), on_path: None, .. })
+                };
+                match (is_text(i), is_text(j)) {
+                    (true, false) => Some((i, j)),
+                    (false, true) => Some((j, i)),
+                    _ => None,
+                }
+            })
+            .collect();
+        for (t, o) in pairs {
+            use tracedraw_core::geometry::Shape as _;
+            let b = shapes[o].page_path().bounding_box();
+            let m = TEXT_IN_OBJECT_MARGIN_MM;
+            let (w, h) = (b.width() - 2.0 * m, b.height() - 2.0 * m);
+            if !(w > 0.0 && h > 0.0) {
+                continue;
+            }
+            let text = &mut shapes[t];
+            let [a, bb, c, d, ..] = text.transform.as_coeffs();
+            if (a - 1.0).abs() > 1e-9 || bb.abs() > 1e-9 || c.abs() > 1e-9 || (d - 1.0).abs() > 1e-9 {
+                continue;
+            }
+            if let ShapeKind::Text { origin, frame, .. } = &mut text.kind {
+                *frame = Some(Size::new(w, h));
+                *origin = Point::new(0.0, -h);
+                text.transform = Affine::translate((b.x0 + m, b.y1 - m));
+            }
+        }
     }
 
     /// The objects of a list front to back, nested lists other than
@@ -8218,10 +8292,17 @@ fn ellipse_from_top(rect: Rect) -> BezPath {
 }
 
 /// The curve a fitted text follows, on the page: the curve's outline; an
-/// ellipse's starts at its top and runs clockwise.
+/// ellipse's starts at its top and runs clockwise. A pie's text follows
+/// its whole ellipse the same way (#5502: a version 27 text centred 21.8
+/// mm before the start of a three-quarter pie sits outside its arc at
+/// the upper left, past the top, where the file's preview shows it).
 fn text_path_of(curve: &Shape) -> BezPath {
     match &curve.kind {
         ShapeKind::Ellipse { rect, arc: None } => curve.transform * ellipse_from_top(*rect),
+        ShapeKind::Ellipse {
+            rect,
+            arc: Some(a),
+        } if a.pie && a.inner == 0.0 => curve.transform * ellipse_from_top(*rect),
         _ => curve.page_path(),
     }
 }
@@ -14340,6 +14421,38 @@ pub(crate) mod tests {
         assert!((p.stretch - 0.9173).abs() < 0.001, "{}", p.stretch);
     }
 
+    /// A text fitted to a pie follows the pie's whole ellipse from its
+    /// top, clockwise, as a whole ellipse's text does (#5502).
+    #[test]
+    fn a_pies_text_follows_its_whole_ellipse_from_the_top() {
+        use tracedraw_core::document::EllipseArc;
+        let rect = Rect::new(0.0, -40.0, 40.0, 0.0);
+        let mut pie = Shape::new(
+            tracedraw_core::ShapeId(1),
+            ShapeKind::Ellipse {
+                rect,
+                arc: Some(EllipseArc {
+                    start_deg: 0.0,
+                    end_deg: 270.0,
+                    pie: true,
+                    inner: 0.0,
+                }),
+            },
+        );
+        pie.transform = Affine::translate((100.0, 200.0));
+        let p = text_path_of(&pie);
+        let mut els = p.elements().iter();
+        let Some(tracedraw_core::geometry::PathEl::MoveTo(start)) = els.next() else {
+            panic!("{p:?}");
+        };
+        assert!((start.x - 120.0).abs() < 1e-9 && (start.y - 200.0).abs() < 1e-9, "{start:?}");
+        let Some(tracedraw_core::geometry::PathEl::CurveTo(_, _, next)) = els.next() else {
+            panic!("{p:?}");
+        };
+        // Clockwise: from the top to the right side.
+        assert!((next.x - 140.0).abs() < 1e-9 && (next.y - 180.0).abs() < 1e-9, "{next:?}");
+    }
+
     /// The turn's side picks the edge: under 90 degrees from straight up
     /// (or past 270) the far side rises and the shadow is laid from the
     /// top edge; the stretch is the reach over how steeply it falls.
@@ -18187,8 +18300,9 @@ pub(crate) mod tests {
             b.x0.abs() < 1e-12 && (b.x1 - 100.0 / unit).abs() < 1e-12,
             "{b:?}"
         );
+        // A start head is mirrored across the line (#5502).
         assert!(
-            b.y0.abs() < 1e-12 && (b.y1 - 100.0 / unit).abs() < 1e-12,
+            (b.y0 + 100.0 / unit).abs() < 1e-12 && b.y1.abs() < 1e-12,
             "{b:?}"
         );
         assert_eq!(custom(arrows(1).1).1, "Arrowhead 6");

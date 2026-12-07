@@ -4721,17 +4721,45 @@ pub fn head_size_for_width(width: f64) -> (f64, f64) {
 /// there so neither its end nor its cap shows past or beside the head
 /// (#2981). An arrow hides it well inside its triangle, round, square and diamond
 /// heads up to their middle, a bar up to its middle, an open arrow up to
-/// the inside of its point. Custom heads keep the whole line.
+/// the inside of its point. A custom head hides it from the first place
+/// back from its tip where it spans the whole line width (#5502: a line
+/// as wide as a slim head's middle showed its end beside the tip); none
+/// such, it keeps the whole line.
 fn head_cover(kind: &Arrowhead, size: f64, w: f64) -> f64 {
     let t = w.max(0.2);
     match kind {
-        Arrowhead::None | Arrowhead::Custom { .. } => 0.0,
+        Arrowhead::None => 0.0,
+        Arrowhead::Custom { .. } => custom_head_cover(kind, size, w),
         Arrowhead::Arrow => size * 0.7,
         Arrowhead::OpenArrow => t * std::f64::consts::SQRT_2,
         Arrowhead::Circle | Arrowhead::Square => size * 0.35,
         Arrowhead::Bar => t * 0.5,
         Arrowhead::Diamond => size * 0.5,
     }
+}
+
+/// See [`head_cover`]: how far back from the tip (the origin) a custom
+/// head first holds the line's middle and both its edges, scanned in
+/// steps of a fiftieth of the head's length; 0 when it never does.
+fn custom_head_cover(kind: &Arrowhead, size: f64, w: f64) -> f64 {
+    use crate::geometry::Shape as _;
+    let Some(p) = head_outline(kind, size, w) else {
+        return 0.0;
+    };
+    let b = p.bounding_box();
+    let back = -b.x0;
+    if !(back.is_finite() && back > 1e-9 && b.x1 <= back) {
+        return 0.0;
+    }
+    let half = w.max(0.05) * 0.5;
+    let inside = |x: f64, y: f64| p.winding(Point::new(x, y)) != 0;
+    let step = back / 50.0;
+    (1..=50)
+        .map(|k| k as f64 * step)
+        .find(|&d| inside(-d, 0.0) && inside(-d, half) && inside(-d, -half))
+        // A little further in, so the line's cut end is surely covered.
+        .map(|d| (d + step).min(back))
+        .unwrap_or(0.0)
 }
 
 /// The subpaths of `path`, each starting with its MoveTo.
@@ -5077,12 +5105,19 @@ mod arrowhead_tests {
             cut.elements()[1],
             crate::geometry::PathEl::CurveTo(..)
         ));
+        // A custom head hides the line from where it first spans its
+        // whole width (#5502): the line stops inside the head, short of
+        // its tip, so its end shows neither past nor beside a slim tip.
+        let custom = Stroke {
+            start_arrow: Arrowhead::None,
+            end_arrow: Arrowhead::from_shape_path(&triangle(), "Tri"),
+            ..stroke.clone()
+        };
+        let b = arrowhead_stroke_path(&line, &custom)
+            .expect("cut under the custom head")
+            .bounding_box();
+        assert!(b.x1 < 50.0 - 0.1 && b.x1 > 50.0 - size, "{b:?}");
         for kept in [
-            Stroke {
-                start_arrow: Arrowhead::None,
-                end_arrow: Arrowhead::from_shape_path(&triangle(), "Tri"),
-                ..stroke.clone()
-            },
             Stroke {
                 start_arrow: Arrowhead::None,
                 end_head: ArrowheadPlacement {

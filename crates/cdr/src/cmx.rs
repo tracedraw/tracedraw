@@ -453,7 +453,7 @@ fn arrowhead(f: &[(u8, &[u8])], number: usize) -> Arrowhead {
 /// stays above. Our heads are turned round to face backwards at the start,
 /// which also swaps the sides, so the outline is flipped across the line
 /// first.
-fn start_head(head: Arrowhead) -> Arrowhead {
+pub(crate) fn start_head(head: Arrowhead) -> Arrowhead {
     match head {
         Arrowhead::Custom { path, name } => Arrowhead::Custom {
             path: Affine::scale_non_uniform(1.0, -1.0) * path,

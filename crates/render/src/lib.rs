@@ -11557,7 +11557,9 @@ mod tests {
         };
         blue(53, 48);
         blue(53, 52);
-        blue(58, 50);
+        // The line stops under the head (#5502), so a pixel this far in
+        // is the head's own.
+        blue(56, 50);
         // Beside the line, before the head, there is nothing.
         assert_eq!(px(&pm, 40, 47), (255, 255, 255));
         // Beyond the tip, nothing either.

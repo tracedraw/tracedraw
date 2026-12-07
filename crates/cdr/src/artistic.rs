@@ -107,6 +107,42 @@ pub(crate) fn blend_paths(d: &[u8]) -> Vec<(u32, u32)> {
     out
 }
 
+/// The entry kind of a paragraph text placed inside an object in the
+/// link table (#5502).
+const LINK_TEXT_IN_OBJECT: u32 = 0xd0;
+
+/// The pairs of numbers of the link table's entries of kind 0xd0 (#5502):
+/// a paragraph text placed inside a closed object, the two numbers the
+/// object's and the text's (a version 27 file of three squares, each with
+/// a text inside: 1 and 2, 3 and 4, 5 and 6). Which one is the text is
+/// told by what was read.
+pub(crate) fn texts_in_objects(d: &[u8]) -> Vec<(u32, u32)> {
+    let mut out = Vec::new();
+    let (Some(count), Some(table)) = (u32_at(d, 4), u32_at(d, 8)) else {
+        return out;
+    };
+    for k in 0..(count as usize).min(MAX_LINKS) {
+        let Some(entry) = k
+            .checked_mul(4)
+            .and_then(|o| (table as usize).checked_add(o))
+            .and_then(|at| u32_at(d, at))
+            .map(|n| n as usize)
+        else {
+            break;
+        };
+        let field = |i: usize| entry.checked_add(4 * i).and_then(|at| u32_at(d, at));
+        if field(0) != Some(LINK_TEXT_IN_OBJECT) {
+            continue;
+        }
+        if let (Some(a), Some(b)) = (field(1), field(2)) {
+            if a != b {
+                out.push((a, b));
+            }
+        }
+    }
+    out
+}
+
 /// An identity from a `spid` chunk's 16 bytes; `None` for any other
 /// length or all zeros.
 pub(crate) fn uid_of_spid(d: &[u8]) -> Option<Uid> {
@@ -155,6 +191,14 @@ mod tests {
             }
         }
         d
+    }
+
+    /// #5502: entries of kind 0xd0 pair a paragraph text with the object
+    /// it is placed inside; other kinds are not such pairs.
+    #[test]
+    fn texts_inside_objects_are_entries_of_kind_0xd0() {
+        let d = table(&[(0xd0, 1, 2), (0xd0, 3, 4), (0x40, 7, 8)]);
+        assert_eq!(texts_in_objects(&d), vec![(1, 2), (3, 4)]);
     }
 
     #[test]

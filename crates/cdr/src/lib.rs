@@ -182,6 +182,15 @@ pub(crate) fn nib_on_page(s: &mut tracedraw_core::Stroke, t: tracedraw_core::Aff
     }
     let (w, st, ang) = nib_through(s.width, s.stretch, s.nib_angle, [a, b, c, d]);
     s.width = w / k;
+    // A nib the matrix makes round, but for the stretch kept in whole
+    // percents, is a round pen (#5502: squares stretched to 46 % wide
+    // keep a 46 % nib turned across, 2.5 mm round on the page; drawn
+    // as a 99.4 % nib, their mitred and bevelled corners came out round).
+    if st >= 1.0 - 0.005 / s.stretch - 1e-9 {
+        s.stretch = 1.0;
+        s.nib_angle = 0.0;
+        return;
+    }
     s.stretch = st;
     s.nib_angle = ang;
 }
@@ -455,5 +464,23 @@ mod nib_tests {
         assert_eq!(fixed, kept);
         assert_eq!(super::nib_angle_read(30.0, 1.0), 30.0);
         assert_eq!(super::nib_angle_write(30.0, 1.0), 30.0);
+    }
+
+    /// The squares of #5502: stretched to 46.29 % wide, each keeps a
+    /// 5.4 mm nib at 46 % (whole percents), turned across, which the
+    /// matrix makes a 2.5 mm round pen less 0.6 % of rounding. It is
+    /// read as a round pen, so mitred and bevelled corners stay sharp.
+    #[test]
+    fn a_nib_the_matrix_makes_round_is_a_round_pen() {
+        let mut s = Stroke::new(Color::BLACK, 5.4006);
+        s.stretch = 0.46;
+        s.nib_angle = super::nib_angle_read(-90.0, 0.46);
+        s.scale_with_object = true;
+        let t = Affine::new([0.4629082270103847, 0.0, 0.0, 1.0, 30.0, 279.0]);
+        super::nib_on_page(&mut s, t);
+        assert_eq!(s.stretch, 1.0, "{s:?}");
+        assert_eq!(s.nib_angle, 0.0, "{s:?}");
+        let k = 0.4629082270103847f64.sqrt();
+        assert!((s.width * k - 2.5).abs() < 0.01, "{s:?}");
     }
 }

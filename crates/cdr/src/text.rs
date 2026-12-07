@@ -2625,6 +2625,24 @@ pub(crate) fn object_miter_limit(style: &str) -> Option<f64> {
         })
 }
 
+/// The place of an object's outline in its version 16+ style string:
+/// `outline.justification`, 0 centred on the path, 1 inside, 2 outside
+/// (#5502: three squares of a version 27 file, each with its setting
+/// named in its text; the outline record has no field for it). `None`
+/// when the string names none.
+pub(crate) fn object_outline_position(style: &str) -> Option<tracedraw_core::OutlinePosition> {
+    let t = style.trim_matches(|c: char| c == '\0' || c.is_whitespace());
+    let json = parse_json(t)?;
+    let Json::Obj(items) = &*json else {
+        return None;
+    };
+    let Json::Obj(outline) = &items.iter().find(|(k, _)| k == "outline")?.1 else {
+        return None;
+    };
+    let code = outline.iter().find(|(k, _)| k == "justification")?.1.num()?;
+    Some(outline_position(Some(code)))
+}
+
 /// The vertical place of a paragraph text frame's lines in a version 16+
 /// style string: `frame.v_justify`, 0 top, 1 centre, 2 bottom and 3 the
 /// lines spread over the frame's height (#5423: table cells of a version 27
@@ -4371,4 +4389,16 @@ mod tests {
             let _ = read_txsm(&b[..cut], 18, 0, &mut |_| {});
         }
     }
+    /// #5502: an object's outline place comes from `outline.justification`
+    /// of its style string; a string naming none gives none.
+    #[test]
+    fn an_objects_outline_place_is_in_its_style_string() {
+        use tracedraw_core::OutlinePosition;
+        let st = |j: &str| format!(r#"{{"fill":{{}},"outline":{{"behindFill":"1","justification":"{j}","width":"25000"}},"transparency":{{}}}}"#);
+        assert_eq!(object_outline_position(&st("1")), Some(OutlinePosition::Inside));
+        assert_eq!(object_outline_position(&st("2")), Some(OutlinePosition::Outside));
+        assert_eq!(object_outline_position(&st("0")), Some(OutlinePosition::Center));
+        assert_eq!(object_outline_position(r#"{"outline":{"width":"100"}}"#), None);
+    }
+
 }
