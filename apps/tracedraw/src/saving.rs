@@ -128,10 +128,21 @@ impl Write for Counting<'_> {
 /// What the user does is held back while a large drawing is written:
 /// the keys, clicks, touches and dropped files of `raw` are left out
 /// (the window can still be moved, resized and closed; the pointer's
-/// place is kept, so nothing jumps when the input comes back).
+/// place is kept, so nothing jumps when the input comes back). Keys let
+/// go and Shift, Ctrl and Alt going up or down still come through: Ctrl
+/// let go after Ctrl+S while the drawing was written stayed held, and
+/// the mouse wheel then scrolled sideways instead of zooming until Ctrl
+/// was pressed again (#5412).
 pub fn hold_input(raw: &mut egui::RawInput) {
-    raw.events
-        .retain(|e| matches!(e, egui::Event::PointerMoved(_) | egui::Event::WindowFocused(_)));
+    raw.events.retain(|e| {
+        matches!(
+            e,
+            egui::Event::PointerMoved(_)
+                | egui::Event::WindowFocused(_)
+                | egui::Event::ModifiersChanged(_)
+                | egui::Event::Key { pressed: false, .. }
+        )
+    });
     raw.dropped_files.clear();
     raw.hovered_files.clear();
 }
@@ -175,6 +186,53 @@ pub fn window(app: &mut crate::app::App, ctx: &egui::Context) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// #5412: Ctrl let go while a drawing is written is let go in egui
+    /// too, and so is the S of Ctrl+S; a key pressed meanwhile is held
+    /// back.
+    #[test]
+    fn keys_let_go_while_saving_are_let_go() {
+        let ctx = egui::Context::default();
+        let ctrl = egui::Modifiers::CTRL;
+        let key = |k: egui::Key, pressed: bool, modifiers: egui::Modifiers| egui::Event::Key {
+            key: k,
+            physical_key: None,
+            pressed,
+            repeat: false,
+            modifiers,
+        };
+        let frame = |events: Vec<egui::Event>, hold: bool| {
+            let mut raw = egui::RawInput {
+                events,
+                ..Default::default()
+            };
+            if hold {
+                hold_input(&mut raw);
+            }
+            ctx.run_ui(raw, |_| {}).textures_delta.clear();
+        };
+        frame(
+            vec![
+                egui::Event::ModifiersChanged(ctrl),
+                key(egui::Key::S, true, ctrl),
+            ],
+            false,
+        );
+        assert!(ctx.input(|i| i.modifiers.ctrl));
+        frame(
+            vec![
+                key(egui::Key::S, false, ctrl),
+                egui::Event::ModifiersChanged(egui::Modifiers::NONE),
+                key(egui::Key::A, true, egui::Modifiers::NONE),
+            ],
+            true,
+        );
+        ctx.input(|i| {
+            assert!(!i.modifiers.ctrl, "Ctrl let go");
+            assert!(!i.key_down(egui::Key::S), "S let go");
+            assert!(!i.key_down(egui::Key::A), "A held back");
+        });
+    }
 
     /// A drawing written on the worker thread is the same file as one
     /// written at once, every byte counted; a folder that is not there
