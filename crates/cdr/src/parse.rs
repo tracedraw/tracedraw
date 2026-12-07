@@ -81,6 +81,45 @@ pub fn set_free_ram(bytes: u64) {
     FREE_RAM.store(bytes, Ordering::Relaxed);
 }
 
+/// The CMYK profile Colour Management names, for CMYK pictures in a file
+/// that carries none (#5450): set by the program before it opens a file.
+static FALLBACK_CMYK: std::sync::RwLock<Option<std::sync::Arc<Vec<u8>>>> =
+    std::sync::RwLock::new(None);
+
+pub fn set_fallback_cmyk_profile(data: Option<Vec<u8>>) {
+    *FALLBACK_CMYK.write().unwrap_or_else(|e| e.into_inner()) = data.map(std::sync::Arc::new);
+}
+
+/// CMYK to RGB for the pictures of a file with no CMYK profile of its
+/// own: through Colour Management's profile when one is set, else the
+/// built-in press model the drawing's CMYK colours show with, so that a
+/// picture matches the objects round it. One minus the ink times one
+/// minus the black made them far brighter, golds a strong yellow and
+/// rich blacks flat (#5450).
+fn fallback_cmyk_lut() -> Option<tracedraw_core::icc::CmykLut> {
+    let data = FALLBACK_CMYK
+        .read()
+        .unwrap_or_else(|e| e.into_inner())
+        .clone();
+    let from_profile = data
+        .and_then(|b| tracedraw_core::icc::Profile::parse(&b).ok())
+        .filter(|p| p.color_space() == tracedraw_core::icc::ColorSpace::Cmyk)
+        .and_then(|p| {
+            let t = tracedraw_core::icc::Transform::new(
+                &p,
+                &tracedraw_core::icc::Profile::srgb(),
+                tracedraw_core::icc::Intent::default(),
+                false,
+            )?;
+            tracedraw_core::icc::CmykLut::new(&t)
+        });
+    from_profile.or_else(|| {
+        tracedraw_core::icc::CmykLut::with_points(tracedraw_core::icc::CmykLut::POINTS, |[c, m, y, k]| {
+            Some(tracedraw_core::Color::Cmyk { c, m, y, k }.to_rgb_f32_builtin())
+        })
+    })
+}
+
 /// Bytes the pictures of one file may take once decoded. `free_ram` 0
 /// means unknown (2 GiB is assumed, a small desktop). Pictures together
 /// may take 35% of free RAM, at most 1536 MiB, and at least 96 MiB, but
@@ -7184,6 +7223,9 @@ impl<'a> Ctx<'a> {
                 )?;
                 tracedraw_core::icc::CmykLut::new(&t)
             });
+            if self.cmyk_profile.is_none() {
+                self.cmyk_lut = fallback_cmyk_lut();
+            }
         }
         let lut = self.cmyk_lut.as_ref();
         let available = FREE_RAM.load(Ordering::Relaxed);
@@ -13146,9 +13188,25 @@ pub(crate) mod tests {
             panic!("a bitmap");
         };
         let raw = raw_rows(png);
-        // Without a profile: one minus the ink, times one minus the black.
-        assert_eq!(&raw[1..5], &[0, 255, 255, 255]);
-        assert_eq!(&raw[5..9], &[127, 127, 127, 255]);
+        // Without a profile: as the drawing's CMYK colours show, through
+        // the built-in press model; one minus the ink times one minus the
+        // black made a full cyan (0, 255, 255) and pictures far brighter
+        // than the objects round them (#5450).
+        let press = |c: f32, k: f32| {
+            tracedraw_core::Color::Cmyk { c, m: 0.0, y: 0.0, k }
+                .to_rgb_f32_builtin()
+                .map(|v| (v.clamp(0.0, 1.0) * 255.0).round() as i32)
+        };
+        let near = |got: &[u8], want: [i32; 3]| {
+            got[..3]
+                .iter()
+                .zip(want)
+                .all(|(g, w)| (*g as i32 - w).abs() <= 2)
+                && got[3] == 255
+        };
+        assert!(near(&raw[1..5], press(1.0, 0.0)), "{:?} {:?}", &raw[1..5], press(1.0, 0.0));
+        assert!(near(&raw[5..9], press(0.0, 128.0 / 255.0)), "{:?}", &raw[5..9]);
+        assert_ne!(&raw[1..5], &[0, 255, 255, 255]);
         // The ink bytes are kept for separations (#1659): one grey plane
         // per ink, cyan, magenta, yellow, black, fitting the pixels.
         let inks = first_shape(&doc).picture_inks.clone().expect("inks kept");

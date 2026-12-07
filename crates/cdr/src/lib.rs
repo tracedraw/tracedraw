@@ -251,6 +251,13 @@ pub fn set_open_ram(free: u64) {
     riff::set_inflate_total_cap(cap);
 }
 
+/// The CMYK profile (ICC bytes) CMYK pictures show through when the file
+/// carries none; `None`: the built-in press model (#5450). Call this
+/// before [`open_bytes`].
+pub fn set_fallback_cmyk_profile(data: Option<Vec<u8>>) {
+    parse::set_fallback_cmyk_profile(data);
+}
+
 /// [`open_bytes`] that also hands back the records the reader left
 /// uninterpreted (the chunks and `loda` arguments it does not read),
 /// keyed by object, as bytes shared with the file's streams. Empty for

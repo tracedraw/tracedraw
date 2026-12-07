@@ -4844,6 +4844,12 @@ impl App {
             .or_else(|| load(&c.cmyk_profile_path));
         let intent = Intent::from_name(&c.intent).unwrap_or_default();
         let bpc = c.black_point_compensation;
+        // CMYK pictures of a `.cdr` file that carries no profile are read
+        // through the settings' one too, as its CMYK colours show (#5450).
+        let fallback = (!c.builtin_engine && !c.cmyk_profile_path.is_empty())
+            .then(|| crate::files::read(std::path::Path::new(&c.cmyk_profile_path)).ok())
+            .flatten();
+        tracedraw_cdr::set_fallback_cmyk_profile(fallback);
         self.color_profile_key = carried.map(|p| std::sync::Arc::as_ptr(&p.data) as usize);
         tracedraw_core::color::engine::set_map_gray_to_black(c.map_gray_to_black);
         self.gray_gain_key = self.gray_dot_gain();

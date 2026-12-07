@@ -6,6 +6,7 @@ full, row-by-row status.
 
 ## Unreleased
 
+- .cdr: CMYK pictures in a file saved without its colour profile show through the default CMYK profile loaded in Colour Management, else as the drawing's CMYK colours do; they were converted with a plain formula and looked brighter and yellower, gold tones most of all, than in the program that saved the file (#5450).
 - Show Text Frames: only the frames reaching the window are worked out and drawn; with many paragraph frames on a page, panning a zoomed-in view laid out and dashed every frame, seen or not (#5466).
 - .cdr: a text with a dashed outline keeps its outline in the program that opens the saved file: the characters keep the outline's pen and the object's record the dashes, as that program's own files hold them; the characters' outline was written with width 0, and the text showed no outline at all there (#5430).
 - Outline width list: each row is as wide as the list, so the highlight of the row under the pointer or picked with the keys reaches the list's right edge (#5434).
