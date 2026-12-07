@@ -6468,9 +6468,10 @@ impl App {
     /// else the document title (an Untitled name for a new drawing).
     /// The name an export of the drawing starts with (its extension
     /// added): the drawing's file, else the file it was read from (a
-    /// `.cdr`, a PDF), else its title, else Graphic1 (#3254, #3208). A
-    /// drawing opened from a `.cdr` has no file of its own until it is
-    /// saved as `.tdraw`, so its exports were offered as Graphic1.
+    /// `.cdr`, a PDF), else its name as its tab shows it (#3254, #3208;
+    /// #5519: a new drawing's own name in the interface's language, where
+    /// a fixed English "Graphic1" was offered). A drawing opened from a
+    /// `.cdr` has no file of its own until it is saved as `.tdraw`.
     pub fn export_stem(&self) -> String {
         let stem_of = |p: &std::path::Path| {
             crate::files::plain_path(p)
@@ -6482,11 +6483,7 @@ impl App {
             .as_deref()
             .and_then(stem_of)
             .or_else(|| self.opened_from.as_deref().and_then(stem_of))
-            .or_else(|| {
-                let t = self.doc().title.trim();
-                (!t.is_empty() && !is_untitled_name(t)).then(|| t.to_string())
-            })
-            .unwrap_or_else(|| "Graphic1".into())
+            .unwrap_or_else(|| self.document_name().trim().to_string())
     }
 
     pub fn document_name(&self) -> String {
@@ -14077,23 +14074,6 @@ impl App {
 
 /// Give a copied shape (and any children) fresh ids.
 /// Re-number a shape tree with fresh engine ids (for other modules).
-/// Whether `title` is a name a new drawing gets by itself ("Untitled",
-/// or the numbered name of `doc.untitled_n` in the interface language),
-/// not one the drawing was given.
-fn is_untitled_name(title: &str) -> bool {
-    if title == "Untitled" {
-        return true;
-    }
-    let pattern = crate::i18n::trf("doc.untitled_n", &[("n", "\u{0}")]);
-    let Some((before, after)) = pattern.split_once('\u{0}') else {
-        return false;
-    };
-    title
-        .strip_prefix(before)
-        .and_then(|rest| rest.strip_suffix(after))
-        .is_some_and(|n| !n.is_empty() && n.chars().all(|c| c.is_ascii_digit()))
-}
-
 pub fn reid_pub(s: Shape, id: ShapeId, engine: &mut Engine) -> Shape {
     reid(s, id, engine)
 }
@@ -15036,7 +15016,8 @@ mod tests {
 
     /// The name an export starts with: the drawing's file, else the
     /// `.cdr` it was opened from (it has no file of its own until saved),
-    /// else its title, else Graphic1 (#3254, #3208).
+    /// else its name as the tab shows it, in the interface's language
+    /// (#3254, #3208, #5519).
     #[test]
     fn exports_are_named_after_the_drawing_or_the_file_it_came_from() {
         let mut app = App::headless();
@@ -15045,10 +15026,13 @@ mod tests {
         app.run(Command::SetTitle {
             title: String::new(),
         });
-        assert_eq!(app.export_stem(), "Graphic1");
-        let auto = App::untitled_name();
-        app.run(Command::SetTitle { title: auto });
-        assert_eq!(app.export_stem(), "Graphic1", "a new drawing's own name");
+        assert_eq!(app.export_stem(), App::untitled_name());
+        let third = crate::i18n::trf("doc.untitled_n", &[("n", "3")]);
+        app.run(Command::SetTitle {
+            title: third.clone(),
+        });
+        assert_eq!(app.export_stem(), third, "a new drawing's own name");
+        assert!(!app.export_stem().contains("Graphic"));
         app.run(Command::SetTitle {
             title: "Poster".into(),
         });

@@ -14430,7 +14430,8 @@ fn export_asks_for_the_file_then_shows_the_options_of_its_format() {
     assert!(filters
         .iter()
         .any(|(_, e)| e.contains(&"jpg".to_string()) && e.contains(&"jpeg".to_string())));
-    assert_eq!(asked[0].file_name(), Some("Graphic1.svg"));
+    let named = format!("{}.svg", app.document_name());
+    assert_eq!(asked[0].file_name(), Some(named.as_str()));
     assert_eq!(asked[0].title(), Some("Export"), "#3994");
     // Then the options of PNG, the format the name chose, for that file.
     let Dialog::Export(st) = &app.dialog else {

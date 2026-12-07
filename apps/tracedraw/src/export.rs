@@ -4137,7 +4137,10 @@ impl App {
         // The name in its own script, accents and vowel marks included.
         let stem = crate::files::clean_file_name_for(title.trim_end_matches('*'), true);
         let stem = stem.trim_start_matches('.').trim();
-        let stem = if stem.is_empty() { "Graphic1" } else { stem };
+        if stem.is_empty() {
+            // The new drawing's name in the interface's language (#5519).
+            return format!("{}.pdf", App::untitled_name());
+        }
         format!("{stem}.pdf")
     }
 

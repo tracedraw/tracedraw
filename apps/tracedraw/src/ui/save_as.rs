@@ -162,7 +162,9 @@ impl SaveAsState {
             .unwrap_or_else(|| {
                 let t = doc.title.trim();
                 if t.is_empty() {
-                    "Graphic1".to_string()
+                    // The new drawing's name in the interface's language
+                    // (#5519).
+                    crate::app::App::untitled_name()
                 } else {
                     t.to_string()
                 }
