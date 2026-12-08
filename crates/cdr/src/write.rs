@@ -1505,8 +1505,14 @@ fn metadata_xml(v: Ver, doc: &Document) -> String {
             md.rating.min(5)
         ));
     }
+    // The notes' namespace is declared only when there are notes.
+    let exif = if info.contains("<exif:") {
+        " xmlns:exif=\"http://ns.adobe.com/exif/1.0/\""
+    } else {
+        ""
+    };
     format!(
-        "<?xml version=\"1.0\" encoding=\"UTF-8\" ?>\n<x:xmpmeta xmlns:x=\"adobe:ns:meta/\">\n    <rdf:RDF xmlns:rdf=\"http://www.w3.org/1999/02/22-rdf-syntax-ns#\">\n        <rdf:Description rdf:about=\"\" xmlns:dc=\"http://purl.org/dc/elements/1.1/\" xmlns:xmp=\"http://ns.adobe.com/xap/1.0/\" xmlns:exif=\"http://ns.adobe.com/exif/1.0/\" xmlns:cdr=\"{METADATA_NS}\">\n            <dc:format>{PACKAGE_MEDIA_TYPE}</dc:format>\n            <cdr:CoreVersion>{}</cdr:CoreVersion>\n{}{info}        </rdf:Description>\n    </rdf:RDF>\n</x:xmpmeta>\n",
+        "<?xml version=\"1.0\" encoding=\"UTF-8\" ?>\n<x:xmpmeta xmlns:x=\"adobe:ns:meta/\">\n    <rdf:RDF xmlns:rdf=\"http://www.w3.org/1999/02/22-rdf-syntax-ns#\">\n        <rdf:Description rdf:about=\"\" xmlns:dc=\"http://purl.org/dc/elements/1.1/\" xmlns:xmp=\"http://ns.adobe.com/xap/1.0/\"{exif} xmlns:cdr=\"{METADATA_NS}\">\n            <dc:format>{PACKAGE_MEDIA_TYPE}</dc:format>\n            <cdr:CoreVersion>{}</cdr:CoreVersion>\n{}{info}        </rdf:Description>\n    </rdf:RDF>\n</x:xmpmeta>\n",
         u32::from(v.0) * 100,
         alt("dc:title", &doc.title)
     )
@@ -1586,24 +1592,40 @@ const DOC_PALETTE_XML: &str = "<?xml version=\"1.0\"?>\r\n<palette guid=\"3f8e2a
 /// a reader showed what it could not read as an object's own colour (the
 /// contents of a clip frame under the colour eyedropper) in CMYK (#3425).
 fn color_xml(doc: &Document) -> String {
-    let xml = match doc.metadata.primary_color_mode {
-        tracedraw_core::document::PrimaryColorMode::Rgb => {
-            COLOR_XML.replacen("<ColorModel>Cmyk<", "<ColorModel>Rgb<", 1)
-        }
-        tracedraw_core::document::PrimaryColorMode::Cmyk => COLOR_XML.to_string(),
-    };
-    match &doc.cmyk_profile {
-        Some(p) => xml.replacen(
-            "<ColorContext>",
-            &format!(
-                "<ColorContext><ColorProfile id=\"Cmyk\">{}</ColorProfile>",
+    let cmyk = doc
+        .cmyk_profile
+        .as_ref()
+        .map(|p| {
+            format!(
+                "<ColorProfile id=\"Cmyk\">{}</ColorProfile>",
                 xml_escape(&p.name)
+            )
+        })
+        .unwrap_or_default();
+    match doc.metadata.primary_color_mode {
+        // An RGB document names the profiles its colours are in, in the
+        // order files hold them: with the colour model alone, a program
+        // of version 20 was reported never to finish opening the file
+        // (#5456).
+        tracedraw_core::document::PrimaryColorMode::Rgb => COLOR_XML
+            .replacen("<ColorModel>Cmyk<", "<ColorModel>Rgb<", 1)
+            .replacen(
+                "<ColorContext>",
+                &format!(
+                    "<ColorContext><ColorProfile id=\"Rgb\">{RGB_PROFILE_NAME}</ColorProfile>{cmyk}<ColorProfile id=\"Grayscale\">{GRAY_PROFILE_NAME}</ColorProfile>"
+                ),
+                1,
             ),
-            1,
-        ),
-        None => xml,
+        tracedraw_core::document::PrimaryColorMode::Cmyk => {
+            COLOR_XML.replacen("<ColorContext>", &format!("<ColorContext>{cmyk}"), 1)
+        }
     }
 }
+
+/// The names files give the standard RGB profile and the usual grayscale
+/// one in `color/color.xml` (no profile member goes with them).
+const RGB_PROFILE_NAME: &str = "sRGB IEC61966-2.1";
+const GRAY_PROFILE_NAME: &str = "Dot Gain 15%";
 
 /// The member a CMYK profile is stored as: its name in lower-case letters
 /// and digits (`uswebcoatedswopv2.icc`).

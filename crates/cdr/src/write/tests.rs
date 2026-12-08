@@ -2436,6 +2436,59 @@ fn a_drawings_cmyk_profile_is_stored_and_named() {
     assert_eq!(back.cmyk_profile.map(|p| p.data.len()), Some(data.len()));
 }
 
+/// #5456: an RGB document names its RGB and grayscale profiles before
+/// the colour model, as files hold them; a CMYK one stays as it was. The
+/// metadata declares the notes' namespace only when there are notes.
+#[test]
+fn an_rgb_document_names_its_colour_profiles() {
+    use std::io::Read;
+    use tracedraw_core::document::PrimaryColorMode;
+    let member = |doc: &Document, name: &str| {
+        let bytes = document_to_cdr_version(doc, 20);
+        let mut z = zip::ZipArchive::new(std::io::Cursor::new(&bytes)).expect("zip");
+        let mut text = String::new();
+        z.by_name(name)
+            .expect("member")
+            .read_to_string(&mut text)
+            .expect("text");
+        text
+    };
+    let mut doc = doc_with(Vec::new());
+    doc.metadata.primary_color_mode = PrimaryColorMode::Rgb;
+    let color = member(&doc, "color/color.xml");
+    assert!(
+        color.starts_with(
+            "<Color><ColorContext><ColorProfile id=\"Rgb\">sRGB IEC61966-2.1</ColorProfile>\
+             <ColorProfile id=\"Grayscale\">Dot Gain 15%</ColorProfile><ColorModel>Rgb</ColorModel>"
+        ),
+        "{color}"
+    );
+    // A CMYK profile the drawing carries sits between the two.
+    let data =
+        tracedraw_core::icc::test_profiles::Builder::new(b"prtr", b"CMYK", b"Lab ", 2).build();
+    doc.cmyk_profile = Some(tracedraw_core::DocumentProfile::new("Press", data));
+    let color = member(&doc, "color/color.xml");
+    assert!(
+        color.contains(
+            "</ColorProfile><ColorProfile id=\"Cmyk\">Press</ColorProfile>\
+             <ColorProfile id=\"Grayscale\">"
+        ),
+        "{color}"
+    );
+    doc.cmyk_profile = None;
+    doc.metadata.primary_color_mode = PrimaryColorMode::Cmyk;
+    let color = member(&doc, "color/color.xml");
+    assert!(color.starts_with("<Color><ColorContext><ColorModel>Cmyk<"), "{color}");
+    // The metadata's namespaces.
+    let meta = member(&doc, "META-INF/metadata.xml");
+    assert!(!meta.contains("xmlns:exif"), "{meta}");
+    doc.metadata.notes = "proof two".to_string();
+    let meta = member(&doc, "META-INF/metadata.xml");
+    assert!(meta.contains("xmlns:exif=\"http://ns.adobe.com/exif/1.0/\""), "{meta}");
+    let (back, _) = crate::open_bytes(&document_to_cdr_version(&doc, 20), "back").expect("reads");
+    assert_eq!(back.metadata.notes, "proof two");
+}
+
 /// #3425: an RGB document is saved as one (`ColorModel` Rgb in
 /// `color/color.xml`), a CMYK one as CMYK, and the mode comes back; the
 /// RGB colour of an object inside a clip frame stays RGB.
