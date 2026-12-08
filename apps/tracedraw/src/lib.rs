@@ -1389,6 +1389,9 @@ impl eframe::App for Shell {
         #[cfg(not(target_arch = "wasm32"))]
         hang_watch::poll(app);
         frame_mark("before the interface");
+        // File dialogs opened in this frame belong to the main window
+        // (#5539).
+        files::set_dialog_parent(_frame);
         ui::root(app, ui);
         // Another program's window docked as a panel follows it.
         external_panel::sync(app, ui.ctx(), _frame);

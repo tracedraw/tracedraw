@@ -14399,6 +14399,37 @@ fn export_test_dir(name: &str) -> std::path::PathBuf {
     dir
 }
 
+/// #5539: Ctrl+E while the export's Save dialog or its options are open
+/// opens no second one.
+#[test]
+fn ctrl_e_again_opens_no_second_export() {
+    use crate::files::test_save;
+    use crate::ui::dialogs::Dialog;
+    let (ctx, mut app, _) = setup();
+    let dir = export_test_dir("once");
+    test_save::asked();
+    test_save::answer(Some(dir.join("once.png")));
+    let ctrl_e = |ctx: &egui::Context, app: &mut App| {
+        frame(
+            ctx,
+            app,
+            vec![key(egui::Key::E, Modifiers::COMMAND)],
+            Modifiers::COMMAND,
+        )
+    };
+    ctrl_e(&ctx, &mut app);
+    assert!(crate::files::native_dialog_open());
+    ctrl_e(&ctx, &mut app);
+    crate::files::test_save::finish(&mut app);
+    assert_eq!(test_save::asked().len(), 1, "one Save dialog");
+    assert!(matches!(app.dialog, Dialog::Export(_)));
+    // The options open: Ctrl+E asks for no file again.
+    app.export();
+    crate::files::test_save::finish(&mut app);
+    assert!(test_save::asked().is_empty());
+    assert!(matches!(app.dialog, Dialog::Export(_)));
+}
+
 /// File > Export (Ctrl+E) asks for the file first, every format offered
 /// with the last one first, then shows the options of the format the
 /// name chose, titled with the file; choosing another format there
