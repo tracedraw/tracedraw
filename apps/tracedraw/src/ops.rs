@@ -1161,7 +1161,13 @@ impl App {
     /// lines, each part keeping its own look. The top left one keeps its
     /// place and id; false (nothing done) for other
     /// selections. Breaking the text apart gives its lines back.
+    ///
+    /// With Options > Edit "Combine keeps texts as text" on (#5574),
+    /// texts sized apart (one scaled bigger than the other) and texts
+    /// with the same effects combine as text too: each part's letters
+    /// take its scale into their size.
     fn combine_texts(&mut self, ids: &[tracedraw_core::ShapeId]) -> bool {
+        let loose = self.settings.combine_text_loose;
         let doc = self.doc();
         #[allow(clippy::type_complexity)]
         let mut parts: Vec<(
@@ -1187,8 +1193,14 @@ impl App {
             else {
                 return false;
             };
-            if spans.is_empty() || !s.effects.is_empty() {
+            if spans.is_empty() {
                 return false;
+            }
+            if !s.effects.is_empty() {
+                let same = loose && first.as_ref().is_none_or(|f| f.effects == s.effects);
+                if !same {
+                    return false;
+                }
             }
             let Ok((here, _)) = doc.locate(*id) else {
                 return false;
@@ -1196,6 +1208,7 @@ impl App {
             // Each text's place in the first one's own space: texts moved
             // apart (lines pasted from another program, each placed by its
             // own move, #5002) combine as well as texts typed in place.
+            let mut scale = 1.0;
             let origin = match (&first, parent) {
                 (None, _) => {
                     first = Some(s.clone());
@@ -1204,20 +1217,33 @@ impl App {
                 }
                 (Some(f), Some(p)) => {
                     let (a, b) = (f.transform.as_coeffs(), s.transform.as_coeffs());
-                    if p != here
-                        || !a[..4]
-                            .iter()
-                            .zip(&b[..4])
-                            .all(|(a, b)| (a - b).abs() < 1e-9)
-                    {
+                    if p != here {
                         return false;
+                    }
+                    if !a[..4]
+                        .iter()
+                        .zip(&b[..4])
+                        .all(|(a, b)| (a - b).abs() < 1e-9)
+                    {
+                        match loose.then(|| text_scale_ratio(&a, &b)).flatten() {
+                            Some(k) => scale = k,
+                            None => return false,
+                        }
                     }
                     f.transform.inverse() * s.transform * *own_origin
                 }
                 _ => return false,
             };
+            let spans: Vec<tracedraw_core::document::TextSpan> = spans
+                .iter()
+                .cloned()
+                .map(|mut t| {
+                    t.size_pt *= scale;
+                    t
+                })
+                .collect();
             let size = spans.iter().map(|t| t.size_pt).fold(0.0, f64::max) * 25.4 / 72.0;
-            parts.push((*id, spans.clone(), origin, size, *own_origin));
+            parts.push((*id, spans, origin, size, *own_origin));
         }
         if parts.len() < 2 {
             return false;
@@ -5058,4 +5084,22 @@ pub(crate) fn open_curve(s: &Shape) -> bool {
     }
     check(start, last);
     !ends_meet
+}
+
+/// How many times bigger a text turned by `b` is than one turned by `a`
+/// (#5574): `Some(k)` when `b`'s turn is `a`'s scaled evenly by `k` (the
+/// same rotation and slant, sized apart), so its letters can take `k`
+/// into their size; `None` otherwise.
+pub(crate) fn text_scale_ratio(a: &[f64; 6], b: &[f64; 6]) -> Option<f64> {
+    let na = a[..4].iter().map(|v| v * v).sum::<f64>().sqrt();
+    let nb = b[..4].iter().map(|v| v * v).sum::<f64>().sqrt();
+    if !(na > 1e-12 && nb > 1e-12) {
+        return None;
+    }
+    let k = nb / na;
+    let even = a[..4]
+        .iter()
+        .zip(&b[..4])
+        .all(|(a, b)| (a * k - b).abs() < 1e-6 * nb.max(1.0));
+    (even && k.is_finite() && k > 0.0).then_some(k)
 }

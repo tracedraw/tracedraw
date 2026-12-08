@@ -1231,6 +1231,10 @@ pub struct Settings {
     /// Off at first.
     #[serde(default)]
     pub table_style_many: bool,
+    /// Options > Edit: Combine keeps texts as text also when they are
+    /// sized apart or carry the same effects (#5574). Off at first.
+    #[serde(default)]
+    pub combine_text_loose: bool,
     /// Options > Curves: the width shape new lines take (#5521); None
     /// (the default) keeps the even outline.
     #[serde(default)]
@@ -3530,6 +3534,7 @@ impl Default for Settings {
             butt_shapes: false,
             watch_fonts: false,
             table_style_many: false,
+            combine_text_loose: false,
             line_profile: crate::line_profile::LineProfile::None,
             line_profile_scale_mm: default_line_profile_scale(),
             magnific: Default::default(),

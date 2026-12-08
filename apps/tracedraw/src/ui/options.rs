@@ -2090,6 +2090,14 @@ fn edit_page(app: &mut App, ui: &mut Ui) {
         "options.table_style_many_tip",
     ));
     ui.checkbox(
+        &mut app.settings.combine_text_loose,
+        tr("options.combine_text_loose"),
+    )
+    .rich_tip(crate::ui::tips::pair(
+        "options.combine_text_loose",
+        "options.combine_text_loose_tip",
+    ));
+    ui.checkbox(
         &mut app.settings.copy_area_selection,
         tr("options.copy_area_selection"),
     )
