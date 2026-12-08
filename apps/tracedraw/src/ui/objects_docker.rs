@@ -311,13 +311,39 @@ fn effects_tip(s: &Shape) -> String {
         }
         tip.push('\n');
     }
+    for e in bitmap_effects_of(s) {
+        tip.push_str(&tr(&format!("fx.{}", e.id)));
+        if !e.visible {
+            tip.push_str(&format!(" ({})", tr("docker.effect_off")));
+        }
+        tip.push('\n');
+    }
     tip.push_str(&tr("docker.effects_toggle"));
     tip
 }
 
+/// The bitmap effects of `s`: a picture's own, or those a vector object
+/// is drawn with.
+fn bitmap_effects_of(s: &Shape) -> &[tracedraw_core::document::BitmapEffect] {
+    match &s.kind {
+        ShapeKind::Bitmap { fx: Some(st), .. } => &st.effects,
+        _ => s.raster_fx.as_ref().map_or(&[], |r| &r.effects[..]),
+    }
+}
+
+/// Whether an object's row shows the "fx" mark: it has effects, live ones
+/// or bitmap effects (#4680), and whether any of them is drawn.
+fn fx_mark(s: &Shape) -> Option<bool> {
+    let bitmap = bitmap_effects_of(s);
+    (!s.effects.is_empty() || !s.parked_effects.is_empty() || !bitmap.is_empty())
+        .then(|| !s.effects.is_empty() || bitmap.iter().any(|e| e.visible))
+}
+
 /// Switch all the effects of `id` on or off, keeping them in its effect
-/// stack (each at its place) so they come back as they were; with `id`
-/// among several selected objects, theirs too, in one undo step (#4680).
+/// stack (each at its place) so they come back as they were, its bitmap
+/// effects too (each shown or hidden, as the Properties docker does);
+/// with `id` among several selected objects, theirs too, in one undo
+/// step (#4680).
 pub(crate) fn set_object_effects_on(app: &mut App, id: ShapeId, on: bool) {
     let ids = if app.selection.len() > 1 && app.selection.contains(&id) {
         app.selection.clone()
@@ -326,6 +352,18 @@ pub(crate) fn set_object_effects_on(app: &mut App, id: ShapeId, on: bool) {
     };
     let mut cmds = Vec::new();
     for sid in ids {
+        let Some(shape) = app.doc().find_shape(sid) else {
+            continue;
+        };
+        if bitmap_effects_of(shape).iter().any(|e| e.visible != on) {
+            if let Some(c) = app.bitmap_fx_command(sid, |list| {
+                for e in list {
+                    e.visible = on;
+                }
+            }) {
+                cmds.push(c);
+            }
+        }
         let Some(shape) = app.doc().find_shape(sid) else {
             continue;
         };
@@ -2723,8 +2761,10 @@ fn object_row(
     } else {
         Tokens::text_dim()
     };
-    // An object with effects has an "fx" mark before its eye (#4680).
-    let has_fx = !s.effects.is_empty() || !s.parked_effects.is_empty();
+    // An object with effects has an "fx" mark before its eye (#4680),
+    // bitmap effects included.
+    let fx = fx_mark(s);
+    let has_fx = fx.is_some();
     // The name stops short of the eye and padlock (and the fx mark).
     let end = if has_fx { 70.0 } else { 48.0 };
     let name_room = Rect::from_min_max(rect.min, Pos2::new(rect.right() - end, rect.max.y));
@@ -2752,8 +2792,7 @@ fn object_row(
     if e.rich_tip(tr("docker.show_hide")).clicked() {
         act.object_visible = Some((s.id, !s.visible));
     }
-    if has_fx {
-        let on = !s.effects.is_empty();
+    if let Some(on) = fx {
         let (fr, f) = hot(ui, rect, eye_x - 22.0, 20.0, base.with("fx"));
         paint_fx(ui, fr, on);
         let f = f.rich_tip_with(|| effects_tip(s));
@@ -5392,6 +5431,35 @@ pub(crate) mod tests {
         // No row clicked before: Shift selects the one row.
         select_row(&mut app, rows[4], &rows, None, true, false);
         assert_eq!(app.selection, vec![rows[4]]);
+    }
+
+    /// #4680: the "fx" mark also shows on an object with bitmap effects,
+    /// and switches them off (hidden, kept in its list) and back on, with
+    /// its live effects.
+    #[test]
+    fn the_fx_mark_switches_bitmap_effects_too() {
+        use tracedraw_core::document::BitmapEffect;
+        let mut app = App::headless();
+        let a = app.new_shape(rect_kind()).expect("shape");
+        assert_eq!(fx_mark(app.doc().find_shape(a).unwrap()), None);
+        app.select(vec![a]);
+        app.add_bitmap_effect(BitmapEffect {
+            id: "gaussian_blur".into(),
+            params: Default::default(),
+            visible: true,
+        });
+        let s = app.doc().find_shape(a).unwrap();
+        assert_eq!(bitmap_effects_of(s).len(), 1, "a bitmap effect");
+        assert_eq!(fx_mark(s), Some(true), "the mark shows it drawn");
+        assert!(effects_tip(s).contains(&tr("fx.gaussian_blur")));
+        set_object_effects_on(&mut app, a, false);
+        let s = app.doc().find_shape(a).unwrap();
+        assert_eq!(bitmap_effects_of(s).len(), 1, "kept in the list");
+        assert!(!bitmap_effects_of(s)[0].visible, "hidden");
+        assert_eq!(fx_mark(s), Some(false), "the mark shows it off");
+        set_object_effects_on(&mut app, a, true);
+        let s = app.doc().find_shape(a).unwrap();
+        assert!(bitmap_effects_of(s)[0].visible, "shown again");
     }
 
     /// #4680: the "fx" mark of an object row switches its effects off and

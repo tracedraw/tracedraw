@@ -10226,9 +10226,10 @@ impl App {
 
     /// Mirror the selection by `t` (a reflection, left to right when
     /// `horizontal`) when it holds texts fitted to a path: those mirror
-    /// their path, not their letters, so they still read (#3255), also
-    /// when a handle is dragged across to mirror (#4588); the rest mirrors
-    /// as usual, one step. False, doing nothing, without such texts.
+    /// their path, not their letters, so they still read (#3255); the
+    /// rest mirrors as usual, one step. False, doing nothing, without such
+    /// texts. (A handle dragged across flips the letters instead, see
+    /// `mirror_with_fitted_letters`, #4588.)
     pub(crate) fn mirror_with_fitted_texts(&mut self, t: Affine, horizontal: bool) -> bool {
         let (cmds, texts) = self.mirror_fitted_texts(t, horizontal);
         if texts.is_empty() {

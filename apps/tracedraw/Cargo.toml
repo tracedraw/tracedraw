@@ -49,6 +49,7 @@ qrcode-generator = { version = "6.1", default-features = false, features = ["rmq
 csv = "1"
 eframe.workspace = true
 egui.workspace = true
+color_quant = "1.1"
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "bmp", "gif", "ico", "webp", "tiff"] }
 # Reading CMYK TIFF files with their inks (Edit Bitmap, #1834); the same
 # version the image crate reads TIFF with.

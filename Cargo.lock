@@ -4489,6 +4489,7 @@ dependencies = [
  "arboard",
  "base64 0.22.1",
  "boa_engine",
+ "color_quant",
  "csv",
  "datamatrix",
  "eframe",

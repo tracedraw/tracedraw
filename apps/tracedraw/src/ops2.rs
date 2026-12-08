@@ -9402,6 +9402,15 @@ mod tests {
 
     use kurbo::ParamCurve as _;
 
+    /// The path a fitted text follows, in page space.
+    fn fitted_on_page(app: &App, id: ShapeId) -> tracedraw_core::geometry::BezPath {
+        let (_, s) = app.doc().shape(id).expect("text");
+        let ShapeKind::Text { origin, .. } = &s.kind else {
+            panic!("a text");
+        };
+        s.transform * Affine::translate(origin.to_vec2()) * fitted(app, id).path
+    }
+
     fn fitted(app: &App, id: ShapeId) -> tracedraw_core::TextOnPath {
         app.doc()
             .shape(id)
@@ -9537,10 +9546,12 @@ mod tests {
     }
 
     /// A handle dragged across to mirror (Ctrl, or Ctrl+Shift about the
-    /// middle) mirrors a text fitted to a path as the Mirror buttons do:
-    /// its path mirrored, its letters still reading, in one step (#4588).
+    /// middle) flips the letters of a text fitted to a path, which stays on
+    /// its path, and mirrored back it is where it was (#4588: it moved its
+    /// own copy of the path away from the circle, its letters unflipped,
+    /// and mirrored back it no longer sat as before).
     #[test]
-    fn mirroring_by_a_handle_drag_keeps_a_fitted_text_readable() {
+    fn mirroring_by_a_handle_drag_flips_a_fitted_text_on_its_path() {
         tracedraw_text::install();
         let setup = || {
             let mut app = App::headless();
@@ -9556,26 +9567,75 @@ mod tests {
             let t = app.selection[0];
             app.selection = vec![t, e];
             app.begin_fit_text_to_path();
-            app.selection = vec![e, t];
-            (app, t)
+            (app, t, e)
         };
-        for horizontal in [false, true] {
-            let (mut by_button, t) = setup();
-            by_button.mirror(horizontal);
-            let (mut by_drag, _) = setup();
-            let before = fitted(&by_drag, t);
-            let c = by_drag.selection_bounds().expect("bounds").center();
+        let drag = |app: &mut App, horizontal: bool| {
+            let c = app.selection_bounds().expect("bounds").center();
             let (sx, sy) = if horizontal { (-1.0, 1.0) } else { (1.0, -1.0) };
             let m = Affine::translate(c.to_vec2())
                 * Affine::scale_non_uniform(sx, sy)
                 * Affine::translate(-c.to_vec2());
-            by_drag.finish_transform(m);
-            assert_eq!(by_drag.engine.undo_label(), Some("Mirror"));
-            let after = fitted(&by_drag, t);
-            assert_eq!(after.mirrors(), before.mirrors(), "letters not flipped");
-            assert_eq!(after.path, fitted(&by_button, t).path);
-            let text = by_drag.doc().shape(t).expect("text").1.clone();
+            app.finish_transform(m);
+            assert_eq!(app.engine.undo_label(), Some("Mirror"));
+        };
+        for horizontal in [false, true] {
+            // The text alone: the circle stays, the text mirrors along it.
+            let (mut app, t, e) = setup();
+            let circle = app.doc().shape(e).expect("circle").1.clone();
+            app.selection = vec![t];
+            let before = fitted(&app, t);
+            let on_page = fitted_on_page(&app, t);
+            let box_before = app.doc().shape(t).expect("text").1.bounds();
+            drag(&mut app, horizontal);
+            let after = fitted(&app, t);
+            let (h, v) = before.mirrors();
+            let want = if horizontal { (!h, v) } else { (h, !v) };
+            assert_eq!(after.mirrors(), want, "letters flipped");
+            let now = fitted_on_page(&app, t).bounding_box();
+            let was = on_page.bounding_box();
+            assert!(
+                (now.x0 - was.x0).abs() < 1e-6
+                    && (now.y0 - was.y0).abs() < 1e-6
+                    && (now.x1 - was.x1).abs() < 1e-6
+                    && (now.y1 - was.y1).abs() < 1e-6,
+                "still on the circle: {now:?} {was:?}"
+            );
+            assert_eq!(app.doc().shape(e).expect("circle").1, &circle);
+            drag(&mut app, horizontal);
+            assert_eq!(fitted(&app, t).mirrors(), before.mirrors());
+            assert!((fitted(&app, t).offset - before.offset).abs() < 1e-9);
+            let back = app.doc().shape(t).expect("text").1.bounds();
+            for (a, b) in [
+                (back.x0, box_before.x0),
+                (back.y0, box_before.y0),
+                (back.x1, box_before.x1),
+                (back.y1, box_before.y1),
+            ] {
+                assert!((a - b).abs() < 0.05, "back where it was: {back:?} {box_before:?}");
+            }
+
+            // The text with its circle: both mirror, the letters flipped
+            // to the circle's other side.
+            let (mut app, t, e) = setup();
+            app.selection = vec![e, t];
+            let before = fitted(&app, t);
+            let box_before = app.doc().shape(t).expect("text").1.bounds();
+            drag(&mut app, horizontal);
+            let (h, v) = before.mirrors();
+            assert_eq!(fitted(&app, t).mirrors(), (h, !v), "letters flipped");
+            let text = app.doc().shape(t).expect("text").1.clone();
             assert!(text.transform.determinant() > 0.0, "{:?}", text.transform);
+            drag(&mut app, horizontal);
+            let back = app.doc().shape(t).expect("text").1.bounds();
+            assert_eq!(fitted(&app, t).mirrors(), before.mirrors());
+            for (a, b) in [
+                (back.x0, box_before.x0),
+                (back.y0, box_before.y0),
+                (back.x1, box_before.x1),
+                (back.y1, box_before.y1),
+            ] {
+                assert!((a - b).abs() < 0.05, "{back:?} {box_before:?}");
+            }
         }
     }
 
@@ -10580,6 +10640,68 @@ mod tests {
             .max()
             .unwrap_or(0);
         assert!(edge <= 2, "the picture's edge is clear, at most {edge}");
+    }
+
+    #[test]
+    fn convert_to_bitmap_to_indexed_keeps_the_gaussian_blur() {
+        // #5036: converted to an Indexed bitmap with a see-through
+        // background, a blurred rectangle came out with hard, straight
+        // edges: its soft levels were cut at half.
+        let mut app = App::headless();
+        for id in app.selectable_ids() {
+            app.select(vec![id]);
+            app.delete_selection();
+        }
+        let r = app
+            .new_shape(ShapeKind::Rect {
+                rect: kurbo::Rect::new(0.0, 0.0, 40.0, 30.0),
+                radius: 0.0,
+                corners: None,
+            })
+            .expect("rect");
+        app.run(Command::SetFill {
+            shapes: vec![r],
+            fill: Fill::Solid(Color::rgb8(220, 0, 30)),
+        });
+        app.run(Command::SetStroke {
+            shapes: vec![r],
+            stroke: None,
+        });
+        app.run(Command::SetEffects {
+            shape: r,
+            effects: vec![tracedraw_core::live::Effect::GaussianBlur {
+                radius: 3.0,
+                pins: Vec::new(),
+            }],
+        });
+        app.select(vec![r]);
+        app.convert_to_bitmap_with(&crate::bitmap_modes::ConvertOptions {
+            dpi: 100.0,
+            mode: crate::bitmap_modes::ConvertMode::Paletted,
+            ..Default::default()
+        });
+        let s = app.doc().find_shape(app.selection[0]).expect("picture");
+        let ShapeKind::Bitmap {
+            width_px,
+            height_px,
+            png,
+            ..
+        } = &s.kind
+        else {
+            panic!("a bitmap");
+        };
+        assert!(crate::bitmap_fx::png_is_paletted(png), "indexed");
+        let img = crate::bitmap_fx::decode(png).expect("png");
+        let y = height_px / 2;
+        let row: Vec<u8> = (0..*width_px).map(|x| img.get_pixel(x, y)[3]).collect();
+        let levels: std::collections::BTreeSet<u8> = row.iter().copied().collect();
+        assert!(levels.len() > 16, "the blur fades in many steps: {levels:?}");
+        let step = row
+            .windows(2)
+            .map(|w| (i32::from(w[0]) - i32::from(w[1])).abs())
+            .max()
+            .unwrap_or(0);
+        assert!(step <= 24, "no hard edge, the largest step {step}");
     }
 
     #[test]

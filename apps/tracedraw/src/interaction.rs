@@ -1935,13 +1935,13 @@ impl App {
             return;
         }
         // A handle dragged across mirrors (with Ctrl, Ctrl+Shift about the
-        // middle): texts fitted to a path mirror as with the Mirror
-        // buttons, staying on their path and readable (#4588).
+        // middle): texts fitted to a path flip their letters and stay on
+        // their path, and mirrored back they are where they were (#4588).
         let c = t.as_coeffs();
         if t.determinant() < 0.0
             && c[1].abs() < 1e-9
             && c[2].abs() < 1e-9
-            && self.mirror_with_fitted_texts(t, c[0] < 0.0)
+            && self.mirror_with_fitted_letters(t, c[0] < 0.0)
         {
             return;
         }
