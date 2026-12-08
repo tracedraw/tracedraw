@@ -6,6 +6,13 @@ full, row-by-row status.
 
 ## Unreleased
 
+- Number boxes: turning the wheel to scroll a docker, a dialog or a bar no longer changes the number box that comes under the pointer on the way; the wheel changes a box only when the turn starts over it (after a rest, a move of the pointer or a click) (#5604, #5605).
+- Text and number boxes on the bars: a right click opens the box's own menu, which now starts with Undo, then Cut, Copy, Paste, Select All and Delete; the bar's menu opened over it instead (#5611).
+- Text tool: the caret blinks while it rests and shows at once when it moves, in artistic and paragraph text and in table cells (#5616).
+- Text: with characters selected, the property bar shows the font, size and style of the first selected character, whichever way they were selected; selected from right to left it showed the character before the selection, and a size set then put that character's font on the selection too (#5606).
+- Paste: objects pasted in the drawing they were copied from go to the top of their own layer, not all to the topmost layer; a layer made active in the Objects docker after the copy still takes them (#5622).
+- A graphics card lost while TraceDraw runs (its driver restarted or stopped answering) no longer closes the program with "Failed to create staging buffer for index data": the drawings with unsaved changes are backed up and TraceDraw starts again and offers them (#5610).
+- Clip frames: a copy of an object picked inside a frame (Duplicate, the + key, a drag let go as a copy) stays among the frame's contents instead of landing outside the frame (#5612).
 - Text on a path: Mirror Horizontally or Vertically with only the text selected keeps it on the circle or other object it follows, moving it to the other side of it, instead of mirroring its path about the text and leaving the object (#5595).
 - Scripts docker: the output is one text, so Ctrl+A or a drag selects all of a long output and Ctrl+C copies it, and it grows with the docker instead of stopping at a few lines (#5599).
 - .cdr: superscript and subscript text, strikeouts and underlines drawn double or on words only now open as they were made, so lines no longer wrap early and the last line stays inside its frame (#5579).
