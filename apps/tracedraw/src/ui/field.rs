@@ -1001,6 +1001,7 @@ pub fn take_wheel(ui: &Ui) {
 /// it scrolls nothing. A new turn of the wheel ends the hold (a field
 /// under the pointer takes that one again).
 pub fn hold_taken_wheel(ctx: &egui::Context) {
+    note_wheel_run(ctx);
     let id = wheel_taken_id();
     if !ctx.data(|d| d.get_temp::<bool>(id)).unwrap_or(false) {
         return;
@@ -1019,6 +1020,88 @@ pub fn hold_taken_wheel(ctx: &egui::Context) {
         return;
     }
     ctx.input_mut(|i| i.smooth_scroll_delta = egui::Vec2::ZERO);
+}
+
+/// Turns of the wheel closer together than this, with the pointer kept
+/// still, are one run of the wheel, seconds.
+const WHEEL_RUN_GAP: f64 = 1.0;
+
+/// The run of the wheel going on: when and where it last turned, the
+/// widget that steps with it (none while it scrolls what is around) and
+/// the frame in which a widget may still take it (the run's first).
+#[derive(Clone, Copy, Default)]
+struct WheelRun {
+    last: f64,
+    at: Option<egui::Pos2>,
+    owner: Option<egui::Id>,
+    open: Option<f64>,
+    seen: f64,
+}
+
+fn wheel_run_id() -> egui::Id {
+    egui::Id::new("field_wheel_run")
+}
+
+/// Follows the runs of the wheel (called at the start of every frame by
+/// [`hold_taken_wheel`]): a turn after a second of rest, or with the
+/// pointer moved or a button pressed, starts a run that the widget under
+/// the pointer may take;
+/// a run that began scrolling a window or panel goes on scrolling it. A
+/// number field, list or slider that slid under the still pointer while
+/// its window scrolled took the wheel and changed its value (#5604).
+fn note_wheel_run(ctx: &egui::Context) {
+    let (turned, pressed, now, at) = ctx.input(|i| {
+        (
+            i.raw
+                .events
+                .iter()
+                .any(|e| matches!(e, egui::Event::MouseWheel { .. })),
+            i.pointer.any_pressed(),
+            i.time,
+            i.pointer.latest_pos(),
+        )
+    });
+    let mut run = ctx
+        .data(|d| d.get_temp::<WheelRun>(wheel_run_id()))
+        .unwrap_or_default();
+    run.seen = now;
+    run.open = None;
+    // A click ends the run: the next turn is for what was clicked.
+    if pressed {
+        run.last = f64::NEG_INFINITY;
+    }
+    if turned {
+        let moved = match (run.at, at) {
+            (Some(a), Some(b)) => a.distance(b) > 3.0,
+            (a, b) => a.is_some() != b.is_some(),
+        };
+        if now - run.last > WHEEL_RUN_GAP || moved {
+            run.owner = None;
+            run.open = Some(now);
+        }
+        run.last = now;
+        run.at = at;
+    }
+    ctx.data_mut(|d| d.insert_temp(wheel_run_id(), run));
+}
+
+/// Whether the widget `id` under the pointer steps with this frame's turn
+/// of the wheel: it took this run of the wheel, or the run starts now
+/// ([`note_wheel_run`]). Where the runs are not followed, it does.
+fn wheel_is_for(ui: &Ui, id: egui::Id) -> bool {
+    let now = ui.input(|i| i.time);
+    let Some(mut run) = ui.data(|d| d.get_temp::<WheelRun>(wheel_run_id())) else {
+        return true;
+    };
+    if run.seen != now || run.owner == Some(id) {
+        return true;
+    }
+    if run.owner.is_none() && run.open == Some(now) {
+        run.owner = Some(id);
+        ui.data_mut(|d| d.insert_temp(wheel_run_id(), run));
+        return true;
+    }
+    false
 }
 
 thread_local! {
@@ -1080,7 +1163,7 @@ pub fn wheel_steps_with(
             })
             .collect()
     });
-    if notches.is_empty() {
+    if notches.is_empty() || !wheel_is_for(ui, acc_id) {
         return None;
     }
     take_wheel(ui);
@@ -1480,6 +1563,58 @@ mod tests {
         set_web_wheel(false);
         assert_eq!(run(vec![turn(Point, 30.0)]), Some(0));
         assert_eq!(run(vec![turn(Point, 30.0)]), Some(1));
+    }
+
+    /// #5604: a field that comes under the still pointer while the wheel
+    /// scrolls its window takes nothing of that run of the wheel; after a
+    /// second of rest, or once the pointer moves, the wheel is the
+    /// field's, and stays its own for the run.
+    #[test]
+    fn a_field_scrolled_under_the_pointer_leaves_the_wheel_to_the_window() {
+        let ctx = crate::theme::ui_context();
+        let id = egui::Id::new("scrolled_under_test");
+        let clock = std::cell::Cell::new(0.0f64);
+        // A frame `dt` seconds on: the wheel turned or not, the pointer at
+        // `x`, the field under it or not; what the field got.
+        let run = |dt: f64, turned: bool, x: f32, over: bool| -> Option<i32> {
+            clock.set(clock.get() + dt);
+            let mut events = vec![egui::Event::PointerMoved(egui::pos2(x, 50.0))];
+            if turned {
+                events.push(egui::Event::MouseWheel {
+                    unit: egui::MouseWheelUnit::Line,
+                    delta: egui::vec2(0.0, -1.0),
+                    phase: egui::TouchPhase::Move,
+                    modifiers: egui::Modifiers::NONE,
+                });
+            }
+            let input = egui::RawInput {
+                events,
+                time: Some(clock.get()),
+                ..Default::default()
+            };
+            let mut steps = None;
+            let mut out = ctx.run_ui(input, |ui| {
+                hold_taken_wheel(ui.ctx());
+                if over {
+                    steps = wheel_steps(ui, id);
+                }
+            });
+            out.textures_delta.clear();
+            steps
+        };
+        run(2.0, false, 100.0, false);
+        // The window scrolls; the field arrives under the pointer.
+        assert_eq!(run(0.1, true, 100.0, false), None);
+        assert_eq!(run(0.1, true, 100.0, true), None);
+        assert_eq!(run(0.6, true, 100.0, true), None);
+        assert_eq!(run(0.9, true, 100.0, true), None);
+        // A rest: the wheel is the field's, for the whole run.
+        assert_eq!(run(1.2, true, 100.0, true), Some(-1));
+        assert_eq!(run(0.1, true, 100.0, true), Some(-1));
+        // Scrolling again elsewhere, then the pointer put on the field.
+        assert_eq!(run(0.1, true, 300.0, false), None);
+        assert_eq!(run(0.1, true, 300.0, true), None);
+        assert_eq!(run(0.1, true, 320.0, true), Some(-1));
     }
 
     /// The wheel over a number field in a bar longer than its window (the
