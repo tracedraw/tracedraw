@@ -13896,3 +13896,5 @@ docker.butt_right = "Set the others against the right side of the last selected 
 docker.butt_above = "Set the others above the last selected object"
 docker.butt_below = "Set the others below the last selected object"
 docker.butt_hint = "Select two or more objects; the last selected one stays put."
+options.pan_prefetch = "Draw ahead when panning"
+options.pan_prefetch_tip = "Needs Reuse pixels when panning. Once a pan's visible edge is shown, a thin strip on the side the view moves towards is drawn in the background, so the next step of the pan shows its edge sooner. A step back, a zoom or an edit drops the strip."

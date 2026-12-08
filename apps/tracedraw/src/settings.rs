@@ -1274,6 +1274,12 @@ pub struct Settings {
     /// whole window again.
     #[serde(default)]
     pub pan_reuse: bool,
+    /// Options > Tools > Zoom/Pan > Draw ahead when panning (#5459): off
+    /// at first. With Reuse pixels when panning on, once a pan's visible
+    /// edge is shown, a thin strip on the side the view moves towards is
+    /// drawn on a thread for the next step of the pan.
+    #[serde(default)]
+    pub pan_prefetch: bool,
     /// Options > Tools > Zoom/Pan > Sharpen pictures shown smaller
     /// (#4923): off at first. On, a picture drawn much smaller than its
     /// pixels is lightly sharpened on screen, so small print and fine
@@ -3498,6 +3504,7 @@ impl Default for Settings {
             same_view_on_every_page: true,
             light_zoom: false,
             pan_reuse: false,
+            pan_prefetch: false,
             sharpen_reduced: false,
             tiny_text_strips: false,
             quick_curves: false,

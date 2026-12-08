@@ -5802,6 +5802,15 @@ fn zoom_pan_page(app: &mut App, ui: &mut Ui) {
             "options.pan_reuse",
             "options.pan_reuse_tip",
         ));
+    // Strips drawn ahead of a pan on a thread (#5459); needs the above.
+    ui.add_enabled(
+        app.settings.pan_reuse,
+        egui::Checkbox::new(&mut app.settings.pan_prefetch, tr("options.pan_prefetch")),
+    )
+    .rich_tip(crate::ui::tips::pair(
+        "options.pan_prefetch",
+        "options.pan_prefetch_tip",
+    ));
     // Small print in pictures shown smaller kept legible (#4923).
     ui.checkbox(&mut app.settings.sharpen_reduced, tr("options.sharpen_reduced"))
         .rich_tip(crate::ui::tips::pair(

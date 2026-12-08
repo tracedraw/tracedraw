@@ -135,6 +135,106 @@ impl Drop for Job {
     }
 }
 
+/// Strips drawn ahead of a pan on a thread (#5459): beside the picture
+/// of `key`, on the side the view moves towards, in that picture's pixels
+/// (`origin` its view's origin). Kept in memory only, never sent to the
+/// graphics card; a later pan at the same zoom of the same drawing takes
+/// its edge from them instead of drawing it.
+#[cfg(not(target_arch = "wasm32"))]
+struct PanAhead {
+    key: Key,
+    origin: (f64, f64),
+    /// The direction of the pan it was drawn for, as the drawing moved
+    /// (right and down positive).
+    dir: (i64, i64),
+    /// The strips asked for: `(x, y, width, height)` in the picture's
+    /// pixels, outside it.
+    parts: Vec<(i64, i64, u32, u32)>,
+    cancel: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    rx: Option<std::sync::mpsc::Receiver<Option<Vec<ColorImage>>>>,
+    /// The strips once drawn, in the order of `parts`.
+    images: Option<Vec<ColorImage>>,
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl Drop for PanAhead {
+    fn drop(&mut self) {
+        self.cancel.store(true, std::sync::atomic::Ordering::Relaxed);
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl PanAhead {
+    /// Takes the strips when the thread has finished them; never waits.
+    fn poll(&mut self) {
+        if let Some(rx) = &self.rx {
+            match rx.try_recv() {
+                Ok(images) => {
+                    self.images = images;
+                    self.rx = None;
+                }
+                Err(std::sync::mpsc::TryRecvError::Empty) => {}
+                Err(std::sync::mpsc::TryRecvError::Disconnected) => self.rx = None,
+            }
+        }
+    }
+
+    /// The pixels of the part `(x0, y0, w, h)` of a picture whose view's
+    /// origin is `origin`, when one drawn strip holds all of it.
+    fn part(&self, origin: (f64, f64), x0: u32, y0: u32, w: u32, h: u32) -> Option<ColorImage> {
+        let images = self.images.as_ref()?;
+        let (ox, oy) = (origin.0 - self.origin.0, origin.1 - self.origin.1);
+        let (rx, ry) = (ox.round(), oy.round());
+        if (ox - rx).abs() > 0.01 || (oy - ry).abs() > 0.01 {
+            return None;
+        }
+        // A pixel at x in the new picture is at x - ox in the old one.
+        let (px, py) = (i64::from(x0) - rx as i64, i64::from(y0) - ry as i64);
+        for (&(sx, sy, sw, sh), img) in self.parts.iter().zip(images) {
+            if px >= sx
+                && py >= sy
+                && px + i64::from(w) <= sx + i64::from(sw)
+                && py + i64::from(h) <= sy + i64::from(sh)
+                && img.size == [sw as usize, sh as usize]
+            {
+                let (cx, cy) = ((px - sx) as usize, (py - sy) as usize);
+                let mut pixels = Vec::with_capacity(w as usize * h as usize);
+                for row in 0..h as usize {
+                    let from = (cy + row) * sw as usize + cx;
+                    pixels.extend_from_slice(&img.pixels[from..from + w as usize]);
+                }
+                return Some(ColorImage::new([w as usize, h as usize], pixels));
+            }
+        }
+        None
+    }
+}
+
+/// The strips to draw ahead of a pan of `dx`, `dy` pixels (the drawing
+/// moving right and down) beside a `w` by `h` picture (#5459): on each
+/// side the view moves towards, a few times the step deep, at least 32
+/// pixels and at most a quarter of the picture.
+#[cfg(not(target_arch = "wasm32"))]
+fn pan_ahead_parts(w: u32, h: u32, dx: i64, dy: i64) -> Vec<(i64, i64, u32, u32)> {
+    let depth = |step: i64, side: u32| -> u32 {
+        let most = (side / 4).max(1);
+        ((step.unsigned_abs() * 3).max(32) as u32).min(most)
+    };
+    let mut out = Vec::new();
+    if dx != 0 {
+        let d = depth(dx, w);
+        // The drawing moving right uncovers the left.
+        let x = if dx > 0 { -i64::from(d) } else { i64::from(w) };
+        out.push((x, 0, d, h));
+    }
+    if dy != 0 {
+        let d = depth(dy, h);
+        let y = if dy > 0 { -i64::from(d) } else { i64::from(h) };
+        out.push((0, y, w, d));
+    }
+    out
+}
+
 /// A render running on its own thread: what it is for, and where its
 /// picture will come from.
 #[cfg(not(target_arch = "wasm32"))]
@@ -466,6 +566,16 @@ pub struct Raster {
     /// whole picture is kept; one changed in parts since has another key.
     #[cfg(not(target_arch = "wasm32"))]
     pan_pixels: Option<(Key, std::sync::Arc<ColorImage>)>,
+    /// Draw ahead of a pan (Options > Tools > Zoom/Pan, off at first,
+    /// #5459): with [`Self::pan_reuse`], once a pan's visible edge is
+    /// shown, a thin strip on the side the view moves towards is drawn on
+    /// a thread, for the next step of the pan to take its edge from.
+    pub pan_prefetch: bool,
+    #[cfg(not(target_arch = "wasm32"))]
+    pan_ahead: Option<PanAhead>,
+    /// Edges taken from strips drawn ahead, for tests.
+    #[cfg(test)]
+    pan_ahead_used: u64,
     /// Pictures made from kept pixels by a pan, for tests.
     #[cfg(test)]
     pan_reused: u64,
@@ -916,6 +1026,7 @@ impl Raster {
     ) -> Option<(TextureId, Rect)> {
         if !self.pan_reuse {
             self.pan_pixels = None;
+            self.pan_ahead = None;
             return None;
         }
         if self.follows_zoom || key.preview.is_some() || key.focus.is_some() {
@@ -957,6 +1068,31 @@ impl Raster {
                 .get_or_insert_with(|| std::sync::Arc::new(ProofLut::new()))
                 .clone()
         });
+        // Strips drawn ahead of the pan (#5459) give the edge when one
+        // holds it; one drawn for the other way, another zoom or another
+        // revision of the drawing is let go (its thread stops).
+        let mut ahead_ok = false;
+        if let Some(a) = self.pan_ahead.as_mut() {
+            a.poll();
+            let back = |d: i64, was: i64| d != 0 && was != 0 && d.signum() != was.signum();
+            let same = a.key.revision == key.revision
+                && a.key.same_but_view(key, false)
+                && a.key.zoom == key.zoom;
+            if back(dx, a.dir.0) || back(dy, a.dir.1) || !same {
+                self.pan_ahead = None;
+            } else {
+                ahead_ok = true;
+            }
+        }
+        let origin = (vt.origin_x, vt.origin_y);
+        let mut from_ahead: Vec<Option<ColorImage>> = parts
+            .iter()
+            .map(|&(x0, y0, pw, ph)| {
+                ahead_ok
+                    .then(|| self.pan_ahead.as_ref()?.part(origin, x0, y0, pw, ph))
+                    .flatten()
+            })
+            .collect();
         let t = web_time::Instant::now();
         let mut image = shifted_image(kept, dx, dy);
         let views: Vec<RenderOptions> = parts
@@ -986,15 +1122,32 @@ impl Raster {
         // passed over (#5460); a strip as large as a picture drawn in bands
         // on all the cores is drawn so, the bands passing over it alike.
         let large = |o: &RenderOptions| u64::from(o.width) * u64::from(o.height) >= PAN_EDGE_IN_BANDS;
-        let small: Vec<RenderOptions> = views.iter().filter(|o| !large(o)).cloned().collect();
-        let mut small = tracedraw_render::render_page_parts(doc, page, &small)?.into_iter();
-        for (&(x0, y0, pw, ph), opts) in parts.iter().zip(&views) {
-            let pixmap = if large(opts) {
-                render_page(doc, page, opts)?
+        let small: Vec<RenderOptions> = views
+            .iter()
+            .zip(&from_ahead)
+            .filter(|(o, a)| a.is_none() && !large(o))
+            .map(|(o, _)| o.clone())
+            .collect();
+        let mut small = if small.is_empty() {
+            Vec::new().into_iter()
+        } else {
+            tracedraw_render::render_page_parts(doc, page, &small)?.into_iter()
+        };
+        for (i, (&(x0, y0, pw, ph), opts)) in parts.iter().zip(&views).enumerate() {
+            let part = if let Some(part) = from_ahead[i].take() {
+                #[cfg(test)]
+                {
+                    self.pan_ahead_used += 1;
+                }
+                part
             } else {
-                small.next()?
+                let pixmap = if large(opts) {
+                    render_page(doc, page, opts)?
+                } else {
+                    small.next()?
+                };
+                try_to_image(&pixmap, lut.as_deref())?
             };
-            let part = try_to_image(&pixmap, lut.as_deref())?;
             for row in 0..ph as usize {
                 let to = (y0 as usize + row) * w as usize + x0 as usize;
                 let from = row * pw as usize;
@@ -1019,6 +1172,12 @@ impl Raster {
         {
             self.pan_reused += 1;
         }
+        // The visible edge is shown: now, and only now, draw ahead.
+        if self.pan_prefetch {
+            self.start_pan_ahead(page, key, vt, (dx, dy), lut);
+        } else {
+            self.pan_ahead = None;
+        }
         self.key = Some(key.clone());
         self.page_rect = Some(picture_rect);
         self.shown_fine = false;
@@ -1028,6 +1187,93 @@ impl Raster {
             job.cancel.store(true, std::sync::atomic::Ordering::Relaxed);
         }
         Some((id, screen))
+    }
+
+    /// Draws the strips ahead of a pan of `d` pixels beside the picture
+    /// of `key` on a thread (#5459), from the drawing's copy kept for
+    /// renders on threads: none is made here, on the window's thread, so
+    /// nothing is drawn ahead without one. A strip set drawing ahead of
+    /// an earlier step is let go.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn start_pan_ahead(
+        &mut self,
+        page: PageId,
+        key: &Key,
+        vt: ViewTransform,
+        d: (i64, i64),
+        lut: Option<std::sync::Arc<ProofLut>>,
+    ) {
+        self.pan_ahead = None;
+        let doc = match &self.kept {
+            Some((r, doc)) if *r == key.revision => doc.clone(),
+            _ => return,
+        };
+        let (w, h) = key.size;
+        let parts = pan_ahead_parts(w, h, d.0, d.1);
+        if parts.is_empty() {
+            return;
+        }
+        let views: Vec<RenderOptions> = parts
+            .iter()
+            .map(|&(x0, y0, pw, ph)| RenderOptions {
+                width: pw,
+                height: ph,
+                view: ViewTransform {
+                    zoom: vt.zoom,
+                    origin_x: vt.origin_x - x0 as f64,
+                    origin_y: vt.origin_y - y0 as f64,
+                    stretch_y: vt.stretch_y,
+                },
+                preview: None,
+                wireframe: key.wireframe,
+                simulate_overprints: key.simulate_overprints,
+                complex_effects: key.complex_effects,
+                anti_alias: true,
+                draft: true,
+                focus: None,
+                paper: true,
+                smooth_bitmaps: tracedraw_render::smooth_bitmaps(),
+            })
+            .collect();
+        let cancel = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let (tx, rx) = std::sync::mpsc::channel();
+        let stop = cancel.clone();
+        let spawned = std::thread::Builder::new()
+            .name("pan-ahead".into())
+            .spawn(move || {
+                let mut out = Vec::with_capacity(views.len());
+                for o in &views {
+                    // Let go between strips: a reversal, a newer step or
+                    // an edit stops the work before the next one.
+                    if stop.load(std::sync::atomic::Ordering::Relaxed) {
+                        let _ = tx.send(None);
+                        return;
+                    }
+                    let image = tracedraw_render::render_page_parts(&doc, page, std::slice::from_ref(o))
+                        .and_then(|mut v| v.pop())
+                        .and_then(|pixmap| try_to_image(&pixmap, lut.as_deref()));
+                    match image {
+                        Some(image) => out.push(image),
+                        None => {
+                            let _ = tx.send(None);
+                            return;
+                        }
+                    }
+                }
+                let _ = tx.send(Some(out));
+            });
+        if spawned.is_err() {
+            return;
+        }
+        self.pan_ahead = Some(PanAhead {
+            key: key.clone(),
+            origin: (vt.origin_x, vt.origin_y),
+            dir: d,
+            parts,
+            cancel,
+            rx: Some(rx),
+            images: None,
+        });
     }
 
     /// The part of the page (page mm, grown by two device pixels) to draw
@@ -3284,6 +3530,151 @@ mod tests {
         pass(&ctx, &mut raster, &doc, &view, rect, 3.0 + SETTLE_SECONDS + 0.01);
         assert!(raster.pan_pixels.is_none());
         assert_eq!(raster.pan_reused, 1);
+    }
+
+    /// #5459: with Draw ahead when panning on, once a pan's edge is shown
+    /// a strip on the side the view moves towards is drawn on a thread;
+    /// the next step the same way takes its edge from it (no render on
+    /// the window's thread for it) and the picture is still the one a
+    /// whole render gives, pixel for pixel. A step back lets it go.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn a_pan_draws_ahead_and_the_next_step_takes_its_edge_from_it() {
+        use tracedraw_core::document::ShapeKind;
+        use tracedraw_core::{Color, Fill, Shape};
+        static TURNS: Turns = Turns::new();
+        let mut doc = Document::new("t", Size::new(100.0, 50.0));
+        let page = doc.pages[0].id;
+        let layer = doc.pages[0].layers[0].id;
+        for (i, (r, c)) in [
+            (tracedraw_core::geometry::Rect::new(5.0, 3.0, 40.0, 30.0), Color::rgb8(200, 30, 30)),
+            (tracedraw_core::geometry::Rect::new(30.0, 20.0, 60.0, 45.0), Color::rgb8(30, 30, 200)),
+            (tracedraw_core::geometry::Rect::new(62.0, 4.0, 95.0, 41.0), Color::rgb8(30, 160, 60)),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let mut sh = Shape::new(
+                ShapeId(i as u64 + 1),
+                ShapeKind::Path {
+                    path: tracedraw_core::geometry::rect_path(r, 0.0),
+                    closed: true,
+                },
+            );
+            sh.fill = Fill::Solid(c);
+            sh.stroke = None;
+            doc.layer_mut(layer).unwrap().shapes.push(sh);
+        }
+        let ctx = Context::default();
+        let rect = Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(320.0, 200.0));
+        let mut raster = Raster {
+            turns: Some(&TURNS),
+            pan_reuse: true,
+            pan_prefetch: true,
+            ..Default::default()
+        };
+        let mut view = View::default();
+        view.zoom = 3.0;
+        pass(&ctx, &mut raster, &doc, &view, rect, 0.0);
+        // The drawing's copy a render on a thread leaves (revision 1, as
+        // `pass` draws it); without one nothing is drawn ahead.
+        assert!(raster.kept.is_none());
+        view.origin += egui::vec2(-3.0, 0.0);
+        pass(&ctx, &mut raster, &doc, &view, rect, 0.5);
+        pass(&ctx, &mut raster, &doc, &view, rect, 0.5 + SETTLE_SECONDS + 0.01);
+        assert!(raster.pan_ahead.is_none(), "no copy, nothing ahead");
+        raster.kept = Some((1, std::sync::Arc::new(doc.clone())));
+        let reused = raster.pan_reused;
+        let whole = |view: &View| {
+            let vt = ViewTransform {
+                zoom: view.zoom as f64,
+                origin_x: (view.origin.x - rect.min.x) as f64,
+                origin_y: (view.origin.y - rect.min.y) as f64,
+                stretch_y: 1.0,
+            };
+            let opts = RenderOptions {
+                width: 320,
+                height: 200,
+                view: vt,
+                preview: None,
+                wireframe: false,
+                simulate_overprints: false,
+                complex_effects: false,
+                anti_alias: true,
+                draft: true,
+                focus: None,
+                paper: true,
+                smooth_bitmaps: tracedraw_render::smooth_bitmaps(),
+            };
+            to_image(&render_page(&doc, page, &opts).expect("rendered"), None)
+        };
+        let same_as_whole = |raster: &Raster, view: &View| {
+            let (_, kept) = raster.pan_pixels.clone().expect("kept");
+            let w = whole(view);
+            kept.pixels.iter().zip(&w.pixels).filter(|(a, b)| a != b).count()
+        };
+        // A first step left: its edge drawn here, then the strip ahead
+        // on a thread (the view moves right).
+        let mut time = 1.0;
+        view.origin += egui::vec2(-23.0, 0.0);
+        pass(&ctx, &mut raster, &doc, &view, rect, time);
+        time += SETTLE_SECONDS + 0.01;
+        pass(&ctx, &mut raster, &doc, &view, rect, time);
+        assert_eq!(raster.pan_reused, reused + 1);
+        assert_eq!(raster.pan_ahead_used, 0);
+        {
+            let a = raster.pan_ahead.as_mut().expect("drawing ahead");
+            assert_eq!(a.parts, vec![(320, 0, 69, 200)]);
+            let start = std::time::Instant::now();
+            while a.images.is_none() && start.elapsed().as_secs() < 30 {
+                std::thread::sleep(std::time::Duration::from_millis(5));
+                a.poll();
+            }
+            assert!(a.images.is_some(), "the strip finished");
+        }
+        // The next step the same way: its edge comes from the strip.
+        let renders = raster.render_count();
+        view.origin += egui::vec2(-20.0, 0.0);
+        time += 1.0;
+        pass(&ctx, &mut raster, &doc, &view, rect, time);
+        time += SETTLE_SECONDS + 0.01;
+        pass(&ctx, &mut raster, &doc, &view, rect, time);
+        assert_eq!(raster.pan_reused, reused + 2);
+        assert_eq!(raster.pan_ahead_used, 1, "the edge taken from the strip");
+        assert_eq!(raster.render_count(), renders + 1);
+        assert_eq!(same_as_whole(&raster, &view), 0, "pixels that differ from a whole render");
+        // A step back: the strip drawn the other way is let go, the edge
+        // drawn as usual, still exact.
+        view.origin += egui::vec2(15.0, 0.0);
+        time += 1.0;
+        pass(&ctx, &mut raster, &doc, &view, rect, time);
+        time += SETTLE_SECONDS + 0.01;
+        pass(&ctx, &mut raster, &doc, &view, rect, time);
+        assert_eq!(raster.pan_reused, reused + 3);
+        assert_eq!(raster.pan_ahead_used, 1);
+        assert_eq!(same_as_whole(&raster, &view), 0);
+        assert_eq!(raster.pan_ahead.as_ref().map(|a| a.dir), Some((15, 0)), "now ahead the new way");
+        // Off: nothing is drawn ahead.
+        raster.pan_prefetch = false;
+        view.origin += egui::vec2(10.0, 0.0);
+        time += 1.0;
+        pass(&ctx, &mut raster, &doc, &view, rect, time);
+        time += SETTLE_SECONDS + 0.01;
+        pass(&ctx, &mut raster, &doc, &view, rect, time);
+        assert!(raster.pan_ahead.is_none());
+    }
+
+    /// The strips drawn ahead of a pan (#5459).
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn the_strips_ahead_lie_on_the_sides_the_view_moves_towards() {
+        assert_eq!(pan_ahead_parts(320, 200, -23, 0), vec![(320, 0, 69, 200)]);
+        assert_eq!(pan_ahead_parts(320, 200, 5, 0), vec![(-32, 0, 32, 200)]);
+        assert_eq!(pan_ahead_parts(320, 200, 0, 40), vec![(0, -50, 320, 50)]);
+        assert_eq!(
+            pan_ahead_parts(320, 200, 300, -9),
+            vec![(-80, 0, 80, 200), (0, 200, 320, 32)]
+        );
     }
 
     /// The parts a pan uncovers, and the picture moved (#5458).
