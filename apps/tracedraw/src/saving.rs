@@ -95,14 +95,14 @@ fn write_tdraw(
     written: &Arc<AtomicU64>,
 ) -> Result<(), String> {
     crate::files::write_with(path, |w| {
-        doc.write_tdraw_version(
+        crate::thumbnails::write_saved(
+            doc,
             Counting {
                 inner: w,
                 written: written.clone(),
             },
             version,
         )
-        .map_err(std::io::Error::other)
     })
     .map_err(|e| e.to_string())
 }
@@ -245,7 +245,7 @@ mod tests {
             tracedraw_core::Document::new("big", tracedraw_core::geometry::Size::new(100.0, 100.0));
         for (name, version) in [("packed.tdraw", 2), ("plain.tdraw", 0)] {
             let mut want = Vec::new();
-            doc.write_tdraw_version(&mut want, version).expect("write");
+            crate::thumbnails::write_saved(&doc, &mut want, version).expect("write");
             let path = dir.join(name);
             // Written over a file already there, too.
             for _ in 0..2 {

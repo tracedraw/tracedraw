@@ -902,8 +902,7 @@ impl App {
                     std::borrow::Cow::Borrowed(&*carried)
                 };
                 files::write_with(&path, |w| {
-                    doc.write_tdraw_version(w, tdraw_version)
-                        .map_err(std::io::Error::other)
+                    crate::thumbnails::write_saved(&doc, w, tdraw_version)
                 })
                 .map_err(|e| e.to_string())
             }

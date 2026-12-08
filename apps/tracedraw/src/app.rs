@@ -11544,8 +11544,7 @@ impl App {
             // Written to the file as it is made: the JSON of a large
             // drawing is several times its size.
             let result = crate::files::write_with(&path, |w| {
-                doc.write_tdraw_version(w, version)
-                    .map_err(std::io::Error::other)
+                crate::thumbnails::write_saved(&doc, w, version)
             })
             .map_err(|e| e.to_string());
             return self.saved_to(path, result);

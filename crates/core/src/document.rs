@@ -9444,10 +9444,38 @@ impl Document {
     /// starts with gzip's `1f 8b`; [`tdraw_text`] reads both kinds). An
     /// older version is written as plain JSON, as that TraceDraw reads it.
     pub fn write_tdraw_version<W: std::io::Write>(&self, w: W, version: u32) -> Result<()> {
+        self.write_tdraw_version_with_preview(w, version, None)
+    }
+
+    /// [`Document::write_tdraw_version`] with a small picture of the
+    /// drawing (`preview`, a PNG or JPEG file of at most
+    /// [`MAX_PREVIEW_BYTES`]) kept at the start of a packed file, where
+    /// [`tdraw_preview`] finds it without reading the drawing: a file
+    /// manager's thumbnail of a drawing of hundreds of megabytes took the
+    /// whole drawing apart, or was not made at all (#1740). The picture
+    /// sits in the gzip header's extra field, which every reader of
+    /// packed files skips; a plain file, or a picture too large, is
+    /// written without it.
+    pub fn write_tdraw_version_with_preview<W: std::io::Write>(
+        &self,
+        w: W,
+        version: u32,
+        preview: Option<&[u8]>,
+    ) -> Result<()> {
         if version < PACKED_VERSION {
             return self.write_json_version(w, version);
         }
-        let mut gz = flate2::write::GzEncoder::new(w, flate2::Compression::new(TDRAW_GZIP_LEVEL));
+        let level = flate2::Compression::new(TDRAW_GZIP_LEVEL);
+        let mut gz = match preview.filter(|p| !p.is_empty() && p.len() <= MAX_PREVIEW_BYTES) {
+            Some(p) => {
+                let mut extra = Vec::with_capacity(p.len() + 4);
+                extra.extend_from_slice(&PREVIEW_FIELD);
+                extra.extend_from_slice(&(p.len() as u16).to_le_bytes());
+                extra.extend_from_slice(p);
+                flate2::GzBuilder::new().extra(extra).write(w, level)
+            }
+            None => flate2::write::GzEncoder::new(w, level),
+        };
         if self.nesting() <= SHALLOW_NESTING {
             self.write_packed_here(&mut gz)?;
         } else {
@@ -9894,6 +9922,40 @@ pub fn read_tdraw_text<R: std::io::BufRead>(mut r: R) -> std::io::Result<String>
 /// Whether bytes start as gzip does (a packed `.tdraw`).
 pub fn is_gzip(bytes: &[u8]) -> bool {
     bytes.starts_with(&[0x1f, 0x8b])
+}
+
+/// The name of the gzip extra subfield that holds a packed `.tdraw`
+/// file's small picture.
+pub const PREVIEW_FIELD: [u8; 2] = *b"TD";
+
+/// The largest small picture a `.tdraw` file keeps (the gzip header's
+/// extra field holds 65535 bytes with its subfield headers).
+pub const MAX_PREVIEW_BYTES: usize = 60_000;
+
+/// The bytes a reader needs from the start of a `.tdraw` file to find
+/// its small picture ([`tdraw_preview`]).
+pub const PREVIEW_HEAD_BYTES: usize = 66_000;
+
+/// The small picture (a PNG or JPEG file) kept at the start of the packed
+/// `.tdraw` file `bytes`, of which only the first [`PREVIEW_HEAD_BYTES`]
+/// are needed; `None` for a file without one, a plain file or anything
+/// else. See [`Document::write_tdraw_version_with_preview`].
+pub fn tdraw_preview(bytes: &[u8]) -> Option<&[u8]> {
+    const FEXTRA: u8 = 0x04;
+    if !is_gzip(bytes) || *bytes.get(2)? != 8 || bytes.get(3)? & FEXTRA == 0 {
+        return None;
+    }
+    let len = usize::from(u16::from_le_bytes([*bytes.get(10)?, *bytes.get(11)?]));
+    let mut extra = bytes.get(12..12 + len)?;
+    while extra.len() >= 4 {
+        let n = usize::from(u16::from_le_bytes([extra[2], extra[3]]));
+        let data = extra.get(4..4 + n)?;
+        if extra[..2] == PREVIEW_FIELD {
+            return (!data.is_empty()).then_some(data);
+        }
+        extra = &extra[4 + n..];
+    }
+    None
 }
 
 /// The number TraceDraw 0.5 to 0.9 wrote for the layout of version 0.
@@ -11875,6 +11937,48 @@ mod tests {
             .to_json()
             .expect("json")
             .contains(crate::bytes::BLOB_PREFIX));
+    }
+
+    /// #1740: a packed file keeps a small picture at its start, found
+    /// without reading the drawing, and opens as the same drawing with
+    /// or without it; a plain file and a picture too large keep none.
+    #[test]
+    fn a_packed_file_keeps_a_small_picture_at_its_start() {
+        let doc = Document::new("p", crate::geometry::Size::new(100.0, 50.0));
+        let picture: Vec<u8> = (0..5000u32).map(|i| (i % 251) as u8).collect();
+        let mut with = Vec::new();
+        doc.write_tdraw_version_with_preview(&mut with, TDRAW_FORMAT_VERSION, Some(&picture))
+            .expect("write");
+        assert_eq!(tdraw_preview(&with), Some(&picture[..]));
+        // The start of the file is enough, and a cut header gives none.
+        assert_eq!(
+            tdraw_preview(&with[..PREVIEW_HEAD_BYTES.min(with.len())]),
+            Some(&picture[..])
+        );
+        for cut in [0, 3, 11, 13, 200, 5015] {
+            assert_eq!(tdraw_preview(&with[..cut]), None, "{cut}");
+        }
+        let mut without = Vec::new();
+        doc.write_tdraw_version(&mut without, TDRAW_FORMAT_VERSION)
+            .expect("write");
+        assert_eq!(tdraw_preview(&without), None);
+        let (a, b) = (
+            Document::from_tdraw_bytes(&with).expect("reads"),
+            Document::from_tdraw_bytes(&without).expect("reads"),
+        );
+        assert_eq!(a.to_json().expect("json"), b.to_json().expect("json"));
+        // Too large a picture and a plain file: written without it.
+        let large = vec![7u8; MAX_PREVIEW_BYTES + 1];
+        let mut out = Vec::new();
+        doc.write_tdraw_version_with_preview(&mut out, TDRAW_FORMAT_VERSION, Some(&large))
+            .expect("write");
+        assert_eq!(out, without);
+        let mut plain = Vec::new();
+        doc.write_tdraw_version_with_preview(&mut plain, 0, Some(&picture))
+            .expect("write");
+        assert!(!is_gzip(&plain));
+        assert_eq!(tdraw_preview(&plain), None);
+        assert_eq!(tdraw_preview(b"\x1f\x8b\x08\x04\0\0\0\0\0\xff\xff\xff"), None);
     }
 
     /// The file is written as it is made, and reads as the same JSON the

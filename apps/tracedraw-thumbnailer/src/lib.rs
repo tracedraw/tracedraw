@@ -191,16 +191,45 @@ pub fn preview_document(bytes: &[u8]) -> Option<Document> {
 /// pixels (straight, not premultiplied). `None` when the file cannot be
 /// read or has no page; never panics on what the file holds.
 pub fn thumbnail_rgba(bytes: &[u8], size: u32) -> Option<(u32, u32, Vec<u8>)> {
+    let size = size.clamp(16, 2048);
+    // The small picture a saved drawing carries at its start (#1740): a
+    // drawing of hundreds of megabytes is not taken apart for it, and its
+    // first bytes are enough.
+    let stored = tracedraw_core::file_preview::stored_picture(bytes);
+    if let Some(picture) = stored.as_ref().filter(|(w, h, _)| size <= *w.max(h)) {
+        return Some(tracedraw_core::file_preview::fitted(picture, size));
+    }
+    drawn_rgba(bytes, size).or(stored)
+}
+
+/// [`thumbnail_rgba`] drawn from the drawing itself.
+fn drawn_rgba(bytes: &[u8], size: u32) -> Option<(u32, u32, Vec<u8>)> {
     let doc = read_drawing(bytes)?;
     let page = doc.pages.first()?;
-    let size = f64::from(size.clamp(16, 2048));
-    let pm = tracedraw_render::render_whole_page_image(&doc, page.id, size)?;
+    let pm = tracedraw_render::render_whole_page_image(&doc, page.id, f64::from(size))?;
     let mut rgba = Vec::with_capacity(pm.data().len());
     for px in pm.pixels() {
         let c = px.demultiply();
         rgba.extend_from_slice(&[c.red(), c.green(), c.blue(), c.alpha()]);
     }
     Some((pm.width(), pm.height(), rgba))
+}
+
+/// Files past this size are not read whole for a thumbnail (Explorer
+/// shows the icon, unless the file carries its small picture).
+pub const MAX_BYTES: u64 = 256 * 1024 * 1024;
+
+/// Files up to this size are read whole even when they carry a small
+/// picture, so a thumbnail larger than it can be drawn from the drawing.
+pub const WHOLE_UP_TO: u64 = 16 * 1024 * 1024;
+
+/// Whether the start of a file of `size` bytes (`head`, its first
+/// `PREVIEW_HEAD_BYTES` or all of it) is all a thumbnail reads of it
+/// (#1740): a large drawing that carries its small picture, and any file
+/// too large to read whole, whose thumbnail is that picture or none.
+pub fn start_is_enough(size: u64, head: &[u8]) -> bool {
+    size > MAX_BYTES
+        || size > WHOLE_UP_TO && tracedraw_core::document::tdraw_preview(head).is_some()
 }
 
 /// The drawing in `bytes`: a `.tdraw` file, packed (gzip) or plain JSON
@@ -249,8 +278,7 @@ mod com {
     pub(crate) static LIVE: AtomicI32 = AtomicI32::new(0);
     pub(crate) static FONTS: Once = Once::new();
 
-    /// Files past this size are not drawn (Explorer shows the icon).
-    pub(crate) const MAX_BYTES: u64 = 256 * 1024 * 1024;
+    use super::MAX_BYTES;
 
     #[implement(IThumbnailProvider, IInitializeWithStream)]
     struct Provider {
@@ -278,9 +306,43 @@ mod com {
             pstream: Ref<'_, IStream>,
             _grfmode: u32,
         ) -> windows::core::Result<()> {
-            *self.data.borrow_mut() = Some(read_stream(pstream.ok()?)?);
+            *self.data.borrow_mut() = Some(read_for_thumbnail(pstream.ok()?)?);
             Ok(())
         }
+    }
+
+    /// The file Explorer hands over as a stream, as far as its thumbnail
+    /// needs it: all of it, or its start alone
+    /// ([`super::start_is_enough`]).
+    fn read_for_thumbnail(stream: &IStream) -> windows::core::Result<Vec<u8>> {
+        let mut stat = STATSTG::default();
+        unsafe { stream.Stat(&mut stat, STATFLAG_NONAME)? };
+        let head = tracedraw_core::document::PREVIEW_HEAD_BYTES;
+        let mut out = Vec::with_capacity(stat.cbSize.min(MAX_BYTES) as usize);
+        let mut buf = vec![0u8; 64 * 1024];
+        let mut judged = false;
+        loop {
+            let mut read = 0u32;
+            let hr =
+                unsafe { stream.Read(buf.as_mut_ptr().cast(), buf.len() as u32, Some(&mut read)) };
+            if hr.is_err() {
+                return Err(hr.into());
+            }
+            if read == 0 {
+                break;
+            }
+            out.extend_from_slice(&buf[..read as usize]);
+            if !judged && out.len() >= head {
+                judged = true;
+                if super::start_is_enough(stat.cbSize, &out) {
+                    break;
+                }
+            }
+            if out.len() as u64 > MAX_BYTES {
+                return Err(E_FAIL.into());
+            }
+        }
+        Ok(out)
     }
 
     /// The whole file Explorer hands over as a stream.
@@ -522,6 +584,55 @@ mod tests {
         assert_eq!(&rgba[..4], &[255, 255, 255, 255]);
         assert!(thumbnail_rgba(b"not a drawing", 256).is_none());
         assert!(thumbnail_rgba(&[0xff, 0xfe, 0x00], 256).is_none());
+    }
+
+    /// #1740: a drawing saved with its small picture gets that picture,
+    /// from the first bytes of the file alone and made smaller when a
+    /// smaller one is asked; a larger one is drawn from the drawing, and
+    /// when the drawing cannot be read the small picture still shows.
+    #[test]
+    fn a_saved_drawings_own_small_picture_is_its_thumbnail() {
+        use tracedraw_core::document::{PREVIEW_HEAD_BYTES, TDRAW_FORMAT_VERSION};
+        let bytes = std::fs::read(concat!(env!("CARGO_MANIFEST_DIR"), "/../../sample.tdraw"))
+            .expect("sample");
+        let doc = tracedraw_core::Document::from_tdraw_bytes(&bytes).expect("reads");
+        // A picture no drawing of the sample gives: 64 by 32, red on the
+        // left half and blue on the right.
+        let mut px = Vec::with_capacity(64 * 32 * 4);
+        for i in 0..64 * 32 {
+            px.extend_from_slice(if i % 64 < 32 { &[255, 0, 0, 255] } else { &[0, 0, 255, 255] });
+        }
+        let png = tracedraw_core::bitmap_warp::encode_rgba(64, 32, &px).expect("png");
+        let mut file = Vec::new();
+        doc.write_tdraw_version_with_preview(&mut file, TDRAW_FORMAT_VERSION, Some(&png))
+            .expect("write");
+        assert_eq!(tracedraw_core::file_preview::stored_picture(&file).map(|(w, h, _)| (w, h)), Some((64, 32)));
+        let (w, h, rgba) = thumbnail_rgba(&file, 64).expect("stored");
+        assert_eq!((w, h), (64, 32));
+        assert_eq!(&rgba[..4], &[255, 0, 0, 255]);
+        assert_eq!(&rgba[rgba.len() - 4..], &[0, 0, 255, 255]);
+        // Smaller: averaged down.
+        let (w, h, rgba) = thumbnail_rgba(&file, 32).expect("smaller");
+        assert_eq!((w, h), (32, 16));
+        assert_eq!(&rgba[..4], &[255, 0, 0, 255]);
+        assert_eq!(&rgba[rgba.len() - 4..], &[0, 0, 255, 255]);
+        // The start of the file alone, as a file too large to read gives.
+        let head = &file[..PREVIEW_HEAD_BYTES.min(file.len() - 1)];
+        assert_eq!(thumbnail_rgba(head, 64).map(|(w, h, _)| (w, h)), Some((64, 32)));
+        // Larger than the picture kept: drawn from the drawing, and from
+        // the picture when the drawing is not all there.
+        let (w, h, rgba) = thumbnail_rgba(&file, 256).expect("drawn");
+        assert_eq!(w.max(h), 256);
+        assert_eq!(&rgba[..4], &[255, 255, 255, 255]);
+        assert_eq!(thumbnail_rgba(head, 256).map(|(w, h, _)| (w, h)), Some((64, 32)));
+        // A large file with its picture, and any file past the limit, is
+        // read at its start only.
+        assert!(!start_is_enough(file.len() as u64, head));
+        assert!(start_is_enough(WHOLE_UP_TO + 1, head));
+        assert!(!start_is_enough(WHOLE_UP_TO + 1, &bytes));
+        assert!(start_is_enough(MAX_BYTES + 1, &bytes));
+        // A file without one is drawn as before.
+        assert!(tracedraw_core::file_preview::stored_picture(&bytes).is_none());
     }
 
     /// #5501: the Quick Look entry points hand the same picture over and

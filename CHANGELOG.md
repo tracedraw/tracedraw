@@ -31,6 +31,7 @@ full, row-by-row status.
 - New lines (Options > Tools > Curves, off at first): a width shape (triangle in, triangle out or ellipse) at a chosen scale is given to each new drawn line as variable widths (#5521).
 - Bitmaps: Upscale with Magnific, shown only once a user enters their own Magnific API key in the AI options, enlarges the selected bitmap 2x to 16x in place, in one undo step (#5516).
 - macOS: a Quick Look extension shows thumbnails of .tdraw and .cdr drawings in Finder (#5501).
+- Thumbnails: a saved .tdraw file carries a small picture of its first page, which Explorer, Finder and Linux file managers show without reading the whole drawing; drawings over 256 MB had no thumbnail in Explorer and large ones took long (#1740). Drawings saved before get it the next time they are saved.
 - Butt Shapes (Options > Edit, off at first): four arrows in the Align and Distribute docker set the selected objects together against a side of the last selected one, top or left edges level (#5512).
 - Draw ahead when panning (Options > Zoom/Pan, off at first, needs Reuse pixels when panning): a thin strip on the side the view moves towards is drawn in the background, so the next pan step shows its edge sooner (#5459).
 - Free Font Gallery (Options > Text, off at first): the Font Manager's File menu lists the families of a collection of free fonts, searched by name, and Download fetches a family and adds it, kept for the next start, without a browser (#5454).
