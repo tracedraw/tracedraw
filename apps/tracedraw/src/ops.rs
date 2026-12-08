@@ -23,6 +23,16 @@ impl PreparedImage {
     }
 }
 
+/// The side of the key object that Butt Shapes sets the others against
+/// (#5512).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ButtSide {
+    Left,
+    Right,
+    Above,
+    Below,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Align {
     Left,
@@ -463,6 +473,54 @@ impl App {
         if !cmds.is_empty() {
             let _ = self.run_batch_keeping_lines("Align", &cmds);
         }
+    }
+
+    /// Butt Shapes (#5512): the selected objects other than the key (or
+    /// last-selected) object move together, keeping their places among
+    /// themselves, until their box sits against `side` of the key
+    /// object's box with no gap: to the right or left their top edge
+    /// lines up with its top, above or below their left edge with its
+    /// left. Use Outline counts as it does for Align. One undo step;
+    /// needs two objects.
+    pub fn butt_shapes(&mut self, side: ButtSide) {
+        let shapes = self.selected_shapes();
+        if shapes.len() < 2 {
+            return;
+        }
+        let key = self.key_object_in_selection();
+        let anchor = shapes
+            .iter()
+            .position(|s| Some(s.id) == key)
+            .unwrap_or(shapes.len() - 1);
+        let a = self.align_box(&shapes[anchor]);
+        let mut moving: Option<Rect> = None;
+        let mut ids = Vec::new();
+        for (i, s) in shapes.iter().enumerate() {
+            if i == anchor {
+                continue;
+            }
+            let b = self.align_box(s);
+            moving = Some(moving.map_or(b, |m| m.union(b)));
+            ids.push(s.id);
+        }
+        let Some(m) = moving else {
+            return;
+        };
+        // Page y grows upwards: y1 is the top edge.
+        let d = match side {
+            ButtSide::Right => Vec2::new(a.x1 - m.x0, a.y1 - m.y1),
+            ButtSide::Left => Vec2::new(a.x0 - m.x1, a.y1 - m.y1),
+            ButtSide::Above => Vec2::new(a.x0 - m.x0, a.y1 - m.y0),
+            ButtSide::Below => Vec2::new(a.x0 - m.x0, a.y0 - m.y1),
+        };
+        if !(d.x.is_finite() && d.y.is_finite()) || d.hypot() <= 1e-9 {
+            return;
+        }
+        let cmds = [Command::TransformShapes {
+            shapes: ids,
+            transform: Affine::translate(d),
+        }];
+        let _ = self.run_batch_keeping_lines("Butt Shapes", &cmds);
     }
 
     /// The key object (#5033) while it is one of two or more selected

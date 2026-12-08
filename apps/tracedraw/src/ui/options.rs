@@ -2065,6 +2065,11 @@ fn edit_page(app: &mut App, ui: &mut Ui) {
             "options.more_arrowheads",
             "options.more_arrowheads_tip",
         ));
+    ui.checkbox(&mut app.settings.butt_shapes, tr("options.butt_shapes"))
+        .rich_tip(crate::ui::tips::pair(
+            "options.butt_shapes",
+            "options.butt_shapes_tip",
+        ));
     ui.checkbox(
         &mut app.settings.copy_area_selection,
         tr("options.copy_area_selection"),

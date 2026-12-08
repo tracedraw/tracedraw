@@ -14,7 +14,7 @@
 
 use crate::app::App;
 use crate::i18n::tr;
-use crate::ops::{Align, Distribute, DistributeTo};
+use crate::ops::{Align, ButtSide, Distribute, DistributeTo};
 use crate::ops2::AlignTo;
 use crate::theme::Tokens;
 use crate::ui::tips::RichTip;
@@ -33,6 +33,7 @@ enum Icon {
     Extent(DistributeTo),
     Outline,
     RowsColumns,
+    Butt(ButtSide),
 }
 
 /// Draws on a 16 x 16 grid in `r`, with x and y swapped when `swap` (the
@@ -282,12 +283,80 @@ fn paint(p: &Painter, r: Rect, icon: Icon, color: Color32) {
             pen.line(6.0, 8.0, 10.0, 8.0, 0.9);
             pen.line(8.0, 6.0, 8.0, 10.0, 0.9);
         }
+        Icon::Butt(side) => butt_picture(p, r, side, color),
         Icon::Outline => {
             let pen = pen(false);
             pen.dotted(1.0, 1.0, 15.0, 15.0);
             pen.block(4.0, 4.0, 12.0, 12.0);
             pen.frame(4.0, 4.0, 12.0, 12.0, 2.2);
         }
+    }
+}
+
+/// Butt Shapes pictures (#5512): the key object's frame in the middle and
+/// an arrow from it towards `side`, a block set against that side.
+fn butt_picture(p: &Painter, r: Rect, side: ButtSide, color: Color32) {
+    // Drawn for Right on a 16 x 16 grid, then turned to `side`.
+    let turn = |x: f32, y: f32| -> Pos2 {
+        let (dx, dy) = (x - 8.0, y - 8.0);
+        let (x, y) = match side {
+            ButtSide::Right => (dx, dy),
+            ButtSide::Left => (-dx, dy),
+            ButtSide::Above => (dy, -dx),
+            ButtSide::Below => (dy, dx),
+        };
+        r.min + Vec2::new(x + 8.0, y + 8.0) * (r.width() / 16.0)
+    };
+    let enabled = color == Tokens::icon();
+    let (fill, edge) = if enabled {
+        (BOX, BOX_EDGE)
+    } else {
+        (Tokens::icon_off(), Tokens::icon_off())
+    };
+    let quad = |pts: [(f32, f32); 4]| pts.map(|(x, y)| turn(x, y)).to_vec();
+    // The key object.
+    p.add(egui::Shape::closed_line(
+        quad([(1.0, 2.0), (8.0, 2.0), (8.0, 14.0), (1.0, 14.0)]),
+        Stroke::new(1.0, color),
+    ));
+    // The block against its side, top edges level.
+    p.add(egui::Shape::convex_polygon(
+        quad([(8.0, 2.0), (14.0, 2.0), (14.0, 9.0), (8.0, 9.0)]),
+        fill,
+        Stroke::new(0.8, edge),
+    ));
+    // The arrow inside the key object pointing at the side.
+    p.line_segment([turn(2.5, 11.0), turn(6.5, 11.0)], Stroke::new(1.2, color));
+    p.add(egui::Shape::convex_polygon(
+        vec![turn(7.5, 11.0), turn(5.5, 9.5), turn(5.5, 12.5)],
+        color,
+        Stroke::NONE,
+    ));
+}
+
+/// Butt Shapes (#5512, an option): four arrows that set the other selected
+/// objects against a side of the key (last-selected) object.
+fn butt_row(app: &mut App, ui: &mut Ui) {
+    ui.add_space(4.0);
+    ui.separator();
+    ui.label(egui::RichText::new(tr("docker.butt_shapes")).font(crate::theme::bold(13.0)));
+    ui.add_space(2.0);
+    let can = app.selection.len() >= 2;
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 2.0;
+        for (side, key) in [
+            (ButtSide::Left, "docker.butt_left"),
+            (ButtSide::Above, "docker.butt_above"),
+            (ButtSide::Below, "docker.butt_below"),
+            (ButtSide::Right, "docker.butt_right"),
+        ] {
+            if button(ui, Icon::Butt(side), &tr(key), can, false).clicked() {
+                app.butt_shapes(side);
+            }
+        }
+    });
+    if !can {
+        dim(ui, tr("docker.butt_hint"));
     }
 }
 
@@ -705,6 +774,9 @@ pub fn align_distribute(app: &mut App, ui: &mut Ui) {
     }
     ui.add_space(4.0);
     rows_columns_row(app, ui);
+    if app.settings.butt_shapes {
+        butt_row(app, ui);
+    }
 }
 
 #[cfg(test)]
@@ -727,6 +799,37 @@ mod tests {
 
     fn near(a: f64, b: f64) -> bool {
         (a - b).abs() < 1e-6
+    }
+
+    #[test]
+    fn butt_shapes_set_the_others_against_a_side_of_the_last_selected() {
+        let mut app = App::headless();
+        let a = rect(&mut app, 100.0, 10.0, 120.0, 30.0);
+        let b = rect(&mut app, 130.0, 15.0, 140.0, 25.0);
+        let key = rect(&mut app, 10.0, 50.0, 50.0, 90.0);
+        app.select(vec![a, b, key]);
+        // To the right: the block's left edge on the key's right edge,
+        // the tops level; the two keep their places among themselves.
+        app.butt_shapes(ButtSide::Right);
+        assert!(near(bounds(&app, a).x0, 50.0) && near(bounds(&app, a).y1, 90.0));
+        assert!(near(bounds(&app, b).x0, 80.0) && near(bounds(&app, b).y1, 85.0));
+        assert!(near(bounds(&app, key).x0, 10.0), "the key object stays");
+        // One undo step.
+        app.undo();
+        assert!(near(bounds(&app, a).x0, 100.0) && near(bounds(&app, b).x0, 130.0));
+        // To the left, above and below.
+        app.butt_shapes(ButtSide::Left);
+        assert!(near(bounds(&app, b).x1, 10.0) && near(bounds(&app, a).y1, 90.0));
+        app.butt_shapes(ButtSide::Above);
+        assert!(near(bounds(&app, a).y0, 90.0) && near(bounds(&app, a).x0, 10.0));
+        app.butt_shapes(ButtSide::Below);
+        assert!(near(bounds(&app, a).y1, 50.0));
+        assert!(near(bounds(&app, a).x0, 10.0));
+        // One object: nothing moves.
+        app.select(vec![a]);
+        let before = bounds(&app, a);
+        app.butt_shapes(ButtSide::Right);
+        assert!(near(bounds(&app, a).x0, before.x0));
     }
 
     #[test]
@@ -1118,6 +1221,8 @@ mod tests {
     fn the_docker_draws_with_and_without_a_selection() {
         let ctx = crate::theme::ui_context();
         let mut app = App::headless();
+        // Butt Shapes shows too when its option is on (#5512).
+        app.settings.butt_shapes = true;
         for select in [false, true] {
             if select {
                 let a = rect(&mut app, 0.0, 0.0, 10.0, 10.0);

@@ -1204,6 +1204,11 @@ pub struct Settings {
     /// star, round back; #5444). Off at first.
     #[serde(default)]
     pub more_arrowheads: bool,
+    /// Options > Edit: the Align and Distribute docker shows Butt Shapes,
+    /// four arrows that set the other selected objects against a side of
+    /// the last-selected one (#5512). Off at first.
+    #[serde(default)]
+    pub butt_shapes: bool,
     /// Options > Curves: the width shape new lines take (#5521); None
     /// (the default) keeps the even outline.
     #[serde(default)]
@@ -3479,6 +3484,7 @@ impl Default for Settings {
             copy_whole_layers: false,
             more_envelope_presets: false,
             more_arrowheads: false,
+            butt_shapes: false,
             line_profile: crate::line_profile::LineProfile::None,
             line_profile_scale_mm: default_line_profile_scale(),
             magnific: Default::default(),
