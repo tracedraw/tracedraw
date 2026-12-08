@@ -2098,6 +2098,14 @@ fn edit_page(app: &mut App, ui: &mut Ui) {
         "options.combine_text_loose_tip",
     ));
     ui.checkbox(
+        &mut app.settings.paste_equations,
+        tr("options.paste_equations"),
+    )
+    .rich_tip(crate::ui::tips::pair(
+        "options.paste_equations",
+        "options.paste_equations_tip",
+    ));
+    ui.checkbox(
         &mut app.settings.copy_area_selection,
         tr("options.copy_area_selection"),
     )

@@ -256,6 +256,28 @@ pub fn read_vector() -> Option<Vec<u8>> {
     open.metafile_bytes()
 }
 
+/// The MathML an equation editor put on the clipboard beside its picture
+/// (#5573), as text; `None` when it offers none.
+pub fn read_mathml() -> Option<String> {
+    let open = Open::new()?;
+    for name in ["MathML", "MathML Presentation", "application/mathml+xml"] {
+        let w = wide(name);
+        // SAFETY: a NUL-terminated name; registering an existing name
+        // gives its number.
+        let format = unsafe { RegisterClipboardFormatW(w.as_ptr()) };
+        if format == 0 {
+            continue;
+        }
+        if let Some(bytes) = open.global_bytes(format).map(trimmed) {
+            let text = String::from_utf8_lossy(&bytes).trim().to_string();
+            if !text.is_empty() {
+                return Some(text);
+            }
+        }
+    }
+    None
+}
+
 /// The picture on the clipboard as a picture file's bytes (PNG or BMP),
 /// the best offered first (#2349); `None` when it offers none.
 pub fn read_picture() -> Option<Vec<u8>> {

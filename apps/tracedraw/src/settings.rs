@@ -1235,6 +1235,11 @@ pub struct Settings {
     /// sized apart or carry the same effects (#5574). Off at first.
     #[serde(default)]
     pub combine_text_loose: bool,
+    /// Options > Edit: an equation copied in an equation editor (MathML
+    /// or the backslash syntax) pastes as a formula object (#5573). Off
+    /// at first.
+    #[serde(default)]
+    pub paste_equations: bool,
     /// Options > Curves: the width shape new lines take (#5521); None
     /// (the default) keeps the even outline.
     #[serde(default)]
@@ -3535,6 +3540,7 @@ impl Default for Settings {
             watch_fonts: false,
             table_style_many: false,
             combine_text_loose: false,
+            paste_equations: false,
             line_profile: crate::line_profile::LineProfile::None,
             line_profile_scale_mm: default_line_profile_scale(),
             magnific: Default::default(),

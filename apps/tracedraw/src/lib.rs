@@ -130,6 +130,7 @@ mod path_pattern_app;
 mod focus;
 mod chart;
 mod formula;
+mod math_paste;
 mod pins;
 mod symbol_copies;
 mod weave;
@@ -1339,6 +1340,9 @@ impl eframe::App for Shell {
         if app.sync_mcp_link(ui.ctx()) {
             ui.ctx().request_repaint();
         }
+        // Equations pasted from an equation editor (#5573): the clipboard
+        // code reads the option off the interface's thread.
+        crate::math_paste::set_enabled(app.settings.paste_equations);
         // Fonts installed with the program open, read again when the
         // window gets the focus back (#5550, an option).
         if app.settings.watch_fonts {

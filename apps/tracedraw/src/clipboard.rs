@@ -124,6 +124,7 @@ fn read_native_paste_once(seq: Option<u32>, mark: Option<Mark>) -> Result<Prepar
     })
     .ok_or_else(|| "the system clipboard is unavailable".to_string())??;
     content.vector = read_vector();
+    with_mathml(&mut content);
     prepare_paste_content(content, seq, mark, read_native_image)
 }
 
@@ -143,7 +144,7 @@ fn prepare_paste_content(
     // make a table, not the metafile's drawing (#4633: the desktop paste
     // read here took the metafile, so spreadsheet cells never pasted as
     // a table on Windows).
-    let cells = pasted_cells(&content);
+    let cells = pasted_cells(&content) || pasted_math(&content);
     if content.files.is_empty() && !cells {
         if let Some(bytes) = content.vector.take() {
             if let Some(shapes) = parse_vector_shapes(&bytes) {
@@ -629,9 +630,36 @@ fn read_text_and_files() -> ClipboardContent {
     })
     .map(|mut content| {
         content.vector = read_vector();
+        with_mathml(&mut content);
         content
     })
     .unwrap_or_default()
+}
+
+/// The MathML an equation editor copied, in the content's text, when
+/// pasted equations become formulas (#5573) and the text is not already
+/// an equation (Windows keeps the MathML in a format of its own).
+#[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+fn with_mathml(content: &mut ClipboardContent) {
+    if !crate::math_paste::enabled() || pasted_math(content) {
+        return;
+    }
+    #[cfg(windows)]
+    if let Some(m) = crate::win_clipboard::read_mathml() {
+        content.text = Some(m);
+    }
+    #[cfg(not(windows))]
+    let _ = content;
+}
+
+/// Whether the clipboard's text is an equation that pastes as a formula
+/// (#5573, with the option on): it wins over the picture beside it.
+fn pasted_math(content: &ClipboardContent) -> bool {
+    crate::math_paste::enabled()
+        && content
+            .text
+            .as_deref()
+            .is_some_and(|t| crate::math_paste::formula_source(t).is_some())
 }
 
 /// Vector data on the clipboard, as another drawing program copies it
@@ -1801,14 +1829,15 @@ impl App {
         // lines each ended make cells too, in their own characters (#4555:
         // Cyrillic cells came in as the metafile's question marks).
         let cells = pasted_cells(&content);
-        if content.files.is_empty() && !cells {
+        let math = pasted_math(&content);
+        if content.files.is_empty() && !cells && !math {
             if let Some(bytes) = content.vector.take() {
                 if self.paste_vector(&bytes) {
                     return;
                 }
             }
         }
-        if content.image.is_none() && content.files.is_empty() && !content.is_svg() {
+        if content.image.is_none() && content.files.is_empty() && !content.is_svg() && !math {
             content.image = take_image();
         }
         self.paste_from_unmarked(content);
@@ -1865,6 +1894,15 @@ impl App {
                 self.import_path(path);
             }
             return;
+        }
+        // An equation an equation editor copied (MathML or the backslash
+        // syntax): a formula object, with the option on (#5573).
+        if pasted_math(&content) {
+            if let Some(src) = content.text.as_deref().and_then(crate::math_paste::formula_source) {
+                if self.paste_formula(src).is_some() {
+                    return;
+                }
+            }
         }
         // A drawing a CAD program copied as DXF text (Cadcraft, #3544):
         // its objects, not a text of its codes.
