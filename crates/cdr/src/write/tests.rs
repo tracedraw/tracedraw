@@ -11502,3 +11502,33 @@ fn transparency_merge_modes_are_written_from_16() {
         assert_eq!(crate::parse::style_merge_mode(code), Some(m), "{m:?}");
     }
 }
+
+/// #5608: a dashed outline's style string carries its dash pattern, ends
+/// and corners, as the program that reads the files draws an object's
+/// outline from there; and the reader takes the pattern back from it.
+#[test]
+fn dashed_outline_is_in_the_style_string() {
+    use tracedraw_core::{LineCap, LineJoin};
+    let mut st = Stroke::new(Color::BLACK, 0.5);
+    st.dash = vec![3.0, 1.0];
+    st.cap = LineCap::Butt;
+    st.join = LineJoin::Miter;
+    let json = object_style_json(&Fill::None, Some(&st), 1.0, None, false, 0);
+    assert!(json.contains(r#""dashDotSpec":"2,3,1""#), "{json}");
+    assert!(json.contains(r#""endCaps":"0""#), "{json}");
+    assert!(json.contains(r#""joinType":"0""#), "{json}");
+    st.dash.clear();
+    st.cap = LineCap::Round;
+    st.join = LineJoin::Bevel;
+    let json = object_style_json(&Fill::None, Some(&st), 1.0, None, false, 0);
+    assert!(json.contains(r#""dashDotSpec":"0""#), "{json}");
+    assert!(json.contains(r#""endCaps":"1""#), "{json}");
+    assert!(json.contains(r#""joinType":"2""#), "{json}");
+
+    assert_eq!(crate::text::dash_dot_spec("2,1,1"), vec![1.0, 1.0]);
+    assert_eq!(crate::text::dash_dot_spec("4,5,2,1,2"), vec![5.0, 2.0, 1.0, 2.0]);
+    assert!(crate::text::dash_dot_spec("0").is_empty());
+    assert!(crate::text::dash_dot_spec("3,1,1").is_empty());
+    assert!(crate::text::dash_dot_spec("2,0,0").is_empty());
+    assert!(crate::text::dash_dot_spec("x").is_empty());
+}

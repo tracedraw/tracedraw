@@ -3924,15 +3924,29 @@ fn object_style_json(
     };
     let outline_part = match stroke {
         // The mitre limit in degrees, where the reader takes it (#384).
+        // The dash pattern, ends and corners too (#5608): the program
+        // that reads the files draws the outline from here, and a dashed
+        // border with none of them came out solid, its corners rounded.
         Some(s) => format!(
-            r#"{{"width":"{}","color":"{}","miterLimit":"{}"}}"#,
+            r#"{{"width":"{}","color":"{}","miterLimit":"{}","dashDotSpec":"{}","endCaps":"{}","joinType":"{}"}}"#,
             if s.width <= Stroke::HAIRLINE + 1e-9 {
                 0
             } else {
                 units(s.width)
             },
             colour_spec(s.color),
-            Stroke::miter_angle_from_ratio(s.miter_ratio())
+            Stroke::miter_angle_from_ratio(s.miter_ratio()),
+            dash_dot_spec(Some(s)),
+            match s.cap {
+                tracedraw_core::LineCap::Butt => 0,
+                tracedraw_core::LineCap::Round => 1,
+                tracedraw_core::LineCap::Square => 2,
+            },
+            match s.join {
+                tracedraw_core::LineJoin::Miter => 0,
+                tracedraw_core::LineJoin::Round => 1,
+                tracedraw_core::LineJoin::Bevel => 2,
+            },
         ),
         // As the files of versions 16 to 27 hold an object without an
         // outline: every member with width 0 and no `type`. TraceDraw
@@ -4036,6 +4050,34 @@ fn run_style_json(v: Ver, sp: &TextSpan, fill: Option<&Fill>, tech: &fonts::Face
 /// CMYK black, the colour of text and outlines that set none.
 const BLACK_SPEC: &str = "CMYK,USER,0,0,0,100,100,00000000-0000-0000-0000-000000000000";
 
+/// The `dashDotSpec` member of a style string's outline (#5608): "0" for
+/// a solid line, else the count of the dash pattern's lengths and the
+/// lengths, in widths of the line as the outline record holds them
+/// ("2,1,1": dashes and gaps one width long, as the guides' style of a
+/// version 27 file holds its dotted line). The program that reads the
+/// files draws an object's outline from its style string: a dashed
+/// border written with "0" there came out solid in it.
+fn dash_dot_spec(outline: Option<&Stroke>) -> String {
+    let dash: Vec<u16> = outline
+        .map(|s| {
+            s.dash
+                .iter()
+                .take(10)
+                .map(|d| d.round().clamp(0.0, 65535.0) as u16)
+                .collect()
+        })
+        .unwrap_or_default();
+    if dash.is_empty() || dash.iter().all(|d| *d == 0) {
+        return "0".to_string();
+    }
+    let mut out = dash.len().to_string();
+    for d in dash {
+        out.push(',');
+        out.push_str(&d.to_string());
+    }
+    out
+}
+
 /// The `outline` member of a character style: none (width 0), with the
 /// members files give it; from version 19 `variableAttributes` too, as
 /// every text of the files of versions 19 and 22 to 27 the program's
@@ -4078,8 +4120,9 @@ fn character_outline_json(v: Ver, outline: Option<&Stroke>) -> String {
         ),
         None => (BLACK_SPEC.to_string(), 0, "0", "0", 0, 0, "5".to_string()),
     };
+    let dashes = dash_dot_spec(own);
     format!(
-        r#"{{"overprint":"0","angle":"0","aspect":"100","dashDotSpec":"0","behindFill":"{behind}","miterLimit":"{mitre}","justification":"{place}","dashAdjust":"0","rightArrow":"|0","screenSpec":"{screen}","overlapArrow":"0","shareArrow":"0","dotLength":"0","scaleWithObject":"{scale}","matrix":"1,0,0,0,1,0","color":"{color}","leftArrow":"|0","projectMatrix":"1,0,0,0,1,0","leftArrowAttributes":"0|0|0|0|0|0|0","endCaps":"{caps}","rightArrowAttributes":"0|0|0|0|0|0|0","joinType":"{join}",{variable}"width":"{width}"}}"#
+        r#"{{"overprint":"0","angle":"0","aspect":"100","dashDotSpec":"{dashes}","behindFill":"{behind}","miterLimit":"{mitre}","justification":"{place}","dashAdjust":"0","rightArrow":"|0","screenSpec":"{screen}","overlapArrow":"0","shareArrow":"0","dotLength":"0","scaleWithObject":"{scale}","matrix":"1,0,0,0,1,0","color":"{color}","leftArrow":"|0","projectMatrix":"1,0,0,0,1,0","leftArrowAttributes":"0|0|0|0|0|0|0","endCaps":"{caps}","rightArrowAttributes":"0|0|0|0|0|0|0","joinType":"{join}",{variable}"width":"{width}"}}"#
     )
 }
 

@@ -15,6 +15,7 @@ full, row-by-row status.
 - Text (Options > Text, off at first): a text inside an envelope, a perspective or a distortion shows straight on its lines while the Text tool edits it, and the warp comes back when editing ends (#3010).
 - .cdr: range kerning, all capitals, small capitals and titling capitals now open as they were made, and are saved back to .cdr (#5578).
 - .cdr: a transparency's merge mode (Texturize, Subtract, Multiply and the others) is now saved, so it no longer turns into a plain transparency or disappears when the file is opened again (#5620).
+- .cdr: a dashed outline now stays dashed, with its own ends and corners, when the saved file is opened in other programs, instead of turning solid with rounded corners (#5608).
 - Import (Options > Global > Warnings, off at first): opening or importing a Duotone Photoshop file says on the status line that it came in as its grey picture and that its inks are not read (#3025).
 - Shelf (Options > File Locations, the preferences folder at first): the Shelf can keep its items in a folder of choice, on another disk or shared with other computers; a Shelf already there is used, otherwise the items move there (#1987).
 - Zoom (Options > Tools > Zoom/Pan, off at first): a mouse wheel turned fast zooms up to four steps a notch, from the whole page to a detail at once; a slow turn still zooms one step (#1648).
