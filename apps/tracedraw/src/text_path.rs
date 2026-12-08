@@ -464,6 +464,22 @@ impl App {
             if to_page.determinant().abs() < 1e-12 {
                 continue;
             }
+            // A text following an object left out of the selection stays
+            // on that object: its path mirrors about its own middle, so a
+            // circle stays the same circle and the text goes to the other
+            // side of it, where about the text's own middle the path
+            // left the circle it follows (#5595).
+            let m = if self.follows_unselected_object(*id, &tp, to_page) {
+                let c = (to_page * tp.path.clone()).bounding_box().center();
+                let flip = if horizontal {
+                    Affine::scale_non_uniform(-1.0, 1.0)
+                } else {
+                    Affine::scale_non_uniform(1.0, -1.0)
+                };
+                Affine::translate(c.to_vec2()) * flip * Affine::translate(-c.to_vec2())
+            } else {
+                m
+            };
             let local = to_page.inverse() * m * to_page;
             let mut tp = tp;
             tp.path = local * tp.path.clone();
@@ -491,6 +507,33 @@ impl App {
             });
         }
         (cmds, ids)
+    }
+
+    /// Whether the fitted text `id` (its guide `tp`, placed on the page by
+    /// `to_page`) follows an object that is not selected: the object it
+    /// was attached to, or, fitted to an object without following it, an
+    /// object on the page lying where its path does (#5595).
+    fn follows_unselected_object(&self, id: ShapeId, tp: &TextOnPath, to_page: Affine) -> bool {
+        if let Some(src) = tp.source {
+            return !self.selection.contains(&src.shape);
+        }
+        if tp.preset.is_some() {
+            return false;
+        }
+        let b = (to_page * tp.path.clone()).bounding_box();
+        let Ok(page) = self.doc().page(self.page) else {
+            return false;
+        };
+        page.layers.iter().flat_map(|l| l.shapes.iter()).any(|o| {
+            if o.id == id || self.selection.contains(&o.id) {
+                return false;
+            }
+            let c = o.bounds();
+            (c.x0 - b.x0).abs() < 0.5
+                && (c.y0 - b.y0).abs() < 0.5
+                && (c.x1 - b.x1).abs() < 0.5
+                && (c.y1 - b.y1).abs() < 0.5
+        })
     }
 
     /// Whether the selected fitted text follows a closed path.
@@ -1231,6 +1274,43 @@ mod tests {
             (vb.y1 - b.y1).abs() < 0.5 && (vb.x0 - b.x0).abs() < 0.5,
             "{vb:?} {b:?}"
         );
+    }
+
+    /// Mirror on the property bar with only a text fitted to a circle
+    /// selected: the text stays on the circle, going to its other side,
+    /// instead of its path mirroring about the text's own middle and
+    /// leaving the circle (#5595).
+    #[test]
+    fn mirroring_a_text_alone_keeps_it_on_the_object_it_follows() {
+        tracedraw_text::install();
+        let mut app = App::headless();
+        let rect = Rect::new(40.0, 100.0, 140.0, 200.0);
+        let e = app
+            .new_shape(ShapeKind::Ellipse { rect, arc: None })
+            .expect("ellipse");
+        app.start_text(Point::new(10.0, 20.0), None);
+        app.text_insert("@sr_saborequinte");
+        app.finish_text();
+        let t = app.selection[0];
+        app.selection = vec![t, e];
+        app.fit_text_to_path();
+        app.selection = vec![t];
+        let path_box = |app: &App| {
+            let ft = app.fitted_text().expect("fitted");
+            (ft.to_page * ft.on_path.path.clone()).bounding_box()
+        };
+        for horizontal in [false, true, false, true] {
+            app.mirror(horizontal);
+            app.selection = vec![t];
+            let b = path_box(&app);
+            assert!(
+                (b.x0 - rect.x0).abs() < 0.05
+                    && (b.y0 - rect.y0).abs() < 0.05
+                    && (b.x1 - rect.x1).abs() < 0.05
+                    && (b.y1 - rect.y1).abs() < 0.05,
+                "{horizontal}: {b:?}"
+            );
+        }
     }
 
     #[test]
