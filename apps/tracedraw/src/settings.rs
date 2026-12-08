@@ -1240,6 +1240,11 @@ pub struct Settings {
     /// at first.
     #[serde(default)]
     pub paste_equations: bool,
+    /// Options > Edit: Bitmaps > Upscale Image enlarges the selected
+    /// bitmap two to four times on this computer, without AI (#5562).
+    /// Off at first.
+    #[serde(default)]
+    pub upscale_simple: bool,
     /// Options > Curves: the width shape new lines take (#5521); None
     /// (the default) keeps the even outline.
     #[serde(default)]
@@ -3541,6 +3546,7 @@ impl Default for Settings {
             table_style_many: false,
             combine_text_loose: false,
             paste_equations: false,
+            upscale_simple: false,
             line_profile: crate::line_profile::LineProfile::None,
             line_profile_scale_mm: default_line_profile_scale(),
             magnific: Default::default(),

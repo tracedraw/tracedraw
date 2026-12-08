@@ -5694,6 +5694,19 @@ fn bitmaps_menu(app: &mut App, ui: &mut Ui) {
     if item(ui, "menu.bitmaps.resample", "", has_bitmap) {
         app.open_resample();
     }
+    // Enlarged on this computer, without AI (#5562, an option).
+    if app.settings.upscale_simple {
+        let free = has_bitmap && app.magnific_job.is_none() && app.ai_source_bitmap().is_some();
+        sub(ui, "menu.bitmaps.upscale_simple", |ui| {
+            for f in crate::upscale_simple::FACTORS {
+                let label = crate::i18n::trf("menu.bitmaps.upscale_times", &[("n", &f.to_string())]);
+                if ui.add_enabled(free, egui::Button::new(label)).clicked() {
+                    app.upscale_simple(f);
+                    ui.close();
+                }
+            }
+        });
+    }
     // On this computer, no AI service needed.
     if item(ui, "menu.bitmaps.remove_background_local", "", has_bitmap) {
         crate::ui::bitmap_dialogs::open_remove_background(app);

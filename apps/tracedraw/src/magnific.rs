@@ -102,6 +102,8 @@ pub fn fitting_scale(w: u32, h: u32, scale: u8) -> Option<u8> {
 pub struct MagnificJob {
     pub shape: ShapeId,
     rx: std::sync::mpsc::Receiver<Result<Vec<u8>, String>>,
+    /// Enlarged on this computer, without the service (#5562).
+    pub simple: bool,
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -206,7 +208,11 @@ impl App {
             let _ = (png, scale);
             let _ = tx.send(Err(tr("magnific.desktop_only")));
         }
-        self.magnific_job = Some(MagnificJob { shape, rx });
+        self.magnific_job = Some(MagnificJob {
+            shape,
+            rx,
+            simple: false,
+        });
         self.status = tr("magnific.working");
     }
 
@@ -221,13 +227,69 @@ impl App {
             Err(std::sync::mpsc::TryRecvError::Empty) => return true,
             Err(_) => Err(tr("magnific.task_failed")),
         };
-        let shape = job.shape;
+        let (shape, simple) = (job.shape, job.simple);
         self.magnific_job = None;
         match answer {
-            Ok(bytes) => self.magnific_receive(shape, &bytes),
+            Ok(bytes) => {
+                self.magnific_receive(shape, &bytes);
+                if simple {
+                    if let Some(ShapeKind::Bitmap {
+                        width_px, height_px, ..
+                    }) = self.doc().find_shape(shape).map(|s| &s.kind)
+                    {
+                        self.status = trf(
+                            "upscale_simple.done",
+                            &[("w", &width_px.to_string()), ("h", &height_px.to_string())],
+                        );
+                    }
+                }
+            }
+            Err(e) if simple => self.status = e,
             Err(e) => self.status = trf("magnific.failed", &[("e", &e)]),
         }
         false
+    }
+
+    /// Bitmaps > Upscale Image (#5562, an option): the selected bitmap
+    /// enlarged `factor` times on this computer, without AI, on a thread
+    /// of its own; [`Self::poll_magnific`] puts it in place, at the same
+    /// size on the page, one undo step.
+    pub fn upscale_simple(&mut self, factor: u32) {
+        if self.magnific_job.is_some() {
+            return;
+        }
+        let Some((shape, png)) = self.ai_source_bitmap() else {
+            self.status = tr("aiimg.need_bitmap");
+            return;
+        };
+        let (tx, rx) = std::sync::mpsc::channel();
+        let work = move || {
+            let pic = crate::bitmap_fx::decode(&png).ok_or_else(|| tr("aiimg.unreadable_image"))?;
+            let big = crate::upscale_simple::upscale(&pic, factor)
+                .ok_or_else(|| tr("upscale_simple.too_big"))?;
+            crate::bitmap_fx::encode(&big).ok_or_else(|| tr("aiimg.unreadable_image"))
+        };
+        #[cfg(not(target_arch = "wasm32"))]
+        if std::thread::Builder::new()
+            .name("tracedraw-upscale".into())
+            .spawn({
+                let tx = tx.clone();
+                move || {
+                    let _ = tx.send(work());
+                }
+            })
+            .is_err()
+        {
+            return;
+        }
+        #[cfg(target_arch = "wasm32")]
+        let _ = tx.send(work());
+        self.magnific_job = Some(MagnificJob {
+            shape,
+            rx,
+            simple: true,
+        });
+        self.status = tr("upscale_simple.working");
     }
 
     pub(crate) fn magnific_receive(&mut self, shape: ShapeId, bytes: &[u8]) {

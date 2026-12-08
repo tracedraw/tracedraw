@@ -131,6 +131,7 @@ mod focus;
 mod chart;
 mod formula;
 mod math_paste;
+mod upscale_simple;
 mod pins;
 mod symbol_copies;
 mod weave;

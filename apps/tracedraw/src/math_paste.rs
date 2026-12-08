@@ -57,7 +57,7 @@ pub fn formula_source(text: &str) -> Option<String> {
 }
 
 fn looks_like_mathml(t: &str) -> bool {
-    let start = t.trim_start_matches(|c: char| c == '\u{feff}');
+    let start = t.trim_start_matches('\u{feff}');
     let lower = start.get(..start.len().min(400)).unwrap_or(start).to_ascii_lowercase();
     lower.contains("<math") || lower.contains(":math")
 }
@@ -335,7 +335,7 @@ fn accent_command(a: &str) -> Option<&'static str> {
         "¯" | "‾" | "\u{0304}" | "\u{0305}" | "_" => "\\overline",
         "^" | "ˆ" | "\u{0302}" => "\\hat",
         "~" | "˜" | "\u{0303}" => "\\tilde",
-        "→" | "⃗" | "\u{20d7}" => "\\vec",
+        "→" | "\u{20d7}" => "\\vec",
         "˙" | "\u{0307}" => "\\dot",
         "¨" | "\u{0308}" => "\\ddot",
         _ => return None,

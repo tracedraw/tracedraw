@@ -1825,13 +1825,13 @@ pub fn copy_table_look(before: &Table, after: &Table, other: &mut Table) {
         other.padding = after.padding;
     }
     if before.margins != after.margins {
-        other.margins = after.margins.clone();
+        other.margins = after.margins;
     }
     if before.spacing != after.spacing {
         other.spacing = after.spacing;
     }
     if before.rounding != after.rounding {
-        other.rounding = after.rounding.clone();
+        other.rounding = after.rounding;
     }
     let pairs: Vec<(&tracedraw_core::TableCell, &tracedraw_core::TableCell)> = before
         .cells

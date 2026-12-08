@@ -2105,6 +2105,11 @@ fn edit_page(app: &mut App, ui: &mut Ui) {
         "options.paste_equations",
         "options.paste_equations_tip",
     ));
+    ui.checkbox(&mut app.settings.upscale_simple, tr("options.upscale_simple"))
+        .rich_tip(crate::ui::tips::pair(
+            "options.upscale_simple",
+            "options.upscale_simple_tip",
+        ));
     ui.checkbox(
         &mut app.settings.copy_area_selection,
         tr("options.copy_area_selection"),
