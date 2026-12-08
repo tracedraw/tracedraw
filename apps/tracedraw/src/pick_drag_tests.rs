@@ -19632,7 +19632,9 @@ fn a_right_click_on_any_toolbar_keeps_the_bar_menu_open() {
             "a floating title",
             egui::pos2(zoom.rect.left() + 30.0, 400.0 + 6.0),
         ),
-        ("a floating button", zoom.items[0].center()),
+        // Its first item is the zoom box, a text box, which keeps the
+        // menu of its text (#5611).
+        ("a floating button", zoom.items[1].center()),
     ] {
         let shown = right_click_menu(&ctx, &mut app, at, false);
         assert!(shown.iter().all(|s| *s), "{what}: {shown:?}");
