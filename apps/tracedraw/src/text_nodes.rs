@@ -421,7 +421,14 @@ impl App {
     /// chosen with the Shape tool; `None` means the text's first.
     pub fn shown_char(&self, id: ShapeId) -> Option<usize> {
         if let Some(te) = &self.text_edit {
-            return (te.shape == id).then(|| te.caret.saturating_sub(1));
+            // With characters selected, the first of them, whichever
+            // end the caret stands at (#5606).
+            let at = if te.has_selection() {
+                te.selection().0
+            } else {
+                te.caret.saturating_sub(1)
+            };
+            return (te.shape == id).then_some(at);
         }
         self.chosen_chars(id).into_iter().min()
     }

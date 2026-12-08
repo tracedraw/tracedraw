@@ -1472,11 +1472,17 @@ impl App {
     }
 
     /// The span the property bar shows while editing: the one of the
-    /// character before the caret (the first span at the start).
+    /// character before the caret (the first span at the start), which
+    /// is the one the next letter typed takes; with characters selected,
+    /// the one of the first of them (#5606).
     pub fn text_span_at_caret(&self) -> Option<TextSpan> {
         let te = self.text_edit.as_ref()?;
         let spans = self.edit_spans()?;
-        let at = te.caret.saturating_sub(1);
+        let at = if te.has_selection() {
+            te.selection().0
+        } else {
+            te.caret.saturating_sub(1)
+        };
         let mut seen = 0usize;
         spans
             .iter()
@@ -1947,6 +1953,63 @@ mod tests {
         app.text_size_pt = 288.0;
         app.step_text_size_list(true);
         assert_eq!(app.text_size_pt, 288.0);
+    }
+
+    /// #5606: with characters selected, the bar shows the font of the
+    /// first of them, whichever way they were selected, not the font of
+    /// the character before the selection; a size set then changes the
+    /// size alone and leaves the fonts as they are.
+    #[test]
+    fn the_bar_shows_the_font_of_the_selected_characters() {
+        let mut app = App::headless();
+        let id = app
+            .new_shape(ShapeKind::Text {
+                spans: vec![
+                    TextSpan::new("ab", "Latha", 24.0),
+                    TextSpan::new("cd", "Arial", 24.0),
+                ],
+                origin: Point::new(10.0, 100.0),
+                frame: None,
+                align: Default::default(),
+                para: Default::default(),
+                on_path: None,
+            })
+            .expect("text");
+        app.begin_text_edit(id);
+        // Selected from the end back to the middle: the caret at "c".
+        app.text_set_caret_at(4, false);
+        app.text_set_caret_at(2, true);
+        assert_eq!(app.text_selected(), "cd");
+        assert_eq!(app.text_font, "Arial");
+        assert_eq!(app.text_span_at_caret().map(|s| s.font_family), Some("Arial".into()));
+        // And forward: the caret after "d".
+        app.text_set_caret_at(2, false);
+        app.text_set_caret_at(4, true);
+        assert_eq!(app.text_font, "Arial");
+        // The whole text, either way: its first character's font.
+        app.text_set_caret_at(4, false);
+        app.text_set_caret_at(0, true);
+        assert_eq!(app.text_font, "Latha");
+        app.text_set_caret_at(0, false);
+        app.text_set_caret_at(4, true);
+        assert_eq!(app.text_font, "Latha");
+        // A new size for "cd" selected backwards keeps its font.
+        app.text_set_caret_at(4, false);
+        app.text_set_caret_at(2, true);
+        app.text_size_pt = 30.0;
+        app.apply_text_style();
+        let spans = app.edit_spans().unwrap_or_default();
+        let got: Vec<(String, String, f64)> = spans
+            .iter()
+            .map(|s| (s.text.clone(), s.font_family.clone(), s.size_pt))
+            .collect();
+        assert_eq!(
+            got,
+            [
+                ("ab".to_string(), "Latha".to_string(), 24.0),
+                ("cd".to_string(), "Arial".to_string(), 30.0)
+            ]
+        );
     }
 
     /// A font chosen on the bar with the caret alone in a text goes to
