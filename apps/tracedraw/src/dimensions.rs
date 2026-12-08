@@ -511,13 +511,23 @@ pub fn segment_point(s: &Shape, i: usize, t: f64) -> Option<Point> {
 }
 
 /// A dimension's label as it was drawn: its text, the measured value as it
-/// read in it, and its font.
+/// read in it, its font, and the drawing scale it was measured at (0 when
+/// not known: drawn before the scale was noted).
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct DrawnLabel {
     pub text: String,
     pub value: String,
     pub font: String,
+    pub scale: f64,
+}
+
+impl DrawnLabel {
+    /// Whether the label was measured at another drawing scale than
+    /// `scale` (#5636); not when the scale it was drawn at is not known.
+    fn at_other_scale(&self, scale: f64) -> bool {
+        self.scale > 0.0 && (self.scale - scale).abs() > 1e-9 * scale.max(1.0)
+    }
 }
 
 /// Where `value` stands in `text` as a whole number (no digit or decimal
@@ -802,6 +812,7 @@ impl Dimension {
             text: self.label(drawing_units),
             value: self.value_text(drawing_units),
             font: self.font(font).to_string(),
+            scale: crate::app::drawing_scale(),
         }
     }
 
@@ -1925,6 +1936,7 @@ impl App {
                         .first()
                         .map(|s| s.font_family.clone())
                         .unwrap_or_default(),
+                    scale: crate::app::drawing_scale(),
                 };
                 self.dimension_labels_seen.insert(group, seen);
             }
@@ -2094,16 +2106,27 @@ impl App {
         }
         type Seen = std::collections::HashMap<ShapeId, DrawnLabel>;
         let editing = self.text_edit.as_ref().map(|te| te.shape);
+        // The scale labels are measured at, as this step left it (a new
+        // drawing scale is this step's own).
+        crate::app::set_drawing_scale(self.doc().metadata.rulers.world_per_page());
+        let scale = crate::app::drawing_scale();
         fn walk(
             s: &Shape,
             out: &mut Vec<(Shape, Dimension, bool)>,
             seen: &Seen,
             editing: Option<ShapeId>,
+            scale: f64,
         ) {
             if let Some(d) = Dimension::of(s) {
                 match d.read_back(s, seen.get(&s.id), editing) {
                     Some(next) => out.push((s.clone(), next, true)),
                     None if s.transform != Affine::IDENTITY => out.push((s.clone(), d, true)),
+                    // A measured label follows a new drawing scale (#5636).
+                    None if d.text.is_none()
+                        && d.drawn.as_ref().is_some_and(|dr| dr.at_other_scale(scale)) =>
+                    {
+                        out.push((s.clone(), d, true))
+                    }
                     // Held to an object: drawn again if it moved (#838).
                     None if !d.anchors.is_empty() => out.push((s.clone(), d, false)),
                     None => {}
@@ -2112,11 +2135,11 @@ impl App {
             }
             match &s.kind {
                 ShapeKind::Group { children } => {
-                    children.iter().for_each(|c| walk(c, out, seen, editing))
+                    children.iter().for_each(|c| walk(c, out, seen, editing, scale))
                 }
                 ShapeKind::ClipFrame { frame, contents } => {
-                    walk(frame, out, seen, editing);
-                    contents.iter().for_each(|c| walk(c, out, seen, editing));
+                    walk(frame, out, seen, editing, scale);
+                    contents.iter().for_each(|c| walk(c, out, seen, editing, scale));
                 }
                 _ => {}
             }
@@ -2124,7 +2147,7 @@ impl App {
         let mut changed = Vec::new();
         for layer in self.doc().all_layers() {
             for s in &layer.shapes {
-                walk(s, &mut changed, &self.dimension_labels_seen, editing);
+                walk(s, &mut changed, &self.dimension_labels_seen, editing, scale);
             }
         }
         // One amend for all of them: a keystroke in a label costs one copy
@@ -3519,6 +3542,37 @@ mod tests {
             Point::new(20.0, 10.0),
         );
         app.selection[0]
+    }
+
+    /// #5636: a measured label follows a new drawing scale, in the step
+    /// that set it; a label typed over stays as typed.
+    #[test]
+    fn labels_follow_the_drawing_scale() {
+        let mut app = App::headless();
+        app.dimension_style.precision = 0;
+        app.dimension_style.show_units = false;
+        let id = forty(&mut app);
+        app.create_dimension(
+            Point::new(0.0, 20.0),
+            Point::new(40.0, 20.0),
+            Point::new(20.0, 30.0),
+        );
+        let typed = app.selection[0];
+        type_label(&mut app, typed, "Wall");
+        assert_eq!(label_of(&app, id), "40");
+        let hundred = crate::drawing_scale::PRESETS
+            .iter()
+            .find(|p| p.label == "1:100")
+            .copied()
+            .expect("1:100");
+        app.set_drawing_scale_preset(&hundred);
+        app.bake_dimensions();
+        assert_eq!(label_of(&app, id), "4000");
+        assert_eq!(label_of(&app, typed), "Wall");
+        app.undo();
+        app.bake_dimensions();
+        assert_eq!(label_of(&app, id), "40");
+        assert!((app.doc().metadata.rulers.world_per_page() - 1.0).abs() < 1e-9);
     }
 
     /// Break Apart frees a dimension's lines, arrowheads and label as

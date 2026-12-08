@@ -27,6 +27,7 @@ full, row-by-row status.
 - Zoom and pan (Options > Tools > Zoom/Pan, off at first): a touchpad or a fine-scrolling mouse pans the drawing while the wheel's notches still zoom (#5474).
 - Paragraph text (Options > Text > Paragraph Text, off at first): a double click on the bottom middle handle of a frame makes it as tall as its lines, in one undo step (#5477).
 - Pick tool (off at first): the key set for the Pick tool, pressed again while it is chosen, keeps it chosen instead of going back to the tool before, for mouse buttons that send a key twice (#5478).
+- Dimensions: changing the drawing scale now updates the values shown on the dimensions already drawn, in the same Undo step; a label typed over stays as typed (#5636).
 - Snapping (Options > Snapping, off at first): a line drawn with the constrain key held ends on the nearest grid line along its constrained direction (#5401).
 - Copy Visible Area (Options > Edit, off at first): with objects selected it copies a picture of just the selection at the window's zoom (#5411).
 - Knife (Options > Edit, off at first): a cut through a closed object leaves open curves, with no line closing them along the cut (#5246).
