@@ -874,6 +874,13 @@ pub fn live(
     let full_side = side_for(&ctx, area, st.view, LIVE_CAP);
     let dragging = ctx.input(|i| i.pointer.any_down()) && !ctx.is_being_dragged(id.with("panes"));
     let full = copy_of(app, &ctx, src, full_side);
+    // The panes keep the full copy's size in pixels, also while the small
+    // copy stands in for it mid-drag: the zoom is in points per pixel of
+    // the copy, and the small copy's fewer pixels zoomed the picture out
+    // at each brush stroke (#5538).
+    let full_size = full
+        .as_ref()
+        .map(|c| Vec2::new(c.img.width() as f32, c.img.height() as f32));
     let shown: Option<(Thumb, egui::TextureHandle, Arc<RgbaImage>)> = full.and_then(|copy| {
         let full_key = key ^ copy.shape.raw().rotate_left(17) ^ copy.key.rotate_left(41);
         let name = id.with("after");
@@ -909,7 +916,8 @@ pub fn live(
         before: Some(copy.tex.id()),
         after: Some(after_tex.id()),
         overlay: None,
-        size: Vec2::new(copy.img.width() as f32, copy.img.height() as f32),
+        size: full_size
+            .unwrap_or_else(|| Vec2::new(copy.img.width() as f32, copy.img.height() as f32)),
         sharp: Vec::new(),
     };
     let out = view(ui, id, st, area, &pics, *picking);
@@ -1279,6 +1287,84 @@ mod tests {
         assert!((fit - 602.0 / 400.0).abs() < 1e-4, "{fit}");
         let fit = fit_zoom(area, View::Stacked, size, 1);
         assert!((fit - 198.0 / 400.0).abs() < 1e-4, "{fit}");
+    }
+
+    /// #5538: zoomed in, a press on the panes (a brush stroke) works on
+    /// the small copy until it is let go, and the picture keeps its zoom
+    /// and place: the small copy's fewer pixels zoomed it out.
+    #[test]
+    fn a_press_keeps_the_zoom_while_the_small_copy_stands_in() {
+        use tracedraw_core::geometry::Rect as MmRect;
+        use tracedraw_core::ShapeKind;
+        let mut app = App::headless();
+        let img = RgbaImage::from_fn(2000, 1500, |x, y| {
+            image::Rgba([(x % 256) as u8, (y % 256) as u8, 90, 255])
+        });
+        let png = crate::bitmap_fx::encode(&img).expect("png");
+        let id = app
+            .new_shape(ShapeKind::Bitmap {
+                rect: MmRect::new(0.0, 0.0, 100.0, 75.0),
+                width_px: 2000,
+                height_px: 1500,
+                png: png.into(),
+                fx: None,
+            })
+            .expect("bitmap");
+        app.select(vec![id]);
+        let ctx = Context::default();
+        let pid = egui::Id::new("test_live_zoom");
+        let frame = |key: u64, events: Vec<egui::Event>| {
+            let mut rects = Vec::new();
+            let input = egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(900.0, 700.0))),
+                events,
+                ..Default::default()
+            };
+            let mut out = ctx.run_ui(input, |ui| {
+                let ctx = &ui.ctx().clone();
+                {
+                    let mut st = state(ctx, pid);
+                    st.view = View::After;
+                    st.zoom = Some(2.0);
+                    let out = live(
+                        ui,
+                        &app,
+                        pid,
+                        &mut st,
+                        &Source::Shown,
+                        key,
+                        &View::PLAIN,
+                        &mut true,
+                        0.0,
+                        |_, _, _| {},
+                        |img, _| img.clone(),
+                    );
+                    keep(ctx, pid, st);
+                    rects = out.map(|o| o.view.image_rects).unwrap_or_default();
+                }
+            });
+            out.textures_delta.clear();
+            rects
+        };
+        let before = frame(1, Vec::new());
+        assert!(!before.is_empty());
+        // Pressed outside the panes' own drag, with new settings.
+        let at = Pos2::new(450.0, 400.0);
+        let press = vec![
+            egui::Event::PointerMoved(at),
+            egui::Event::PointerButton {
+                pos: at,
+                button: egui::PointerButton::Primary,
+                pressed: true,
+                modifiers: Default::default(),
+            },
+        ];
+        let _ = frame(2, press);
+        let held = frame(3, Vec::new());
+        assert_eq!(before.len(), held.len());
+        for (a, b) in before.iter().zip(&held) {
+            assert!((a.size() - b.size()).length() < 1.0, "{a:?} {b:?}");
+        }
     }
 
     /// A cached result is made once per key and found again without

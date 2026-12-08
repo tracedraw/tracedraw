@@ -6,6 +6,7 @@ full, row-by-row status.
 
 ## Unreleased
 
+- Image previews (Remove Background and the other picture dialogs): zoomed in, a brush stroke or a held press keeps the zoom and place; while the press lasted the preview worked on a smaller copy and showed it smaller, so each brush click zoomed far out (#5538).
 - PDF in CMYK (PDF/X-1a and others): pictures go to CMYK as the drawing's colours do, darks with colour inks under the black; they went through a plain formula that put all the grey into black ink, so they came out lighter and washed out (#5540).
 - Property bar: with several objects selected the rotation angle shows their angle when they all have the same one, and follows a turn while it is dragged; it always showed 0 for several objects (#5504).
 - Live Area Fill: a fill follows its lines also when a wide line jumps in one move over the middle of its area and leaves only a strip at a side closed; the fill took that strip only after small moves, and after a big one it kept its old shape and no longer followed (#5165).
