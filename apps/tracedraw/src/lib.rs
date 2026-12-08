@@ -1156,6 +1156,30 @@ pub(crate) fn frame_mark(name: &'static str) {
     let _ = name;
 }
 
+#[cfg(not(target_arch = "wasm32"))]
+impl Shell {
+    /// The window's graphics card was lost (#5610): nothing more can be
+    /// drawn in this run. The settings are written, the drawings with
+    /// unsaved changes are backed up as when the system quits the
+    /// program without asking, and TraceDraw starts again, where it
+    /// offers them.
+    fn leave_after_card_lost(&mut self) {
+        external_panel::release();
+        if let Some(app) = self.app.as_mut() {
+            app.wait_for_saving();
+            app.wait_for_exporting();
+            app.save_settings();
+            app.leave_session();
+        }
+        if !gpu::start_again_after_card_lost() {
+            let what = "the graphics card stopped answering and TraceDraw could not start again; drawings with unsaved changes were backed up and are offered at the next start";
+            log::error!("{what}");
+            startup_log::no_window(what);
+        }
+        std::process::exit(0);
+    }
+}
+
 impl eframe::App for Shell {
     /// Characters the windowing layer lost (input methods on Windows,
     /// #1151) and what Android's on-screen keyboard typed (#1309) join the
@@ -1198,6 +1222,10 @@ impl eframe::App for Shell {
     }
 
     fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        #[cfg(not(target_arch = "wasm32"))]
+        if gpu::card_lost() {
+            self.leave_after_card_lost();
+        }
         // Files a later start handed over bring the window up, minimized
         // too: a minimized window runs this and no ui (#2129).
         #[cfg(not(target_arch = "wasm32"))]

@@ -103,6 +103,20 @@ change marked `TraceDraw:` in a comment.
   0.5 while pressed. The arithmetic is in `web/pen_pressure.rs`, which
   uses nothing of the crate but egui; TraceDraw's tests include and run
   it (`eframe_web_pen_pressure::tests`).
+- Change: a graphics card lost while the window is open stops the
+  painting, not the program (#5610). egui-wgpu panics when the card
+  gives it no buffer for a frame's shapes ("Failed to create staging
+  buffer for index data"), which is what a lost device answers, with no
+  error reported first. `native/card_lost.rs` keeps a flag the
+  application sets from wgpu's device-lost callback
+  (`eframe::note_card_lost`, read with `eframe::card_is_lost`);
+  `wgpu_integration.rs` paints through `card_lost::painted`, which
+  paints nothing once the flag is set and takes a panic of the painter
+  raised with the flag set as a frame not painted (any other panic goes
+  on), then asks for another frame so that the application's `logic`
+  runs: TraceDraw backs the open drawings up there and starts again
+  (`gpu::start_again_after_card_lost`). TraceDraw's tests include and
+  run the guard (`gpu::eframe_card_lost::tests`).
 - Change: the application can keep a paste shortcut from egui-winit's
   clipboard text read (#1488). egui-winit reads the clipboard as text on
   every Ctrl+V, before the application sees the key. On X11, an owner
