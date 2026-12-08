@@ -331,3 +331,71 @@ fn scene_names_are_unique_and_their_pictures_exist() {
         );
     }
 }
+
+/// #5353: an envelope drag with a pen whose tip lifts for an instant now
+/// and then (the button released and pressed again on the spot) is one
+/// undo step once the frame's input goes through the drag filter, and
+/// one Ctrl+Z gives the circle back exactly. Without the filter every
+/// lift began a new drag, and the drag was saved as many small steps
+/// (150 Ctrl+Z left the node short of its place).
+#[test]
+fn an_envelope_drag_with_a_lifting_pen_is_one_undo_step() {
+    use egui::{Event, Modifiers, PointerButton};
+    use kurbo::Shape as _;
+    let run = |filtered: bool| {
+        let mut d = Driver::new(H);
+        let mut app = scene_app();
+        let path = kurbo::Circle::new((100.0, 100.0), 30.0).to_path(0.01);
+        let id = app
+            .new_shape(ShapeKind::Path { path, closed: true })
+            .expect("circle");
+        app.select(vec![id]);
+        app.tool = crate::tools::Tool::Envelope;
+        app.zoom_to_fit();
+        d.settle(&mut app);
+        let before = app.doc().find_shape(id).expect("circle").clone();
+        let depth = app.engine.history_labels().0.len();
+        let (_, _, f) = app.editable_envelope(id).expect("a frame");
+        let node = f.nodes[7];
+        let mut chatter = crate::drag_chatter::DragChatter::default();
+        let at = |app: &App, x: f64, y: f64| app.view.to_screen(Point::new(x, y));
+        let button = |pos, pressed| Event::PointerButton {
+            pos,
+            button: PointerButton::Primary,
+            pressed,
+            modifiers: Modifiers::NONE,
+        };
+        let mut frames = vec![
+            vec![Event::PointerMoved(at(&app, node.x, node.y))],
+            vec![button(at(&app, node.x, node.y), true)],
+        ];
+        for k in 1..=24 {
+            let x = node.x + k as f64 * 1.25;
+            let p = at(&app, x, node.y);
+            let mut ev = vec![Event::PointerMoved(p)];
+            if k % 3 == 0 {
+                ev.push(button(p, false));
+                ev.push(button(p, true));
+            }
+            frames.push(ev);
+        }
+        let end = at(&app, node.x + 30.0, node.y);
+        frames.push(vec![Event::PointerMoved(end), button(end, false)]);
+        frames.push(Vec::new());
+        frames.push(Vec::new());
+        for mut ev in frames {
+            if filtered {
+                chatter.filter(&mut ev, d.time + 0.25);
+            }
+            d.frame(&mut app, ev);
+            d.settle(&mut app);
+        }
+        let steps = app.engine.history_labels().0.len() - depth;
+        app.undo();
+        let back = app.doc().find_shape(id).expect("circle").clone() == before;
+        (steps, back)
+    };
+    let (steps, _) = run(false);
+    assert!(steps > 1, "the unfiltered pen made {steps} step(s)");
+    assert_eq!(run(true), (1, true));
+}
