@@ -20,6 +20,7 @@ full, row-by-row status.
 - Zoom (Options > Tools > Zoom/Pan, off at first): a mouse wheel turned fast zooms up to four steps a notch, from the whole page to a detail at once; a slow turn still zooms one step (#1648).
 - Image editor: brushes and other round tools show their ring as the pointer over the picture, with a dot at its centre, instead of a cross drawn over the ring; a tiny brush shows a small cross.
 - Contour: an outline of tens of thousands of nodes, or a group of many objects, no longer freezes the computer or fills its memory; the steps come in a second or two at the same distance (D#5257).
+- EPS: fountain fills drawn inside round or curved shapes no longer show as straight bands sticking out of the shapes when the file is opened (#5621).
 - Interface terms (Options > General, off at first): a user can rename any word of the interface for themselves, kept in their own settings, without changing the bundled translation (#5517).
 - TraceCut (Options > General, off at first): a Send to Cutter button beside OK does what OK does and keeps the window open, so several jobs go out one after another (#5420).
 - Color Eyedropper (Options > Edit, off at first): in Apply mode a plain click on an outline colors the outline and a click inside fills it; the pointer shows when the outline will be colored (#5464).

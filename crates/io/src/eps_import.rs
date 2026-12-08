@@ -23,6 +23,96 @@ use tracedraw_core::{
 };
 
 const PT_MM: f64 = 25.4 / 72.0;
+
+/// Whether everything inside `sb` is inside the clip, so that an object
+/// with those bounds needs no clip frame. The clip's box holding `sb` is
+/// not enough unless the clip is that box: the bands of a fountain drawn
+/// inside a round shape lie within the shape's box, yet their corners
+/// stick out of the shape, and they showed as straight bands around it
+/// (#5621). For any other clip each corner of `sb` must be inside it and
+/// none of its outline may come into `sb`.
+fn clip_holds(clip: &BezPath, sb: Rect) -> bool {
+    let cb = clip.bounding_box();
+    let in_box = cb.x0 <= sb.x0 + 1e-6
+        && cb.y0 <= sb.y0 + 1e-6
+        && cb.x1 >= sb.x1 - 1e-6
+        && cb.y1 >= sb.y1 - 1e-6;
+    if !in_box {
+        return false;
+    }
+    let moves = clip
+        .elements()
+        .iter()
+        .filter(|e| matches!(e, PathEl::MoveTo(_)))
+        .count();
+    if moves <= 1 && (clip.area().abs() - cb.area()).abs() <= 1e-6 * cb.area().max(1.0) {
+        return true;
+    }
+    let corners = [
+        Point::new(sb.x0, sb.y0),
+        Point::new(sb.x1, sb.y0),
+        Point::new(sb.x1, sb.y1),
+        Point::new(sb.x0, sb.y1),
+    ];
+    if corners.iter().any(|p| clip.winding(*p) == 0) {
+        return false;
+    }
+    // The outline of the clip, flattened, must not come into the box:
+    // no point of it strictly inside, and no stretch of it across.
+    let inner = sb.inset(-1e-6);
+    let mut into = false;
+    let mut last: Option<Point> = None;
+    let mut start: Option<Point> = None;
+    tracedraw_core::geometry::flatten(clip, 0.01, &mut |el| {
+        if into {
+            return;
+        }
+        let p = match el {
+            PathEl::MoveTo(p) => {
+                last = Some(p);
+                start = Some(p);
+                return;
+            }
+            PathEl::LineTo(p) => p,
+            PathEl::ClosePath => match start {
+                Some(p) => p,
+                None => return,
+            },
+            _ => return,
+        };
+        if inner.contains(p) {
+            into = true;
+        } else if let Some(a) = last {
+            into = segment_crosses_rect(a, p, inner);
+        }
+        last = Some(p);
+    });
+    !into
+}
+
+/// Whether the segment `a`-`b` passes through the inside of `r`.
+fn segment_crosses_rect(a: Point, b: Point, r: Rect) -> bool {
+    // Clip the segment's parameter range to the slab of each axis.
+    let (mut t0, mut t1) = (0.0f64, 1.0f64);
+    for (p, d, lo, hi) in [(a.x, b.x - a.x, r.x0, r.x1), (a.y, b.y - a.y, r.y0, r.y1)] {
+        if d.abs() < 1e-12 {
+            if p <= lo || p >= hi {
+                return false;
+            }
+            continue;
+        }
+        let (mut u0, mut u1) = ((lo - p) / d, (hi - p) / d);
+        if u0 > u1 {
+            std::mem::swap(&mut u0, &mut u1);
+        }
+        t0 = t0.max(u0);
+        t1 = t1.min(u1);
+        if t0 >= t1 {
+            return false;
+        }
+    }
+    true
+}
 const MAX_OPS: u64 = 6_000_000;
 const MAX_DEPTH: usize = 200;
 /// How deep `{ ... }` procedures may nest in the program text. The
@@ -1522,10 +1612,7 @@ impl<'a> Interp<'a> {
             if cb.width() <= 0.0 || cb.height() <= 0.0 || apart {
                 return;
             }
-            let inside = cb.x0 <= sb.x0 + 1e-6
-                && cb.y0 <= sb.y0 + 1e-6
-                && cb.x1 >= sb.x1 - 1e-6
-                && cb.y1 >= sb.y1 - 1e-6;
+            let inside = clip_holds(clip, sb);
             let is_text = matches!(shape.kind, ShapeKind::Text { .. });
             if !inside && !(is_text && sb.intersect(cb).area() >= 0.6 * sb.area()) {
                 let mut frame = self.new_shape(ShapeKind::Path {
@@ -5182,6 +5269,38 @@ mod tests {
         for s in &imp.shapes {
             assert!(s.stroke.is_some(), "{s:?}");
         }
+    }
+
+    /// #5621: the bands of a fountain drawn inside a round clip lie within
+    /// the clip's box, yet their corners stick out of the round shape:
+    /// they are clipped by it. A band well inside the shape needs no clip,
+    /// nor does anything inside a rectangular clip.
+    #[test]
+    fn bands_inside_a_round_clip_s_box_are_clipped() {
+        let imp = run(
+            "%!PS-Adobe-3.0 EPSF-3.0\n%%BoundingBox: 0 0 200 200\n\
+             gsave newpath 100 100 80 0 360 arc closepath clip\n\
+             0.9 setgray 25 70 150 60 rectfill\n\
+             0.8 setgray 90 90 20 20 rectfill grestore\n\
+             gsave newpath 10 10 180 180 rectclip 0.7 setgray 20 20 50 50 rectfill grestore\n\
+             showpage\n",
+        );
+        assert_eq!(imp.shapes.len(), 3, "{:?}", imp.warnings);
+        assert!(
+            matches!(imp.shapes[0].kind, ShapeKind::ClipFrame { .. }),
+            "{:?}",
+            imp.shapes[0].kind
+        );
+        assert!(
+            !matches!(imp.shapes[1].kind, ShapeKind::ClipFrame { .. }),
+            "{:?}",
+            imp.shapes[1].kind
+        );
+        assert!(
+            !matches!(imp.shapes[2].kind, ShapeKind::ClipFrame { .. }),
+            "{:?}",
+            imp.shapes[2].kind
+        );
     }
 
     #[test]
