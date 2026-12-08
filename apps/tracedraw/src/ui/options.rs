@@ -3703,6 +3703,19 @@ fn autocorrect_tab(app: &mut App, ui: &mut Ui) {
 /// The interface sizes the Appearance slider offers, in percent.
 const UI_SIZE_RANGE: std::ops::RangeInclusive<f32> = 75.0..=250.0;
 
+/// The interface size `size` (1 is 100 %) as the window is drawn at, in
+/// percent: with the sharp interface on a monitor of `native` pixels per
+/// point, the nearest size of whole screen pixels per point (#5551),
+/// else `size` itself.
+fn shown_ui_size(size: f32, sharp: bool, native: Option<f32>) -> f32 {
+    let size = crate::ui::interface_size(size);
+    let size = match native {
+        Some(native) if sharp => crate::ui::sharp_zoom(size, native),
+        _ => size,
+    };
+    (size * 100.0).round()
+}
+
 /// Customization > Appearance: where dialogs open, the interface size
 /// and the desktop colour.
 fn appearance_page(app: &mut App, ui: &mut Ui) {
@@ -3753,7 +3766,13 @@ fn appearance_page(app: &mut App, ui: &mut Ui) {
     // The size takes effect when the slider is let go or the field is
     // left, so the page does not grow under the pointer.
     let pending = ui.id().with("ui_size_pending");
-    let current = crate::ui::interface_size(app.settings.ui_size) * 100.0;
+    // With the sharp interface on, the size shown is the one the window
+    // is drawn at: whole screen pixels per point give only some sizes
+    // (100 % and 200 % on a monitor the system does not scale), and the
+    // field said 150 % while the window was drawn at 100 % (#5551).
+    let native = ui.ctx().native_pixels_per_point();
+    let sharp = app.settings.sharp_ui;
+    let current = shown_ui_size(app.settings.ui_size, sharp, native);
     let mut pct: f32 = ui.data(|d| d.get_temp(pending)).unwrap_or(current);
     let mut reset = false;
     let busy = ui
@@ -3800,7 +3819,7 @@ fn appearance_page(app: &mut App, ui: &mut Ui) {
     } else {
         ui.data_mut(|d| d.remove::<f32>(pending));
         if (pct - current).abs() > 0.5 {
-            app.settings.ui_size = pct.round() / 100.0;
+            app.settings.ui_size = shown_ui_size(pct.round() / 100.0, sharp, native) / 100.0;
         }
     }
     ui.label(egui::RichText::new(tr("options.ui_scale_hint")).color(Tokens::text_dim()));
@@ -7353,6 +7372,21 @@ fn bleed_page(app: &mut App, ui: &mut Ui) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// #5551: with the sharp interface on, the size shown is the one the
+    /// window is drawn at: on a monitor the system does not scale, 150 %
+    /// is drawn at 100 % and 151 % at 200 %, and the field says so; off,
+    /// or with no monitor scale known, the chosen size stays.
+    #[test]
+    fn the_sharp_interface_shows_the_size_it_draws_at() {
+        assert_eq!(shown_ui_size(1.5, true, Some(1.0)), 100.0);
+        assert_eq!(shown_ui_size(1.51, true, Some(1.0)), 200.0);
+        assert_eq!(shown_ui_size(1.0, true, Some(1.25)), 80.0);
+        assert_eq!(shown_ui_size(1.5, true, Some(1.25)), 160.0);
+        assert_eq!(shown_ui_size(1.5, false, Some(1.0)), 150.0);
+        assert_eq!(shown_ui_size(1.5, true, None), 150.0);
+        assert_eq!(shown_ui_size(0.0, false, Some(1.0)), 100.0);
+    }
 
     /// A typed letter on the Commands page jumps to the next command
     /// starting with it, any case, from the top again past the end; a
