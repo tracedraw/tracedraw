@@ -260,6 +260,39 @@ fn ctrl_z_while_typing_undoes_and_the_text_is_edited_on() {
     assert!(app.doc().find_shape(id).is_none());
 }
 
+/// Undo and Redo while typing put the caret where the characters
+/// changed, not where it happened to be (#5613): after the characters
+/// that came back, or where those that went were.
+#[test]
+fn undo_while_typing_puts_the_caret_where_the_text_changed() {
+    let (ctx, mut app, _) = editing_hello_world();
+    let caret = |app: &App| app.text_edit.as_ref().map(|t| (t.caret, t.anchor));
+    if let Some(te) = app.text_edit.as_mut() {
+        te.caret = 2;
+        te.anchor = 2;
+    }
+    tap(&ctx, &mut app, egui::Key::Z, Modifiers::COMMAND);
+    assert_eq!(app.edit_text(), "Hello");
+    assert_eq!(caret(&app), Some((5, 5)), "where \" world\" was");
+    tap(&ctx, &mut app, egui::Key::Z, Modifiers::COMMAND | Modifiers::SHIFT);
+    assert_eq!(app.edit_text(), "Hello world");
+    assert_eq!(caret(&app), Some((11, 11)), "after what came back");
+    // Characters cut from the middle come back with the caret after them.
+    if let Some(te) = app.text_edit.as_mut() {
+        te.anchor = 2;
+        te.caret = 8;
+    }
+    tap(&ctx, &mut app, egui::Key::Delete, Modifiers::NONE);
+    assert_eq!(app.edit_text(), "Herld");
+    if let Some(te) = app.text_edit.as_mut() {
+        te.caret = 5;
+        te.anchor = 5;
+    }
+    tap(&ctx, &mut app, egui::Key::Z, Modifiers::COMMAND);
+    assert_eq!(app.edit_text(), "Hello world");
+    assert_eq!(caret(&app), Some((8, 8)));
+}
+
 /// Ctrl+Shift+T while a text is being typed with the Text tool opens
 /// Edit Text for it (#3266).
 #[test]

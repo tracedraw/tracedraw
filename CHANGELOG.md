@@ -31,6 +31,7 @@ full, row-by-row status.
 - Snapping (Options > Snapping, off at first): a line drawn with the constrain key held ends on the nearest grid line along its constrained direction (#5401).
 - Copy Visible Area (Options > Edit, off at first): with objects selected it copies a picture of just the selection at the window's zoom (#5411).
 - Knife (Options > Edit, off at first): a cut through a closed object leaves open curves, with no line closing them along the cut (#5246).
+- Text: Undo and Redo while typing put the cursor where the text changed, after the characters that came back or where those that went were, instead of leaving it at an unrelated place (#5613).
 - Color Management (off at first): an Apply button gives the drawing the profiles, color mode and rendering intent while the window stays open (#5453).
 - Objects docker (Options > Edit, off at first): Copy Layers and Paste Layers carry whole layers, with their objects, names and settings, from one drawing to another (#5389).
 - Page tabs (off at first): Ctrl+click and Shift+click pick several pages, which then move together when dragged and are deleted together (#5507).
