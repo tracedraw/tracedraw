@@ -213,6 +213,18 @@ impl PixelTool {
             .is_some()
     }
 
+    /// A tool whose round brush is drawn under the pointer, its size as
+    /// it paints: the brush ring stands in for the pointer over the
+    /// picture.
+    pub fn shows_brush_ring(self) -> bool {
+        self.is_brush()
+            || self.is_liquify()
+            || matches!(
+                self,
+                PixelTool::Light | PixelTool::MaskBrush | PixelTool::Sprayer | PixelTool::Remove
+            )
+    }
+
     /// A tool painted with a round brush along a drag.
     pub fn is_brush(self) -> bool {
         matches!(

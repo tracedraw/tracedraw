@@ -1466,7 +1466,15 @@ impl App {
         mods: Modifiers,
         screen_per_px: f32,
     ) {
-        response.ctx.set_cursor_icon(egui::CursorIcon::Crosshair);
+        // A brush tool shows its ring (drawn with the picture) in place
+        // of the pointer: the big cross over it hid the place painted and
+        // said nothing of the brush's size. The other tools keep the cross.
+        let ring = self.pixel_edit.as_ref().is_some_and(|pe| pe.tool.shows_brush_ring());
+        response.ctx.set_cursor_icon(if ring && px.is_some() && response.hovered() {
+            egui::CursorIcon::None
+        } else {
+            egui::CursorIcon::Crosshair
+        });
         let Some(pe) = self.pixel_edit.as_mut() else {
             return;
         };
@@ -2832,14 +2840,11 @@ pub fn draw_mapped(
             }
         }
     }
-    // The brush's size under the pointer, and the clone source.
-    if pe.tool.is_brush()
-        || pe.tool.is_liquify()
-        || matches!(
-            pe.tool,
-            PixelTool::Light | PixelTool::MaskBrush | PixelTool::Sprayer | PixelTool::Remove
-        )
-    {
+    // The brush's size under the pointer, and the clone source. The
+    // ring stands in for the pointer (none is shown over the picture),
+    // with a dot at its centre; a brush too small to see on the screen
+    // gets a small cross instead, so the place it paints shows.
+    if pe.tool.shows_brush_ring() {
         if let Some((x, y)) = pointer {
             let r = pe.opts.size / 2.0;
             let pts: Vec<_> = (0..=40)
@@ -2848,14 +2853,24 @@ pub fn draw_mapped(
                     to_screen((x + r * t.cos(), y + r * t.sin()))
                 })
                 .collect();
-            painter.add(egui::Shape::line(
-                pts.clone(),
-                egui::Stroke::new(2.0, egui::Color32::from_black_alpha(140)),
-            ));
-            painter.add(egui::Shape::line(
-                pts,
-                egui::Stroke::new(1.0, egui::Color32::WHITE),
-            ));
+            let c = to_screen((x, y));
+            let radius = pts.first().map_or(0.0, |p| (*p - c).length());
+            let dark = egui::Stroke::new(2.0, egui::Color32::from_black_alpha(140));
+            let light = egui::Stroke::new(1.0, egui::Color32::WHITE);
+            if radius >= BRUSH_RING_MIN {
+                painter.add(egui::Shape::line(pts.clone(), dark));
+                painter.add(egui::Shape::line(pts, light));
+                painter.circle_filled(c, 1.5, egui::Color32::from_black_alpha(160));
+                painter.circle_filled(c, 0.75, egui::Color32::WHITE);
+            } else {
+                for (a, b) in [
+                    (c - egui::vec2(BRUSH_CROSS, 0.0), c + egui::vec2(BRUSH_CROSS, 0.0)),
+                    (c - egui::vec2(0.0, BRUSH_CROSS), c + egui::vec2(0.0, BRUSH_CROSS)),
+                ] {
+                    painter.line_segment([a, b], dark);
+                    painter.line_segment([a, b], light);
+                }
+            }
         }
         if matches!(pe.tool, PixelTool::Clone | PixelTool::Heal) {
             let src = match (pe.clone_offset, pointer, pe.stroke.is_some()) {
@@ -2871,6 +2886,12 @@ pub fn draw_mapped(
         }
     }
 }
+
+/// The smallest brush ring drawn, in screen points across its radius;
+/// a smaller brush shows as a small cross.
+const BRUSH_RING_MIN: f32 = 4.0;
+/// Half the length of each arm of that small cross, screen points.
+const BRUSH_CROSS: f32 = 5.0;
 
 /// Dashes and gaps of the selection outline, in screen points.
 const ANT: f32 = 4.0;
