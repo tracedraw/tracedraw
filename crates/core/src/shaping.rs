@@ -55,6 +55,34 @@ fn contours_within(path: &BezPath, tol: f64) -> Vec<Vec<[f64; 2]>> {
     out
 }
 
+/// Rings of more than [`DENSE_RING`] points thinned to the points that
+/// matter within `tol`: a curve of tens of thousands of nodes (a traced
+/// picture, a drawn line kept node for node) put as many tiny pieces
+/// into an offset, each overlapping hundreds of others, and a contour of
+/// it took seconds to minutes a step and gigabytes of memory, freezing
+/// the computer (D#5257).
+fn thin_dense_rings(rings: Vec<Vec<[f64; 2]>>, tol: f64) -> Vec<Vec<[f64; 2]>> {
+    rings
+        .into_iter()
+        .map(|ring| {
+            if ring.len() <= DENSE_RING {
+                return ring;
+            }
+            let mut pts: Vec<Point> = ring.iter().map(|p| Point::new(p[0], p[1])).collect();
+            pts.push(pts[0]);
+            let mut few = crate::geometry::simplify(&pts, tol);
+            few.pop();
+            if few.len() < 3 {
+                return ring;
+            }
+            few.iter().map(|p| [p.x, p.y]).collect()
+        })
+        .collect()
+}
+
+/// The points a ring may have before an offset thins it.
+const DENSE_RING: usize = 256;
+
 /// Build a path from shapes (outer contour + holes each).
 fn from_shapes(shapes: Vec<Vec<Vec<[f64; 2]>>>) -> BezPath {
     let mut path = BezPath::new();
@@ -121,6 +149,21 @@ pub fn overlay_with(subject: &BezPath, clip: &BezPath, op: Op, fill: FillRule) -
     };
     let result = subj.overlay(&clp, rule, fill);
     recover_curves(&from_shapes(result), &[subject, clip])
+}
+
+/// The area all of `parts` cover together, each read with its own rule,
+/// with their curves where it follows them: one overlay for them all.
+/// Welding them one by one into a growing area went over that area
+/// again for each, so a group of a thousand objects took seconds (and a
+/// contour round it, a step or a hundred, as long again; D#5257).
+pub fn weld_all(parts: &[(BezPath, FillRule)]) -> BezPath {
+    let mut all = BezPath::new();
+    for (p, rule) in parts {
+        all.extend(oriented_area(p, *rule).elements().iter().copied());
+    }
+    let union = oriented_area(&all, FillRule::NonZero);
+    let sources: Vec<&BezPath> = parts.iter().map(|(p, _)| p).collect();
+    recover_curves(&union, &sources)
 }
 
 /// Which parts of an open path [`cut_open`] keeps.
@@ -1667,9 +1710,15 @@ pub fn open_offset_band(path: &BezPath, d: f64, join: Join) -> BezPath {
     if !d.is_finite() || d < 1e-9 {
         return BezPath::new();
     }
-    let lines: Vec<Vec<[f64; 2]>> = polylines(path, (d / 50.0).clamp(1e-4, 0.02))
+    let tol = (d / 50.0).clamp(1e-4, 0.02);
+    // A line of very many nodes thinned first, as a closed outline is
+    // before its offset (D#5257).
+    let lines: Vec<Vec<[f64; 2]>> = polylines(path, tol)
         .into_iter()
-        .map(|(pts, _)| pts.iter().map(|p| [p.x, p.y]).collect())
+        .map(|(pts, _)| {
+            let pts = if pts.len() > DENSE_RING { crate::geometry::simplify(&pts, tol) } else { pts };
+            pts.iter().map(|p| [p.x, p.y]).collect()
+        })
         .collect();
     if lines.is_empty() {
         return BezPath::new();
@@ -1802,19 +1851,53 @@ fn offset_polygon_within(path: &BezPath, d: f64, join: Join, fill: FillRule, tol
     if !d.is_finite() {
         return BezPath::new();
     }
-    let subj = contours_within(path, tol);
+    let subj = thin_dense_rings(contours_within(path, tol), tol / 2.0);
     // Simplify guarantees orientation (outer CCW, holes CW) and no self-intersections.
-    let clean = subj.simplify_shape(match fill {
+    let mut clean = subj.simplify_shape(match fill {
         FillRule::EvenOdd => IFill::EvenOdd,
         FillRule::NonZero => IFill::NonZero,
     });
-    let style = OutlineStyle::new(d).line_join(match join {
+    let join_of = |join: Join| match join {
         Join::Miter => LineJoin::Miter(MITER_MIN),
         Join::Round => LineJoin::Round(0.05),
         Join::Bevel => LineJoin::Bevel,
-    });
+    };
+    // An outline of very many short pieces, offset far: each piece's
+    // band overlaps those of all the pieces within the distance, and the
+    // overlay's work grows with the square of their number (half a
+    // minute and gigabytes for one step of a 40,000-node curve, which
+    // froze the computer, D#5257). Offset it in growing stages instead:
+    // a short first stage reaches only a few neighbours and fills the
+    // fine notches, the outline it gives thins to far fewer points, and
+    // so on. Round and mitred sides offset in stages land where one
+    // offset puts them; the stages' round corners are drawn with as few
+    // pieces as keep within a quarter of the tolerance. Bevelled corners
+    // would be cut differently, so a bevelled offset only takes the first
+    // short stages, where the difference stays under the tolerance.
+    let points = |sh: &Vec<Vec<Vec<[f64; 2]>>>| sh.iter().flatten().map(|c| c.len()).sum::<usize>();
+    let mut left = d.abs();
+    if points(&clean) > HEAVY_OUTLINE {
+        let sign = d.signum();
+        let mut stage = tol.max(left / 256.0);
+        let stage_max = if join == Join::Bevel { 2.0 * tol } else { f64::INFINITY };
+        while left > stage * 1.5 && stage <= stage_max && points(&clean) > HEAVY_OUTLINE {
+            let stage_join = match join {
+                Join::Miter => LineJoin::Miter(MITER_MIN),
+                _ => LineJoin::Round((2.0 * tol / stage).sqrt().clamp(0.05, 1.0)),
+            };
+            let grown = clean.outline(&OutlineStyle::new(sign * stage).line_join(stage_join));
+            let rings: Vec<Vec<[f64; 2]>> = grown.into_iter().flatten().collect();
+            clean = thin_dense_rings(rings, tol / 4.0).simplify_shape(IFill::NonZero);
+            left -= stage;
+            stage *= 2.0;
+        }
+    }
+    let style = OutlineStyle::new(d.signum() * left).line_join(join_of(join));
     from_shapes(clean.outline(&style))
 }
+
+/// The points of an outline over which an offset goes in stages.
+const HEAVY_OUTLINE: usize = 4000;
 
 /// How far the curves an offset is fitted with may stray from it, mm:
 /// well under what shows or prints.
@@ -6565,6 +6648,52 @@ mod contour_step_tests {
                 });
                 assert!(along, "d {d}: the side through {mid:?} is not a line: {lines:?}");
             }
+        }
+    }
+
+    /// An outline of very many nodes, offset in stages, lands where one
+    /// offset puts it: a closed curve of twenty thousand nodes keeps its
+    /// distance in every step, out or in, and a sheet of over a thousand
+    /// squares (as a long text) keeps their mitred corners (D#5257).
+    #[test]
+    fn a_contour_of_an_outline_of_many_nodes_keeps_its_distance() {
+        let n = 20_000;
+        let mut ring = BezPath::new();
+        for i in 0..n {
+            let a = i as f64 / n as f64 * std::f64::consts::TAU;
+            let r = 50.0 + if i % 2 == 0 { 0.05 } else { -0.05 };
+            let p = (r * a.cos(), r * a.sin());
+            if i == 0 {
+                ring.move_to(p)
+            } else {
+                ring.line_to(p)
+            }
+        }
+        ring.close_path();
+        for d in [2.0, -2.0] {
+            let out = offset_step(&ring, d, 2.0, Join::Round, FillRule::NonZero);
+            assert!(!out.elements().is_empty(), "{d}");
+            for seg in out.segments() {
+                for k in 0..4 {
+                    let r = seg.eval(k as f64 / 4.0).to_vec2().hypot();
+                    assert!((r - (50.0 + d)).abs() < 0.12, "{d}: a point {r} from the centre");
+                }
+            }
+        }
+        let mut sheet = BezPath::new();
+        for i in 0..1100 {
+            let (x, y) = ((i % 40) as f64 * 10.0, (i / 40) as f64 * 10.0);
+            sheet.move_to((x, y));
+            sheet.line_to((x + 3.0, y));
+            sheet.line_to((x + 3.0, y + 3.0));
+            sheet.line_to((x, y + 3.0));
+            sheet.close_path();
+        }
+        for (d, side) in [(2.0, 7.0), (-1.0, 1.0)] {
+            let out = offset_step(&sheet, d, d.abs(), Join::Miter, FillRule::NonZero);
+            let area = filled_area(&out, FillRule::NonZero);
+            let want = 1100.0 * side * side;
+            assert!((area - want).abs() < want * 1e-3, "{d}: area {area}, not {want}");
         }
     }
 }

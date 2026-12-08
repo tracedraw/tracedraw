@@ -7,6 +7,7 @@ full, row-by-row status.
 ## Unreleased
 
 - Picture Captions: a picture named after its file shows the name without the file's extension ("Shirt front", not "Shirt front.jpg") (#2180).
+- Contour: an outline of tens of thousands of nodes, or a group of many objects, no longer freezes the computer or fills its memory; the steps come in a second or two at the same distance (D#5257).
 - Interface terms (Options > General, off at first): a user can rename any word of the interface for themselves, kept in their own settings, without changing the bundled translation (#5517).
 - TraceCut (Options > General, off at first): a Send to Cutter button beside OK does what OK does and keeps the window open, so several jobs go out one after another (#5420).
 - Color Eyedropper (Options > Edit, off at first): in Apply mode a plain click on an outline colors the outline and a click inside fills it; the pointer shows when the outline will be colored (#5464).
