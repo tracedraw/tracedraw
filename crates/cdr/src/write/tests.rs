@@ -11446,3 +11446,59 @@ fn a_group_s_transparency_reaches_its_objects() {
         }
     }
 }
+
+/// #5620: a transparency's merge mode goes out in the style string's
+/// `mode` and the transparency record, so a Texturize or Subtract
+/// transparency, uniform or graded, opens so in the program that reads
+/// the files (read here without TraceDraw's own members). It went out as
+/// Normal: a uniform Texturize transparency that hides nothing was not
+/// written at all.
+#[test]
+fn transparency_merge_modes_are_written_from_16() {
+    use tracedraw_core::live::{Effect, MergeMode};
+    let mut doc = Document::new("w", Size::new(200.0, 100.0));
+    let mut ids = doc.ids().clone();
+    let mut shapes = Vec::new();
+    let cases = [
+        (Fill::Solid(Color::WHITE), MergeMode::Texturize),
+        (Fill::Solid(Color::Gray { v: 0.5 }), MergeMode::Subtract),
+        (Fill::linear(Color::WHITE, Color::Gray { v: 0.5 }, 0.0), MergeMode::Multiply),
+    ];
+    for (i, (mask, merge)) in cases.iter().enumerate() {
+        let x = 10.0 + 60.0 * i as f64;
+        let mut r = Shape::new(
+            ids.shape(),
+            ShapeKind::Rect {
+                rect: Rect::new(x, 20.0, x + 40.0, 50.0),
+                radius: 0.0,
+                corners: None,
+            },
+        );
+        r.fill = Fill::Solid(Color::rgb8(255, 0, 0));
+        r.effects.push(Effect::Transparency {
+            mask: mask.clone(),
+            merge: *merge,
+            target: 2,
+        });
+        shapes.push(r);
+    }
+    doc.pages[0].layers[0].shapes = shapes;
+    doc.set_ids(ids);
+    for v in [16u16, 23, 27] {
+        let bytes = without_own_members(&document_to_cdr_version(&doc, v));
+        let (back, rep) = crate::open_bytes(&bytes, "back").expect("reads back");
+        let read = &back.pages[0].layers[0].shapes;
+        assert_eq!(read.len(), 3, "{v}: {:?}", rep.warnings);
+        for (s, (_, want)) in read.iter().zip(&cases) {
+            let got = s.effects.iter().find_map(|e| match e {
+                Effect::Transparency { merge, .. } => Some(*merge),
+                _ => None,
+            });
+            assert_eq!(got, Some(*want), "{v}: {:?} {}", s.effects, s.opacity);
+        }
+    }
+    for m in MergeMode::ALL {
+        let code = crate::parse::merge_mode_code(m);
+        assert_eq!(crate::parse::style_merge_mode(code), Some(m), "{m:?}");
+    }
+}

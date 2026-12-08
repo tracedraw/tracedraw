@@ -474,7 +474,7 @@ const ARG_MESH: u32 = 19150;
 /// drawing of #1238 (version 27) the highlights hold 7 and 29, and the
 /// shades 8 and 9, and drawn so they match its reference picture, where
 /// drawn as Normal they lay over the paint as flat grey patches.
-fn style_merge_mode(code: i64) -> Option<tracedraw_core::live::MergeMode> {
+pub(crate) fn style_merge_mode(code: i64) -> Option<tracedraw_core::live::MergeMode> {
     use tracedraw_core::live::MergeMode as M;
     Some(match code {
         0 => M::Normal,
@@ -507,6 +507,15 @@ fn style_merge_mode(code: i64) -> Option<tracedraw_core::live::MergeMode> {
         36 => M::Exclusion,
         _ => return None,
     })
+}
+
+/// The code of a merge mode in a version 16+ style string's transparency
+/// `mode` and the transparency record (the inverse of
+/// [`style_merge_mode`], #5620).
+pub(crate) fn merge_mode_code(m: tracedraw_core::live::MergeMode) -> i64 {
+    (0..=36)
+        .find(|c| style_merge_mode(*c) == Some(m))
+        .unwrap_or(0)
 }
 
 /// The largest mesh read, in nodes.

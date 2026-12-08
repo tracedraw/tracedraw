@@ -3787,7 +3787,7 @@ fn group_masks(
 /// The fill carries every member the version 22 file of #1544 gives it
 /// (steps 256, midpoint `rateValue` 50, screen, skew; #5399).
 /// `None` when the mask's ends are not plain colours.
-fn graded_transparency_json(g: (&tracedraw_core::Fountain, u8)) -> Option<String> {
+fn graded_transparency_json(g: (&tracedraw_core::Fountain, u8), merge: i64) -> Option<String> {
     let (f, target) = g;
     let mut f = f.clone();
     crate::mirror_centred_stops(&mut f);
@@ -3795,7 +3795,7 @@ fn graded_transparency_json(g: (&tracedraw_core::Fountain, u8)) -> Option<String
     let grey = |c: &tracedraw_core::Color| (c.luminance().clamp(0.0, 1.0) * 255.0).round() as u32;
     let nil = "00000000-0000-0000-0000-000000000000";
     Some(format!(
-        r#"{{"mode":"0","fill":{{"type":"2",{},"primaryColor":"GRAY255,USER,{},100,{nil}","secondaryColor":"GRAY255,USER,{},100,{nil}","primaryAlpha":"255","secondaryAlpha":"255","intermediateColors":[],"spreadMethod":"0","numSteps":"256","mergeMode":"0","mode":"0","anisotropic":"0","overprint":"0","rateAcceleration":"0","rateMethod":"0","rateValue":"50","screenSpec":"0,0,45000000,60,0","skew":"0"}},"appliesTo":"{}","startTransparency":"0","endTransparency":"1"}}"#,
+        r#"{{"mode":"{merge}","fill":{{"type":"2",{},"primaryColor":"GRAY255,USER,{},100,{nil}","secondaryColor":"GRAY255,USER,{},100,{nil}","primaryAlpha":"255","secondaryAlpha":"255","intermediateColors":[],"spreadMethod":"0","numSteps":"256","mergeMode":"0","mode":"0","anisotropic":"0","overprint":"0","rateAcceleration":"0","rateMethod":"0","rateValue":"50","screenSpec":"0,0,45000000,60,0","skew":"0"}},"appliesTo":"{}","startTransparency":"0","endTransparency":"1"}}"#,
         fountain_geometry_json(&f),
         grey(&first.color),
         grey(&last.color),
@@ -3903,6 +3903,7 @@ fn object_style_json(
     opacity: f64,
     graded: Option<(&tracedraw_core::Fountain, u8)>,
     nonzero: bool,
+    merge: i64,
 ) -> String {
     // A nonzero fill rule is `winding` "1" in the fill (#1919); even-odd,
     // the default, is left out as most files do.
@@ -3940,15 +3941,15 @@ fn object_style_json(
         // of such curves, was clicked (#1226).
         None => NO_OUTLINE_JSON.to_string(),
     };
-    let transparency = if let Some(g) = graded.and_then(graded_transparency_json) {
+    let transparency = if let Some(g) = graded.and_then(|g| graded_transparency_json(g, merge)) {
         g
-    } else if opacity < 0.999 {
+    } else if opacity < 0.999 || merge != 0 {
         // A uniform transparency: a `fill` of type 1 in the section, as
         // the files of version 24 hold one (#1706), with the amount; the
         // object's argument 8000 holds it too (#5125). `type` beside the
         // amount, as written before, is a member no file holds.
         format!(
-            r#"{{"mode":"0","fill":{{"type":"1"}},"uniformTransparency":"{}"}}"#,
+            r#"{{"mode":"{merge}","fill":{{"type":"1"}},"uniformTransparency":"{}"}}"#,
             ((1.0 - opacity.clamp(0.0, 1.0)) * 1000.0).round() / 1000.0
         )
     } else {
@@ -4527,6 +4528,11 @@ struct Writer<'a> {
     /// Graded transparencies (mask, target) of the objects being written,
     /// by shape: version 16+ style strings carry them.
     graded: std::collections::HashMap<tracedraw_core::ShapeId, (tracedraw_core::Fountain, u8)>,
+    /// The merge mode of an object's transparency, other than Normal
+    /// (version 16+, #5620): it went out as Normal, so a Texturize or
+    /// Subtract transparency was lost in the program that reads the
+    /// files.
+    merges: std::collections::HashMap<tracedraw_core::ShapeId, tracedraw_core::live::MergeMode>,
     next_fill: u32,
     next_outline: u32,
     next_bitmap: u32,
@@ -4753,6 +4759,7 @@ impl<'a> Writer<'a> {
             next_object: 1,
             next_transparency: 1,
             graded: std::collections::HashMap::new(),
+            merges: std::collections::HashMap::new(),
             next_fill: 1,
             next_outline: 1,
             next_bitmap: 1,
@@ -6226,8 +6233,18 @@ impl<'a> Writer<'a> {
         if v.style_strings() {
             let graded = self.graded.get(&s.id).map(|(f, t)| (f, *t));
             let nonzero = s.fill_rule == tracedraw_core::shaping::FillRule::NonZero;
-            let mut json =
-                object_style_json(&record_fill, s.stroke.as_ref(), s.opacity, graded, nonzero);
+            let merge = self
+                .merges
+                .get(&s.id)
+                .map_or(0, |m| crate::parse::merge_mode_code(*m));
+            let mut json = object_style_json(
+                &record_fill,
+                s.stroke.as_ref(),
+                s.opacity,
+                graded,
+                nonzero,
+                merge,
+            );
             if let Some((_, character, _)) = &text {
                 // Text objects keep their character settings there too.
                 json.pop();
@@ -6385,7 +6402,15 @@ impl<'a> Writer<'a> {
     ) -> Option<Vec<u8>> {
         use tracedraw_core::FountainKind;
         let graded = self.graded.get(&s.id).cloned();
-        if graded.is_none() && s.opacity.partial_cmp(&0.999) != Some(std::cmp::Ordering::Less) {
+        // The merge mode at byte 77, as in the version 15 record (#5620).
+        let merge = self
+            .merges
+            .get(&s.id)
+            .map_or(0, |m| crate::parse::merge_mode_code(*m)) as u32;
+        if graded.is_none()
+            && merge == 0
+            && s.opacity.partial_cmp(&0.999) != Some(std::cmp::Ordering::Less)
+        {
             return None;
         }
         let inverse = transform.inverse();
@@ -6450,7 +6475,7 @@ impl<'a> Writer<'a> {
                 for x in [start.x, start.y, end.x, end.y] {
                     rec.i32(units(x));
                 }
-                rec.u32(0).f64(0.0).f64(100.0).u32(0).u32(2).zeros(20);
+                rec.u32(0).f64(0.0).f64(100.0).u32(merge).u32(2).zeros(20);
                 rec.u32(grey_id).zeros(8);
             }
             None => {
@@ -6458,7 +6483,7 @@ impl<'a> Writer<'a> {
                 // No box, as in the version 24 file of #1706.
                 rec.zeros(16).u32(1).u32(u32::MAX);
                 rec.u16(0).u16(0).zeros(16);
-                rec.u32(u32::MAX).f64(percent).f64(0.0).u32(0).u32(2).zeros(20);
+                rec.u32(u32::MAX).f64(percent).f64(0.0).u32(merge).u32(2).zeros(20);
                 rec.u32(fill_id).zeros(8);
             }
         }
@@ -6776,6 +6801,29 @@ impl<'a> Writer<'a> {
                 } => Some((f.clone(), *target)),
                 _ => None,
             });
+            // The transparency's merge mode (#5620), on the object and,
+            // for a group, on every object it holds, as its transparency.
+            let merge = s.effects.iter().find_map(|e| match e {
+                tracedraw_core::live::Effect::Transparency { merge, .. }
+                    if *merge != tracedraw_core::live::MergeMode::Normal =>
+                {
+                    Some(*merge)
+                }
+                _ => None,
+            });
+            if let Some(m) = merge.filter(|_| self.v.style_strings()) {
+                fn ids(s: &Shape, out: &mut Vec<tracedraw_core::ShapeId>) {
+                    out.push(s.id);
+                    if let ShapeKind::Group { children, .. } = &s.kind {
+                        children.iter().for_each(|c| ids(c, out));
+                    }
+                }
+                let mut all_ids = Vec::new();
+                ids(&main, &mut all_ids);
+                for id in all_ids {
+                    self.merges.insert(id, m);
+                }
+            }
             match graded {
                 Some((mask, target))
                     if self.v.style_strings() && matches!(main.kind, ShapeKind::Group { .. }) =>
