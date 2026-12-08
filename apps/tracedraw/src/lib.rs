@@ -20,6 +20,7 @@ mod ai;
 mod ai_image;
 mod ai_photo;
 mod ai_retry;
+mod arrowhead_library;
 mod ai_vectorize;
 mod anchors;
 #[cfg(target_os = "android")]
@@ -77,6 +78,8 @@ mod drag_chatter;
 mod drawing_scale;
 mod drop_files;
 mod draw_inside;
+mod line_profile;
+mod magnific;
 mod outline_presets;
 mod canvas_fx;
 mod rotate_lines;
@@ -1377,6 +1380,11 @@ impl eframe::App for Shell {
         if app.poll_ai_image() {
             ui.ctx()
                 .request_repaint_after(std::time::Duration::from_millis(100));
+        }
+        // A larger picture from Magnific (#5516).
+        if app.poll_magnific() {
+            ui.ctx()
+                .request_repaint_after(std::time::Duration::from_millis(200));
         }
         // Curves from the vectorization service (Vectorize with AI).
         if app.poll_ai_vectorize() {

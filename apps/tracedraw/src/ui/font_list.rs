@@ -264,14 +264,30 @@ pub fn render_text(
     style: (bool, bool),
     em_px: f32,
 ) -> Option<(egui::ColorImage, f32)> {
-    let fonts = tracedraw_text::fonts();
-    if !fonts.has_family(family) || text.is_empty() || !em_px.is_finite() || em_px <= 0.0 {
-        return None;
-    }
     // At 72 pt the em is an inch: 25.4 mm.
     let mut span = TextSpan::new(text, family, 72.0);
     span.bold = style.0;
     span.italic = style.1;
+    render_span(&span, em_px)
+}
+
+/// [`render_text`] for a span of its own (its OpenType features too,
+/// #5525): the span's text in its font with `em_px` pixels to the em,
+/// whatever its size.
+pub fn render_span(span: &TextSpan, em_px: f32) -> Option<(egui::ColorImage, f32)> {
+    let fonts = tracedraw_text::fonts();
+    if !fonts.has_family(&span.font_family)
+        || span.text.is_empty()
+        || !em_px.is_finite()
+        || em_px <= 0.0
+    {
+        return None;
+    }
+    let mut plain = TextSpan::new(span.text.clone(), span.font_family.clone(), 72.0);
+    plain.bold = span.bold;
+    plain.italic = span.italic;
+    plain.features = span.features.clone();
+    let span = plain;
     let layout = fonts.outline(std::slice::from_ref(&span));
     let line = layout.lines.first()?;
     let scale = f64::from(em_px) / 25.4;

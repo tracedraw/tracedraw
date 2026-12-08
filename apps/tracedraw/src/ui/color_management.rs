@@ -40,6 +40,9 @@ pub struct ColorManagementState {
     pub found: Vec<FoundProfile>,
     /// A preset name being typed after the save button.
     pub new_preset: Option<String>,
+    /// Apply (#5453): the colour settings and the undo depth from before
+    /// the first Apply, for Cancel to put back.
+    pub applied: Option<(ColorPrefs, usize)>,
 }
 
 impl ColorManagementState {
@@ -293,7 +296,9 @@ pub fn dialog(app: &mut App, ctx: &Context, st: &mut ColorManagementState, close
         st.load(app);
     }
     let mut ok = false;
+    let mut try_now = false;
     let mut help = false;
+    let apply_button = app.settings.color_mgmt_apply_button;
     let mut load: Option<Space> = None;
     let body = egui::vec2(660.0, 500.0);
     let size = egui::vec2(body.x + 30.0, body.y + 110.0);
@@ -341,6 +346,17 @@ pub fn dialog(app: &mut App, ctx: &Context, st: &mut ColorManagementState, close
                         .rich_tip(crate::ui::tips::keyed("dialog.help_button"))
                         .clicked();
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if apply_button
+                            && ui
+                                .add_sized([100.0, 27.0], crate::ui::btn_icons::Ib::new("docker.apply"))
+                                .rich_tip(crate::ui::tips::pair(
+                                    "docker.apply",
+                                    "color_mgmt.apply_tip",
+                                ))
+                                .clicked()
+                        {
+                            try_now = true;
+                        }
                         if ui
                             .add_sized([100.0, 27.0], egui::Button::new(tr("dialog.cancel")))
                             .rich_tip(crate::ui::tips::keyed("dialog.cancel"))
@@ -364,6 +380,12 @@ pub fn dialog(app: &mut App, ctx: &Context, st: &mut ColorManagementState, close
     );
     if closed {
         *close = true;
+    }
+    if try_now {
+        apply_for_now(app, st);
+    }
+    if *close && !ok {
+        undo_applied(app, st);
     }
     if help {
         app.open_dialog_help();
@@ -774,6 +796,40 @@ fn load_profile_file(app: &mut App, space: Space) {
     }
 }
 
+/// Apply (#5453): what OK does, the window staying open; the first time,
+/// the settings and the undo depth before it are kept for Cancel.
+fn apply_for_now(app: &mut App, st: &mut ColorManagementState) {
+    if st.applied.is_none() {
+        let depth = app.engine.history_labels().0.len();
+        st.applied = Some((app.settings.color.clone(), depth));
+    }
+    apply(app, st);
+    // The document's profiles as they are now are what the next Apply
+    // starts from: a profile already assigned is not assigned again.
+    let (convert, defaults, tab) = (st.convert, st.defaults.clone(), st.tab);
+    st.load(app);
+    st.loaded = true;
+    st.convert = convert;
+    st.defaults = defaults;
+    st.tab = tab;
+}
+
+/// Cancel after Apply (#5453): the colour settings and the drawing go
+/// back to how they were before the first Apply.
+fn undo_applied(app: &mut App, st: &mut ColorManagementState) {
+    let Some((prefs, depth)) = st.applied.take() else {
+        return;
+    };
+    while app.engine.history_labels().0.len() > depth {
+        if app.engine.undo().is_err() {
+            break;
+        }
+    }
+    app.settings.color = prefs;
+    app.save_settings();
+    app.apply_color_settings();
+}
+
 /// OK: the defaults become the settings, then the drawing takes its
 /// profiles (assigned or converted), primary mode and intent.
 fn apply(app: &mut App, st: &ColorManagementState) {
@@ -886,6 +942,36 @@ mod tests {
             frame(&ctx, &mut app, true);
             assert!(matches!(app.dialog, Dialog::None));
         }
+    }
+
+    /// #5453: Apply shows the choices on the drawing with the window
+    /// open; Cancel then puts the drawing and the settings back.
+    #[test]
+    fn apply_tries_the_choices_and_cancel_puts_them_back() {
+        let mut app = App::headless();
+        app.settings.color_mgmt_apply_button = true;
+        let before = app.doc().metadata.clone();
+        let colour_before = app.settings.color.clone();
+        let mut st = ColorManagementState::default();
+        st.load(&app);
+        st.doc_primary_rgb = !st.doc_primary_rgb;
+        st.doc_intent = "Perceptual".into();
+        st.defaults.preserve_pure_black = !st.defaults.preserve_pure_black;
+        apply_for_now(&mut app, &mut st);
+        assert_ne!(app.doc().metadata.primary_color_mode, before.primary_color_mode);
+        assert_eq!(app.doc().metadata.rendering_intent, "Perceptual");
+        assert!(st.applied.is_some());
+        // A second Apply keeps the first's starting point.
+        apply_for_now(&mut app, &mut st);
+        undo_applied(&mut app, &mut st);
+        assert_eq!(app.doc().metadata.primary_color_mode, before.primary_color_mode);
+        assert_eq!(app.doc().metadata.rendering_intent, before.rendering_intent);
+        assert_eq!(app.settings.color, colour_before);
+        // The window draws with its Apply button.
+        app.dialog = Dialog::ColorManagement(Box::new(ColorManagementState::default()));
+        let ctx = crate::theme::ui_context();
+        frame(&ctx, &mut app, false);
+        assert!(matches!(app.dialog, Dialog::ColorManagement(_)));
     }
 
     /// The Default tab shows no choice that changes nothing: drawings

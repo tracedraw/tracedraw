@@ -2287,6 +2287,9 @@ pub struct App {
     /// then act on all of them together. Empty means only
     /// [`App::picked_layer`] is picked.
     pub selected_layers: Vec<LayerId>,
+    /// Whole layers copied in the Objects docker (#5389), kept across the
+    /// open drawings for Paste to bring in as new layers.
+    pub layer_clipboard: Vec<tracedraw_core::document::Layer>,
     pub navigator_tex: Option<egui::TextureHandle>,
     pub options_label_index: usize,
     pub options_current_only: bool,
@@ -2856,6 +2859,15 @@ pub struct App {
     /// to show: the tabs slide so the current page's tab shows, and the
     /// mouse wheel over them slides them (#794).
     pub page_tabs_first: usize,
+    /// The pages picked together on the page tabs with Shift or Ctrl
+    /// (#5507, Options: `page_tabs_multi_select`); empty when only the
+    /// current page is.
+    pub picked_pages: Vec<PageId>,
+    /// The Edit Text box holds the whole text of the chain of linked
+    /// frames starting at this frame (#5497).
+    pub edit_text_chain: Option<ShapeId>,
+    /// An upscale running at Magnific (#5516).
+    pub magnific_job: Option<crate::magnific::MagnificJob>,
     pub page_tabs_followed: Option<tracedraw_core::PageId>,
     /// Where each page tab was last drawn, by page index: a selection
     /// moved there goes to that page (#1346, `page_drop`).
@@ -3665,6 +3677,26 @@ impl App {
 
     /// An app without a window, for tests, scripts and the MCP server.
     #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
+    /// What Options > General > On start asks for when no file was given:
+    /// the Welcome Screen, a new drawing, the last drawing edited, or
+    /// nothing at all (#5514).
+    pub(crate) fn open_on_start(&mut self) {
+        match self.settings.startup {
+            crate::settings::Startup::WelcomeScreen => self.show_welcome = true,
+            crate::settings::Startup::NewDocument => self.new_document(),
+            crate::settings::Startup::LastDocument => {
+                match self.settings.recent_files.first().cloned() {
+                    Some(p) if crate::files::exists(&p) => self.open_path(p),
+                    _ => {}
+                }
+                if !self.has_document() {
+                    self.show_welcome = true;
+                }
+            }
+            crate::settings::Startup::Nothing => self.show_welcome = false,
+        }
+    }
+
     pub fn headless() -> Self {
         if std::env::var_os("TRACEDRAW_CONFIG_DIR").is_none() {
             std::env::set_var(
@@ -4174,6 +4206,7 @@ impl App {
             objects_ranges_closed: false,
             picked_layer: None,
             selected_layers: Vec::new(),
+            layer_clipboard: Vec::new(),
             navigator_tex: None,
             options_label_index: 0,
             options_current_only: false,
@@ -4395,6 +4428,9 @@ impl App {
             quit_now: false,
             page_tabs_fraction: 0.45,
             page_tabs_first: 0,
+            picked_pages: Vec::new(),
+            edit_text_chain: None,
+            magnific_job: None,
             page_tabs_followed: None,
             page_tab_rects: Vec::new(),
             page_tab_hover: None,
@@ -4414,19 +4450,7 @@ impl App {
             app.open_path(p);
         }
         if !app.has_document() {
-            match app.settings.startup {
-                crate::settings::Startup::WelcomeScreen => app.show_welcome = true,
-                crate::settings::Startup::NewDocument => app.new_document(),
-                crate::settings::Startup::LastDocument => {
-                    match app.settings.recent_files.first().cloned() {
-                        Some(p) if crate::files::exists(&p) => app.open_path(p),
-                        _ => {}
-                    }
-                    if !app.has_document() {
-                        app.show_welcome = true;
-                    }
-                }
-            }
+            app.open_on_start();
         }
         app.after_update_start();
         if crate::files::WEB {
@@ -4788,6 +4812,7 @@ impl App {
             String::new()
         };
         crate::i18n::set_language(crate::i18n::startup_language_here(&s.language));
+        crate::i18n::set_terms(&s.interface_terms);
         self.workspace = Workspace::from_id(&s.workspace);
         self.set_workspace(self.workspace);
         self.custom_workspace = s.custom_workspace.clone();
@@ -13913,6 +13938,70 @@ impl App {
         self.fit_pending = true;
     }
 
+    /// Delete the pages `pages` (any of them, in one undo step), never
+    /// every page; the first page left after the first deleted one (else
+    /// the last page left) is the current one (#5507).
+    pub fn delete_picked_pages(&mut self, pages: &[PageId]) {
+        let ids: Vec<PageId> = self.doc().pages.iter().map(|p| p.id).collect();
+        let gone: Vec<PageId> = ids.iter().copied().filter(|p| pages.contains(p)).collect();
+        if gone.is_empty() || gone.len() >= ids.len() {
+            return;
+        }
+        let cmds: Vec<Command> = gone.iter().map(|&page| Command::DeletePage { page }).collect();
+        let flow = self.flow_around_deleted_pages(&gone);
+        if let Err(e) = self.engine.run_batch("Delete Page", &cmds) {
+            self.status = e.to_string();
+            return;
+        }
+        self.amend_flow("Delete Page", flow);
+        self.renumber_default_pages();
+        let first = ids.iter().position(|p| gone.contains(p)).unwrap_or(0);
+        let next = ids[first..]
+            .iter()
+            .find(|p| !gone.contains(p))
+            .or_else(|| ids.iter().rev().find(|p| !gone.contains(p)));
+        if let Some(&p) = next {
+            self.page = p;
+        }
+        self.picked_pages.clear();
+        self.selection.clear();
+        self.selected_layers.clear();
+        self.fit_pending = true;
+    }
+
+    /// Move the pages `pages` together, keeping their order, so they sit
+    /// before the `slot`-th of the other pages (all of them when `slot` is
+    /// past the end), in one undo step (#5507).
+    pub fn move_picked_pages(&mut self, pages: &[PageId], slot: usize) {
+        let ids: Vec<PageId> = self.doc().pages.iter().map(|p| p.id).collect();
+        let moved: Vec<PageId> = ids.iter().copied().filter(|p| pages.contains(p)).collect();
+        if moved.is_empty() {
+            return;
+        }
+        let mut order: Vec<PageId> = ids.iter().copied().filter(|p| !pages.contains(p)).collect();
+        let at = slot.min(order.len());
+        for (k, p) in moved.iter().enumerate() {
+            order.insert(at + k, *p);
+        }
+        let mut sim = ids.clone();
+        let mut cmds = Vec::new();
+        for (j, want) in order.iter().enumerate() {
+            if sim[j] != *want {
+                let from = sim.iter().position(|p| p == want).unwrap_or(j);
+                let p = sim.remove(from);
+                sim.insert(j, p);
+                cmds.push(Command::MovePage { page: *want, to: j });
+            }
+        }
+        if cmds.is_empty() {
+            return;
+        }
+        if let Err(e) = self.engine.run_batch("Move Page", &cmds) {
+            self.status = e.to_string();
+        }
+        self.page_tabs_followed = None;
+    }
+
     /// The commands that keep the text of linked frame chains running
     /// through the pages `pages` when they are deleted: the frames left
     /// take it, as when the frames themselves are deleted (#1986). The
@@ -17459,5 +17548,30 @@ mod undo_selection_tests {
         app.select(vec![]);
         app.undo();
         assert!(app.selection.is_empty(), "off: Undo leaves the selection alone");
+    }
+}
+
+#[cfg(test)]
+mod open_on_start_tests {
+    use super::*;
+
+    /// #5514: "Nothing" on start opens no drawing and no Welcome Screen;
+    /// the other choices still open what they did.
+    #[test]
+    fn nothing_on_start_opens_nothing() {
+        let mut app = App::headless();
+        app.close_document();
+        assert!(!app.has_document());
+        app.settings.startup = crate::settings::Startup::Nothing;
+        app.open_on_start();
+        assert!(!app.has_document());
+        assert!(!app.show_welcome);
+        app.settings.startup = crate::settings::Startup::WelcomeScreen;
+        app.open_on_start();
+        assert!(app.show_welcome);
+        app.show_welcome = false;
+        app.settings.startup = crate::settings::Startup::NewDocument;
+        app.open_on_start();
+        assert!(app.has_document());
     }
 }

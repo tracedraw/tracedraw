@@ -133,7 +133,10 @@ fn subpaths(path: &BezPath) -> Vec<(BezPath, bool)> {
 /// The pieces `s` (in page space) falls into along `cut` (page space),
 /// each a page-space path with whether it is closed; None when the cut
 /// does not split it.
-fn pieces_of(s: &Shape, cut: &[Point], gap: f64) -> Option<Vec<(BezPath, bool)>> {
+/// With `open` (Options > Edit > "Knife leaves the cut pieces open",
+/// #5246) a closed object's outline is cut where the cut crosses it into
+/// open curves, no line closing them along the cut.
+fn pieces_of(s: &Shape, cut: &[Point], gap: f64, open: bool) -> Option<Vec<(BezPath, bool)>> {
     let page = s.page_path();
     let closed_kind = match &s.kind {
         ShapeKind::Path { closed, .. } => *closed,
@@ -143,7 +146,22 @@ fn pieces_of(s: &Shape, cut: &[Point], gap: f64) -> Option<Vec<(BezPath, bool)>>
     };
     let mut out = Vec::new();
     let mut split = false;
-    if closed_kind {
+    if closed_kind && open {
+        for (sub, closed) in subpaths(&page) {
+            let parts = if closed {
+                open_loop_parts(&sub, cut)
+            } else {
+                let cuts = crossings(&sub, cut);
+                if cuts.is_empty() {
+                    vec![sub]
+                } else {
+                    split_open(&sub, &cuts)
+                }
+            };
+            split |= parts.len() > 1;
+            out.extend(parts.into_iter().map(|p| (p, false)));
+        }
+    } else if closed_kind {
         let band = shaping::stroke_band(cut, gap.max(HAIR), false);
         let parts = shaping::overlay_parts(&page, &band, shaping::Op::Trim);
         // Split means more than one piece, or a piece less (cut away).
@@ -169,6 +187,54 @@ fn pieces_of(s: &Shape, cut: &[Point], gap: f64) -> Option<Vec<(BezPath, bool)>>
         }
     }
     split.then_some(out)
+}
+
+/// The closed loop `sub` cut open where `cut` crosses it (#5246): the
+/// loop is opened at its start (its closing line drawn out), split at the
+/// crossings, and the piece running through the start joined back into
+/// one. One piece, still closed in shape, when the cut misses it or
+/// touches it once.
+fn open_loop_parts(sub: &BezPath, cut: &[Point]) -> Vec<BezPath> {
+    use tracedraw_core::geometry::PathEl;
+    let mut line = BezPath::new();
+    let mut start = None;
+    let mut last = None;
+    for el in sub.elements() {
+        match *el {
+            PathEl::ClosePath => {}
+            PathEl::MoveTo(p) => {
+                start = Some(p);
+                last = Some(p);
+                line.push(*el);
+            }
+            e => {
+                last = e.end_point();
+                line.push(e);
+            }
+        }
+    }
+    if let (Some(s), Some(l)) = (start, last) {
+        if (s - l).hypot() > 1e-9 {
+            line.line_to(s);
+        }
+    }
+    let cuts = crossings(&line, cut);
+    if cuts.len() < 2 {
+        return vec![sub.clone()];
+    }
+    let mut parts = split_open(&line, &cuts);
+    if parts.len() < 2 {
+        return parts;
+    }
+    // The last piece ends where the first starts (the loop's start):
+    // one curve through it.
+    let first = parts.remove(0);
+    if let Some(tail) = parts.last_mut() {
+        for el in first.elements().iter().skip(1) {
+            tail.push(*el);
+        }
+    }
+    parts
 }
 
 /// The picture `s` shows and the outline it shows it through, on the
@@ -397,7 +463,7 @@ impl App {
                 // picture stays where it shows, as Break Apart leaves it.
                 let mut on_page = (**frame).clone();
                 on_page.transform = s.transform * frame.transform;
-                let Some(pieces) = pieces_of(&on_page, &cut, gap) else {
+                let Some(pieces) = pieces_of(&on_page, &cut, gap, false) else {
                     continue;
                 };
                 let inv = s.transform.inverse();
@@ -460,7 +526,7 @@ impl App {
                 }
                 continue;
             }
-            let Some(pieces) = pieces_of(&s, &cut, gap) else {
+            let Some(pieces) = pieces_of(&s, &cut, gap, self.settings.knife_open_cut) else {
                 continue;
             };
             let inv = s.transform.inverse();
@@ -537,6 +603,34 @@ mod tests {
 
     fn count(app: &App) -> usize {
         app.doc().pages[0].layers[0].shapes.len()
+    }
+
+    /// #5246: with "leave the cut pieces open" a straight cut through a
+    /// square leaves two open curves, each three sides of half the
+    /// square, no line along the cut.
+    #[test]
+    fn an_open_cut_leaves_open_curves() {
+        let mut app = App::headless();
+        app.settings.knife_open_cut = true;
+        square(&mut app);
+        app.select(Vec::new());
+        app.knife(Point::new(20.0, 10.0), Point::new(20.0, 30.0));
+        let shapes = &app.doc().pages[0].layers[0].shapes;
+        assert_eq!(shapes.len(), 2);
+        for s in shapes {
+            let ShapeKind::Path { path, closed } = &s.kind else {
+                panic!("a curve: {:?}", s.kind);
+            };
+            assert!(!closed);
+            assert!(!path
+                .elements()
+                .iter()
+                .any(|e| matches!(e, tracedraw_core::geometry::PathEl::ClosePath)));
+            let b = s.bounds();
+            assert!((b.width() - 20.0).abs() < 0.05, "{b:?}");
+        }
+        app.undo();
+        assert_eq!(app.doc().pages[0].layers[0].shapes.len(), 1);
     }
 
     /// A straight cut through the middle: two halves that meet, one undo

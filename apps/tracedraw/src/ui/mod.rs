@@ -1267,6 +1267,11 @@ pub(crate) fn drawing_window(app: &mut App, ui: &mut Ui, full: egui::Rect) {
         // not in a touchpad's fine steps, and whether it held a pinch.
         let mut wheel_notched = false;
         let mut pinched = false;
+        // Options > Zoom/Pan > "Wheel notches zoom, smooth scrolling pans"
+        // (#5474): a touchpad's or smooth-scrolling mouse's fine steps
+        // (point units) pan while the wheel's notches zoom. Off at first.
+        let pixel_pans = app.settings.wheel_zooms && app.settings.smooth_scroll_pans;
+        let mut pixel_pan = egui::Vec2::ZERO;
         let (scroll, notches, any_notches, zoom_delta, mods) = ui.input(|i| {
             // Wheel notches this frame (the smoothed delta is spread
             // over several frames, so the zoom steps come from the
@@ -1282,6 +1287,16 @@ pub(crate) fn drawing_window(app: &mut App, ui: &mut Ui, full: egui::Rect) {
                         phase,
                         ..
                     } => {
+                        if pixel_pans
+                            && *u == egui::MouseWheelUnit::Point
+                            && !i.modifiers.ctrl
+                            && !i.modifiers.command
+                        {
+                            if *phase == egui::TouchPhase::Move {
+                                pixel_pan += *delta;
+                            }
+                            return 0.0;
+                        }
                         if *phase == egui::TouchPhase::Move {
                             let scale = match u {
                                 egui::MouseWheelUnit::Point => 1.0,
@@ -1378,7 +1393,9 @@ pub(crate) fn drawing_window(app: &mut App, ui: &mut Ui, full: egui::Rect) {
                     .ctx()
                     .data(|d| d.get_temp::<bool>(pan_id))
                     .unwrap_or(false);
-            if ctrl_pans {
+            if pixel_pan != egui::Vec2::ZERO && zoom_delta == 1.0 {
+                app.view.pan(pixel_pan);
+            } else if ctrl_pans {
                 if wheel_points != egui::Vec2::ZERO {
                     app.view.pan(if wheel_points.y != 0.0 {
                         egui::vec2(wheel_points.y, wheel_points.x)

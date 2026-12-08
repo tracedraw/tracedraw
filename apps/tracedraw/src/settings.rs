@@ -327,6 +327,12 @@ pub struct Settings {
     /// widths and opacity may be, 0 to 100 %.
     pub similar_tolerance: u32,
     pub language: String,
+    /// Options > Global > General > My interface terms (#5517): words of
+    /// the interface this user wants shown with other words, each pair
+    /// the text as shown and the text to show instead. Kept on this
+    /// computer only; empty at first, every text as the language has it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub interface_terms: Vec<(String, String)>,
     /// The Palette Generator's gallery of saved palettes (#4564).
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub saved_palettes: Vec<crate::palette_gen::SavedPalette>,
@@ -960,6 +966,11 @@ pub struct Settings {
     /// size and the text past it is hidden.
     #[serde(default)]
     pub text_frames_grow: bool,
+    /// Options > Text > Paragraph Text: a double click on the bottom
+    /// handle of a selected paragraph text makes its frame as tall as its
+    /// text, its top edge kept (#5477). Off by default.
+    #[serde(default)]
+    pub text_fit_frame_double_click: bool,
     /// Options > TraceDraw > Edit: how visible the objects outside the
     /// one in focus stay, in percent.
     #[serde(default = "default_focus_visibility")]
@@ -1081,6 +1092,11 @@ pub struct Settings {
     /// of the font, applied with a click (#5127). Off by default.
     #[serde(default)]
     pub opentype_near_selection: bool,
+    /// Options > Text: each row of that OpenType list shows the selected
+    /// characters drawn with its feature or stylistic set (#5525, #5553).
+    /// Off at first: names only.
+    #[serde(default)]
+    pub opentype_previews: bool,
     /// Options > Edit: while waiting for the click on the object to copy
     /// properties, effects, fill or the frame contents from, the pointer is
     /// the target arrow, as when picking a frame (#5174). Off by default.
@@ -1147,6 +1163,75 @@ pub struct Settings {
     /// default, #3473; #3087).
     #[serde(default)]
     pub ctrl_wheel_zooms: bool,
+    /// Options > Zoom/Pan: while the wheel zooms, smooth scrolling (a
+    /// touchpad, or a mouse that scrolls in fine steps) pans and only the
+    /// wheel's notches zoom (#5474). Off at first: both zoom.
+    #[serde(default)]
+    pub smooth_scroll_pans: bool,
+    /// Options > Tools > Pick: a key set for the Pick tool, pressed on the
+    /// Pick tool, keeps it instead of going back to the tool before; only
+    /// Space goes back (#5478). Off at first.
+    #[serde(default)]
+    pub tool_key_keeps_tool: bool,
+    /// Options > Snapping: a node held to an angle (Ctrl) while a line is
+    /// drawn slides along that line onto the nearest grid line, so lines
+    /// at 0, 45, 90 degrees end on the grid (#5401). Off at first.
+    #[serde(default)]
+    pub grid_along_constrained: bool,
+    /// Options > Edit: with objects selected, Edit > Copy Visible Area
+    /// copies a picture of the selection only, at the window's zoom
+    /// (#5411). Off at first: the whole window.
+    #[serde(default)]
+    pub copy_area_selection: bool,
+    /// Options > Edit: the Knife cuts a closed object's outline open where
+    /// the cut crosses it, each piece an open curve with no line along
+    /// the cut (for outlines and cutting work, #5246). Off at first: each
+    /// piece is closed along the cut and keeps its fill.
+    #[serde(default)]
+    pub knife_open_cut: bool,
+    /// Options > Edit: Copy on a layer in the Objects docker keeps the
+    /// whole layer (name, settings and every object, hidden and locked
+    /// ones too) and Paste brings it in as a new layer, in this drawing or
+    /// another one (#5389). Off at first: Copy and Paste work on objects.
+    #[serde(default)]
+    pub copy_whole_layers: bool,
+    /// Options > Edit: the Envelope presets list offers more shapes (arc,
+    /// lower arc, shells, wave, fish, rise, inflate; #5535). Off at first.
+    #[serde(default)]
+    pub more_envelope_presets: bool,
+    /// Options > Edit: the arrowhead lists offer more drawn heads (slim,
+    /// wide, barbed, half, double, chevron, tail, bar, slash, hexagon,
+    /// star, round back; #5444). Off at first.
+    #[serde(default)]
+    pub more_arrowheads: bool,
+    /// Options > Curves: the width shape new lines take (#5521); None
+    /// (the default) keeps the even outline.
+    #[serde(default)]
+    pub line_profile: crate::line_profile::LineProfile,
+    /// Options > AI Service > Magnific: the user's own key (empty, the
+    /// default: the Upscale with Magnific row does not show) and the
+    /// scale (#5516).
+    #[serde(default)]
+    pub magnific: crate::magnific::MagnificPrefs,
+    /// The full width of that shape, mm.
+    #[serde(default = "default_line_profile_scale")]
+    pub line_profile_scale_mm: f64,
+    /// Options > Document > Layout: Shift+click and Ctrl+click on the page
+    /// tabs pick several pages, which then move together when one of
+    /// their tabs is dragged and go together with Delete Page in the tab
+    /// menu (#5507). Off at first: a click on a tab only goes to its page.
+    #[serde(default)]
+    pub page_tabs_multi_select: bool,
+    /// Options > Save: the Export window gets "All objects, also off
+    /// the page", which exports every shown object of the page in a
+    /// picture sized to fit them (#5524). Off at first.
+    #[serde(default)]
+    pub export_all_objects_choice: bool,
+    /// Options > Display: the Color Management window gets an Apply
+    /// button that shows its choices on the drawing while it stays open;
+    /// Cancel puts everything back, OK keeps it (#5453). Off at first.
+    #[serde(default)]
+    pub color_mgmt_apply_button: bool,
     /// Options > Tools > Zoom/Pan > Smooth zoom: a wheel notch zooms in
     /// a short glide, shorter for faster wheel turns (on by default);
     /// off, each notch zooms at once (#1648, #895).
@@ -1473,6 +1558,12 @@ pub struct Settings {
     /// applied to ("Sample again after applying" on their bars, #2380).
     #[serde(default)]
     pub eyedropper_sample_after_apply: bool,
+    /// Options > Edit: in Apply mode a plain click of the Color
+    /// Eyedropper on an outline colours the outline, and its pointer
+    /// shows it (#5464). Off at first: a plain click fills, Shift+click
+    /// colours the outline.
+    #[serde(default)]
+    pub eyedropper_outline_click: bool,
     /// The Color Eyedropper hands over to the Pick tool once a colour it
     /// sampled went onto the selected objects ("Pick tool after applying
     /// to the selection" on its bar, #3995).
@@ -1482,6 +1573,16 @@ pub struct Settings {
     /// from it in steps of `path_tick_mm` (tick snapping).
     #[serde(default)]
     pub path_tick_snap: bool,
+    /// Options > Text: text dragged round a closed path snaps when its
+    /// middle reaches the path's top, bottom, left or right (#5529). Off
+    /// at first: it moves freely.
+    #[serde(default)]
+    pub path_text_centre_snap: bool,
+    /// Options > Text: Edit Text on a linked paragraph frame shows the
+    /// whole text of its chain of frames, edited as one (#5497). Off at
+    /// first: the frame's own part.
+    #[serde(default)]
+    pub edit_text_whole_chain: bool,
     /// The step of tick snapping, mm.
     #[serde(default = "default_path_tick")]
     pub path_tick_mm: f64,
@@ -1534,6 +1635,10 @@ pub struct Settings {
     /// Bitmaps > Picture Captions, as last used (#2180).
     #[serde(default)]
     pub picture_captions: crate::captions::Captions,
+}
+
+fn default_line_profile_scale() -> f64 {
+    2.0
 }
 
 fn default_path_tick() -> f64 {
@@ -1889,13 +1994,17 @@ pub enum Startup {
     WelcomeScreen,
     NewDocument,
     LastDocument,
+    /// Nothing opens, not even the Welcome Screen: an empty window
+    /// (#5514).
+    Nothing,
 }
 
 impl Startup {
-    pub const ALL: [Startup; 3] = [
+    pub const ALL: [Startup; 4] = [
         Startup::WelcomeScreen,
         Startup::NewDocument,
         Startup::LastDocument,
+        Startup::Nothing,
     ];
 
     pub fn key(self) -> &'static str {
@@ -1903,6 +2012,7 @@ impl Startup {
             Startup::WelcomeScreen => "options.startup_welcome",
             Startup::NewDocument => "options.startup_new",
             Startup::LastDocument => "options.startup_last",
+            Startup::Nothing => "options.startup_nothing",
         }
     }
 }
@@ -3212,6 +3322,7 @@ impl Default for Settings {
             macros_keep_going: true,
             similar_tolerance: 10,
             language: String::new(),
+            interface_terms: Vec::new(),
             saved_palettes: Vec::new(),
             recent_files: Vec::new(),
             recent_documents: default_recent_documents(),
@@ -3317,6 +3428,7 @@ impl Default for Settings {
             text_on_letters: false,
             text_click_inside_shape: false,
             text_frames_grow: false,
+            text_fit_frame_double_click: false,
             focus_visibility: default_focus_visibility(),
             focus_double_click: true,
             comment_author: String::new(),
@@ -3345,6 +3457,7 @@ impl Default for Settings {
             live_fills_as_objects: false,
             group_text_on_path: false,
             opentype_near_selection: false,
+            opentype_previews: false,
             copy_target_pointer: false,
             lean_property_bar: false,
             pattern_brush: false,
@@ -3358,6 +3471,20 @@ impl Default for Settings {
             zoom_relative_1to1: true,
             wheel_zoom_centers: false,
             ctrl_wheel_zooms: false,
+            smooth_scroll_pans: false,
+            tool_key_keeps_tool: false,
+            grid_along_constrained: false,
+            copy_area_selection: false,
+            knife_open_cut: false,
+            copy_whole_layers: false,
+            more_envelope_presets: false,
+            more_arrowheads: false,
+            line_profile: crate::line_profile::LineProfile::None,
+            line_profile_scale_mm: default_line_profile_scale(),
+            magnific: Default::default(),
+            page_tabs_multi_select: false,
+            export_all_objects_choice: false,
+            color_mgmt_apply_button: false,
             smooth_zoom: true,
             eased_zoom: false,
             space_shortcut: false,
@@ -3498,8 +3625,11 @@ impl Default for Settings {
             curves: Default::default(),
             show_text_frames: true,
             eyedropper_sample_after_apply: false,
+            eyedropper_outline_click: false,
             eyedropper_pick_after_apply: false,
             path_tick_snap: false,
+            path_text_centre_snap: false,
+            edit_text_whole_chain: false,
             path_tick_mm: default_path_tick(),
             screen_margins: crate::ui::screen_margins::ScreenMargins::default(),
             style_presets: Vec::new(),

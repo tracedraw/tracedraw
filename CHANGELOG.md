@@ -6,6 +6,28 @@ full, row-by-row status.
 
 ## Unreleased
 
+- Interface terms (Options > General, off at first): a user can rename any word of the interface for themselves, kept in their own settings, without changing the bundled translation (#5517).
+- TraceCut (Options > General, off at first): a Send to Cutter button beside OK does what OK does and keeps the window open, so several jobs go out one after another (#5420).
+- Color Eyedropper (Options > Edit, off at first): in Apply mode a plain click on an outline colors the outline and a click inside fills it; the pointer shows when the outline will be colored (#5464).
+- Zoom and pan (Options > Tools > Zoom/Pan, off at first): a touchpad or a fine-scrolling mouse pans the drawing while the wheel's notches still zoom (#5474).
+- Paragraph text (Options > Text > Paragraph Text, off at first): a double click on the bottom middle handle of a frame makes it as tall as its lines, in one undo step (#5477).
+- Pick tool (off at first): the key set for the Pick tool, pressed again while it is chosen, keeps it chosen instead of going back to the tool before, for mouse buttons that send a key twice (#5478).
+- Snapping (Options > Snapping, off at first): a line drawn with the constrain key held ends on the nearest grid line along its constrained direction (#5401).
+- Copy Visible Area (Options > Edit, off at first): with objects selected it copies a picture of just the selection at the window's zoom (#5411).
+- Knife (Options > Edit, off at first): a cut through a closed object leaves open curves, with no line closing them along the cut (#5246).
+- Color Management (off at first): an Apply button gives the drawing the profiles, color mode and rendering intent while the window stays open (#5453).
+- Objects docker (Options > Edit, off at first): Copy Layers and Paste Layers carry whole layers, with their objects, names and settings, from one drawing to another (#5389).
+- Page tabs (off at first): Ctrl+click and Shift+click pick several pages, which then move together when dragged and are deleted together (#5507).
+- On start: a new choice "Nothing" opens an empty window with no drawing and no welcome screen (#5514).
+- Export (Options > Save, off at first): the export dialog offers "All objects, also off the page", whose area covers every object in the drawing (#5524).
+- Text on a path (Options > Text > Paragraph Text, off at first): moving a text along a closed path snaps it to the top, bottom, left and right centres of the path (#5529).
+- OpenType (off at first, with the OpenType choices near the selection): each choice shows a small preview of the selected characters with that feature on (#5525, #5553).
+- Edit Text (Options > Text > Paragraph Text, off at first): on a text in linked frames, the dialog shows and changes the whole text of the chain in one undo step (#5497).
+- Envelope (Options > Edit, off at first): more preset shapes (arc, lower arc, upper and lower shell, wave, fish, rise, inflate) after the usual ones (#5535).
+- Arrowheads (Options > Edit, off at first): twelve more arrowheads in the arrowhead lists (slim, wide, barbed, half, double, chevron, tail, bar with stem, slash, hexagon, star, round-backed) (#5444).
+- New lines (Options > Tools > Curves, off at first): a width shape (triangle in, triangle out or ellipse) at a chosen scale is given to each new drawn line as variable widths (#5521).
+- Bitmaps: Upscale with Magnific, shown only once a user enters their own Magnific API key in the AI options, enlarges the selected bitmap 2x to 16x in place, in one undo step (#5516).
+- macOS: a Quick Look extension shows thumbnails of .tdraw and .cdr drawings in Finder (#5501).
 - Text in older Tamil fonts that draw their letters small (Senthamil among them): ஷ, kept at code 0xAD, now draws in them too; 0.59.0 drew it only when the letter stood taller than a third of the font size, so in these fonts it stayed blank. A letter shape there draws, a dash stays hidden as the soft hyphen (#5202).
 - Windows: a copy also puts a picture of the selection on the clipboard (PNG and a bitmap), after the vector formats, so programs that paste pictures only (image editors, chat and web apps) paste it; they found no picture to paste (#5552).
 - Stability: an error reported by the graphics card no longer stops the program ("wgpu error: Validation Error", seen on macOS); the error and its cause go to the log and drawing goes on, and a shadow blur the card fails is done on the processor instead (#5429).

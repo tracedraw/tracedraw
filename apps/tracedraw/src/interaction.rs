@@ -1847,9 +1847,47 @@ impl App {
 
     pub fn curve_point(&self, p: Point, ctrl: bool) -> Point {
         match self.curve.as_ref().and_then(|c| c.nodes.last()) {
-            Some((last, _)) if ctrl => constrain_from(*last, p, self.settings.constrain_angle),
+            Some((last, _)) if ctrl => {
+                let q = constrain_from(*last, p, self.settings.constrain_angle);
+                self.grid_along_line(*last, q)
+            }
             _ => p,
         }
+    }
+
+    /// Options > Snapping > "Snap to the grid along constrained lines"
+    /// (#5401): a point `q` held to an angle from `from` (Ctrl) moves
+    /// along that line to where it meets the grid line nearest it, so
+    /// lines at 0, 45, 90 degrees and every other step end on the grid.
+    /// `q` itself with the option off (the start), the grid snap off or
+    /// an angled grid.
+    pub fn grid_along_line(&self, from: Point, q: Point) -> Point {
+        if !(self.settings.grid_along_constrained && self.snap.grid && self.snap_enabled()) {
+            return q;
+        }
+        let d = q - from;
+        let len = d.hypot();
+        if len < 1e-9 {
+            return q;
+        }
+        let dir = d / len;
+        let geom = self.grid_geom();
+        // Along the axis the line runs more along: its nearest grid line.
+        let t = if dir.x.abs() >= dir.y.abs() {
+            let x = geom
+                .snap_axis_value(q.x, true, f64::INFINITY)
+                .unwrap_or_else(|| geom.nearest_edge(q.x, true));
+            (x - from.x) / dir.x
+        } else {
+            let y = geom
+                .snap_axis_value(q.y, false, f64::INFINITY)
+                .unwrap_or_else(|| geom.nearest_edge(q.y, false));
+            (y - from.y) / dir.y
+        };
+        if !t.is_finite() || t < 0.0 {
+            return q;
+        }
+        from + dir * t
     }
 
     /// The pointer is over the document palette.
@@ -3341,6 +3379,18 @@ impl App {
             if self.pivot_at(screen) {
                 self.reset_pivot();
                 return;
+            }
+            // Options > Text > Paragraph Text: a double click on the
+            // bottom handle of one paragraph text fits its frame to the
+            // text (#5477).
+            if self.settings.text_fit_frame_double_click
+                && self.selection.len() == 1
+                && self.handle_at(screen) == Some(Handle::S)
+            {
+                let id = self.selection[0];
+                if self.fit_frame_to_text(id) {
+                    return;
+                }
             }
             // A drop shadow (away from its object, or over one it draws
             // above): the Drop Shadow tool on its object.
@@ -5539,9 +5589,16 @@ impl App {
     /// Pick `t` by its key. The Pick tool's key (Space) on the Pick tool
     /// goes back to the tool used before it, not during a drag, where
     /// Space drops a copy; true then, the key having done its work.
-    fn pick_tool_by_key(&mut self, t: Tool, pointer_busy: bool) -> bool {
+    /// With Options > Customization "A tool's key pressed again keeps the
+    /// tool" (#5478) only Space goes back: another key set for the Pick
+    /// tool, pressed on it, leaves it chosen.
+    fn pick_tool_by_key(&mut self, t: Tool, pointer_busy: bool, space: bool) -> bool {
         if t == Tool::Pick && pointer_busy {
             return false;
+        }
+        if t == Tool::Pick && self.tool == Tool::Pick && self.settings.tool_key_keeps_tool && !space
+        {
+            return true;
         }
         if t == Tool::Pick && self.tool == Tool::Pick {
             if self.previous_tool != Tool::Pick {
@@ -6141,7 +6198,7 @@ impl App {
                     && mods.is_none()
                     && matches!(key, Key::W | Key::K);
                 if first_pressed(*key, *mods) && !drop_key {
-                    self.pick_tool_by_key(*t, pointer_busy);
+                    self.pick_tool_by_key(*t, pointer_busy, *key == Key::Space);
                 }
                 return;
             }
@@ -6970,7 +7027,7 @@ impl App {
                             if *t == Tool::Pick && pointer_busy {
                                 continue;
                             }
-                            if self.pick_tool_by_key(*t, pointer_busy) {
+                            if self.pick_tool_by_key(*t, pointer_busy, k == Key::Space) {
                                 return;
                             }
                         }
@@ -7712,5 +7769,49 @@ mod turned_handle_tests {
         assert!(!turned_box(Affine::scale_non_uniform(-2.0, 3.0), r));
         assert!(turned_box(Affine::rotate(0.3), r));
         assert!(turned_box(Affine::skew(0.2, 0.0), r));
+    }
+}
+
+#[cfg(test)]
+mod tool_key_tests {
+    use super::*;
+
+    /// #5478: off (the start) a Pick tool key pressed on the Pick tool goes
+    /// back to the tool before; with the option on only Space does.
+    #[test]
+    fn a_tool_key_pressed_again_keeps_the_tool_when_asked() {
+        let mut app = App::headless();
+        app.choose_tool(Tool::Text);
+        app.choose_tool(Tool::Pick);
+        app.pick_tool_by_key(Tool::Pick, false, false);
+        assert_eq!(app.tool, Tool::Text, "back to the tool before");
+        app.settings.tool_key_keeps_tool = true;
+        app.choose_tool(Tool::Pick);
+        app.pick_tool_by_key(Tool::Pick, false, false);
+        assert_eq!(app.tool, Tool::Pick, "kept");
+        app.pick_tool_by_key(Tool::Pick, false, true);
+        assert_eq!(app.tool, Tool::Text, "Space still goes back");
+    }
+
+    /// #5401: a point held to 45 degrees slides along its line onto the
+    /// grid when asked; off, it stays where the angle put it.
+    #[test]
+    fn a_constrained_point_meets_the_grid_when_asked() {
+        let mut app = App::headless();
+        app.snap.grid = true;
+        let from = app.grid_geom().origin;
+        let pitch = app.grid_geom().axes[0].pitch();
+        assert!(pitch > 0.0);
+        let q = from + Vec2::new(pitch * 2.3, pitch * 2.3);
+        assert_eq!(app.grid_along_line(from, q), q, "off at first");
+        app.settings.grid_along_constrained = true;
+        let r = app.grid_along_line(from, q);
+        let geom = app.grid_geom();
+        assert!(geom.on_line(r.x, true) && geom.on_line(r.y, false), "{r:?}");
+        assert!(((r.x - from.x) - (r.y - from.y)).abs() < 1e-6, "still 45 degrees");
+        // Straight across: only x moves.
+        let h = from + Vec2::new(pitch * 3.4, 0.0);
+        let r = app.grid_along_line(from, h);
+        assert!(geom.on_line(r.x, true) && (r.y - from.y).abs() < 1e-9);
     }
 }

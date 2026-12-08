@@ -85,6 +85,10 @@ pub struct ExportState {
     /// number (#4674).
     pub page_names: bool,
     pub selection_only: bool,
+    /// Every shown object of the current page, those off the page too,
+    /// in a picture sized to fit them (#5524; the choice shows with
+    /// Options > Export `export_all_objects_choice`).
+    pub all_objects: bool,
     /// Plain PDF: convert process colours to CMYK for print.
     pub pdf_cmyk: bool,
     pub transparent: bool,
@@ -195,6 +199,7 @@ impl Default for ExportState {
             separate_pages: false,
             page_names: false,
             selection_only: false,
+            all_objects: false,
             pdf_cmyk: false,
             transparent: true,
             anti_alias: true,
@@ -415,7 +420,7 @@ impl ExportState {
     /// current page (#1382).
     pub fn page_indexes(&self, count: usize, current: usize) -> Vec<usize> {
         let current = vec![current.min(count.saturating_sub(1))];
-        if self.selection_only || !self.all_pages {
+        if self.selection_only || self.all_objects || !self.all_pages {
             return current;
         }
         if self.page_list {
@@ -5600,6 +5605,7 @@ fn export_preview_key(app: &App, st: &ExportState) -> u64 {
     st.transparent.hash(&mut h);
     st.anti_alias.hash(&mut h);
     st.selection_only.hash(&mut h);
+    st.all_objects.hash(&mut h);
     st.all_pages.hash(&mut h);
     st.page_list.hash(&mut h);
     st.pages.hash(&mut h);
@@ -6664,7 +6670,16 @@ fn export_dialog(app: &mut App, ctx: &Context, st: &mut ExportState, close: &mut
                         app.settings.save();
                     }
                 });
-                if !st.selection_only {
+                if app.settings.export_all_objects_choice {
+                    ui.checkbox(&mut st.all_objects, tr("dialog.export_all_objects"))
+                        .rich_tip(crate::ui::tips::pair(
+                            "dialog.export_all_objects",
+                            "dialog.export_all_objects_tip",
+                        ));
+                } else {
+                    st.all_objects = false;
+                }
+                if !st.selection_only && !st.all_objects {
                     export_range_fields(app, ui, st);
                 }
                 if !scripted && export_keeps_properties(EXPORT_FORMATS[st.format].1) {

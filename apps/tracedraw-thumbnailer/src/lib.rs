@@ -16,6 +16,11 @@
 //! columns and Details pane show what File > Document Properties keeps in
 //! a `.tdraw` file ([`file_properties`]). Read only.
 //!
+//! On macOS the same pictures reach Finder and Quick Look (#5501): the
+//! app bundle carries a Quick Look thumbnail extension
+//! (`packaging/macos/quicklook`) linked with this crate built as a static
+//! library, which calls [`quicklook::tracedraw_ql_thumbnail`].
+//!
 //! The pictures are made by [`thumbnail_rgba`], [`preview_layout`] and
 //! [`page_bgra`], which every platform builds and tests; only the COM glue
 //! and the pane's window are Windows code.
@@ -443,6 +448,61 @@ mod com {
 #[cfg(windows)]
 mod pane;
 
+/// The C entry points of the macOS Quick Look thumbnail extension
+/// (#5501, `packaging/macos/quicklook/ThumbnailProvider.swift`). Built on
+/// every platform so the tests reach them; only the macOS bundle links
+/// them.
+pub mod quicklook {
+    /// The first page of the drawing in `bytes[..len]` with its long side
+    /// `size` pixels, as straight RGBA rows; its width and height go to
+    /// `width` and `height`. Null when the file cannot be drawn. The
+    /// pixels are freed with [`tracedraw_ql_free`] and `width * height *
+    /// 4` long.
+    ///
+    /// # Safety
+    /// `bytes` points at `len` readable bytes (or is null), and `width`
+    /// and `height` are null or writable.
+    #[no_mangle]
+    pub unsafe extern "C" fn tracedraw_ql_thumbnail(
+        bytes: *const u8,
+        len: usize,
+        size: u32,
+        width: *mut u32,
+        height: *mut u32,
+    ) -> *mut u8 {
+        if bytes.is_null() || len == 0 || width.is_null() || height.is_null() {
+            return std::ptr::null_mut();
+        }
+        // SAFETY: the caller hands `len` readable bytes.
+        let data = unsafe { std::slice::from_raw_parts(bytes, len) };
+        let drawn = std::panic::catch_unwind(|| super::thumbnail_rgba(data, size));
+        let Ok(Some((w, h, rgba))) = drawn else {
+            return std::ptr::null_mut();
+        };
+        // SAFETY: checked non-null above; the caller gives writable places.
+        unsafe {
+            *width = w;
+            *height = h;
+        }
+        Box::into_raw(rgba.into_boxed_slice()) as *mut u8
+    }
+
+    /// Free pixels from [`tracedraw_ql_thumbnail`].
+    ///
+    /// # Safety
+    /// `pixels` came from [`tracedraw_ql_thumbnail`] with that `width`
+    /// and `height`, and is freed once.
+    #[no_mangle]
+    pub unsafe extern "C" fn tracedraw_ql_free(pixels: *mut u8, width: u32, height: u32) {
+        if pixels.is_null() {
+            return;
+        }
+        let len = width as usize * height as usize * 4;
+        // SAFETY: the box was made from a slice of this length.
+        drop(unsafe { Box::from_raw(std::ptr::slice_from_raw_parts_mut(pixels, len)) });
+    }
+}
+
 #[cfg(windows)]
 mod props;
 
@@ -462,6 +522,34 @@ mod tests {
         assert_eq!(&rgba[..4], &[255, 255, 255, 255]);
         assert!(thumbnail_rgba(b"not a drawing", 256).is_none());
         assert!(thumbnail_rgba(&[0xff, 0xfe, 0x00], 256).is_none());
+    }
+
+    /// #5501: the Quick Look entry points hand the same picture over and
+    /// take nothing for a file that is not a drawing.
+    #[test]
+    fn quick_look_gets_the_first_page_through_the_c_entry() {
+        let bytes = std::fs::read(concat!(env!("CARGO_MANIFEST_DIR"), "/../../sample.tdraw"))
+            .expect("sample");
+        let (mut w, mut h) = (0u32, 0u32);
+        // SAFETY: valid buffer and places.
+        let px = unsafe {
+            quicklook::tracedraw_ql_thumbnail(bytes.as_ptr(), bytes.len(), 128, &mut w, &mut h)
+        };
+        assert!(!px.is_null());
+        assert_eq!(w.max(h), 128);
+        // SAFETY: the pixels just made, freed once.
+        unsafe { quicklook::tracedraw_ql_free(px, w, h) };
+        let junk = b"junk";
+        // SAFETY: valid buffer and places.
+        let none = unsafe {
+            quicklook::tracedraw_ql_thumbnail(junk.as_ptr(), junk.len(), 128, &mut w, &mut h)
+        };
+        assert!(none.is_null());
+        // SAFETY: null pointers are refused.
+        let none = unsafe {
+            quicklook::tracedraw_ql_thumbnail(std::ptr::null(), 0, 128, &mut w, &mut h)
+        };
+        assert!(none.is_null());
     }
 
     /// A `.cdr` file gets its first page drawn too; a broken one never

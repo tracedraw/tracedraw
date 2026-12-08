@@ -16050,6 +16050,44 @@ fn notch() -> Event {
     }
 }
 
+/// #5474: with "Wheel notches zoom, smooth scrolling pans" a touchpad's
+/// fine steps move the drawing and leave the zoom; a notch still zooms.
+/// Off (the start) the fine steps zoom as before.
+#[test]
+fn smooth_scrolling_pans_while_notches_zoom() {
+    for on in [false, true] {
+        let (ctx, mut app, _) = setup();
+        app.settings.smooth_scroll_pans = on;
+        app.settings.smooth_zoom = false;
+        let at = Pos2::new(700.0, 500.0);
+        let mut t = 10.0;
+        let mut step = |app: &mut App, events: Vec<Event>| {
+            t += 1.0 / 60.0;
+            wheel_frame(&ctx, app, t, events);
+        };
+        step(&mut app, vec![Event::PointerMoved(at)]);
+        step(&mut app, vec![Event::PointerMoved(at)]);
+        let z0 = app.view.zoom;
+        let o0 = app.view.origin;
+        let fine = Event::MouseWheel {
+            unit: egui::MouseWheelUnit::Point,
+            delta: egui::vec2(0.0, 4.0),
+            phase: egui::TouchPhase::Move,
+            modifiers: Modifiers::NONE,
+        };
+        step(&mut app, vec![fine]);
+        if on {
+            assert_eq!(app.view.zoom, z0, "fine steps pan");
+            assert_ne!(app.view.origin, o0, "the drawing moved");
+        } else {
+            assert_ne!(app.view.zoom, z0, "fine steps zoom, as before");
+        }
+        let z1 = app.view.zoom;
+        step(&mut app, vec![notch()]);
+        assert_ne!(app.view.zoom, z1, "a notch zooms");
+    }
+}
+
 /// The wheel zoom's glide follows the wheel's speed: a notch right after
 /// another (a fast turn) does more of its zoom in its first frame than a
 /// notch after a pause; both still zoom the step a notch in all (#1648).

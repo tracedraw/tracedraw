@@ -3806,11 +3806,35 @@ impl App {
     /// menu): the Edit Text dialog with the first selected text's
     /// characters (#355). A double click edits the text in place instead.
     pub fn open_edit_text_dialog(&mut self) {
+        self.edit_text_chain = None;
         if let Some(s) = self.text_shapes().first() {
+            if !matches!(s.kind, ShapeKind::Text { .. }) {
+                return;
+            }
+            self.finish_text();
+            // Linked frames: the whole chain's text in one box (#5497).
+            if self.settings.edit_text_whole_chain {
+                if let Some((head, all)) = self.whole_chain_text(s.id) {
+                    let mut s = s.clone();
+                    s.id = head;
+                    if let ShapeKind::Text { spans, .. } = &mut s.kind {
+                        *spans = all;
+                    }
+                    self.edit_text_chain = Some(head);
+                    self.open_edit_text_on(&s);
+                    return;
+                }
+            }
+            let s = s.clone();
+            self.open_edit_text_on(&s);
+        }
+    }
+
+    fn open_edit_text_on(&mut self, s: &Shape) {
+        {
             let ShapeKind::Text { spans, .. } = &s.kind else {
                 return;
             };
-            self.finish_text();
             let ink = match &s.fill {
                 tracedraw_core::Fill::Solid(c) => Some(*c),
                 _ => None,
@@ -3857,6 +3881,10 @@ impl App {
         spans: Vec<TextSpan>,
         align: tracedraw_core::TextAlign,
     ) {
+        if self.edit_text_chain.take() == Some(id) && self.is_linked_frame(id) {
+            self.set_chain_text(id, spans, align);
+            return;
+        }
         let Some(ShapeKind::Text {
             spans: old,
             origin,

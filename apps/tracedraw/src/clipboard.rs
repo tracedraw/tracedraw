@@ -1126,6 +1126,15 @@ impl App {
         }
         let area = self.view.visible_page_rect(r);
         let dpi = r.width() as f64 / area.width().max(1e-9) * 25.4;
+        // Options > Edit > "Copy Visible Area takes only the selection"
+        // (#5411): the selected objects' box, at the window's zoom.
+        let area = match self.settings.copy_area_selection {
+            true => self
+                .selection_bounds()
+                .filter(|b| b.width() > 0.0 && b.height() > 0.0 && b.is_finite())
+                .unwrap_or(area),
+            false => area,
+        };
         let [r, g, b, _] = self.desktop_color().to_array();
         let pm = tracedraw_render::render_area_image_on_desk(self.doc(), self.page, area, dpi, Some([r, g, b]))?;
         let mut img = image::RgbaImage::new(pm.width(), pm.height());
@@ -2427,6 +2436,37 @@ mod tests {
         assert!(img.pixels().any(|p| p.0[3] == 255 && p.0[0] < 20), "the rectangle shows");
         app.canvas_rect = egui::Rect::NOTHING;
         assert!(app.visible_area_image().is_none());
+    }
+
+    /// #5411: with its option on and objects selected, Copy Visible Area
+    /// takes the selection's box only, at the window's zoom.
+    #[test]
+    fn the_visible_area_can_take_only_the_selection() {
+        use tracedraw_core::document::ShapeKind;
+        let mut app = App::headless();
+        app.canvas_rect = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(400.0, 300.0));
+        let page = app.page_rect();
+        app.view.fit(page, app.canvas_rect);
+        let small = tracedraw_core::geometry::Rect::new(
+            page.x0,
+            page.y0,
+            page.x0 + page.width() / 4.0,
+            page.y0 + page.height() / 4.0,
+        );
+        let id = app
+            .new_shape(ShapeKind::Rect {
+                rect: small,
+                radius: 0.0,
+                corners: None,
+            })
+            .expect("a layer");
+        app.select(vec![id]);
+        let whole = app.visible_area_image().expect("a picture").dimensions();
+        app.settings.copy_area_selection = true;
+        let part = app.visible_area_image().expect("a picture").dimensions();
+        assert!(part.0 < whole.0 / 2 && part.1 < whole.1 / 2, "{part:?} {whole:?}");
+        app.select(Vec::new());
+        assert_eq!(app.visible_area_image().expect("a picture").dimensions(), whole);
     }
 
     /// Copy Visible Area keeps the colour round the page (#4027): a dark

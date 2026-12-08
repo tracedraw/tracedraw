@@ -54,6 +54,11 @@ pub fn canvas_button(app: &mut App, ui: &mut Ui, canvas: Rect) {
         return;
     };
     let has = crate::ui::text_docker::font_features(ui.ctx(), &span);
+    let sample = if app.settings.opentype_previews {
+        selected_sample(app)
+    } else {
+        String::new()
+    };
     let mut toggle: Option<(String, bool)> = None;
     let mut rect = None;
     egui::Area::new(egui::Id::new("opentype_canvas_button"))
@@ -79,11 +84,14 @@ pub fn canvas_button(app: &mut App, ui: &mut Ui, canvas: Rect) {
                                 }
                                 any = true;
                                 let on = span.feature_on(tag);
-                                if ui
-                                    .selectable_label(on, tr(key))
-                                    .rich_tip(crate::ui::tips::keyed(key))
-                                    .clicked()
-                                {
+                                let row = ui.horizontal(|ui| {
+                                    let r = ui
+                                        .selectable_label(on, tr(key))
+                                        .rich_tip(crate::ui::tips::keyed(key));
+                                    preview(ui, &span, &sample, tag);
+                                    r
+                                });
+                                if row.inner.clicked() {
                                     toggle = Some((tag.to_string(), !on));
                                 }
                             }
@@ -94,7 +102,12 @@ pub fn canvas_button(app: &mut App, ui: &mut Ui, canvas: Rect) {
                                     let on = span.feature_on(&tag);
                                     let name =
                                         trf("docker.stylistic_set", &[("n", &n.to_string())]);
-                                    if ui.selectable_label(on, name).clicked() {
+                                    let row = ui.horizontal(|ui| {
+                                        let r = ui.selectable_label(on, name);
+                                        preview(ui, &span, &sample, &tag);
+                                        r
+                                    });
+                                    if row.inner.clicked() {
                                         toggle = Some((tag, !on));
                                     }
                                 }
@@ -109,6 +122,82 @@ pub fn canvas_button(app: &mut App, ui: &mut Ui, canvas: Rect) {
     app.opentype_button_rect = rect;
     if let Some((tag, on)) = toggle {
         crate::ui::text_docker::set_feature_on_selection(app, &tag, on);
+    }
+}
+
+/// The selected characters to show in the previews (#5525, #5553): at
+/// most twelve, line ends left out.
+pub(crate) fn selected_sample(app: &App) -> String {
+    let Some(te) = app.text_edit.as_ref() else {
+        return String::new();
+    };
+    let Some(tracedraw_core::document::ShapeKind::Text { spans, .. }) =
+        app.doc().find_shape(te.shape).map(|s| &s.kind)
+    else {
+        return String::new();
+    };
+    let (a, b) = te.selection();
+    spans
+        .iter()
+        .flat_map(|s| s.text.chars())
+        .skip(a)
+        .take(b.saturating_sub(a))
+        .filter(|c| !c.is_control())
+        .take(12)
+        .collect()
+}
+
+/// The span the previews are drawn from, with feature `tag` on, for
+/// `sample` (#5525).
+pub(crate) fn preview_span(
+    span: &tracedraw_core::TextSpan,
+    sample: &str,
+    tag: &str,
+) -> tracedraw_core::TextSpan {
+    let mut s = span.clone();
+    s.text = sample.to_string();
+    s.set_feature(tag, Some(true));
+    s
+}
+
+/// The selected characters drawn with feature `tag` beside its row
+/// (Options > Text: "Show each OpenType choice on the selected
+/// characters", #5525, #5553). Nothing without a sample.
+fn preview(ui: &mut Ui, span: &tracedraw_core::TextSpan, sample: &str, tag: &str) {
+    if sample.is_empty() {
+        return;
+    }
+    let s = preview_span(span, sample, tag);
+    let ppp = ui.ctx().pixels_per_point();
+    let em = 18.0 * ppp;
+    let key = egui::Id::new((
+        "opentype_preview",
+        s.font_family.clone(),
+        s.bold,
+        s.italic,
+        s.text.clone(),
+        s.features.clone(),
+    ));
+    let tex = ui.data(|d| d.get_temp::<Option<egui::TextureHandle>>(key));
+    let tex = match tex {
+        Some(t) => t,
+        None => {
+            let t = crate::ui::font_list::render_span(&s, em).map(|(img, _)| {
+                ui.ctx()
+                    .load_texture(format!("opentype_preview:{tag}"), img, egui::TextureOptions::LINEAR)
+            });
+            ui.data_mut(|d| d.insert_temp(key, t.clone()));
+            t
+        }
+    };
+    if let Some(t) = tex {
+        let size = t.size_vec2() / ppp;
+        let size = if size.x > 160.0 {
+            size * (160.0 / size.x)
+        } else {
+            size
+        };
+        ui.add(egui::Image::new((t.id(), size)).tint(crate::theme::Tokens::text()));
     }
 }
 
@@ -160,5 +249,32 @@ mod tests {
         let s = app.doc().find_shape(te.shape).cloned().expect("text");
         let sp = app.shown_span(&s).expect("span");
         assert!(sp.feature_on("lnum") && !sp.feature_on("onum"));
+    }
+
+    /// #5525 #5553: with the option on, each row shows the selected
+    /// characters drawn with its feature; the sample is the selection.
+    #[test]
+    fn rows_show_the_selected_characters_with_their_feature() {
+        let mut app = App::headless();
+        app.start_text(tracedraw_core::geometry::Point::new(10.0, 20.0), None);
+        app.text_insert("office hours");
+        assert_eq!(selected_sample(&app), "");
+        app.text_select_all();
+        assert_eq!(selected_sample(&app), "office hours");
+        let te = app.text_edit.clone().expect("editing");
+        let s = app.doc().find_shape(te.shape).cloned().expect("text");
+        let sp = app.shown_span(&s).expect("span");
+        let p = preview_span(&sp, "office", "ss02");
+        assert_eq!(p.text, "office");
+        assert!(p.feature_on("ss02"));
+        assert!(!crate::settings::Settings::default().opentype_previews);
+        // Drawn with the option on: no panic, the button is placed.
+        app.settings.opentype_near_selection = true;
+        app.settings.opentype_previews = true;
+        let canvas = Rect::from_min_size(egui::pos2(-5000.0, -5000.0), egui::vec2(10000.0, 10000.0));
+        let ctx = crate::theme::ui_context();
+        let mut out = ctx.run_ui(Default::default(), |ui| canvas_button(&mut app, ui, canvas));
+        out.textures_delta.clear();
+        assert!(app.opentype_button_rect.is_some());
     }
 }

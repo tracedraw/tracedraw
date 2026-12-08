@@ -585,6 +585,12 @@ impl App {
             d1 - d0
         };
         ft.on_path.offset += ds;
+        if self.settings.path_text_centre_snap {
+            let tol = 8.0 / f64::from(self.view.zoom.max(1e-3));
+            if let Some(shift) = self.centre_snap_shift(&ft, tol) {
+                ft.on_path.offset += shift;
+            }
+        }
         let mut distance = ft.on_path.distance + across;
         // Tick snapping: away from the path in whole steps.
         let tick = self.settings.path_tick_mm;
@@ -594,6 +600,73 @@ impl App {
         // Across the path the text keeps its place along it.
         ft.on_path.set_distance(distance);
         Some(ft)
+    }
+
+    /// Centre snapping of text dragged round a closed path (#5529): how
+    /// far along the path the text has to move for its middle to sit on
+    /// the path's top, bottom, left or right (on the page), when it is
+    /// within `tol` mm of one of them.
+    pub(crate) fn centre_snap_shift(&self, ft: &FittedText, tol: f64) -> Option<f64> {
+        let s = self.doc().find_shape(ft.id)?;
+        let ShapeKind::Text { spans, para, .. } = &s.kind else {
+            return None;
+        };
+        let base = ft.on_path.baseline();
+        if !base.is_closed() {
+            return None;
+        }
+        let total = base.length();
+        if total <= 1e-6 {
+            return None;
+        }
+        let straight = tracedraw_core::document::text_outline::TextRequest {
+            spans,
+            frame: None,
+            align: ft.align,
+            para,
+            on_path: None,
+        };
+        let width = tracedraw_core::document::text_outline::outline(&straight)
+            .map(|o| o.bounding_box().width())
+            .unwrap_or(0.0);
+        let begin = ft.on_path.offset
+            + match ft.align {
+                TextAlign::Center => (total - width) / 2.0,
+                TextAlign::Right => total - width,
+                _ => 0.0,
+            };
+        let mid = begin + width / 2.0;
+        // The path's four extremes on the page, by where along it they lie.
+        let steps = ((total / 0.5).ceil() as usize).clamp(16, 4000);
+        let mut ext = [(f64::INFINITY, 0.0), (f64::NEG_INFINITY, 0.0), (f64::INFINITY, 0.0), (f64::NEG_INFINITY, 0.0)];
+        for i in 0..steps {
+            let at = total * i as f64 / steps as f64;
+            let Some((q, _)) = base.at(at) else { continue };
+            let p = ft.to_page * q;
+            if p.x < ext[0].0 {
+                ext[0] = (p.x, at);
+            }
+            if p.x > ext[1].0 {
+                ext[1] = (p.x, at);
+            }
+            if p.y < ext[2].0 {
+                ext[2] = (p.y, at);
+            }
+            if p.y > ext[3].0 {
+                ext[3] = (p.y, at);
+            }
+        }
+        ext.iter()
+            .map(|(_, at)| {
+                let d = (at - mid).rem_euclid(total);
+                if d > total / 2.0 {
+                    d - total
+                } else {
+                    d
+                }
+            })
+            .filter(|d| d.abs() <= tol)
+            .min_by(|a, b| a.abs().total_cmp(&b.abs()))
     }
 
     /// What a drag along the path shows: the letters' outline and the
@@ -953,6 +1026,42 @@ mod tests {
         app.start_text(Point::new(10.0, 10.0), None);
         app.begin_fit_text_to_path();
         assert_eq!(count(&app), 2);
+    }
+
+    /// #5529: with the option on, text dragged round a circle snaps
+    /// when its middle reaches the circle's top, bottom, left or right.
+    #[test]
+    fn text_round_a_circle_snaps_to_its_centres() {
+        tracedraw_text::install();
+        if tracedraw_text::fonts().families().is_empty() {
+            return;
+        }
+        let mut app = App::headless();
+        let e = app
+            .new_shape(ShapeKind::Ellipse {
+                rect: Rect::new(60.0, 110.0, 160.0, 210.0),
+                arc: None,
+            })
+            .expect("circle");
+        app.start_text(Point::new(10.0, 20.0), None);
+        app.text_insert("CENTRE");
+        app.finish_text();
+        let t = app.selection[0];
+        app.selection = vec![t, e];
+        app.fit_text_to_path();
+        app.selection = vec![t];
+        let mut ft = app.fitted_text().expect("fitted");
+        // Moved so its middle is on an extreme, then 1.5 mm past it.
+        let d0 = app.centre_snap_shift(&ft, 1e9).expect("an extreme");
+        ft.on_path.offset += d0;
+        assert!(app.centre_snap_shift(&ft, 3.0).expect("on it").abs() < 0.6);
+        ft.on_path.offset += 1.5;
+        let back = app.centre_snap_shift(&ft, 3.0).expect("near it");
+        assert!((back + 1.5).abs() < 0.6, "{back}");
+        // A quarter of the way round is another extreme; between two
+        // extremes nothing is near.
+        ft.on_path.offset += 30.0;
+        assert!(app.centre_snap_shift(&ft, 3.0).is_none());
     }
 
     /// Text centred on the bottom of a circle stays centred there when it

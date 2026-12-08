@@ -5,7 +5,7 @@ and Apply. A sample switches to Apply; the Select button or Esc goes
 back. Esc also drops the sample and returns to the Pick tool. The
 pointer is the pipette in Select mode and the paint bucket in Apply mode
 (with a hollow square where the Colour Eyedropper's click would colour
-the outline, #5464)
+the outline: Shift held, or on an outline with the option of #5464 on)
 (the pipette again while Shift is held with the attributes eyedropper,
 whose Shift+click samples; `ui::cursors` tests, #403).
 
@@ -82,7 +82,9 @@ no key held and no press of Select Color, for a pen or a touch screen
 - Apply mode, click inside an object: a solid fill with the sampled
   colour (`SetFill`); Ctrl+click samples again (Ctrl+Shift+click: the
   outline first).
-- Apply mode, click on an outline, or Shift+click anywhere on the object:
+- Apply mode, Shift+click anywhere on the object, or (with Options >
+  Edit > "Color Eyedropper: a click on an outline colors the outline",
+  off at first) a plain click on an outline:
   the outline colour is set instead (`PatchStroke`, the paint only, so
   each outline keeps its width and dash, in a group too); Shift+click
   creates a hairline outline when the object has none (#5464,

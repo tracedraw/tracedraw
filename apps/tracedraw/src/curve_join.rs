@@ -440,6 +440,8 @@ impl App {
                 }
             },
         )?;
+        // The width shape of Options > Curves (#5521).
+        self.apply_line_profile(id);
         self.select(vec![id]);
         Some(id)
     }

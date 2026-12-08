@@ -182,6 +182,8 @@ pub(crate) fn export_document(app: &App, st: &ExportState) -> (Document, Rect) {
         area_document(app, area)
     } else if st.selection_only {
         selection_document(app)
+    } else if st.all_objects {
+        area_document(app, all_objects_bounds(app))
     } else {
         // Facing pages (#1972): each spread as one page, or each page
         // with what its facing page holds across the spine (and in the
@@ -212,7 +214,24 @@ pub(crate) fn export_document(app: &App, st: &ExportState) -> (Document, Rect) {
 
 /// `st` exports the spreads of facing pages as pages (#1972).
 pub(crate) fn exports_spreads(app: &App, st: &ExportState) -> bool {
-    st.spreads && !st.selection_only && app.engine.document().facing().is_some()
+    st.spreads && !st.selection_only && !st.all_objects && app.engine.document().facing().is_some()
+}
+
+/// The box that holds every shown object of the current page, those
+/// off the page too, outlines included (#5524); the page itself when it
+/// has none.
+pub(crate) fn all_objects_bounds(app: &App) -> Rect {
+    let doc = app.engine.document();
+    let mut out: Option<Rect> = None;
+    if let Ok(p) = doc.page(app.page) {
+        for l in p.layers.iter().filter(|l| l.visible) {
+            for s in l.shapes.iter().filter(|s| s.visible) {
+                let b = selection_shape_bounds(app, s);
+                out = Some(out.map_or(b, |o| o.union(b)));
+            }
+        }
+    }
+    out.unwrap_or_else(|| app.page_rect())
 }
 
 /// The indexes of the pages `st` exports from the drawing (#1382).
@@ -8556,6 +8575,35 @@ mod tests {
         // from the start's centre (30, 110) to the end's (220, 140).
         let want = tracedraw_core::geometry::Point::new(172.5 - bounds.x0, 132.5 - bounds.y0);
         assert!((last - want).hypot() < 1e-6, "{last:?}, not {want:?}");
+    }
+
+    /// #5524: "All objects, also off the page" exports a picture that
+    /// holds every shown object, the one off the page too.
+    #[test]
+    fn all_objects_reach_past_the_page() {
+        let mut app = App::headless();
+        let page = app.page_rect();
+        for r in [
+            Rect::new(10.0, 10.0, 40.0, 30.0),
+            Rect::new(page.x1 + 50.0, 20.0, page.x1 + 90.0, 60.0),
+        ] {
+            app.new_shape(ShapeKind::Rect {
+                rect: r,
+                radius: 0.0,
+                corners: None,
+            })
+            .expect("shape");
+        }
+        let st = ExportState {
+            all_objects: true,
+            ..ExportState::default()
+        };
+        let (doc, _) = export_document(&app, &st);
+        let size = doc.pages[0].size;
+        assert!(size.width >= page.x1 + 90.0 - 10.0 - 1e-6, "{size:?}");
+        assert!(size.width < page.x1 + 90.0, "sized to the objects, {size:?}");
+        assert_eq!(doc.pages[0].layers[0].shapes.len(), 2);
+        assert_eq!(st.page_indexes(3, 1), vec![1]);
     }
 
     /// #4256: an EPS exported with Selected only holds the selected

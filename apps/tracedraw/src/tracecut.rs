@@ -204,6 +204,10 @@ pub struct TraceCutPrefs {
     pub tool: ToolId,
     /// Folded Tray's settings as last used.
     pub tray: TraySpec,
+    /// Options > General: a Send to Cutter button beside OK that does what
+    /// OK does but keeps the window open for the next job (#5420). Off at
+    /// first.
+    pub send_button: bool,
 }
 
 impl Default for TraceCutPrefs {
@@ -212,6 +216,7 @@ impl Default for TraceCutPrefs {
             show: true,
             tool: ToolId::default(),
             tray: TraySpec::default(),
+            send_button: false,
         }
     }
 }

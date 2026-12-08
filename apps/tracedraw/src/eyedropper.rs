@@ -1150,6 +1150,9 @@ impl App {
         if shift || self.eyedropper_to_outline {
             return true;
         }
+        if !self.settings.eyedropper_outline_click {
+            return false;
+        }
         let Some(p) = p else {
             return false;
         };
@@ -1381,7 +1384,9 @@ impl App {
                 if let Some(c) = self.eyedropper_color {
                     // A plain click on an outline colours the outline, as
                     // sampling reads it there (#5464).
-                    self.apply_color_at(p, c, to_outline || self.click_on_outline(p));
+                    let on_outline =
+                        self.settings.eyedropper_outline_click && self.click_on_outline(p);
+                    self.apply_color_at(p, c, to_outline || on_outline);
                 }
                 if self.settings.eyedropper_sample_after_apply {
                     self.eyedropper_apply = false;
@@ -1921,6 +1926,7 @@ mod tests {
     #[test]
     fn a_plain_click_on_an_outline_colours_the_outline() {
         let mut app = App::headless();
+        app.settings.eyedropper_outline_click = true;
         let a = rect(&mut app, Rect::new(0.0, 0.0, 40.0, 40.0));
         let b = rect(&mut app, Rect::new(60.0, 0.0, 100.0, 40.0));
         let red = Color::rgb8(220, 0, 0);
@@ -1964,11 +1970,39 @@ mod tests {
         assert_eq!(s.stroke.as_ref().map(|st| st.color), Some(red));
     }
 
+    /// #5464: off at first, a plain click on an outline fills as before
+    /// and the pointer is the plain bucket.
+    #[test]
+    fn outline_clicks_wait_for_their_option() {
+        let mut app = App::headless();
+        assert!(!app.settings.eyedropper_outline_click);
+        let a = rect(&mut app, Rect::new(0.0, 0.0, 40.0, 40.0));
+        let blue = Color::rgb8(0, 0, 200);
+        app.run(Command::SetStroke {
+            shapes: vec![a],
+            stroke: Some(tracedraw_core::Stroke {
+                color: blue,
+                width: 4.0,
+                ..Default::default()
+            }),
+        });
+        app.select(Vec::new());
+        let red = Color::rgb8(220, 0, 0);
+        app.eyedropper_color = Some(red);
+        app.eyedropper_apply = true;
+        assert!(!app.applies_to_outline(Some(Point::new(0.0, 20.0)), false));
+        app.eyedropper_click(Point::new(0.0, 20.0), false, false, false);
+        let s = app.doc().find_shape(a).expect("a");
+        assert_eq!(s.fill, Fill::Solid(red));
+        assert_eq!(s.stroke.as_ref().map(|st| st.color), Some(blue));
+    }
+
     /// #5464: the pointer's answer follows the place it is over and the
     /// drawing as it is edited.
     #[test]
     fn the_pointer_knows_when_it_is_on_an_outline() {
         let mut app = App::headless();
+        app.settings.eyedropper_outline_click = true;
         let a = rect(&mut app, Rect::new(0.0, 0.0, 40.0, 40.0));
         app.run(Command::SetStroke {
             shapes: vec![a],
@@ -1995,6 +2029,7 @@ mod tests {
     #[test]
     fn a_click_on_an_outline_in_a_group_keeps_each_width() {
         let mut app = App::headless();
+        app.settings.eyedropper_outline_click = true;
         let a = rect(&mut app, Rect::new(0.0, 0.0, 40.0, 40.0));
         let b = rect(&mut app, Rect::new(60.0, 0.0, 100.0, 40.0));
         for (id, width) in [(a, 4.0), (b, 2.0)] {

@@ -1361,9 +1361,10 @@ fn layer_rows(
         };
         // With several layers picked, the commands act on them all (#3966).
         let aimed = target_layers(app, layer.id);
+        let whole = app.settings.copy_whole_layers;
         let has = aimed
             .iter()
-            .any(|id| app.doc().layer(*id).is_ok_and(|l| !l.shapes.is_empty()));
+            .any(|id| app.doc().layer(*id).is_ok_and(|l| whole || !l.shapes.is_empty()));
         let cuttable = aimed.iter().any(|id| {
             app.doc()
                 .layer(*id)
@@ -1374,8 +1375,8 @@ fn layer_rows(
             .as_ref()
             .is_none_or(|range| range.count_within(app.doc().pages.len()) > 0);
         let range_visible = layer.page_range.is_none() || layer.visible;
-        let can_paste =
-            app.clipboard.is_some() && !layer.locked && range_available && range_visible;
+        let can_paste = (whole && !app.layer_clipboard.is_empty())
+            || (app.clipboard.is_some() && !layer.locked && range_available && range_visible);
         for key in crate::ui::context_menu_filter::ordered_keys(&[
             "docker.rename",
             new_key,
@@ -3474,6 +3475,88 @@ fn select_layer_objects(app: &mut App, layer: LayerId) -> bool {
     true
 }
 
+/// Options > Edit > "Copy and paste whole layers" (#5389): Copy on a
+/// layer keeps the layer itself (and the other layers picked with it):
+/// its name, visibility, printing, lock and every object on it, hidden
+/// and locked ones too, for Paste to bring in as new layers, in this
+/// drawing or another one.
+pub(crate) fn copy_whole_layers(app: &mut App, layer: LayerId) {
+    let aimed = target_layers(app, layer);
+    let doc = app.doc();
+    let copied: Vec<tracedraw_core::document::Layer> = doc
+        .all_layers()
+        .filter(|l| aimed.contains(&l.id) && !l.desktop)
+        .cloned()
+        .collect();
+    if copied.is_empty() {
+        return;
+    }
+    app.status = crate::i18n::trf(
+        "status.layers_copied",
+        &[("n", &copied.len().to_string())],
+    );
+    app.layer_clipboard = copied;
+}
+
+/// Paste the layers [`copy_whole_layers`] kept as new layers of the
+/// current page, on top, in their order, in one undo step: each with its
+/// name and settings and copies of all its objects (#5389).
+pub(crate) fn paste_whole_layers(app: &mut App) -> bool {
+    let layers = app.layer_clipboard.clone();
+    let page = app.page;
+    let mut first = true;
+    for l in &layers {
+        let add = Command::AddLayer {
+            page,
+            name: l.name.clone(),
+        };
+        let ok = if first {
+            app.engine.run(&add).is_ok()
+        } else {
+            app.engine.amend(&add).is_ok()
+        };
+        first = false;
+        if !ok {
+            break;
+        }
+        let Some(id) = app
+            .doc()
+            .page(page)
+            .ok()
+            .and_then(|p| p.layers.last())
+            .map(|l| l.id)
+        else {
+            break;
+        };
+        let mut cmds = Vec::new();
+        for s in &l.shapes {
+            let nid = app.engine.new_shape_id();
+            let shape = crate::app::reid_pub(s.clone(), nid, &mut app.engine);
+            cmds.push(Command::AddShape { layer: id, shape });
+        }
+        cmds.push(Command::SetLayerVisible {
+            layer: id,
+            visible: l.visible,
+        });
+        cmds.push(Command::SetLayerPrintable {
+            layer: id,
+            printable: l.printable,
+        });
+        cmds.push(Command::SetLayerLocked {
+            layer: id,
+            locked: l.locked,
+        });
+        if app.engine.amend_batch("Paste", &cmds).is_err() {
+            break;
+        }
+    }
+    app.status = crate::i18n::trf(
+        "status.layers_pasted",
+        &[("n", &layers.len().to_string())],
+    );
+    true
+}
+
 fn paste_layer(app: &mut App, layer: LayerId) -> bool {
     if app
         .doc()
@@ -5185,10 +5268,18 @@ fn apply(app: &mut App, ui: &Ui, mut act: Actions) {
                     app.cut();
                 }
             }
+            LayerClip::Copy if app.settings.copy_whole_layers => {
+                copy_whole_layers(app, layer);
+            }
             LayerClip::Copy => {
                 if select_layer_objects(app, layer) {
                     app.copy();
                 }
+            }
+            LayerClip::Paste
+                if app.settings.copy_whole_layers && !app.layer_clipboard.is_empty() =>
+            {
+                paste_whole_layers(app);
             }
             LayerClip::Paste => {
                 paste_layer(app, layer);
@@ -5393,6 +5484,42 @@ fn select_row(
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
+
+    /// #5389: with the option on, Copy on a layer keeps the whole layer
+    /// and Paste in another drawing brings it in as a new layer with its
+    /// name, lock and objects, in one undo step.
+    #[test]
+    fn a_whole_layer_copies_into_another_drawing() {
+        let mut app = App::headless();
+        app.settings.copy_whole_layers = true;
+        app.new_shape(rect_kind()).expect("shape");
+        app.new_shape(rect_kind()).expect("shape");
+        let layer = app.active_layer().expect("layer");
+        app.run(Command::RenameLayer {
+            layer,
+            name: "Cut lines".into(),
+        });
+        app.run(Command::SetLayerLocked {
+            layer,
+            locked: true,
+        });
+        copy_whole_layers(&mut app, layer);
+        assert_eq!(app.layer_clipboard.len(), 1);
+
+        let mut other = App::headless();
+        other.settings.copy_whole_layers = true;
+        other.layer_clipboard = app.layer_clipboard.clone();
+        let before = other.doc().page(other.page).unwrap().layers.len();
+        assert!(paste_whole_layers(&mut other));
+        let page = other.doc().page(other.page).unwrap();
+        assert_eq!(page.layers.len(), before + 1);
+        let new = page.layers.last().unwrap();
+        assert_eq!(new.name, "Cut lines");
+        assert!(new.locked);
+        assert_eq!(new.shapes.len(), 2);
+        other.undo();
+        assert_eq!(other.doc().page(other.page).unwrap().layers.len(), before);
+    }
 
     /// #2483: in the Objects docker Shift+click selects every row from the
     /// row clicked before to this one, as in a file list, and Ctrl+click

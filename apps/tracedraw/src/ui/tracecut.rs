@@ -50,6 +50,8 @@ const STRIP: Color32 = Color32::from_rgb(0xFF, 0xF4, 0xB0);
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Button {
     Apply,
+    /// Send to Cutter (#5420): what OK does, the window staying open.
+    Send,
     Ok,
     Cancel,
 }
@@ -98,7 +100,7 @@ pub fn dialog(app: &mut App, ctx: &Context, st: &mut TraceCutState, close: &mut 
         Some(Button::Apply) => {
             st.worked = Some(app.tracecut_work_out(st.tool, &st.settings));
         }
-        Some(Button::Ok) => {
+        Some(b @ (Button::Ok | Button::Send)) => {
             let worked = match st.worked.take() {
                 Some(w) if app.tracecut_current(&w, st.tool, &st.settings) => w,
                 _ => app.tracecut_work_out(st.tool, &st.settings),
@@ -109,7 +111,12 @@ pub fn dialog(app: &mut App, ctx: &Context, st: &mut TraceCutState, close: &mut 
             {
                 app.tracecut_commit(&worked, &st.settings, Some(ctx.clone()));
             }
-            *close = true;
+            if b == Button::Ok {
+                *close = true;
+            } else {
+                // The next job starts from the drawing as it is now.
+                st.worked = None;
+            }
         }
         Some(Button::Cancel) => *close = true,
         None => {}
@@ -282,7 +289,7 @@ fn tool_pane(app: &mut App, ui: &mut Ui, st: &mut TraceCutState, width: f32) -> 
     st.set_view(view);
     status_strip(ui, width - 4.0, &line);
     ui.add_space(8.0);
-    buttons(ui, has_targets)
+    buttons(ui, has_targets, app.settings.tracecut.send_button)
 }
 
 /// The preset list, with a button that shows the row to save, delete or
@@ -1039,13 +1046,36 @@ fn status_strip(ui: &mut Ui, width: f32, text: &str) {
 }
 
 /// Apply, OK and Cancel at the bottom right.
-fn buttons(ui: &mut Ui, enabled: bool) -> Option<Button> {
+fn buttons(ui: &mut Ui, enabled: bool, send: bool) -> Option<Button> {
     let labels = [tr("tracecut.apply"), tr("dialog.ok"), tr("dialog.cancel")];
     let mut pressed = None;
     ui.horizontal(|ui| {
         let w = 100.0;
-        let room = ui.available_width() - 3.0 * w - 2.0 * ui.spacing().item_spacing.x;
+        let n = if send { 4.0 } else { 3.0 };
+        let room = ui.available_width() - n * w - (n - 1.0) * ui.spacing().item_spacing.x;
         ui.add_space(room.max(0.0));
+        if send {
+            let r = ui
+                .add_enabled(
+                    enabled,
+                    crate::ui::btn_icons::Ib::new("tracecut.send_to_cutter").min_size(Vec2::new(w, 27.0)),
+                )
+                .rich_tip(crate::ui::tips::pair(
+                    "tracecut.send_to_cutter",
+                    "tracecut.send_to_cutter_desc",
+                ));
+            let r = if enabled {
+                r
+            } else {
+                r.rich_disabled_tip(crate::ui::tips::pair(
+                    "tracecut.send_to_cutter",
+                    "tracecut.needs_selection",
+                ))
+            };
+            if r.clicked() {
+                pressed = Some(Button::Send);
+            }
+        }
         for (i, l) in labels.iter().enumerate() {
             let on = enabled || i == 2;
             let tip = match i {
@@ -1126,6 +1156,9 @@ mod tests {
         for selected in [false, true] {
             for t in ToolId::ALL {
                 let mut app = App::headless();
+                // With a selection the Send to Cutter button shows too
+                // (#5420).
+                app.settings.tracecut.send_button = selected;
                 two_squares(&mut app);
                 if !selected {
                     app.select(Vec::new());

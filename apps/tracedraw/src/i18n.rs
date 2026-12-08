@@ -115,18 +115,43 @@ struct State {
     fetched: HashMap<String, HashMap<String, String>>,
     /// Languages whose file is being fetched.
     pending: HashSet<String>,
+    /// The shown language's table before the user's own terms.
+    raw: HashMap<String, String>,
+    /// The user's own interface terms (Options > Global > General > My
+    /// interface terms): each text and the words it shows as instead.
+    terms: Vec<(String, String)>,
 }
 
 impl State {
     fn new(english: HashMap<String, String>) -> Self {
-        State {
+        let mut st = State {
             code: "en".into(),
             shown: "en".into(),
             table: english.clone(),
             english,
             fetched: HashMap::new(),
             pending: HashSet::new(),
+            raw: HashMap::new(),
+            terms: Vec::new(),
+        };
+        st.raw = st.english.clone();
+        st
+    }
+
+    /// The shown table: the language's own with the user's terms put in.
+    fn refresh(&mut self) {
+        if self.terms.is_empty() {
+            self.table = self.raw.clone();
+            return;
         }
+        self.table = self
+            .raw
+            .iter()
+            .map(|(k, v)| {
+                let v = apply_terms(v, &self.terms).unwrap_or_else(|| v.clone());
+                (k.clone(), v)
+            })
+            .collect();
     }
 
     /// Make `code` the language, from its built-in file or one fetched
@@ -139,11 +164,13 @@ impl State {
             None => self.fetched.get(code).cloned(),
         };
         if let Some(table) = table {
-            self.table = table;
+            self.raw = table;
+            self.refresh();
             self.shown = code.to_string();
             return None;
         }
-        self.table = self.english.clone();
+        self.raw = self.english.clone();
+        self.refresh();
         self.shown = "en".into();
         let url = file_url(code)?;
         self.pending.insert(code.to_string()).then_some(url)
@@ -163,7 +190,8 @@ impl State {
         }
         let shown = self.code == code;
         if shown {
-            self.table = table.clone();
+            self.raw = table.clone();
+            self.refresh();
             self.shown = code.to_string();
         }
         self.fetched.insert(code.to_string(), table);
@@ -213,6 +241,91 @@ pub fn parse(src: &str) -> HashMap<String, String> {
         map.insert(key.trim().to_string(), value);
     }
     map
+}
+
+/// The user's own interface terms (#5517): each pair is a word or a
+/// phrase as the interface shows it and the text to show instead, kept
+/// in the settings of this computer only. A pair replaces whole words
+/// (a term inside a longer word stays), and a term written in small
+/// letters also replaces it where it starts with a capital, which then
+/// keeps its capital. Pairs with an empty first text are skipped; an
+/// empty list leaves every text as the language file has it.
+pub fn set_terms(terms: &[(String, String)]) {
+    let terms: Vec<(String, String)> = terms
+        .iter()
+        .filter(|(from, _)| !from.trim().is_empty())
+        .map(|(from, to)| (from.trim().to_string(), to.trim().to_string()))
+        .collect();
+    if let Ok(mut st) = state().write() {
+        if st.terms != terms {
+            st.terms = terms;
+            st.refresh();
+        }
+    }
+}
+
+/// `text` with the user's terms put in, `None` when no term is in it.
+pub fn apply_terms(text: &str, terms: &[(String, String)]) -> Option<String> {
+    let mut out: Option<String> = None;
+    for (from, to) in terms {
+        if from.is_empty() {
+            continue;
+        }
+        let current = out.as_deref().unwrap_or(text);
+        let mut forms = vec![(from.clone(), to.clone())];
+        let cap = |s: &str| {
+            let mut c = s.chars();
+            match c.next() {
+                Some(f) => f.to_uppercase().chain(c).collect::<String>(),
+                None => String::new(),
+            }
+        };
+        let from_cap = cap(from);
+        if from_cap != *from {
+            forms.push((from_cap, cap(to)));
+        }
+        let mut changed = None;
+        for (f, t) in &forms {
+            let base = changed.as_deref().unwrap_or(current);
+            if let Some(r) = replace_words(base, f, t) {
+                changed = Some(r);
+            }
+        }
+        if changed.is_some() {
+            out = changed;
+        }
+    }
+    out
+}
+
+/// `text` with every whole-word `from` turned into `to`, `None` when it
+/// has none.
+fn replace_words(text: &str, from: &str, to: &str) -> Option<String> {
+    let word = |c: Option<char>| c.is_some_and(|c| c.is_alphanumeric() || c == '_');
+    let mut out = String::with_capacity(text.len());
+    let mut rest = 0;
+    let mut found = false;
+    let mut start = 0;
+    while let Some(i) = text[start..].find(from) {
+        let at = start + i;
+        let end = at + from.len();
+        let before = text[..at].chars().next_back();
+        let after = text[end..].chars().next();
+        // A `{placeholder}` is filled in later and stays as it is.
+        let placeholder = before == Some('{') && after == Some('}');
+        if !word(before) && !word(after) && !placeholder {
+            out.push_str(&text[rest..at]);
+            out.push_str(to);
+            rest = end;
+            found = true;
+        }
+        start = end;
+    }
+    if !found {
+        return None;
+    }
+    out.push_str(&text[rest..]);
+    Some(out)
 }
 
 /// Switch the active language; unknown codes fall back to English. In
@@ -504,6 +617,55 @@ pub fn system_language() -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn pairs(list: &[(&str, &str)]) -> Vec<(String, String)> {
+        list.iter()
+            .map(|(a, b)| (a.to_string(), b.to_string()))
+            .collect()
+    }
+
+    #[test]
+    fn own_terms_replace_whole_words_and_keep_capitals() {
+        let t = pairs(&[("contorno", "traço")]);
+        assert_eq!(
+            apply_terms("Cor do contorno", &t).as_deref(),
+            Some("Cor do traço")
+        );
+        assert_eq!(apply_terms("Contorno", &t).as_deref(), Some("Traço"));
+        // A term inside a longer word stays.
+        assert_eq!(apply_terms("contornos", &t), None);
+        // Placeholders are left for trf to fill in.
+        let t = pairs(&[("name", "label")]);
+        assert_eq!(
+            apply_terms("Rename {name} to name", &t).as_deref(),
+            Some("Rename {name} to label")
+        );
+        assert_eq!(apply_terms("no term here", &[]), None);
+    }
+
+    #[test]
+    fn own_terms_change_the_shown_table_and_go_away_when_cleared() {
+        let pt = builtin("pt-BR").expect("Portuguese is embedded on desktop");
+        let mut st = State::new(parse(FILES[0].1));
+        st.choose("pt-BR", Some(pt));
+        let before = st.table.get("menu.file").cloned().unwrap_or_default();
+        st.terms = pairs(&[(before.as_str(), "Meus arquivos")]);
+        st.refresh();
+        assert_eq!(
+            st.table.get("menu.file").map(String::as_str),
+            Some("Meus arquivos")
+        );
+        // The language file itself is untouched; choosing it again keeps
+        // the user's terms.
+        st.choose("pt-BR", Some(pt));
+        assert_eq!(
+            st.table.get("menu.file").map(String::as_str),
+            Some("Meus arquivos")
+        );
+        st.terms.clear();
+        st.refresh();
+        assert_eq!(st.table.get("menu.file"), Some(&before));
+    }
 
     #[test]
     fn ukrainian_is_selected_by_locale_installer_and_saved_choice() {

@@ -75,6 +75,46 @@ pub fn grown_frame(
     Some((Point::new(origin.x, top - need), Size::new(frame.width, need)))
 }
 
+impl App {
+    /// Fit the frame of the paragraph text `id` to its text (#5477): as
+    /// tall as its lines, its top edge and width kept, in one undo step.
+    /// False when `id` is no paragraph text, is a linked frame, or its
+    /// frame fits already.
+    pub fn fit_frame_to_text(&mut self, id: ShapeId) -> bool {
+        if self.is_linked_frame(id) {
+            return false;
+        }
+        let Some(s) = self.doc().find_shape(id).cloned() else {
+            return false;
+        };
+        let ShapeKind::Text {
+            spans,
+            origin,
+            frame: Some(frame),
+            align,
+            para,
+            on_path,
+        } = s.kind
+        else {
+            return false;
+        };
+        let Some((origin, frame)) = grown_frame(&spans, origin, frame, align, &para) else {
+            return false;
+        };
+        let kind = ShapeKind::Text {
+            spans,
+            origin,
+            frame: Some(frame),
+            align,
+            para,
+            on_path,
+        };
+        let before = self.engine.revision();
+        self.run(Command::SetShapeKind { shape: id, kind });
+        self.engine.revision() != before
+    }
+}
+
 /// A paragraph text flowed in the frame a drag would give it.
 #[derive(Debug, Clone)]
 pub struct LiveFrame {
@@ -818,6 +858,38 @@ mod tests {
             }
             let _ = top_left;
         }
+    }
+
+    /// #5477: fitting a frame to its text makes a tall frame as short as
+    /// its lines, top and width kept, in one undo step; a second fit does
+    /// nothing.
+    #[test]
+    fn a_frame_fits_its_text_in_one_step() {
+        let mut app = App::headless();
+        tracedraw_text::install();
+        app.start_text(Point::new(20.0, 20.0), Some(Size::new(60.0, 120.0)));
+        for c in "A few words".chars() {
+            app.text_insert(&c.to_string());
+        }
+        let id = app.selection[0];
+        app.finish_text();
+        let (_, before) = frame_of(&app, id);
+        let top = |app: &App| {
+            app.doc()
+                .find_shape(id)
+                .and_then(|s| s.text_frame_corners())
+                .map(|c| c[3].y.max(c[0].y))
+                .expect("corners")
+        };
+        let t0 = top(&app);
+        let undo = app.engine.history_labels().0.len();
+        assert!(app.fit_frame_to_text(id));
+        let (_, after) = frame_of(&app, id);
+        assert!(after.height < before.height / 4.0, "{after:?}");
+        assert!((after.width - before.width).abs() < 1e-9);
+        assert!((top(&app) - t0).abs() < 1e-6);
+        assert_eq!(app.engine.history_labels().0.len(), undo + 1);
+        assert!(!app.fit_frame_to_text(id), "fits already");
     }
 
     #[test]
