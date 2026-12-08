@@ -989,12 +989,15 @@ fn draw_page(app: &App, painter: &Painter, rect: ERect, preview: Option<Affine>)
     // A symbol edited in place: its other instances follow each change
     // (#5088).
     let symbol_live = app.symbol_in_place_doc();
+    // A warped text edited straight (Options > Text, #3010).
+    let straight_text = app.straight_text_doc();
     // Text being typed in place (#3904): the page beneath it stays at its
     // clean revision while the edited text shape draws as a small overlay.
     let text_bg = if without_picture.is_none()
         && without_copies.is_none()
         && one_ink.is_none()
         && symbol_live.is_none()
+        && straight_text.is_none()
         && preview.is_none()
         && app.node_drag_revision().is_none()
     {
@@ -1010,6 +1013,7 @@ fn draw_page(app: &App, painter: &Painter, rect: ERect, preview: Option<Affine>)
         .or(without_copies.as_deref())
         .or(one_ink.as_deref())
         .or(symbol_live.as_deref())
+        .or(straight_text.as_deref())
         .unwrap_or(app.doc());
     // Nodes being dragged: the drawing as it was before the drag, its
     // picture already made, until the button is released (#1259).
@@ -1030,6 +1034,11 @@ fn draw_page(app: &App, painter: &Painter, rect: ERect, preview: Option<Affine>)
         }
         ^ if symbol_live.is_some() {
             1u64 << 59
+        } else {
+            0
+        }
+        ^ if straight_text.is_some() {
+            1u64 << 58
         } else {
             0
         }

@@ -1278,6 +1278,10 @@ pub struct WarningPrefs {
     /// together for good (they are kept neither in memory nor in the
     /// file, #4112).
     pub pixel_flatten: bool,
+    /// When a Duotone Photoshop file is opened or imported: the status
+    /// line says it came in as its grey picture, its inks and their
+    /// curves not read (#3025). Off at first.
+    pub psd_duotone: bool,
 }
 
 impl Default for WarningPrefs {
@@ -1291,6 +1295,7 @@ impl Default for WarningPrefs {
             shelf_remove: true,
             hardware_acceleration: true,
             pixel_flatten: true,
+            psd_duotone: false,
         }
     }
 }

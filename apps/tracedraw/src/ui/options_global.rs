@@ -467,6 +467,12 @@ pub fn warnings_page(app: &mut App, ui: &mut Ui) {
             "options.warn_pixel_flatten",
             "options.warn_pixel_flatten_tip",
         ));
+    // Duotone Photoshop files are told about (#3025, off at first).
+    ui.checkbox(&mut w.psd_duotone, tr("options.import_duotone_notice"))
+        .rich_tip(crate::ui::tips::pair(
+            "options.import_duotone_notice",
+            "options.import_duotone_notice_tip",
+        ));
     if crate::ui::options::DesktopOnly::HardwareAcceleration.shown() {
         ui.checkbox(
             &mut w.hardware_acceleration,

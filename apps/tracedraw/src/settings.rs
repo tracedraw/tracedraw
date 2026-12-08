@@ -427,6 +427,11 @@ pub struct Settings {
     /// system's program for PNG files, #593).
     #[serde(default)]
     pub bitmap_editor: String,
+    /// Options > File Locations > Shelf folder (#1987): the folder the
+    /// Shelf keeps its file in, to put it on another disk or share it;
+    /// empty (at first) for the preferences folder.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub shelf_folder: String,
     /// The program Edit in Spreadsheet opens a table's workbook in (a
     /// path; empty for the system's program for `.xlsx` files, #4144).
     #[serde(default, skip_serializing_if = "String::is_empty")]
@@ -971,6 +976,13 @@ pub struct Settings {
     /// text, its top edge kept (#5477). Off by default.
     #[serde(default)]
     pub text_fit_frame_double_click: bool,
+    /// Options > Text: a text edited with the Text tool inside an
+    /// envelope, a perspective or a distortion (on itself or on a group
+    /// holding it) shows straight while it is edited, so the letters
+    /// typed can be read; the warp comes back when editing ends (#3010).
+    /// Off at first: the text stays warped as it is edited.
+    #[serde(default)]
+    pub text_edit_unwarped: bool,
     /// Options > TraceDraw > Edit: how visible the objects outside the
     /// one in focus stay, in percent.
     #[serde(default = "default_focus_visibility")]
@@ -1242,6 +1254,12 @@ pub struct Settings {
     /// off, each notch zooms at once (#1648, #895).
     #[serde(default = "default_true")]
     pub smooth_zoom: bool,
+    /// Options > Tools > Zoom/Pan: a wheel turned fast zooms more for
+    /// each notch, up to [`crate::view_motion::MAX_WHEEL_BOOST`] times
+    /// the step, so a quick spin goes from the whole page to a detail at
+    /// once (#1648). Off at first: every notch zooms the same step.
+    #[serde(default)]
+    pub zoom_wheel_speed: bool,
     /// Options > Tools > Zoom/Pan > Eased zoom glide: with Smooth zoom,
     /// the glide starts gently, eases out and keeps its speed from notch
     /// to notch, a little longer (off by default, #5178).
@@ -3377,6 +3395,7 @@ impl Default for Settings {
             effect_shortcuts: Vec::new(),
             command_icons: Vec::new(),
             bitmap_editor: String::new(),
+            shelf_folder: String::new(),
             spreadsheet_editor: String::new(),
             last_dir: None,
             pattern_folder: None,
@@ -3447,6 +3466,7 @@ impl Default for Settings {
             text_click_inside_shape: false,
             text_frames_grow: false,
             text_fit_frame_double_click: false,
+            text_edit_unwarped: false,
             focus_visibility: default_focus_visibility(),
             focus_double_click: true,
             comment_author: String::new(),
@@ -3505,6 +3525,7 @@ impl Default for Settings {
             export_all_objects_choice: false,
             color_mgmt_apply_button: false,
             smooth_zoom: true,
+            zoom_wheel_speed: false,
             eased_zoom: false,
             space_shortcut: false,
             // Going to another page keeps the view (#4878, #4538).

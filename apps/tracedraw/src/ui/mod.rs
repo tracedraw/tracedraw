@@ -1419,6 +1419,17 @@ pub(crate) fn drawing_window(app: &mut App, ui: &mut Ui, full: egui::Rect) {
                         scroll
                     });
                 } else if !mods.shift && (zoom_glide_notches != 0.0 || zoom_now_notches != 0.0) {
+                    // A fast wheel zooms more a notch, with the option on
+                    // (#1648).
+                    if app.settings.zoom_wheel_speed {
+                        let now = ui.input(|i| i.time);
+                        let all = zoom_glide_notches + zoom_now_notches;
+                        let k = app.zoom_glide.boosted_notches(all, now) / all;
+                        if k.is_finite() {
+                            zoom_glide_notches *= k;
+                            zoom_now_notches *= k;
+                        }
+                    }
                     // A notch zooms in one glide over a few frames instead
                     // of one jump; its frames multiply to the step a
                     // notch (#766), in the browser too (#1016). The glide

@@ -26,6 +26,22 @@ pub const SLOW_NOTCHES_PER_SECOND: f32 = 8.0;
 /// seconds: a notch after a longer pause counts as slow.
 const TURN_GAP: f32 = 0.25;
 
+/// The most a notch zooms, in steps, when the wheel turns fast with
+/// Options > Tools > Zoom/Pan "Zoom more when the wheel turns fast" on
+/// (#1648).
+pub const MAX_WHEEL_BOOST: f32 = 4.0;
+
+/// How many steps a notch zooms for a wheel turning `notches_per_second`
+/// with that option on: one up to [`SLOW_NOTCHES_PER_SECOND`], then in
+/// proportion to the speed, up to [`MAX_WHEEL_BOOST`].
+pub fn wheel_boost(notches_per_second: f32) -> f32 {
+    let s = notches_per_second.abs();
+    if !s.is_finite() {
+        return 1.0;
+    }
+    (s / SLOW_NOTCHES_PER_SECOND).clamp(1.0, MAX_WHEEL_BOOST)
+}
+
 /// How long a glide takes to reach 90 % of its zoom for a wheel turning
 /// `notches_per_second`.
 pub fn glide_time(notches_per_second: f32) -> f32 {
@@ -63,9 +79,30 @@ pub struct ZoomGlide {
     /// by something else (a pan, a pinch) from one the glide itself
     /// moved.
     applied: Option<View>,
+    /// Input time of the last notch read for the wheel's speed (#1648).
+    last_boost: Option<f64>,
 }
 
 impl ZoomGlide {
+    /// The steps the `notches` of a wheel event at input time `now` zoom
+    /// with "Zoom more when the wheel turns fast" on (#1648): the
+    /// notches times [`wheel_boost`] of the wheel's speed, the notches
+    /// over the time since the last event; a notch after a pause zooms
+    /// one step.
+    pub fn boosted_notches(&mut self, notches: f32, now: f64) -> f32 {
+        if notches == 0.0 || !notches.is_finite() {
+            return notches;
+        }
+        let gap = self
+            .last_boost
+            .map(|t| (now - t) as f32)
+            .filter(|g| g.is_finite() && *g >= 0.0)
+            .unwrap_or(TURN_GAP)
+            .clamp(1.0 / 240.0, TURN_GAP);
+        self.last_boost = Some(now);
+        notches * wheel_boost(notches.abs() / gap)
+    }
+
     /// Wheel `notches` at input time `now`, each zooming `step` times
     /// (above 1), about `anchor`, the view `view` where it is. The glide
     /// gets as long as the wheel's speed asks: the notches of this event
@@ -361,6 +398,24 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// #1648: with the option on, a slow wheel zooms a step a notch and a
+    /// fast one more, up to four steps; a notch after a pause is one step.
+    #[test]
+    fn a_fast_wheel_zooms_more_a_notch() {
+        assert_eq!(wheel_boost(2.0), 1.0);
+        assert_eq!(wheel_boost(SLOW_NOTCHES_PER_SECOND), 1.0);
+        assert_eq!(wheel_boost(16.0), 2.0);
+        assert_eq!(wheel_boost(200.0), MAX_WHEEL_BOOST);
+        assert_eq!(wheel_boost(f32::NAN), 1.0);
+        let mut g = ZoomGlide::default();
+        assert_eq!(g.boosted_notches(1.0, 10.0), 1.0);
+        // Notches 1/40 s apart: 40 a second, the most.
+        assert_eq!(g.boosted_notches(1.0, 10.025), MAX_WHEEL_BOOST);
+        assert_eq!(g.boosted_notches(-1.0, 10.05), -MAX_WHEEL_BOOST);
+        // After a pause, one step again.
+        assert_eq!(g.boosted_notches(1.0, 12.0), 1.0);
+    }
 
     /// A drag at `speed` points a second for a few frames, let go at once.
     fn flick(p: &mut PanInertia, speed: f32, t: &mut f64) {

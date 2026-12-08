@@ -1590,7 +1590,60 @@ impl App {
     }
 }
 
+/// A warp that bends the letters of a text out of their lines: an
+/// envelope, a perspective or a distortion (#3010).
+fn bends_letters(e: &tracedraw_core::live::Effect) -> bool {
+    use tracedraw_core::live::Effect;
+    matches!(
+        e,
+        Effect::Envelope { .. }
+            | Effect::Perspective { .. }
+            | Effect::Distort(_)
+            | Effect::MeshEnvelope { .. }
+    )
+}
+
 impl App {
+    /// With Options > Text "Show warped text straight while editing" on
+    /// (#3010): the drawing to show while a text drawn through an
+    /// envelope, a perspective or a distortion (its own, or one of a
+    /// group holding it) is edited, those warps left out so the text
+    /// stands straight on its lines where the caret and the letters
+    /// clicked are. Nothing else changes and nothing is saved: the warps
+    /// come back as editing ends. None with the option off, no text
+    /// edited, or a text not warped.
+    pub fn straight_text_doc(&self) -> Option<std::rc::Rc<tracedraw_core::Document>> {
+        if !self.settings.text_edit_unwarped {
+            return None;
+        }
+        let id = self.text_edit.as_ref()?.shape;
+        let doc = self.doc();
+        let mut warped: Vec<ShapeId> = doc.ancestors(id);
+        warped.push(id);
+        warped.retain(|g| {
+            doc.find_shape(*g)
+                .is_some_and(|s| s.effects.iter().any(bends_letters))
+        });
+        if warped.is_empty() {
+            return None;
+        }
+        let rev = self.engine.revision();
+        if let Some((r, t, d)) = self.straight_text_doc.borrow().as_ref() {
+            if *r == rev && *t == id {
+                return Some(d.clone());
+            }
+        }
+        let mut doc = doc.clone();
+        for g in warped {
+            if let Some(s) = doc.find_shape_mut(g) {
+                s.effects.retain(|e| !bends_letters(e));
+            }
+        }
+        let doc = std::rc::Rc::new(doc);
+        *self.straight_text_doc.borrow_mut() = Some((rev, id, doc.clone()));
+        Some(doc)
+    }
+
     /// The underlines of the misspelled words of the text being typed,
     /// with Options > Text > Spelling > Underline misspelled words on
     /// (#4539): for each word, one line per line of text it sits on, a
@@ -2058,6 +2111,61 @@ mod tests {
             panic!("text");
         };
         assert_eq!(spans_text(spans), "CDE");
+    }
+
+    /// #3010: with Options > Text "Show warped text straight while
+    /// editing" on, a text edited inside a group given a perspective
+    /// shows with the group's warp left out, the drawing itself keeping
+    /// it; off, or once editing ends, the drawing shows as it is.
+    #[test]
+    fn a_warped_text_shows_straight_while_edited_with_the_option() {
+        use tracedraw_core::Command;
+        let mut app = App::headless();
+        let a = app
+            .new_shape(ShapeKind::Text {
+                spans: vec![TextSpan::new("AB", "Sans", 36.0)],
+                origin: Point::new(0.0, 100.0),
+                frame: None,
+                align: Default::default(),
+                para: Default::default(),
+                on_path: None,
+            })
+            .expect("text");
+        let r = app
+            .new_shape(ShapeKind::Rect {
+                rect: tracedraw_core::geometry::Rect::new(0.0, 0.0, 20.0, 20.0),
+                radius: 0.0,
+                corners: None,
+            })
+            .expect("rect");
+        app.select(vec![a, r]);
+        app.group_selection();
+        let g = app.selection[0];
+        let bb = app.doc().find_shape(g).expect("group").bounds();
+        let corners = [
+            Point::new(bb.x0, bb.y1 + 30.0),
+            Point::new(bb.x0 + 20.0, bb.y0),
+            Point::new(bb.x1 - 20.0, bb.y0),
+            Point::new(bb.x1, bb.y1 + 30.0),
+        ];
+        app.run(Command::SetEffects {
+            shape: g,
+            effects: vec![tracedraw_core::live::Effect::Perspective { corners }],
+        });
+        app.begin_text_edit(a);
+        assert!(app.straight_text_doc().is_none(), "off at first");
+        app.settings.text_edit_unwarped = true;
+        let shown = app.straight_text_doc().expect("straight");
+        assert!(shown.find_shape(g).expect("group").effects.is_empty());
+        assert_eq!(app.doc().find_shape(g).expect("group").effects.len(), 1);
+        app.text_insert("C");
+        let again = app.straight_text_doc().expect("straight");
+        let ShapeKind::Text { spans, .. } = &again.find_shape(a).expect("a").kind else {
+            panic!("text");
+        };
+        assert_eq!(spans_text(spans), "ABC");
+        app.finish_text();
+        assert!(app.straight_text_doc().is_none());
     }
 
     /// A text in a group given an envelope: a Text tool click on one of

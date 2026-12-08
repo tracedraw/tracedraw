@@ -864,6 +864,13 @@ pub fn encode_as(img: &image::RgbaImage, mode: FileMode) -> Option<Vec<u8>> {
     }
 }
 
+/// Whether `bytes` is a Duotone Photoshop file (colour mode 8): it comes
+/// in as its grey picture, its inks and their curves not read (#3025).
+pub fn psd_is_duotone(bytes: &[u8]) -> bool {
+    bytes.starts_with(b"8BPS")
+        && bytes.get(24..26).map(|b| u16::from_be_bytes([b[0], b[1]])) == Some(8)
+}
+
 /// The bitmaps a Photoshop file gave keep its colour mode: a Bitmap
 /// (1-bit), Grayscale, Duotone or Indexed file came in as RGB (#3025).
 pub fn keep_psd_mode(bytes: &[u8], shapes: &mut [Shape]) {
@@ -2885,7 +2892,26 @@ mod tests {
                     .expect("psd");
             keep_psd_mode(&bytes, &mut imported.shapes);
             assert_eq!(mode(&imported.shapes[0]), want);
+            assert!(!psd_is_duotone(&bytes));
         }
+        // #3025: a Duotone file comes in grey, and with the option on the
+        // status line says its inks were not read.
+        let duo = psd(8, 8, &[0, 30, 60, 90, 120, 150, 180, 210, 240, 255]);
+        assert!(psd_is_duotone(&duo));
+        let mut imported =
+            tracedraw_io::psd::parse(&duo, &mut tracedraw_core::id::IdSource::default())
+                .expect("duotone psd");
+        keep_psd_mode(&duo, &mut imported.shapes);
+        assert_eq!(mode(&imported.shapes[0]), crate::bitmap_fx::ColorMode::Grayscale);
+        let d = dir("psd_duotone");
+        let file = d.join("duo.psd");
+        std::fs::write(&file, &duo).expect("write");
+        let mut app = App::headless();
+        app.import_psd(&file);
+        assert!(!app.status.contains(&crate::i18n::tr("status.psd_duotone")));
+        app.settings.warnings.psd_duotone = true;
+        app.import_psd(&file);
+        assert_eq!(app.status, crate::i18n::tr("status.psd_duotone"));
     }
 
     /// #3210, #3063: a JPEG XL file written by the export (lossless,

@@ -3063,6 +3063,16 @@ fn text_display_tab(app: &mut App, ui: &mut Ui) {
         "menu.text.show_non_printing",
         "menu.text.show_non_printing_tip",
     ));
+    // A warped text shows straight while it is edited (#3010, off at
+    // first).
+    ui.checkbox(
+        &mut app.settings.text_edit_unwarped,
+        tr("options.text_edit_unwarped"),
+    )
+    .rich_tip(crate::ui::tips::pair(
+        "options.text_edit_unwarped",
+        "options.text_edit_unwarped_tip",
+    ));
 }
 
 fn paragraph_text_tab(app: &mut App, ui: &mut Ui) {
@@ -5799,6 +5809,15 @@ fn zoom_pan_page(app: &mut App, ui: &mut Ui) {
             "options.smooth_zoom",
             "options.smooth_zoom_tip",
         ));
+    // A fast wheel zooms more a notch (#1648, off at first).
+    ui.checkbox(
+        &mut app.settings.zoom_wheel_speed,
+        tr("options.zoom_wheel_speed"),
+    )
+    .rich_tip(crate::ui::tips::pair(
+        "options.zoom_wheel_speed",
+        "options.zoom_wheel_speed_tip",
+    ));
     // The glide eased in and out, its speed kept from notch to notch
     // (#5178, off at first).
     ui.add_enabled_ui(app.settings.smooth_zoom && !app.settings.light_zoom, |ui| {
@@ -7017,6 +7036,58 @@ fn spreadsheet_editor_field(app: &mut App, ui: &mut Ui) {
     ui.add_space(10.0);
 }
 
+/// Options > File Locations > Shelf folder (#1987): where the Shelf keeps
+/// its file, the preferences folder while none is chosen.
+fn shelf_folder_field(app: &mut App, ui: &mut Ui) {
+    ui.label(tr("options.shelf_folder"));
+    ui.horizontal(|ui| {
+        let shown = if app.settings.shelf_folder.is_empty() {
+            tr("options.shelf_folder_default")
+        } else {
+            app.settings.shelf_folder.clone()
+        };
+        ui.add(
+            egui::TextEdit::singleline(&mut shown.as_str())
+                .desired_width(300.0),
+        )
+        .rich_tip(crate::ui::tips::pair(
+            "options.shelf_folder",
+            "options.shelf_folder_tip",
+        ));
+        if let crate::files::FolderAction::PickFolder(token) =
+            crate::files::FolderUse::BackupFolder.action()
+        {
+            if ui
+                .ibutton("options.browse")
+                .rich_tip(crate::ui::tips::pair(
+                    "options.browse",
+                    "options.browse_tip",
+                ))
+                .clicked()
+            {
+                let start = Some(app.settings.shelf_folder.clone())
+                    .filter(|f| !f.is_empty())
+                    .map(std::path::PathBuf::from);
+                crate::files::pick_folder_with(token, start.as_deref(), |app, dir| {
+                    app.settings.shelf_folder = dir.display().to_string();
+                    app.shelf.use_folder(Some(dir));
+                });
+            }
+        }
+        if ui
+            .add_enabled(
+                !app.settings.shelf_folder.is_empty(),
+                crate::ui::btn_icons::Ib::new("options.clear_folder"),
+            )
+            .clicked()
+        {
+            app.settings.shelf_folder.clear();
+            app.shelf.use_folder(None);
+        }
+    });
+    ui.add_space(10.0);
+}
+
 fn file_locations_page(app: &mut App, ui: &mut Ui) {
     // The program Edit Bitmap opens pictures in (#593). Android has no
     // programs to name: it asks which app edits the picture (#1398).
@@ -7069,6 +7140,7 @@ fn file_locations_page(app: &mut App, ui: &mut Ui) {
         );
         ui.add_space(10.0);
         spreadsheet_editor_field(app, ui);
+        shelf_folder_field(app, ui);
     }
     ui.label(tr("options.save_hint"));
     if let Some(p) = crate::settings::Settings::path() {

@@ -46,9 +46,11 @@ impl Layout {
     }
 }
 
-/// The most columns or rows of an n-up or repeat sheet: 32 x 32, so
-/// small pages fill a large sheet (A8 on A0 is 16 x 16, #4735).
-pub const MAX_GRID: u32 = 32;
+/// The most columns or rows of an n-up or repeat sheet: 99 x 99, as
+/// the Columns and Rows fields allow, so small pages fill a large sheet
+/// (A8 on A0 is 16 x 16, #4735; 3/4 inch labels on a tabloid sheet are
+/// 14 x 22, more than 108 up, #4806).
+pub const MAX_GRID: u32 = 99;
 
 /// The pages-per-sheet counts the Print dialog offers at once (#4735):
 /// 2 up to 128 up, each twice the one before (#5048: the last was 108).
@@ -3624,7 +3626,8 @@ mod tests {
         // A gap and a bleed take their room.
         assert_eq!(most_that_fit(a8, a0, 5.0, 0.0), (14, 15));
         assert_eq!(most_that_fit(Size::new(500.0, 500.0), a0, 0.0, 0.0), (1, 2));
-        assert_eq!(Layout::NUp { cols: 40, rows: 12 }.grid(), (MAX_GRID, 12));
+        assert_eq!(Layout::NUp { cols: 40, rows: 12 }.grid(), (40, 12));
+        assert_eq!(Layout::NUp { cols: 140, rows: 12 }.grid(), (MAX_GRID, 12));
         // 108 A7 pages on one A0 sheet, every page there once.
         let o = Options {
             layout: Layout::NUp { cols: 12, rows: 9 },
@@ -3634,6 +3637,30 @@ mod tests {
         let plans = plan(&vec![a7; 108], &o);
         assert_eq!(plans.len(), 1);
         assert_eq!(plans[0].cells.len(), 108);
+        assert!(!overflows(&plans));
+    }
+
+    /// #4806: five 3/4 inch labels on a tabloid sheet, Most that fit and
+    /// the pages repeated to fill it: every one of the 308 places (more
+    /// than 108) holds a label, 1 2 3 4 5 1 2 ...
+    #[test]
+    fn small_labels_repeat_over_more_than_108_places() {
+        let tabloid = Size::new(279.4, 431.8);
+        let label = Size::new(19.05, 19.05);
+        let (c, r) = most_that_fit(label, tabloid, 0.0, 0.0);
+        assert_eq!((c, r), (14, 22));
+        let o = Options {
+            layout: Layout::NUp { cols: c, rows: r },
+            sheet: Some(tabloid),
+            repeat_sequence: true,
+            keep_size: true,
+            ..Default::default()
+        };
+        let plans = plan(&vec![label; 5], &o);
+        assert_eq!(plans.len(), 1);
+        let pages: Vec<Option<usize>> = plans[0].cells.iter().map(|c| c.page).collect();
+        assert_eq!(pages.len(), 308);
+        assert!(pages.iter().enumerate().all(|(i, p)| *p == Some(i % 5)));
         assert!(!overflows(&plans));
     }
 }

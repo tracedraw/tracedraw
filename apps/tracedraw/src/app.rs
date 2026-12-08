@@ -1910,6 +1910,11 @@ pub struct App {
     /// The drawing with the symbol edited in place as its objects stand,
     /// kept for the revision it was made at (#5088).
     pub symbol_live_doc: std::cell::RefCell<Option<(u64, std::rc::Rc<tracedraw_core::Document>)>>,
+    /// The drawing with the text being edited shown straight, its warps
+    /// left out (Options > Text, #3010), kept for the revision and text
+    /// it was made for.
+    pub straight_text_doc:
+        std::cell::RefCell<Option<(u64, ShapeId, std::rc::Rc<tracedraw_core::Document>)>>,
     /// Bitmaps > Edit Inside: the picture whose pixels are being edited
     /// in place (see pixel_edit_app.rs).
     pub pixel_edit: Option<Box<crate::pixel_edit_app::PixelEdit>>,
@@ -4037,6 +4042,7 @@ impl App {
             symmetry_turning: false,
             symmetry_doc: Default::default(),
             symbol_live_doc: Default::default(),
+            straight_text_doc: Default::default(),
             pixel_edit: None,
             pixel_opts: Default::default(),
             pixel_kept: Default::default(),
@@ -4568,6 +4574,13 @@ impl App {
     /// Settings that act on the editor directly (undo levels), applied
     /// after loading the preferences and when an options dialog closes.
     pub fn apply_runtime_settings(&mut self) {
+        // The Shelf's file in the folder chosen for it (#1987).
+        let shelf_dir = Some(self.settings.shelf_folder.trim())
+            .filter(|f| !f.is_empty())
+            .map(PathBuf::from);
+        if self.shelf.dir != shelf_dir {
+            self.shelf.use_folder(shelf_dir);
+        }
         crate::ui::writing_tools::install_custom_hyphens(self);
         tracedraw_core::set_default_tab_step(self.settings.default_tab_mm);
         crate::spell::configure(self.settings.spelling.config());
@@ -10784,6 +10797,7 @@ impl App {
         let mut opened_version = None;
         // The format version of an opened `.tdraw` file: saving keeps it.
         let mut tdraw_version = None;
+        let duotone_notice = self.settings.warnings.psd_duotone;
         let result = if ext == "svg" || ext == "svgz" {
             Self::read_svg_text(&path)
                 .and_then(|text| {
@@ -10816,9 +10830,9 @@ impl App {
                         &mut tracedraw_core::id::IdSource::default(),
                     )?;
                     crate::bitmap_file::keep_psd_mode(&bytes, &mut imported.shapes);
-                    Ok(imported)
+                    Ok((imported, crate::bitmap_file::psd_is_duotone(&bytes)))
                 })
-                .map(|imported| {
+                .map(|(imported, duotone)| {
                     let title = path
                         .file_stem()
                         .map(|s| s.to_string_lossy().to_string())
@@ -10834,7 +10848,14 @@ impl App {
                         doc.pages[0].layers[0].shapes.push(shape);
                     }
                     doc.set_ids(ids);
-                    (doc, format!("PSD: {n} layer(s)"))
+                    // Its inks are not read: say so, with the option on
+                    // (#3025).
+                    let said = if duotone && duotone_notice {
+                        format!("PSD: {n} layer(s). {}", crate::i18n::tr("status.psd_duotone"))
+                    } else {
+                        format!("PSD: {n} layer(s)")
+                    };
+                    (doc, said)
                 })
         } else if ext == "emf" || ext == "wmf" {
             crate::files::read(&path)
@@ -13223,10 +13244,14 @@ impl App {
                     tracedraw_io::psd::parse(&bytes, &mut tracedraw_core::id::IdSource::default())?;
                 // A 1-bit, grayscale or indexed file keeps its mode (#3025).
                 crate::bitmap_file::keep_psd_mode(&bytes, &mut imported.shapes);
-                Ok(imported)
+                Ok((imported, crate::bitmap_file::psd_is_duotone(&bytes)))
             });
         match parsed {
-            Ok(imported) => {
+            Ok((imported, duotone)) => {
+                // Its inks are not read: say so, with the option on (#3025).
+                if duotone && self.settings.warnings.psd_duotone {
+                    self.status = crate::i18n::tr("status.psd_duotone");
+                }
                 let mut children = Vec::new();
                 for s in imported.shapes {
                     let id = self.engine.new_shape_id();
