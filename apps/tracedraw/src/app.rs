@@ -9349,6 +9349,30 @@ impl App {
         true
     }
 
+    /// The clip frame `id` is among the contents of, the innermost one;
+    /// `None` for an object outside every frame and for a frame's own
+    /// outline.
+    fn clip_frame_holding(&self, id: ShapeId) -> Option<ShapeId> {
+        fn holds(s: &Shape, id: ShapeId) -> bool {
+            s.id == id
+                || match &s.kind {
+                    ShapeKind::Group { children } => children.iter().any(|c| holds(c, id)),
+                    ShapeKind::ClipFrame { frame, contents } => {
+                        holds(frame, id) || contents.iter().any(|c| holds(c, id))
+                    }
+                    _ => false,
+                }
+        }
+        let doc = self.doc();
+        doc.ancestors(id).into_iter().rev().find(|a| {
+            matches!(
+                doc.find_shape(*a).map(|s| &s.kind),
+                Some(ShapeKind::ClipFrame { contents, .. })
+                    if contents.iter().any(|c| holds(c, id))
+            )
+        })
+    }
+
     pub fn duplicate(&mut self) {
         self.forget_duplicate_unless_selected();
         // Guidelines selected and no objects: the guidelines (#376).
@@ -9424,6 +9448,13 @@ impl App {
                     shapes: vec![*copy],
                     reference: *orig,
                     in_front: true,
+                });
+            } else if let Some(frame) = self.clip_frame_holding(*orig) {
+                // A copy of an object picked inside a clip frame stays
+                // among the frame's contents (#5612).
+                cmds.push(Command::PlaceInside {
+                    contents: vec![*copy],
+                    frame,
                 });
             }
         }
@@ -14959,6 +14990,65 @@ pub(crate) fn is_whole_turn(a: &tracedraw_core::EllipseArc) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// #5612: a copy of an object picked inside a clip frame (Duplicate,
+    /// or a drag dropped as a copy) stays among the frame's contents,
+    /// where the copy shows moved by the offset; a copy of the frame
+    /// itself is a frame of its own on the layer.
+    #[test]
+    fn a_copy_of_an_object_inside_a_clip_frame_stays_in_the_frame() {
+        let mut app = App::headless();
+        let rect = |app: &mut App, r: Rect| {
+            app.new_shape(ShapeKind::Rect {
+                rect: r,
+                radius: 0.0,
+                corners: None,
+            })
+            .expect("rectangle")
+        };
+        let frame = rect(&mut app, Rect::new(0.0, 0.0, 100.0, 100.0));
+        let inner = rect(&mut app, Rect::new(10.0, 10.0, 30.0, 30.0));
+        app.engine
+            .run(&Command::PlaceInside {
+                contents: vec![inner],
+                frame,
+            })
+            .expect("placed inside");
+        let holder = app.doc().top_level_of(inner).expect("the clip frame");
+        let contents = |app: &App| match &app.doc().find_shape(holder).expect("frame").kind {
+            ShapeKind::ClipFrame { contents, .. } => contents.iter().map(|c| c.id).collect(),
+            _ => Vec::<ShapeId>::new(),
+        };
+        assert_eq!(contents(&app), [inner]);
+        app.select(vec![inner]);
+        app.duplicate_by(kurbo::Vec2::new(40.0, 5.0));
+        let [copy] = app.selection[..] else {
+            panic!("one copy selected: {:?}", app.selection);
+        };
+        assert_eq!(contents(&app), [inner, copy]);
+        let bb = app.doc().shape_on_page(copy).expect("copy").bounds();
+        assert!((bb.x0 - 50.0).abs() < 1e-6 && (bb.y0 - 15.0).abs() < 1e-6, "{bb:?}");
+        app.undo();
+        assert_eq!(contents(&app), [inner], "one undo step");
+        // A drag let go as a copy (a right click during it).
+        app.select(vec![inner]);
+        app.copy_selection_by(Affine::translate((20.0, 0.0)));
+        let [dragged] = app.selection[..] else {
+            panic!("one copy selected");
+        };
+        assert_eq!(contents(&app), [inner, dragged]);
+        let bb = app.doc().shape_on_page(dragged).expect("copy").bounds();
+        assert!((bb.x0 - 30.0).abs() < 1e-6, "{bb:?}");
+        app.undo();
+        assert_eq!(contents(&app), [inner]);
+        app.select(vec![holder]);
+        app.duplicate();
+        let [whole] = app.selection[..] else {
+            panic!("one copy selected");
+        };
+        assert!(app.doc().ancestors(whole).is_empty());
+        assert_eq!(contents(&app), [inner]);
+    }
 
     /// #5622: an object copied on a lower layer is pasted on that layer,
     /// over the layer's other objects, not on the topmost layer; objects
