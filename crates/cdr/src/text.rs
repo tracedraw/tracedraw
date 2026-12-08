@@ -290,9 +290,14 @@ pub(crate) struct RunStyle {
     /// `outline` member of the `character` section, #4055); `Some(None)`
     /// is none (width 0), which leaves the object's outline on them.
     pub outline: Option<Option<tracedraw_core::Stroke>>,
-    /// Version 16+ style strings: underline and strikeout on or off.
-    pub underline: Option<bool>,
-    pub strikethrough: Option<bool>,
+    /// Version 16+ style strings: the underline and strikeout styles
+    /// (single or double, thin or thick, under every character or the
+    /// words only, #5579).
+    pub underline: Option<tracedraw_core::LineStyle>,
+    pub strikethrough: Option<tracedraw_core::LineStyle>,
+    /// Version 16+ style strings: superscript or subscript (`script` 1
+    /// and 2, #5579).
+    pub position: Option<tracedraw_core::TextPosition>,
     /// Versions 7 to 15: a character's own placement, as (angle in
     /// degrees counter-clockwise, horizontal shift and vertical shift in
     /// percent of the font size, up positive).
@@ -500,6 +505,7 @@ impl RunStyle {
             outline: self.outline.clone().or_else(|| base.outline.clone()),
             underline: self.underline.or(base.underline),
             strikethrough: self.strikethrough.or(base.strikethrough),
+            position: self.position.or(base.position),
             char_shift: self.char_shift.or(base.char_shift),
             // A style naming its own font sets it for every script; one
             // that only changes the size or the face keeps the base's
@@ -2263,6 +2269,39 @@ fn json_value(c: &[char], pos: &mut usize, depth: usize) -> Option<Json> {
     }
 }
 
+/// The underline or strikeout style a style string's number names (#5579:
+/// 1 single thin, 2 single thin on the words only, 5 double thin, 6
+/// double thin on the words only; 3 and 4, single thick and its words
+/// only, assumed from the order). Another number other than 0 is a
+/// single thin line.
+pub(crate) fn line_style(n: f64) -> tracedraw_core::LineStyle {
+    use tracedraw_core::LineStyle as L;
+    match n as i64 {
+        0 => L::None,
+        2 => L::SingleThinWord,
+        3 => L::SingleThick,
+        4 => L::SingleThickWord,
+        5 => L::DoubleThin,
+        6 => L::DoubleThinWord,
+        _ if n.is_finite() && n > 0.0 => L::SingleThin,
+        _ => L::None,
+    }
+}
+
+/// The style string's number for a line style ([`line_style`] read back).
+pub(crate) fn line_style_code(style: tracedraw_core::LineStyle) -> u8 {
+    use tracedraw_core::LineStyle as L;
+    match style {
+        L::None => 0,
+        L::SingleThin => 1,
+        L::SingleThinWord => 2,
+        L::SingleThick => 3,
+        L::SingleThickWord => 4,
+        L::DoubleThin => 5,
+        L::DoubleThinWord => 6,
+    }
+}
+
 /// Font size as stored in a style string: values above 1000 are taken as
 /// coordinate units, smaller ones as points (assumed).
 fn style_size_pt(n: f64) -> Option<f64> {
@@ -2284,11 +2323,22 @@ fn apply_style_key(s: &mut RunStyle, key: &str, value: &Json) {
     let value = number.as_ref().unwrap_or(value);
     if k == "underline" || k == "strikeout" || k == "strikethrough" {
         if let Some(n) = value.num() {
+            let style = line_style(n);
             if k == "underline" {
-                s.underline = Some(n != 0.0);
+                s.underline = Some(style);
             } else {
-                s.strikethrough = Some(n != 0.0);
+                s.strikethrough = Some(style);
             }
+        }
+        return;
+    }
+    if k == "script" {
+        if let Some(n) = value.num() {
+            s.position = Some(match n as i64 {
+                1 => tracedraw_core::TextPosition::Superscript,
+                2 => tracedraw_core::TextPosition::Subscript,
+                _ => tracedraw_core::TextPosition::Normal,
+            });
         }
         return;
     }
@@ -3808,9 +3858,24 @@ mod tests {
         // Italic, underline and strikeout written as "1" or "0".
         let s = latin(r#""italic":"1","underline":"1","strikeout":"0","overline":"1""#);
         assert_eq!(s.italic, Some(true));
-        assert_eq!(s.underline, Some(true));
-        assert_eq!(s.strikethrough, Some(false));
+        assert_eq!(s.underline, Some(tracedraw_core::LineStyle::SingleThin));
+        assert_eq!(s.strikethrough, Some(tracedraw_core::LineStyle::None));
         assert_eq!(s.outl_id, None);
+        // Line kinds and the character position (#5579).
+        use tracedraw_core::{LineStyle as L, TextPosition as P};
+        for (code, kind) in [
+            ("2", L::SingleThinWord),
+            ("5", L::DoubleThin),
+            ("6", L::DoubleThinWord),
+        ] {
+            let s = latin(&format!(r#""strikeout":"{code}","underline":"{code}""#));
+            assert_eq!((s.strikethrough, s.underline), (Some(kind), Some(kind)));
+            assert_eq!(line_style_code(kind).to_string(), code);
+        }
+        assert_eq!(latin(r#""script":"1""#).position, Some(P::Superscript));
+        assert_eq!(latin(r#""script":"2""#).position, Some(P::Subscript));
+        assert_eq!(latin(r#""script":"0""#).position, Some(P::Normal));
+        assert_eq!(latin(r#""size":"1""#).position, None);
     }
 
     #[test]

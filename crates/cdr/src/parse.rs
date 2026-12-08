@@ -2809,10 +2809,13 @@ impl<'a> Ctx<'a> {
             span.italic = i;
         }
         if let Some(u) = style.underline {
-            span.underline = u.into();
+            span.underline = u;
         }
         if let Some(t) = style.strikethrough {
-            span.strikethrough = t.into();
+            span.strikethrough = t;
+        }
+        if let Some(p) = style.position {
+            span.position = p;
         }
         if let Some(c) = style.char_shift {
             span.angle_deg = c.angle_deg;
@@ -3087,7 +3090,8 @@ impl<'a> Ctx<'a> {
                                 && last.outline == span.outline
                                 && last.angle_deg == span.angle_deg
                                 && last.offset_x_pct == span.offset_x_pct
-                                && last.baseline_shift_pt == span.baseline_shift_pt =>
+                                && last.baseline_shift_pt == span.baseline_shift_pt
+                                && last.position == span.position =>
                         {
                             last.text.push_str(&span.text)
                         }

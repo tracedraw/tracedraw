@@ -6,6 +6,7 @@ full, row-by-row status.
 
 ## Unreleased
 
+- .cdr: superscript and subscript text, strikeouts and underlines drawn double or on words only now open as they were made, so lines no longer wrap early and the last line stays inside its frame (#5579).
 - Picture Captions: a picture named after its file shows the name without the file's extension ("Shirt front", not "Shirt front.jpg") (#2180).
 - Image editor: brushes and other round tools show their ring as the pointer over the picture, with a dot at its centre, instead of a cross drawn over the ring; a tiny brush shows a small cross.
 - Contour: an outline of tens of thousands of nodes, or a group of many objects, no longer freezes the computer or fills its memory; the steps come in a second or two at the same distance (D#5257).

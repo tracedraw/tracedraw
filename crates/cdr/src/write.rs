@@ -4117,20 +4117,25 @@ fn font_json(v: Ver, sp: Option<&TextSpan>, charset: u32, tech: &fonts::FaceTech
         .map_or((4, String::new()), |(k, v)| {
             (*k, v.replace('\\', "\\\\").replace('"', "\\\""))
         });
-    let (family, size, weight, italic, underline, strike) = match sp {
+    let (family, size, weight, italic, underline, strike, script) = match sp {
         Some(sp) => (
             sp.font_family.replace('\\', "\\\\").replace('"', "\\\""),
             (sp.size_pt * 254000.0 / 72.0).round() as i64,
             weight_member(sp),
             u8::from(sp.italic),
-            u8::from(sp.underline.is_on()),
-            u8::from(sp.strikethrough.is_on()),
+            crate::text::line_style_code(sp.underline),
+            crate::text::line_style_code(sp.strikethrough),
+            match sp.position {
+                tracedraw_core::TextPosition::Superscript => 1,
+                tracedraw_core::TextPosition::Subscript => 2,
+                _ => 0,
+            },
         ),
-        None => ("Arial".to_string(), 254000 * 24 / 72, 64, 0, 0, 0),
+        None => ("Arial".to_string(), 254000 * 24 / 72, 64, 0, 0, 0, 0),
     };
     let axes = if v.0 >= 22 { r#","font_axes":"""# } else { "" };
     format!(
-        r#"{{"overline":"0","effect":"0","version":"{version}","italic":"{italic}","weight":"{weight}","underline":"{underline}","charset":"{charset}","technology":"{technology}","size":"{size}","font":"{family}","script":"0","strikeout":"{strike}"{axes}}}"#
+        r#"{{"overline":"0","effect":"0","version":"{version}","italic":"{italic}","weight":"{weight}","underline":"{underline}","charset":"{charset}","technology":"{technology}","size":"{size}","font":"{family}","script":"{script}","strikeout":"{strike}"{axes}}}"#
     )
 }
 
