@@ -3710,6 +3710,54 @@ fn obbx_bytes(r: Rect, outline: f64) -> Vec<u8> {
     b
 }
 
+/// The graded transparency `mask` of the group `g` as one mask for each
+/// object the group holds (#5399): the same run, its ends placed where
+/// they lie on the page over the whole group, given relative to the
+/// object's own box, as masks are.
+fn group_masks(
+    g: &Shape,
+    mask: &tracedraw_core::Fountain,
+) -> Vec<(tracedraw_core::ShapeId, tracedraw_core::Fountain)> {
+    use tracedraw_core::{Fountain, FountainKind};
+    let group_box = g.page_path().bounding_box();
+    let h = mask.handles.unwrap_or_else(|| {
+        let mut h = mask.default_handles(group_box);
+        if mask.kind == FountainKind::Linear && mask.edge_pad > 0.0 {
+            let pad = mask.edge_pad.clamp(0.0, 0.49);
+            let (a, b) = (h.start, h.end);
+            h.start = a + (b - a) * pad;
+            h.end = b - (b - a) * pad;
+        }
+        h
+    });
+    let on_page = |r: Point| Fountain::rel_to_page(group_box, r);
+    let (start, end, skew) = (on_page(h.start), on_page(h.end), on_page(h.skew));
+    fn leaves(s: &Shape, above: Affine, out: &mut Vec<(tracedraw_core::ShapeId, Rect)>) {
+        match &s.kind {
+            ShapeKind::Group { children } => {
+                let inner = above * s.transform;
+                children.iter().for_each(|c| leaves(c, inner, out));
+            }
+            _ => out.push((s.id, (above * s.page_path()).bounding_box())),
+        }
+    }
+    let mut boxes = Vec::new();
+    leaves(g, Affine::IDENTITY, &mut boxes);
+    boxes
+        .into_iter()
+        .map(|(id, b)| {
+            let mut m = mask.clone();
+            m.edge_pad = 0.0;
+            m.handles = Some(tracedraw_core::style::FountainHandles {
+                start: Fountain::page_to_rel(b, start),
+                end: Fountain::page_to_rel(b, end),
+                skew: Fountain::page_to_rel(b, skew),
+            });
+            (id, m)
+        })
+        .collect()
+}
+
 /// A graded transparency as the `transparency` section of a version 16+
 /// style string: a fountain `fill` (`type` 2) of two greys, 255 opaque,
 /// with its kind, angle, centre offsets (percent) and scale, and the part
@@ -6656,6 +6704,17 @@ impl<'a> Writer<'a> {
                 _ => None,
             });
             match graded {
+                Some((mask, target))
+                    if self.v.style_strings() && matches!(main.kind, ShapeKind::Group { .. }) =>
+                {
+                    // A group carries no transparency in the file: each
+                    // object it holds takes the group's, its run kept where
+                    // it lies over the whole group (#5399). It went out
+                    // opaque.
+                    for (id, mask) in group_masks(&main, &mask) {
+                        self.graded.insert(id, (mask, target));
+                    }
+                }
                 Some(g) if self.v.style_strings() => {
                     self.graded.insert(main.id, g);
                 }

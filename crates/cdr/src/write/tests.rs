@@ -11156,3 +11156,113 @@ fn character_outline_widths(bytes: &[u8]) -> Vec<u64> {
     }
     out
 }
+
+/// The file as the program that reads it sees it: TraceDraw's own
+/// members (which reopen effects live here) taken out.
+fn without_own_members(bytes: &[u8]) -> Vec<u8> {
+    use std::io::{Read as _, Write as _};
+    let mut z = zip::ZipArchive::new(std::io::Cursor::new(bytes)).expect("zip");
+    let mut out = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+    for i in 0..z.len() {
+        let mut f = z.by_index(i).expect("member");
+        let name = f.name().expect("name").to_string();
+        if name.starts_with("tracedraw/") {
+            continue;
+        }
+        let mut data = Vec::new();
+        f.read_to_end(&mut data).expect("read");
+        out.start_file(name, zip::write::SimpleFileOptions::default())
+            .expect("start");
+        out.write_all(&data).expect("write");
+    }
+    out.finish().expect("finish").into_inner()
+}
+
+/// #5399: a graded or uniform transparency on a group reaches each
+/// object of the group in the file, as the program that reads it shows
+/// it; a group carries no transparency of its own there.
+#[test]
+fn a_group_s_transparency_reaches_its_objects() {
+    use tracedraw_core::live::{Effect, MergeMode};
+    for graded in [true, false] {
+        let mut doc = doc_with(Vec::new());
+        let mut ids = doc.ids().clone();
+        let mut kids = Vec::new();
+        for x in [10.0, 50.0] {
+            let mut r = Shape::new(
+                ids.shape(),
+                ShapeKind::Rect {
+                    rect: Rect::new(x, 10.0, x + 30.0, 40.0),
+                    radius: 0.0,
+                    corners: None,
+                },
+            );
+            r.fill = Fill::linear(Color::WHITE, Color::rgb8(40, 40, 40), 0.0);
+            kids.push(r);
+        }
+        let mut g = Shape::new(ids.shape(), ShapeKind::Group { children: kids });
+        if graded {
+            g.effects.push(Effect::Transparency {
+                mask: Fill::linear(Color::WHITE, Color::BLACK, 0.0),
+                merge: MergeMode::Normal,
+                target: 2,
+            });
+        } else {
+            g.opacity = 0.4;
+        }
+        doc.pages[0].layers[0].shapes = vec![g];
+        doc.set_ids(ids);
+        for v in [16u16, 23, 27] {
+            let bytes = without_own_members(&document_to_cdr_version(&doc, v));
+            let (back, _) = crate::open_bytes(&bytes, "back").expect("reads back");
+            let mut found = Vec::new();
+            fn walk(s: &Shape, found: &mut Vec<(f32, bool)>) {
+                match &s.kind {
+                    ShapeKind::Group { children } => children.iter().for_each(|c| walk(c, found)),
+                    _ => found.push((
+                        s.opacity as f32,
+                        s.effects.iter().any(|e| matches!(e, Effect::Transparency { .. })),
+                    )),
+                }
+            }
+            back.pages[0].layers[0].shapes.iter().for_each(|s| walk(s, &mut found));
+            assert_eq!(found.len(), 2, "{v} {graded}: {found:?}");
+            for (opacity, mask) in &found {
+                assert!(
+                    *mask || *opacity < 0.99,
+                    "{v} graded={graded}: an object opens opaque ({found:?})"
+                );
+            }
+            if graded {
+                // One run over the whole group (x 10 to 80), not one per
+                // object.
+                fn ends(s: &Shape, out: &mut Vec<(f64, f64)>) {
+                    match &s.kind {
+                        ShapeKind::Group { children } => children.iter().for_each(|c| ends(c, out)),
+                        _ => {
+                            let b = s.page_path().bounding_box();
+                            for e in &s.effects {
+                                if let Effect::Transparency {
+                                    mask: Fill::Fountain(f),
+                                    ..
+                                } = e
+                                {
+                                    let h = f.handles.unwrap_or_else(|| f.default_handles(b));
+                                    let a = tracedraw_core::Fountain::rel_to_page(b, h.start);
+                                    let z = tracedraw_core::Fountain::rel_to_page(b, h.end);
+                                    out.push((a.x.min(z.x), a.x.max(z.x)));
+                                }
+                            }
+                        }
+                    }
+                }
+                let mut runs = Vec::new();
+                back.pages[0].layers[0].shapes.iter().for_each(|s| ends(s, &mut runs));
+                assert_eq!(runs.len(), 2, "{v}: a mask on each object");
+                for (a, z) in &runs {
+                    assert!((a - 10.0).abs() < 0.5 && (z - 80.0).abs() < 0.5, "{v}: {runs:?}");
+                }
+            }
+        }
+    }
+}
