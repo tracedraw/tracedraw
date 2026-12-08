@@ -11090,6 +11090,94 @@ fn transparencies_go_into_the_record_and_fill_alphas_from_16() {
     }
 }
 
+/// #5399: the box of a graded transparency record is on the page, as
+/// the object's `bbox` (the version 22 file of #1544), with 0 at bytes 9
+/// and 57 and a fountain's number at 33. Written in the object's own
+/// space, it lay away from a scaled and moved object, and the program
+/// that reads the files showed the run's handles but drew the object
+/// opaque. A uniform record has no box (the version 24 file of #1706).
+#[test]
+fn a_graded_transparency_record_box_is_the_object_page_box() {
+    use tracedraw_core::live::{Effect, MergeMode};
+    let mut doc = Document::new("w", Size::new(210.0, 297.0));
+    let mut ids = doc.ids().clone();
+    let square = Rect::new(48.59, 115.88, 193.43, 260.72);
+    let mut graded = Shape::new(
+        ids.shape(),
+        ShapeKind::Rect {
+            rect: square,
+            radius: 0.0,
+            corners: None,
+        },
+    );
+    graded.fill = Fill::Solid(Color::rgb8(0, 51, 51));
+    graded.transform = Affine::new([0.4686, 0.0, 0.0, 0.4686, 9.81, 89.85]);
+    graded.effects.push(Effect::Transparency {
+        mask: Fill::linear(Color::WHITE, Color::BLACK, -90.0),
+        merge: MergeMode::Normal,
+        target: 2,
+    });
+    let mut half = Shape::new(
+        ids.shape(),
+        ShapeKind::Rect {
+            rect: square,
+            radius: 0.0,
+            corners: None,
+        },
+    );
+    half.fill = Fill::Solid(Color::rgb8(200, 0, 0));
+    half.opacity = 0.5;
+    half.transform = Affine::new([0.4686, 0.0, 0.0, 0.4686, 9.81, 10.58]);
+    doc.pages[0].layers[0].shapes = vec![graded, half];
+    doc.set_ids(ids);
+    let i32_at = |r: &[u8], at: usize| i32::from_le_bytes(r[8 + at..8 + at + 4].try_into().expect("i32"));
+    let u32_at = |r: &[u8], at: usize| u32::from_le_bytes(r[8 + at..8 + at + 4].try_into().expect("u32"));
+    for v in [17u16, 27] {
+        let bytes = document_to_cdr_version(&doc, v);
+        let (_, tree, riff) = chunk_ids(&bytes);
+        let mut objects: Vec<(Vec<u8>, Vec<u8>)> = Vec::new();
+        let mut bbox = Vec::new();
+        tree.root.walk(&mut |c, _| {
+            if c.is(b"bbox") {
+                bbox = tree.data(&riff, c).to_vec();
+            }
+            if c.is(b"loda") {
+                for (ty, body) in loda_args(tree.data(&riff, c)) {
+                    if ty == 8000 {
+                        objects.push((body.to_vec(), bbox.clone()));
+                    }
+                }
+            }
+        });
+        assert_eq!(objects.len(), 2, "{v}");
+        for (r, b) in &objects {
+            let kind = u16::from_le_bytes([r[8 + 37], r[8 + 38]]);
+            let record_box: Vec<i32> = (0..4).map(|k| i32_at(r, 13 + 4 * k)).collect();
+            assert_eq!(u32_at(r, 9), 0, "{v}");
+            assert_eq!(u32_at(r, 29), 1, "{v}");
+            if kind == 0 {
+                assert_eq!(record_box, [0, 0, 0, 0], "{v}: a uniform record has no box");
+                continue;
+            }
+            let object_box: Vec<i32> = (0..4)
+                .map(|k| i32::from_le_bytes(b[4 * k..4 * k + 4].try_into().expect("i32")))
+                .collect();
+            // Left, top, right, bottom: the record's box holds the object's.
+            assert!(
+                record_box[0] <= object_box[0]
+                    && record_box[1] >= object_box[1]
+                    && record_box[2] >= object_box[2]
+                    && record_box[3] <= object_box[3],
+                "{v}: {record_box:?} against {object_box:?}"
+            );
+            assert!(record_box[2] - record_box[0] < object_box[2] - object_box[0] + 1000, "{v}");
+            assert_eq!(i32_at(r, 57), 0, "{v}");
+            let (number, fill) = (u32_at(r, 33), u32_at(r, 105));
+            assert!(number != 0 && number != u32::MAX && number == fill, "{v}: {number} {fill}");
+        }
+    }
+}
+
 /// #5138: a text whose characters have a dashed outline of their own
 /// goes out with that outline as the object's (whose record holds the
 /// dashes; the character outline of the style string has none that is

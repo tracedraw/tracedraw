@@ -3762,6 +3762,8 @@ fn group_masks(
 /// style string: a fountain `fill` (`type` 2) of two greys, 255 opaque,
 /// with its kind, angle, centre offsets (percent) and scale, and the part
 /// it applies to (the layout read in `text::object_transparency_mask`).
+/// The fill carries every member the version 22 file of #1544 gives it
+/// (steps 256, midpoint `rateValue` 50, screen, skew; #5399).
 /// `None` when the mask's ends are not plain colours.
 fn graded_transparency_json(g: (&tracedraw_core::Fountain, u8)) -> Option<String> {
     let (f, target) = g;
@@ -3771,7 +3773,7 @@ fn graded_transparency_json(g: (&tracedraw_core::Fountain, u8)) -> Option<String
     let grey = |c: &tracedraw_core::Color| (c.luminance().clamp(0.0, 1.0) * 255.0).round() as u32;
     let nil = "00000000-0000-0000-0000-000000000000";
     Some(format!(
-        r#"{{"mode":"0","fill":{{"type":"2",{},"primaryColor":"GRAY255,USER,{},100,{nil}","secondaryColor":"GRAY255,USER,{},100,{nil}","primaryAlpha":"255","secondaryAlpha":"255","spreadMethod":"0","numSteps":"0","mergeMode":"0"}},"appliesTo":"{}","startTransparency":"0","endTransparency":"1"}}"#,
+        r#"{{"mode":"0","fill":{{"type":"2",{},"primaryColor":"GRAY255,USER,{},100,{nil}","secondaryColor":"GRAY255,USER,{},100,{nil}","primaryAlpha":"255","secondaryAlpha":"255","intermediateColors":[],"spreadMethod":"0","numSteps":"256","mergeMode":"0","mode":"0","anisotropic":"0","overprint":"0","rateAcceleration":"0","rateMethod":"0","rateValue":"50","screenSpec":"0,0,45000000,60,0","skew":"0"}},"appliesTo":"{}","startTransparency":"0","endTransparency":"1"}}"#,
         fountain_geometry_json(&f),
         grey(&first.color),
         grey(&last.color),
@@ -6192,7 +6194,7 @@ impl<'a> Writer<'a> {
             // program that reads them hold every one there (#5125): a
             // graded transparency in the style string alone opened
             // opaque in it.
-            if let Some(record) = self.transparency_record(s, transform, fill_id) {
+            if let Some(record) = self.transparency_record(s, transform, fill_id, centre) {
                 args.push((ARG_OPACITY, record));
                 ttil = true;
             }
@@ -6322,7 +6324,13 @@ impl<'a> Writer<'a> {
     /// the object's own space (`transform` maps it to the page); a uniform
     /// one its amount and the object's own fill (`fill_id`). `None` for an
     /// opaque object.
-    fn transparency_record(&mut self, s: &Shape, transform: Affine, fill_id: u32) -> Option<Vec<u8>> {
+    fn transparency_record(
+        &mut self,
+        s: &Shape,
+        transform: Affine,
+        fill_id: u32,
+        centre: Point,
+    ) -> Option<Vec<u8>> {
         use tracedraw_core::FountainKind;
         let graded = self.graded.get(&s.id).cloned();
         if graded.is_none() && s.opacity.partial_cmp(&0.999) != Some(std::cmp::Ordering::Less) {
@@ -6330,19 +6338,14 @@ impl<'a> Writer<'a> {
         }
         let inverse = transform.inverse();
         let page_box = s.page_path().bounding_box();
-        let local_box = inverse.transform_rect_bbox(page_box);
         let mut rec = Buf::default();
         rec.u32(0x514)
             .u32(117)
             .u8(5)
             .u32(self.next_transparency)
             .u32(0)
-            .u32(1);
+            .u32(0);
         self.next_transparency += 1;
-        for x in [local_box.x0, local_box.y1, local_box.x1, local_box.y0] {
-            rec.i32(units(x));
-        }
-        rec.u32(1).u32(u32::MAX);
         match graded {
             Some((mask, _)) => {
                 let kind: u16 = match mask.kind {
@@ -6362,8 +6365,22 @@ impl<'a> Writer<'a> {
                     }
                     h
                 });
-                let start = inverse * tracedraw_core::Fountain::rel_to_page(page_box, h.start);
-                let end = inverse * tracedraw_core::Fountain::rel_to_page(page_box, h.end);
+                let page_start = tracedraw_core::Fountain::rel_to_page(page_box, h.start);
+                let page_end = tracedraw_core::Fountain::rel_to_page(page_box, h.end);
+                let (start, end) = (inverse * page_start, inverse * page_end);
+                // The box is on the page as the object's `bbox` (#5399: the
+                // version 22 file of #1544 holds the object's page box
+                // grown to its run there). A box in the object's own space
+                // lay away from the object on the page, and the program
+                // that reads the files showed the run's handles but drew
+                // the object opaque.
+                let run_box = page_box
+                    .union_pt(page_start)
+                    .union_pt(page_end)
+                    - centre.to_vec2();
+                for x in [run_box.x0, run_box.y1, run_box.x1, run_box.y0] {
+                    rec.i32(units(x));
+                }
                 // The mask as a fountain of greys, its angle on the
                 // object's axis as fills are written.
                 let mut grey = mask.clone();
@@ -6375,15 +6392,19 @@ impl<'a> Writer<'a> {
                 }
                 crate::turn_fountain(&mut grey, transform, -1.0);
                 let grey_id = self.fill_id(&Fill::Fountain(grey));
-                rec.u16(kind).u16(0);
+                // A fountain's number at 33 (5, a fountain fill, in the
+                // file of #1544) and 0 at 57, as there.
+                rec.u32(1).u32(grey_id).u16(kind).u16(0);
                 for x in [start.x, start.y, end.x, end.y] {
                     rec.i32(units(x));
                 }
-                rec.u32(125).f64(0.0).f64(100.0).u32(0).u32(2).zeros(20);
+                rec.u32(0).f64(0.0).f64(100.0).u32(0).u32(2).zeros(20);
                 rec.u32(grey_id).zeros(8);
             }
             None => {
                 let percent = ((1.0 - s.opacity.clamp(0.0, 1.0)) * 100_000.0).round() / 1000.0;
+                // No box, as in the version 24 file of #1706.
+                rec.zeros(16).u32(1).u32(u32::MAX);
                 rec.u16(0).u16(0).zeros(16);
                 rec.u32(u32::MAX).f64(percent).f64(0.0).u32(0).u32(2).zeros(20);
                 rec.u32(fill_id).zeros(8);
