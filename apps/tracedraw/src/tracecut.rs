@@ -208,6 +208,10 @@ pub struct TraceCutPrefs {
     /// OK does but keeps the window open for the next job (#5420). Off at
     /// first.
     pub send_button: bool,
+    /// Options > General: the Cut Queue can lay the copies of its jobs
+    /// side by side across the media and send them as one job (#5419).
+    /// Off at first.
+    pub nest_queue: bool,
 }
 
 impl Default for TraceCutPrefs {
@@ -217,6 +221,7 @@ impl Default for TraceCutPrefs {
             tool: ToolId::default(),
             tray: TraySpec::default(),
             send_button: false,
+            nest_queue: false,
         }
     }
 }

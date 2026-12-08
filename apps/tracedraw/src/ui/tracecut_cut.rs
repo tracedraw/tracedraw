@@ -1010,6 +1010,20 @@ pub fn queue_panel(app: &mut crate::app::App, ui: &mut Ui, st: &mut TraceCutStat
         number(ui, &mut q.corner_velocity, (0.0, 2000.0), 1, "tracecut.queue_corner_speed")
     });
     row(ui, "", |ui| check(ui, &mut q.pause_between, "tracecut.queue_pause"));
+    // Nested copies (#5419, Options > General, off at first).
+    if app.settings.tracecut.nest_queue {
+        row(ui, "", |ui| check(ui, &mut q.nest, "tracecut.queue_nest"));
+        if q.nest {
+            row(ui, &tr("tracecut.queue_media_width"), |ui| {
+                number(ui, &mut q.media_width, (10.0, 10_000.0), 0, "tracecut.queue_media_width")
+            });
+            row(ui, &tr("tracecut.queue_nest_gap"), |ui| {
+                number(ui, &mut q.nest_gap, (0.0, 100.0), 1, "tracecut.queue_nest_gap")
+            });
+        }
+    } else {
+        q.nest = false;
+    }
     let q = q.clone();
     let plotter = st.plotter_settings();
     let dest = plotter.destination.usable();

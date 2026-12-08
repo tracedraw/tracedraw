@@ -15,7 +15,8 @@ use crate::i18n::{tr, trf};
 use crate::tracecut_cut::PlotterSettings;
 use crate::tracecut_nest::Report;
 use serde::{Deserialize, Serialize};
-use tracedraw_tracecut::cut::hpgl::{Plot, Profile};
+use tracedraw_core::geometry::{Affine, BezPath, Shape, Vec2};
+use tracedraw_tracecut::cut::hpgl::{self, Plot, Profile};
 
 /// The most copies of one job.
 pub const MAX_COPIES: u32 = 100;
@@ -33,6 +34,14 @@ pub struct QueueSettings {
     pub corner_velocity: f64,
     /// Send one job at a time, so the next material can be loaded.
     pub pause_between: bool,
+    /// The copies of the jobs a send carries are laid out side by side
+    /// in rows across the media, as one job (#5419); off, each copy is
+    /// cut where the job lies, one after the other.
+    pub nest: bool,
+    /// The width of the media the rows fill (mm).
+    pub media_width: f64,
+    /// The space between the copies (mm).
+    pub nest_gap: f64,
 }
 
 impl Default for QueueSettings {
@@ -42,6 +51,9 @@ impl Default for QueueSettings {
             corner_limit: 15.0,
             corner_velocity: 0.0,
             pause_between: true,
+            nest: false,
+            media_width: 600.0,
+            nest_gap: 5.0,
         }
     }
 }
@@ -76,8 +88,43 @@ pub struct QueueJob {
     pub material: String,
     pub copies: u32,
     pub plot: Plot,
+    /// The cuts of the job in the order they are cut, and how the knife
+    /// cuts them: what a nested send lays out again (#5419).
+    pub cuts: Vec<BezPath>,
+    pub profile: Profile,
     /// Sent to the plotter (or saved) already.
     pub sent: bool,
+}
+
+/// Where each copy goes when copies are nested (#5419): `sizes` holds
+/// each job's size across the media, along it and its copies; the copies
+/// fill rows across `across`, `gap` apart, in the order of the jobs, a new
+/// row starting where the next copy would pass the media's edge (a copy
+/// wider than the media takes a row of its own). Each place is (job,
+/// offset across, offset along).
+pub fn nest_rows(sizes: &[(f64, f64, u32)], across: f64, gap: f64) -> Vec<(usize, f64, f64)> {
+    let gap = if gap.is_finite() { gap.max(0.0) } else { 0.0 };
+    let across = if across.is_finite() && across > 0.0 {
+        across
+    } else {
+        f64::INFINITY
+    };
+    let mut out = Vec::new();
+    let (mut x, mut y, mut row) = (0.0_f64, 0.0_f64, 0.0_f64);
+    for (job, &(w, h, copies)) in sizes.iter().enumerate() {
+        let (w, h) = (w.max(0.0), h.max(0.0));
+        for _ in 0..copies.clamp(1, MAX_COPIES) {
+            if x > 0.0 && x + w > across {
+                y += row + gap;
+                x = 0.0;
+                row = 0.0;
+            }
+            out.push((job, x, y));
+            x += w + gap;
+            row = row.max(h);
+        }
+    }
+    out
 }
 
 impl QueueJob {
@@ -117,6 +164,8 @@ impl App {
             material: String::new(),
             copies: 1,
             plot: job.plot,
+            cuts: job.cuts,
+            profile: s.profile.clone(),
             sent: false,
         });
         true
@@ -137,8 +186,54 @@ impl App {
         if q.pause_between {
             take.truncate(1);
         }
-        let text = take.iter().map(|i| self.cut_queue[*i].text()).collect();
+        let text = if q.nest {
+            self.tracecut_queue_nested(&take, q).text
+        } else {
+            take.iter().map(|i| self.cut_queue[*i].text()).collect()
+        };
         (text, take)
+    }
+
+    /// The jobs `take`, every copy, laid out in rows across the media
+    /// ([`nest_rows`]) and cut as one job with the first one's knife
+    /// settings (#5419). The media's width runs along the plotter's
+    /// first axis, which a rotated job turns: its rows then run down
+    /// the drawing.
+    pub fn tracecut_queue_nested(&self, take: &[usize], q: &QueueSettings) -> Plot {
+        let jobs: Vec<&QueueJob> = take.iter().filter_map(|i| self.cut_queue.get(*i)).collect();
+        let Some(first) = jobs.first() else {
+            return Plot::default();
+        };
+        let profile = first.profile.clone();
+        let turned = profile.rotate;
+        let boxes: Vec<Option<tracedraw_core::geometry::Rect>> = jobs
+            .iter()
+            .map(|j| {
+                j.cuts
+                    .iter()
+                    .map(|c| c.bounding_box())
+                    .reduce(|a, b| a.union(b))
+            })
+            .collect();
+        let sizes: Vec<(f64, f64, u32)> = jobs
+            .iter()
+            .zip(&boxes)
+            .map(|(j, b)| {
+                let (w, h) = b.map_or((0.0, 0.0), |b| (b.width(), b.height()));
+                let (across, along) = if turned { (h, w) } else { (w, h) };
+                (across, along, j.copies)
+            })
+            .collect();
+        let mut cuts = Vec::new();
+        for (job, a, b) in nest_rows(&sizes, q.media_width, q.nest_gap) {
+            let Some(bx) = boxes[job] else {
+                continue;
+            };
+            let (dx, dy) = if turned { (b, a) } else { (a, b) };
+            let to = Affine::translate(Vec2::new(dx - bx.x0, dy - bx.y0));
+            cuts.extend(jobs[job].cuts.iter().map(|c| to * c.clone()));
+        }
+        hpgl::plot(&cuts, &profile)
     }
 
     /// Send (or save) the next part of the queue to where `plotter` sends
@@ -278,6 +373,51 @@ mod tests {
         assert_eq!(text.matches("IN;").count(), 4);
     }
 
+    /// #5419: copies fill rows across the media in the order of the
+    /// jobs, a new row where the next would pass the edge.
+    #[test]
+    fn nested_copies_fill_rows_across_the_media() {
+        let places = nest_rows(&[(20.0, 10.0, 3), (30.0, 25.0, 1)], 75.0, 5.0);
+        assert_eq!(
+            places,
+            vec![(0, 0.0, 0.0), (0, 25.0, 0.0), (0, 50.0, 0.0), (1, 0.0, 15.0)]
+        );
+        // A copy wider than the media takes a row of its own.
+        let wide = nest_rows(&[(100.0, 10.0, 2)], 50.0, 0.0);
+        assert_eq!(wide, vec![(0, 0.0, 0.0), (0, 0.0, 10.0)]);
+    }
+
+    /// #5419: a nested send cuts every copy of the jobs once, side by
+    /// side within the media's width, as one job.
+    #[test]
+    fn a_nested_send_lays_the_copies_side_by_side_as_one_job() {
+        let mut app = App::headless();
+        let a = square(&mut app, 10.0);
+        let b = square(&mut app, 60.0);
+        let plotter = PlotterSettings::default();
+        let q = QueueSettings {
+            pause_between: false,
+            nest: true,
+            media_width: 70.0,
+            nest_gap: 5.0,
+            ..Default::default()
+        };
+        app.select(vec![a]);
+        assert!(app.tracecut_queue_add(&plotter, &q));
+        app.select(vec![b]);
+        assert!(app.tracecut_queue_add(&plotter, &q));
+        app.cut_queue[0].copies = 3;
+        let (text, take) = app.tracecut_queue_next(&q);
+        assert_eq!(take, vec![0, 1]);
+        assert_eq!(text.matches("IN;").count(), 1, "one job");
+        let plot = app.tracecut_queue_nested(&take, &q);
+        assert_eq!(plot.outlines, 4, "every copy cut once");
+        // Three squares of 20 mm with 5 mm between them fill a row of
+        // 70 mm; the fourth starts the next row.
+        assert!((plot.width - 70.0).abs() < 0.5, "{}", plot.width);
+        assert!((plot.height - 45.0).abs() < 0.5, "{}", plot.height);
+    }
+
     #[test]
     fn the_queue_settings_shape_the_profile() {
         let base = Profile::default();
@@ -286,6 +426,7 @@ mod tests {
             corner_limit: f64::NAN,
             corner_velocity: -3.0,
             pause_between: true,
+            ..Default::default()
         }
         .profile(&base);
         assert!(p.smooth_curves);

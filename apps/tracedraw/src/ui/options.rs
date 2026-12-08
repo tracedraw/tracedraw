@@ -1328,6 +1328,17 @@ fn general_page(app: &mut App, ui: &mut Ui) {
                 "options.tracecut_send_button",
                 "options.tracecut_send_button_tip",
             ));
+            ui.add_enabled(
+                app.settings.tracecut.show,
+                egui::Checkbox::new(
+                    &mut app.settings.tracecut.nest_queue,
+                    tr("options.tracecut_nest_queue"),
+                ),
+            )
+            .rich_tip(crate::ui::tips::pair(
+                "options.tracecut_nest_queue",
+                "options.tracecut_nest_queue_tip",
+            ));
         });
         #[cfg(not(target_arch = "wasm32"))]
         if DesktopOnly::HardwareAcceleration.shown() {
