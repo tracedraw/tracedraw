@@ -12233,6 +12233,13 @@ impl App {
         use crate::ui::dialogs::{
             choose_export_file, export_with_file_dialog, Dialog, EXPORT_FILE_FIRST,
         };
+        // One export at a time: Ctrl+E again while its file dialog or its
+        // options are open opened another, and another (#5539).
+        if matches!(self.dialog, Dialog::Export(_))
+            || (EXPORT_FILE_FIRST && crate::files::native_dialog_open())
+        {
+            return;
+        }
         let mut st = self
             .last_export
             .clone()
@@ -15043,6 +15050,9 @@ mod tests {
         if let crate::ui::dialogs::Dialog::Export(st) = &app.dialog {
             assert!(!st.selection_only, "nothing selected");
         }
+        // Its Save dialog answered (cancelled): one export at a time
+        // (#5539).
+        crate::files::test_save::finish(&mut app);
         app.dialog = crate::ui::dialogs::Dialog::None;
         let id = app
             .new_shape(ShapeKind::Rect {
