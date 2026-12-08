@@ -1462,14 +1462,38 @@ pub fn offset_step(path: &BezPath, d: f64, spacing: f64, join: Join, fill: FillR
 /// The straight sides of `path` with how far out its offset puts them
 /// (`d`), for [`fit_polygon_curves_with_sides`].
 fn moved_sides(path: &BezPath, d: f64) -> MovedSides {
-    let lines = path
+    let lines: Vec<kurbo::Line> = path
         .segments()
         .filter_map(|s| match s {
             kurbo::PathSeg::Line(l) if l.length() > 1e-9 => Some(l),
             _ => None,
         })
         .collect();
-    MovedSides { lines, d: d.abs() }
+    let d = d.abs();
+    // A grid of cells about twice the offset across (never so fine that
+    // a long side covers too many), each listing the sides whose moved
+    // copies may pass through it: text holds hundreds of sides, and
+    // looking through them all for every piece of every step made a
+    // contour on it half as slow again.
+    let b = kurbo::Shape::bounding_box(path);
+    let reach = d + FIT_TOL;
+    let cell = (2.0 * reach).max(b.width().max(b.height()) / 256.0).max(1e-3);
+    if !(cell.is_finite() && b.x0.is_finite() && b.y0.is_finite() && b.x1.is_finite() && b.y1.is_finite())
+    {
+        return MovedSides::none();
+    }
+    let mut grid: std::collections::HashMap<(i64, i64), Vec<u32>> = std::collections::HashMap::new();
+    for (k, l) in lines.iter().enumerate() {
+        let r = kurbo::Rect::from_points(l.p0, l.p1).inflate(reach, reach);
+        let (x0, x1) = ((r.x0 / cell).floor() as i64, (r.x1 / cell).floor() as i64);
+        let (y0, y1) = ((r.y0 / cell).floor() as i64, (r.y1 / cell).floor() as i64);
+        for x in x0..=x1 {
+            for y in y0..=y1 {
+                grid.entry((x, y)).or_default().push(k as u32);
+            }
+        }
+    }
+    MovedSides { lines, d, cell, grid }
 }
 
 /// The straight sides of an outline and the distance its offset moved
@@ -1478,9 +1502,17 @@ fn moved_sides(path: &BezPath, d: f64) -> MovedSides {
 struct MovedSides {
     lines: Vec<kurbo::Line>,
     d: f64,
+    /// The sides near each cell of a grid `cell` across.
+    cell: f64,
+    grid: std::collections::HashMap<(i64, i64), Vec<u32>>,
 }
 
 impl MovedSides {
+    /// No sides.
+    fn none() -> Self {
+        MovedSides { lines: Vec::new(), d: 0.0, cell: 1.0, grid: Default::default() }
+    }
+
     /// Whether the piece from `a` to `b` runs along one of the sides,
     /// `d` from it and within its length, give or take `tol`.
     fn along(&self, a: Point, b: Point, tol: f64) -> bool {
@@ -1490,7 +1522,12 @@ impl MovedSides {
             return false;
         }
         let mid = a.midpoint(b);
-        self.lines.iter().any(|l| {
+        let key = ((mid.x / self.cell).floor() as i64, (mid.y / self.cell).floor() as i64);
+        let Some(near) = self.grid.get(&key) else {
+            return false;
+        };
+        near.iter().any(|k| {
+            let l = &self.lines[*k as usize];
             let v = l.p1 - l.p0;
             let lv = v.hypot();
             // Parallel, either way round.
@@ -1802,7 +1839,7 @@ const TANGENT_TURN_RATIO: f64 = 1.5;
 /// between them fitted with as few curves as keep within `accuracy` mm
 /// (#821). A contour of fewer than four points stays as it is.
 pub fn fit_polygon_curves(path: &BezPath, accuracy: f64) -> BezPath {
-    fit_polygon_curves_with_sides(path, accuracy, &MovedSides { lines: Vec::new(), d: 0.0 })
+    fit_polygon_curves_with_sides(path, accuracy, &MovedSides::none())
 }
 
 /// [`fit_polygon_curves`] for an offset of an outline whose straight
