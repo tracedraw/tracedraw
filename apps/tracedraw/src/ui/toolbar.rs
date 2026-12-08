@@ -2414,10 +2414,8 @@ fn curve_tool_properties(app: &mut App, ui: &mut Ui) {
     crate::ui::propbar::outline_part(app, ui);
     if selected {
         let open = app.selected_rc().iter().any(|s| match &s.kind {
-            ShapeKind::Path { path, .. } => !path
-                .elements()
-                .iter()
-                .any(|e| matches!(e, tracedraw_core::geometry::PathEl::ClosePath)),
+            // Any open subpath: a combined curve may hold closed ones too.
+            ShapeKind::Path { path, .. } => !tracedraw_core::nodes::all_closed(path),
             _ => false,
         });
         if pic_button(ui, Pic::CloseCurve, &tr("toolbar.close_tip"), open, false).clicked() {

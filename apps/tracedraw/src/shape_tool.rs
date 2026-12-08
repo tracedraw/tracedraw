@@ -2089,22 +2089,34 @@ impl App {
         self.choose_nodes_at(&spots);
     }
 
+    /// Close Curve: with nodes chosen, the open subpaths that hold them;
+    /// with none, every open subpath of the curves being edited. A curve
+    /// combined of several open curves closes each of them; only its
+    /// first one closed before (#5649).
     pub fn close_selected_curves(&mut self) {
-        let ids: Vec<ShapeId> = if self.node_selection.is_empty() {
-            self.node_targets()
+        let mut chosen: Vec<(ShapeId, Option<Vec<usize>>)> = Vec::new();
+        if self.node_selection.is_empty() {
+            chosen.extend(self.node_targets().into_iter().map(|id| (id, None)));
         } else {
-            self.node_selection.iter().map(|(id, _)| *id).collect()
-        };
+            for (id, index) in &self.node_selection {
+                match chosen.iter_mut().find(|(c, _)| c == id) {
+                    Some((_, Some(v))) => v.push(*index),
+                    Some(_) => {}
+                    None => chosen.push((*id, Some(vec![*index]))),
+                }
+            }
+        }
         let mut cmds = Vec::new();
-        for id in ids {
+        for (id, indices) in chosen {
             if let Some((path, _, _)) = self.path_of(id) {
-                let np = nodes::close_subpath(&path, 0);
+                let np = nodes::close_subpaths(&path, indices.as_deref());
+                if np.elements().len() == nodes::normalize(&path).elements().len() {
+                    continue;
+                }
+                let closed = nodes::all_closed(&np);
                 cmds.push(Command::SetShapeKind {
                     shape: id,
-                    kind: ShapeKind::Path {
-                        path: np,
-                        closed: true,
-                    },
+                    kind: ShapeKind::Path { path: np, closed },
                 });
             }
         }

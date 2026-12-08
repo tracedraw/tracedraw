@@ -2867,8 +2867,15 @@ impl App {
             .selected_shapes_target_last()
             .into_iter()
             .filter(|s| matches!(s.kind, ShapeKind::Path { .. }))
+            // Join Curves joins open ends: a closed curve selected along
+            // with the open ones has none and stays the object it is; it
+            // became part of the joined curve before (#5648).
+            .filter(|s| weld || !tracedraw_core::nodes::all_closed(&s.page_path()))
             .collect();
         let Some(last) = shapes.last() else {
+            if !weld {
+                self.status = tr("status.join_gap_too_small");
+            }
             return 0;
         };
         let keep = last.id;
