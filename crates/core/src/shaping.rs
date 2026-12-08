@@ -1431,7 +1431,8 @@ pub fn offset_filled(path: &BezPath, d: f64, join: Join, fill: FillRule) -> BezP
     if !d.is_finite() {
         return BezPath::new();
     }
-    fit_polygon_curves(&offset_polygon_with(path, d, join, fill), fit_tolerance(d))
+    let poly = offset_polygon_with(path, d, join, fill);
+    fit_polygon_curves_with_sides(&poly, fit_tolerance(d), &moved_sides(path, d))
 }
 
 /// One of a run of contour steps `spacing` mm apart: `path` offset like
@@ -1454,7 +1455,53 @@ pub fn offset_step(path: &BezPath, d: f64, spacing: f64, join: Join, fill: FillR
     };
     let floor = (size / 100_000.0).max(STEP_TOL_MIN);
     let tol = fit_tolerance(d).min(spacing.abs() / 10.0).max(floor);
-    fit_polygon_curves(&offset_polygon_within(path, d, join, fill, (tol / 2.0).min(TOL)), tol)
+    let poly = offset_polygon_within(path, d, join, fill, (tol / 2.0).min(TOL));
+    fit_polygon_curves_with_sides(&poly, tol, &moved_sides(path, d))
+}
+
+/// The straight sides of `path` with how far out its offset puts them
+/// (`d`), for [`fit_polygon_curves_with_sides`].
+fn moved_sides(path: &BezPath, d: f64) -> MovedSides {
+    let lines = path
+        .segments()
+        .filter_map(|s| match s {
+            kurbo::PathSeg::Line(l) if l.length() > 1e-9 => Some(l),
+            _ => None,
+        })
+        .collect();
+    MovedSides { lines, d: d.abs() }
+}
+
+/// The straight sides of an outline and the distance its offset moved
+/// them: a piece of the offset along one of them, at that distance, is a
+/// side of the offset too, which stays a line.
+struct MovedSides {
+    lines: Vec<kurbo::Line>,
+    d: f64,
+}
+
+impl MovedSides {
+    /// Whether the piece from `a` to `b` runs along one of the sides,
+    /// `d` from it and within its length, give or take `tol`.
+    fn along(&self, a: Point, b: Point, tol: f64) -> bool {
+        let ab = b - a;
+        let lab = ab.hypot();
+        if lab < 1e-12 {
+            return false;
+        }
+        let mid = a.midpoint(b);
+        self.lines.iter().any(|l| {
+            let v = l.p1 - l.p0;
+            let lv = v.hypot();
+            // Parallel, either way round.
+            if (v.cross(ab) / (lv * lab)).abs() > 0.01 {
+                return false;
+            }
+            let off = (mid - l.p0).cross(v) / lv;
+            let t = (mid - l.p0).dot(v) / (lv * lv);
+            (off.abs() - self.d).abs() <= tol && t > -0.01 && t < 1.01
+        })
+    }
 }
 
 /// The finest tolerance a contour step is fitted with, mm.
@@ -1755,20 +1802,41 @@ const TANGENT_TURN_RATIO: f64 = 1.5;
 /// between them fitted with as few curves as keep within `accuracy` mm
 /// (#821). A contour of fewer than four points stays as it is.
 pub fn fit_polygon_curves(path: &BezPath, accuracy: f64) -> BezPath {
+    fit_polygon_curves_with_sides(path, accuracy, &MovedSides { lines: Vec::new(), d: 0.0 })
+}
+
+/// [`fit_polygon_curves`] for an offset of an outline whose straight
+/// sides are `sides`: the pieces of the offset along them stay lines with
+/// their ends where they are. A short side between round parts (the
+/// straight stretches of a rounded letter such as C or O in a collegiate
+/// font) is not many times longer than the pieces round it, and was
+/// thinned and fitted into the curves, bending every step of a contour
+/// where the letter runs straight, the more so the farther out (#5534).
+fn fit_polygon_curves_with_sides(path: &BezPath, accuracy: f64, sides: &MovedSides) -> BezPath {
     let mut out = BezPath::new();
     for mut pts in polygons(path) {
         while pts.len() > 1 && (pts[0] - pts[pts.len() - 1]).hypot() < 1e-9 {
             pts.pop();
         }
+        // The ends of the pieces along a side of the outline.
+        let mut side_end = vec![false; pts.len()];
+        if !sides.lines.is_empty() && pts.len() > 2 {
+            let n = pts.len();
+            for j in 0..n {
+                let (a, b) = (pts[j], pts[(j + 1) % n]);
+                if (b - a).hypot() > 2.0 * accuracy && sides.along(a, b, accuracy) {
+                    side_end[j] = true;
+                    side_end[(j + 1) % n] = true;
+                }
+            }
+        }
         // The points that matter within the tolerance: the overlay's
         // tiny joins between pieces would read as corners and sides.
         if pts.len() > 4 {
-            let mut ring = pts.clone();
-            ring.push(pts[0]);
-            let mut few = crate::geometry::simplify(&ring, accuracy * 0.5);
-            few.pop();
+            let (few, kept) = simplify_ring_keeping(&pts, &side_end, accuracy * 0.5);
             if few.len() >= 3 {
                 pts = few;
+                side_end = kept;
             }
         }
         let n = pts.len();
@@ -1798,7 +1866,7 @@ pub fn fit_polygon_curves(path: &BezPath, accuracy: f64) -> BezPath {
             // Where a long straight side meets short pieces (a curve), the
             // side stays a line.
             let side = la > STRAIGHT_RATIO * lb || lb > STRAIGHT_RATIO * la;
-            la < 1e-12 || lb < 1e-12 || side || turn(i) > limit
+            la < 1e-12 || lb < 1e-12 || side || turn(i) > limit || side_end[i]
         };
         // A corner the polygon hardly turns at, kept only because a
         // straight side meets a curve there, and turning no more than
@@ -1859,6 +1927,40 @@ pub fn fit_polygon_curves(path: &BezPath, accuracy: f64) -> BezPath {
         out.close_path();
     }
     out
+}
+
+/// A closed ring of points thinned to those that matter within `tol`,
+/// the points marked in `keep` kept where they are, each stretch between
+/// them thinned on its own; with the marks of the points left.
+fn simplify_ring_keeping(pts: &[Point], keep: &[bool], tol: f64) -> (Vec<Point>, Vec<bool>) {
+    let n = pts.len();
+    let Some(first) = keep.iter().position(|k| *k) else {
+        let mut ring = pts.to_vec();
+        ring.push(pts[0]);
+        let mut few = crate::geometry::simplify(&ring, tol);
+        few.pop();
+        let marks = vec![false; few.len()];
+        return (few, marks);
+    };
+    let mut out = vec![pts[first]];
+    let mut marks = vec![true];
+    let mut run = vec![pts[first]];
+    for k in 1..=n {
+        let i = (first + k) % n;
+        run.push(pts[i]);
+        if keep[i] {
+            let thin = crate::geometry::simplify(&run, tol);
+            for (m, p) in thin.iter().enumerate().skip(1) {
+                out.push(*p);
+                marks.push(m == thin.len() - 1);
+            }
+            run = vec![pts[i]];
+        }
+    }
+    // The walk ends back at the first point.
+    out.pop();
+    marks.pop();
+    (out, marks)
 }
 
 /// The points of each subpath of a path of straight pieces.
@@ -6383,5 +6485,49 @@ mod contour_step_tests {
         assert!(circle < 0.01, "circle steps off by {circle} mm");
         let ellipse = worst_step_error(6.45, 1.5, 0.02, 70);
         assert!(ellipse < 0.004, "ellipse steps off by {ellipse} mm");
+    }
+    /// A rounded box with short straight sides, as the C and O of a
+    /// collegiate font: its outer contour keeps every side straight, near
+    /// or far out, instead of bending them into the round corners (#5534).
+    #[test]
+    fn a_contour_keeps_the_short_straight_sides_of_a_rounded_letter() {
+        let (w, h, r) = (4.0, 6.0, 1.5);
+        let k = 0.5523 * r;
+        let mut box_ = BezPath::new();
+        box_.move_to((r, 0.0));
+        box_.line_to((w - r, 0.0));
+        box_.curve_to((w - r + k, 0.0), (w, r - k), (w, r));
+        box_.line_to((w, h - r));
+        box_.curve_to((w, h - r + k), (w - r + k, h), (w - r, h));
+        box_.line_to((r, h));
+        box_.curve_to((r - k, h), (0.0, h - r + k), (0.0, h - r));
+        box_.line_to((0.0, r));
+        box_.curve_to((0.0, r - k), (r - k, 0.0), (r, 0.0));
+        box_.close_path();
+        for d in [0.5, 2.0, 5.0] {
+            let out = offset_filled(&box_, d, Join::Round, FillRule::NonZero);
+            let lines: Vec<kurbo::Line> = out
+                .segments()
+                .filter_map(|s| match s {
+                    kurbo::PathSeg::Line(l) => Some(l),
+                    _ => None,
+                })
+                .collect();
+            // Each side of the box, moved out by d, is one of the lines.
+            let sides = [
+                ((r, -d), (w - r, -d)),
+                ((w + d, r), (w + d, h - r)),
+                ((w - r, h + d), (r, h + d)),
+                ((-d, h - r), (-d, r)),
+            ];
+            for (a, b) in sides {
+                let mid = Point::new((a.0 + b.0) / 2.0, (a.1 + b.1) / 2.0);
+                let along = lines.iter().any(|l| {
+                    let t = kurbo::ParamCurveNearest::nearest(l, mid, 1e-9);
+                    t.distance_sq.sqrt() < 0.01 && l.length() > 0.8 * (w - 2.0 * r).min(h - 2.0 * r)
+                });
+                assert!(along, "d {d}: the side through {mid:?} is not a line: {lines:?}");
+            }
+        }
     }
 }
