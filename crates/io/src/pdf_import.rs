@@ -195,6 +195,7 @@ pub fn parse_with_options(
             in_mask: false,
             line_widths: std::mem::take(&mut line_widths),
             char_xs: std::mem::take(&mut char_xs),
+            clip_texts: Vec::new(),
         };
         let page = imp.import_page(*page_id, index);
         line_widths = std::mem::take(&mut imp.line_widths);
@@ -564,6 +565,9 @@ struct GState {
     render_mode: i64,
     /// The luminosity soft mask objects are drawn under, as its fill.
     soft_mask: Option<Fill>,
+    /// Text drawn with a clipping render mode (4 to 7): what a shading
+    /// painted after it fills, as the letters themselves (#5580).
+    text_clip: Option<std::rc::Rc<Vec<Shape>>>,
 }
 
 impl Default for GState {
@@ -592,6 +596,7 @@ impl Default for GState {
             rise: 0.0,
             render_mode: 0,
             soft_mask: None,
+            text_clip: None,
         }
     }
 }
@@ -1036,6 +1041,9 @@ struct Importer<'a> {
     /// underlines [`crate::pdf_paragraphs`] gives back to the letters
     /// they are drawn under (#2569).
     char_xs: HashMap<ShapeId, Vec<f64>>,
+    /// The texts of the open text object drawn with a clipping render
+    /// mode (4 to 7), which become its clip at `ET` (#5580).
+    clip_texts: Vec<Shape>,
 }
 
 /// The text marked content gives its glyphs, shown in place of their own
@@ -1109,6 +1117,11 @@ struct TextRun {
     outline: Option<Stroke>,
     /// The soft mask the run was drawn under.
     mask: Option<Fill>,
+    /// Drawn with a clipping render mode (4 to 7): the text clips what
+    /// is painted after its text object (#5580).
+    clips: bool,
+    /// Drawn at all (not render mode 3 or 7).
+    drawn: bool,
 }
 
 /// A Devanagari consonant (with the nukta forms).
@@ -2235,10 +2248,14 @@ impl<'a> Importer<'a> {
                     text_matrix = Affine::IDENTITY;
                     line_matrix = Affine::IDENTITY;
                     run = None;
+                    self.clip_texts.clear();
                 }
                 "ET" => {
                     if let Some(r) = run.take() {
                         self.flush_run(r);
+                    }
+                    if !self.clip_texts.is_empty() {
+                        gs.text_clip = Some(std::rc::Rc::new(std::mem::take(&mut self.clip_texts)));
                     }
                 }
                 "Tf" => {
@@ -3597,6 +3614,7 @@ impl<'a> Importer<'a> {
         };
         // `sh` paints the whole clip region.
         let area = match &gs.clip {
+            _ if gs.text_clip.is_some() => BezPath::new(),
             Some(c) => c.path.clone(),
             None => {
                 self.warn("shading without a clip painted over the page");
@@ -3606,6 +3624,28 @@ impl<'a> Importer<'a> {
         let Some(f) = self.shading_fill(&sh, gs.ctm) else {
             return;
         };
+        // Painted through text drawn as a clip: the letters filled with
+        // the shading, as text that stays text, instead of a box as big
+        // as the clip around them (or as the page's surroundings without
+        // one: a 10 m square behind a 50 mm label, #5580).
+        if let Some(texts) = gs.text_clip.clone() {
+            for t in texts.iter() {
+                let mut shape = t.clone();
+                shape.id = ShapeId(self.ids.shape().0);
+                if let Some(w) = self.line_widths.get(&t.id).copied() {
+                    self.line_widths.insert(shape.id, w);
+                }
+                if let Some(xs) = self.char_xs.get(&t.id).cloned() {
+                    self.char_xs.insert(shape.id, xs);
+                }
+                shape.fill = Fill::Fountain(f.clone());
+                shape.stroke = None;
+                shape.opacity = gs.fill_alpha;
+                masked(&mut shape, &gs.soft_mask);
+                self.push(shape, &gs.clip);
+            }
+            return;
+        }
         let mut shape = self.new_shape(ShapeKind::Path {
             path: area,
             closed: true,
@@ -4810,7 +4850,8 @@ impl<'a> Importer<'a> {
                 }
                 self.flush_run(r);
             }
-            if !invisible && size_pt > 0.0 {
+            let clips = (4..=7).contains(&gs.render_mode);
+            if (!invisible || clips) && size_pt > 0.0 {
                 *run = Some(TextRun {
                     text: String::new(),
                     font: font.clone(),
@@ -4831,6 +4872,8 @@ impl<'a> Importer<'a> {
                     filled: text_filled(gs),
                     outline: text_outline(gs),
                     mask: gs.soft_mask.clone(),
+                    clips,
+                    drawn: !invisible,
                 });
             }
         } else if let (Some(r), Some((new_end, len))) = (run.as_mut(), along) {
@@ -5033,7 +5076,12 @@ impl<'a> Importer<'a> {
             self.char_xs
                 .insert(shape.id, xs.iter().map(|x| x * scale).collect());
         }
-        self.push(shape, &r.clip);
+        if r.clips {
+            self.clip_texts.push(shape.clone());
+        }
+        if r.drawn {
+            self.push(shape, &r.clip);
+        }
     }
 }
 
@@ -7481,6 +7529,40 @@ mod tests {
         let clipped = "q 0 0 50 50 re W n 1 0 0 rg 0 0 100 100 re f Q 0 0 1 rg 60 60 10 10 re f";
         assert_eq!(mode(clipped), PrimaryColorMode::Rgb);
         assert_eq!(mode("0 1 0 0 k 0 0 100 100 re f"), PrimaryColorMode::Cmyk);
+    }
+
+    /// A shading painted through text drawn as a clip (render mode 7):
+    /// the text, filled with the shading, not a box 10 m wide behind the
+    /// page (#5580: "SON" on a 50 by 60 mm label).
+    #[test]
+    fn a_shading_through_clipping_text_fills_the_text() {
+        let res = "<< /Font << /F1 << /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >> >> \
+                   /Shading << /Sh0 << /ShadingType 2 /ColorSpace /DeviceRGB /Coords [0 90 0 100] /Extend [true true] \
+                   /Function << /FunctionType 2 /Domain [0 1] /C0 [0.6 0.4 0.1] /C1 [0.9 0.8 0.5] /N 1 >> >> >> >>";
+        let bytes = one_page(
+            "0 0 0 rg 0 0 141 170 re f q BT 7 Tr 1 0 0 1 58 91 Tm /F1 10.7 Tf (SON) Tj ET 3 Tr /Sh0 sh Q \
+             BT 0 0 0 rg 1 0 0 1 40 80 Tm /F1 4 Tf (AFTER) Tj ET",
+            res,
+            &[],
+        );
+        let mut ids = IdSource::default();
+        let imp = parse(&bytes, &mut ids).expect("parse");
+        let shapes = &imp.pages[0].shapes;
+        assert_eq!(shapes.len(), 3, "{shapes:#?}");
+        let text = |s: &Shape| match &s.kind {
+            ShapeKind::Text { spans, .. } => spans[0].text.clone(),
+            other => panic!("{other:?}"),
+        };
+        assert_eq!(text(&shapes[1]), "SON");
+        let Fill::Fountain(f) = &shapes[1].fill else {
+            panic!("{:?}", shapes[1].fill);
+        };
+        assert!((f.angle - 90.0).abs() < 1e-6, "{}", f.angle);
+        // The clip ends with the state: the next text is plain.
+        assert_eq!(text(&shapes[2]), "AFTER");
+        assert!(matches!(shapes[2].fill, Fill::Solid(_)));
+        assert!(imp.warnings.iter().all(|w| !w.contains("shading")), "{:?}", imp.warnings);
+        assert_ne!(shapes[1].id, shapes[2].id);
     }
 
     #[test]
