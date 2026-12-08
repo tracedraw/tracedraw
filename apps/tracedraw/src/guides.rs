@@ -663,6 +663,7 @@ impl App {
             system: Default::default(),
             guides: copied,
             page_center: None,
+            from: None,
         });
         self.mark_system_clipboard(None);
         self.status = crate::i18n::trf("status.guides_copied", &[("n", &n.to_string())]);

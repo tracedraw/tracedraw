@@ -1023,6 +1023,19 @@ pub struct Clipboard {
     /// The centre of the page copied from: pasted on a page of another
     /// size, the objects keep their place from the page's centre (#4755).
     pub page_center: Option<Point>,
+    /// Where the objects were copied from: the drawing, the layer of
+    /// each object of `shapes`, and the layer made active in the Objects
+    /// docker then. Pasted in the same drawing they go back to their own
+    /// layers, not all to the topmost one (#5622).
+    pub from: Option<CopiedFrom>,
+}
+
+/// See [`Clipboard::from`].
+#[derive(Debug, Clone, Default)]
+pub struct CopiedFrom {
+    pub drawing: u64,
+    pub layers: Vec<Option<LayerId>>,
+    pub picked: Option<LayerId>,
 }
 
 /// Centres of rotation the user moved. One object's is kept in the
@@ -9027,6 +9040,19 @@ impl App {
     pub fn copy(&mut self) {
         let shapes = self.selected_shapes();
         if !shapes.is_empty() {
+            let doc = self.doc();
+            let layers = shapes
+                .iter()
+                .map(|s| {
+                    let top = doc.top_level_of(s.id)?;
+                    doc.locate(top).ok().map(|(layer, _)| layer)
+                })
+                .collect();
+            let from = CopiedFrom {
+                drawing: self.engine.instance(),
+                layers,
+                picked: self.picked_layer,
+            };
             self.clipboard = Some(Clipboard {
                 shapes,
                 styles: self.doc().object_styles.clone(),
@@ -9034,6 +9060,7 @@ impl App {
                 system: Default::default(),
                 guides: Vec::new(),
                 page_center: Some(self.page_rect().center()),
+                from: Some(from),
             });
             self.status = crate::i18n::trf(
                 "status.objects_copied",
@@ -9093,6 +9120,10 @@ impl App {
         // Only objects of this drawing count (the same id and identity):
         // another drawing's ids may name other objects here.
         let connectors = self.pasted_connector_copies(&cb.shapes, &copies);
+        // Each copy goes back to the layer its object lies on (#5622).
+        let homes = self.copied_layers(&cb, layer);
+        let home_of: std::collections::HashMap<ShapeId, LayerId> =
+            copies.iter().map(|s| s.id).zip(homes).collect();
         let mut copies: Vec<Shape> = copies.into_iter().chain(connectors).collect();
         // Copied from a page of another size: the same place from the
         // page's centre, as a page of another size is laid out round its
@@ -9111,6 +9142,7 @@ impl App {
             }
         }
         self.bring_into_edited_frame(&mut copies);
+        let active = layer;
         // Pasted wholly beside the page, with the desktop taking such
         // objects: onto the desktop layer (#3100).
         let layer = match copies.iter().map(|s| s.bounds()).reduce(|a, b| a.union(b)) {
@@ -9119,7 +9151,14 @@ impl App {
             }
             _ => layer,
         };
+        let moved = layer;
         for shape in copies {
+            // The desktop's say comes first; else the copy's own layer.
+            let layer = home_of
+                .get(&shape.id)
+                .copied()
+                .filter(|_| moved == active)
+                .unwrap_or(moved);
             cmds.push(Command::AddShape { layer, shape });
         }
         // Pasted with an object of a merged group selected: into that
@@ -9146,6 +9185,39 @@ impl App {
         if self.symmetry_edit.is_some() {
             self.join_symmetry(&ids);
         }
+    }
+
+    /// The layer each object of `cb` is pasted on (#5622): the one it
+    /// was copied from, when that is in this drawing, shows on this page
+    /// and can take objects; else `active`. A layer made active in the
+    /// Objects docker after the copy takes them all, and so does the
+    /// active one while a clip frame's contents or a symmetry are edited.
+    fn copied_layers(&self, cb: &Clipboard, active: LayerId) -> Vec<LayerId> {
+        let n = cb.shapes.len();
+        let Some(from) = cb.from.as_ref().filter(|f| {
+            f.drawing == self.engine.instance()
+                && f.picked == self.picked_layer
+                && !self.editing_clip_contents()
+                && self.symmetry_edit.is_none()
+        }) else {
+            return vec![active; n];
+        };
+        let open: Vec<LayerId> = self
+            .page_layers()
+            .iter()
+            .filter(|l| l.visible && !l.locked)
+            .map(|l| l.id)
+            .collect();
+        (0..n)
+            .map(|i| {
+                from.layers
+                    .get(i)
+                    .copied()
+                    .flatten()
+                    .filter(|l| open.contains(l))
+                    .unwrap_or(active)
+            })
+            .collect()
     }
 
     /// Objects about to be pasted while a clip frame's contents are
@@ -14887,6 +14959,60 @@ pub(crate) fn is_whole_turn(a: &tracedraw_core::EllipseArc) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// #5622: an object copied on a lower layer is pasted on that layer,
+    /// over the layer's other objects, not on the topmost layer; objects
+    /// of two layers each go back to their own. A layer made active in
+    /// the Objects docker after the copy takes the paste.
+    #[test]
+    fn a_paste_goes_to_the_layer_copied_from() {
+        let mut app = App::headless();
+        let rect = |app: &mut App, x: f64| {
+            app.new_shape(ShapeKind::Rect {
+                rect: Rect::new(x, 10.0, x + 20.0, 30.0),
+                radius: 0.0,
+                corners: None,
+            })
+            .expect("rectangle")
+        };
+        let low = rect(&mut app, 10.0);
+        let low_2 = rect(&mut app, 40.0);
+        let first = app.active_layer().expect("layer");
+        app.engine
+            .run(&Command::AddLayer {
+                page: app.page,
+                name: "Second".into(),
+            })
+            .expect("add layer");
+        let second = app.active_layer().expect("the new, topmost layer");
+        assert_ne!(first, second);
+        let high = rect(&mut app, 70.0);
+        let layer_of = |app: &App, id: ShapeId| app.doc().locate(id).expect("on a layer");
+        assert_eq!(layer_of(&app, high).0, second);
+        app.select(vec![low]);
+        app.copy();
+        app.paste();
+        let [copy] = app.selection[..] else {
+            panic!("one copy selected: {:?}", app.selection);
+        };
+        assert_eq!(layer_of(&app, copy), (first, 2), "over the first layer's objects");
+        // Two layers' objects: each to its own.
+        app.select(vec![low_2, high]);
+        app.copy();
+        app.paste();
+        let mut got: Vec<LayerId> = app.selection.iter().map(|id| layer_of(&app, *id).0).collect();
+        got.sort_by_key(|l| *l != first);
+        assert_eq!(got, [first, second]);
+        // A layer made active after the copy is where the paste goes.
+        app.select(vec![low]);
+        app.copy();
+        app.picked_layer = Some(second);
+        app.paste();
+        let [copy] = app.selection[..] else {
+            panic!("one copy selected");
+        };
+        assert_eq!(layer_of(&app, copy).0, second);
+    }
 
     /// Objects locked in a file stay out of the selection (#2347): the
     /// objects imported from a .cdr came in selected, the locked ones
