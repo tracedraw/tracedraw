@@ -7,6 +7,7 @@ full, row-by-row status.
 ## Unreleased
 
 - Windows: a copy also puts a picture of the selection on the clipboard (PNG and a bitmap), after the vector formats, so programs that paste pictures only (image editors, chat and web apps) paste it; they found no picture to paste (#5552).
+- Stability: an error reported by the graphics card no longer stops the program ("wgpu error: Validation Error", seen on macOS); the error and its cause go to the log and drawing goes on, and a shadow blur the card fails is done on the processor instead (#5429).
 - Snapping: resizing by a corner that keeps the proportions stops only on points near the pointer; it also stopped level with a node or midpoint far along its side, across the screen, and as the scale then followed that one axis the size jumped (#5546).
 - Colour boxes on the property bar and in dialogs: a box whose colour is close to the bar behind it (black on the dark theme, white on the light one) gets a light or dark frame, so it no longer blends into the bar (#5542).
 - Image previews (Remove Background and the other picture dialogs): zoomed in, a brush stroke or a held press keeps the zoom and place; while the press lasted the preview worked on a smaller copy and showed it smaller, so each brush click zoomed far out (#5538).

@@ -589,6 +589,38 @@ pub fn take_fallback_note() -> Option<&'static str> {
     in_use()
 }
 
+/// Errors the graphics card reports so far (see
+/// [`keep_going_on_card_errors`]).
+static CARD_ERRORS: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+
+/// The most card errors written to the log; the rest are only counted.
+const CARD_ERRORS_LOGGED: u32 = 20;
+
+/// Errors of the graphics card the window is drawn on no longer stop the
+/// program (#5429). With no handler of its own, wgpu stops the program at
+/// the first one ("wgpu error: Validation Error"), losing the open
+/// drawings for a single bad frame or picture. The object at fault is
+/// left unusable and the rest goes on; the error, with its cause, is
+/// written to the log, so a report shows what failed.
+pub fn keep_going_on_card_errors(device: &eframe::wgpu::Device) {
+    device.on_uncaptured_error(Arc::new(note_card_error));
+}
+
+/// Write one card error to the log; see [`keep_going_on_card_errors`].
+fn note_card_error(e: eframe::wgpu::Error) {
+    let n = CARD_ERRORS.fetch_add(1, Ordering::Relaxed) + 1;
+    if n <= CARD_ERRORS_LOGGED {
+        log::error!("graphics card error {n} (TraceDraw goes on): {e}");
+    } else if n == CARD_ERRORS_LOGGED + 1 {
+        log::error!("more graphics card errors; only counted from now on");
+    }
+}
+
+/// How many errors the graphics card reported since the window opened.
+pub fn card_errors() -> u32 {
+    CARD_ERRORS.load(Ordering::Relaxed)
+}
+
 /// Note what the window was opened with. The start counts as working
 /// only once a frame reached the screen (`note_frame`, #1999).
 pub fn note_renderer(cc: &eframe::CreationContext<'_>, mode: Mode) {
@@ -597,6 +629,7 @@ pub fn note_renderer(cc: &eframe::CreationContext<'_>, mode: Mode) {
     crate::startup_log::quiet_panics(false);
     let what = match cc.wgpu_render_state.as_ref() {
         Some(rs) => {
+            keep_going_on_card_errors(&rs.device);
             // Shadows may be blurred on the card (Options > General), not
             // on the software adapter, which is the CPU itself.
             if mode == Mode::Hardware {
@@ -1029,6 +1062,53 @@ mod eframe_fixed_function_geometry;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A validation error of the window's card is written to the log and
+    /// counted; the program goes on (#5429). wgpu's own handler stopped
+    /// it at the first one.
+    #[test]
+    fn a_card_error_does_not_stop_the_program() {
+        use eframe::wgpu;
+        let before = card_errors();
+        note_card_error(wgpu::Error::Validation {
+            source: "a test".into(),
+            description: "Validation Error".into(),
+        });
+        assert!(card_errors() > before);
+        // On a real device (a software one where there is no card), an
+        // invalid buffer reaches the handler instead of panicking.
+        let mut desc = wgpu::InstanceDescriptor::new_without_display_handle_from_env();
+        desc.backends = wgpu::Backends::PRIMARY;
+        let instance = wgpu::Instance::new(desc);
+        let Ok(adapter) = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
+            force_fallback_adapter: false,
+            ..Default::default()
+        })) else {
+            eprintln!("no wgpu adapter; skipped");
+            return;
+        };
+        let Ok((device, _queue)) =
+            pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
+                required_limits: wgpu::Limits::downlevel_defaults(),
+                ..Default::default()
+            }))
+        else {
+            eprintln!("no device; skipped");
+            return;
+        };
+        keep_going_on_card_errors(&device);
+        let before = card_errors();
+        // A buffer both mapped for reading and used for storage is not
+        // allowed.
+        let _bad = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("invalid on purpose"),
+            size: 16,
+            usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::STORAGE,
+            mapped_at_creation: false,
+        });
+        let _ = device.poll(wgpu::PollType::Poll);
+        assert!(card_errors() > before, "the error was seen and passed over");
+    }
 
     #[test]
     fn the_hint_names_a_real_card_only() {
