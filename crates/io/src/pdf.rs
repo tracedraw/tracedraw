@@ -3246,7 +3246,7 @@ pub fn document_to_pdf_report(doc: &Document, opts: &PdfOptions) -> (Vec<u8>, Pd
             // would describe another press.
             profile_condition(icc)
         } else {
-            "CGATS TR 001".to_string()
+            DEFAULT_CONDITION.to_string()
         };
         let profile_ref = profile.map(|icc| {
             let n = icc_channels(icc);
@@ -3256,7 +3256,16 @@ pub fn document_to_pdf_report(doc: &Document, opts: &PdfOptions) -> (Vec<u8>, Pd
         // A press the ICC registry names goes by its registered name, the
         // condition as given (a profile's name, say) staying beside it
         // (#3829).
-        let identifier = registered_condition(&condition).unwrap_or(&condition);
+        // Without a profile the identifier must be a press the registry
+        // names, or the file is no PDF/X (#5545): a condition that names
+        // none (the built-in "Generic CMYK (open)" conversion, a profile
+        // whose file is not on this computer) goes out for the default
+        // press, its own name kept as the condition.
+        let identifier = match (registered_condition(&condition), profile) {
+            (Some(id), _) => id,
+            (None, Some(_)) => condition.as_str(),
+            (None, None) => DEFAULT_CONDITION,
+        };
         let intent = pdf.add_str(format!(
             "<< /Type /OutputIntent /S /GTS_PDFX /OutputConditionIdentifier {} /OutputCondition {} /RegistryName (http://www.color.org) /Info {}{} >>",
             pdf_text_any(identifier),
@@ -3324,6 +3333,10 @@ fn output_profile<'a>(opts: &'a PdfOptions, doc: &'a Document) -> Option<&'a [u8
             .filter(|icc| icc_channels(icc) == 4)
     })
 }
+
+/// The press a PDF/X file is made for when none is given, or the one
+/// given is not registered and no profile goes with it (#5545).
+const DEFAULT_CONDITION: &str = "CGATS TR 001";
 
 /// The name the ICC characterization data registry gives the printing
 /// condition `name` stands for: a registered name itself, or the name of
@@ -5464,7 +5477,11 @@ mod pdfx_tests {
                 ..Default::default()
             },
         );
-        assert!(text.contains("/OutputConditionIdentifier (House press)"));
+        // A press the registry does not name, with no profile, cannot be
+        // the identifier of a PDF/X file (#5545): the default press is,
+        // the name staying as the condition.
+        assert!(text.contains("/OutputConditionIdentifier (CGATS TR 001)"), "{text}");
+        assert!(text.contains("/OutputCondition (House press)"), "{text}");
     }
 
     #[test]

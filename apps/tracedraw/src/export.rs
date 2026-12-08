@@ -5256,6 +5256,33 @@ mod tests {
             .is_empty());
     }
 
+    /// #5545: with the default colour settings (the built-in "Generic
+    /// CMYK (open)" conversion, no CMYK profile file), a PDF/X-1a file
+    /// still has an output intent a preflight takes: a registered press
+    /// or an embedded profile. A bare unregistered name made the file
+    /// fail as PDF/X-1a.
+    #[test]
+    fn a_pdfx_1a_export_with_default_colour_settings_is_valid() {
+        let mut app = App::headless();
+        app.settings.color = Default::default();
+        let plain = crate::new_document::NewDocSettings::default();
+        app.engine.replace(plain.build("Plain".into()));
+        let st = ExportState {
+            pdf_standard: 1,
+            ..ExportState::default()
+        };
+        let bytes = document_file(&app, app.doc(), "pdf", &st).expect("pdf");
+        let text = String::from_utf8_lossy(&bytes).into_owned();
+        assert!(text.contains("/GTS_PDFXVersion (PDF/X-1a:2003)"));
+        let at = text.find("/OutputConditionIdentifier").expect("an output intent");
+        let intent = &text[at..at + text[at..].find(">>").expect("end")];
+        let registered = ["FOGRA", "CGATS TR"].iter().any(|r| intent.contains(r));
+        assert!(
+            registered || intent.contains("/DestOutputProfile"),
+            "neither a registered press nor a profile: {intent}"
+        );
+    }
+
     fn range_export_drawing() -> (App, ShapeId) {
         use tracedraw_core::{Color, Fill, Layer, MasterScope, Page, PageRanges, Shape};
         let mut doc = Document::new("range book", Size::new(100.0, 200.0));
