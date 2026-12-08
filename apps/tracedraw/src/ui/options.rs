@@ -2082,6 +2082,14 @@ fn edit_page(app: &mut App, ui: &mut Ui) {
             "options.butt_shapes_tip",
         ));
     ui.checkbox(
+        &mut app.settings.table_style_many,
+        tr("options.table_style_many"),
+    )
+    .rich_tip(crate::ui::tips::pair(
+        "options.table_style_many",
+        "options.table_style_many_tip",
+    ));
+    ui.checkbox(
         &mut app.settings.copy_area_selection,
         tr("options.copy_area_selection"),
     )
@@ -3222,6 +3230,11 @@ fn paragraph_text_tab(app: &mut App, ui: &mut Ui) {
 }
 
 fn fonts_tab(app: &mut App, ui: &mut Ui) {
+    ui.checkbox(&mut app.settings.watch_fonts, tr("options.watch_fonts"))
+        .rich_tip(crate::ui::tips::pair(
+            "options.watch_fonts",
+            "options.watch_fonts_tip",
+        ));
     ui.checkbox(
         &mut app.settings.show_recent_fonts,
         tr("options.show_recent_fonts"),

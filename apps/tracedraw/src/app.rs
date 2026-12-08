@@ -1737,6 +1737,9 @@ pub struct App {
     /// (a library of tens of thousands of fonts kept the window from
     /// opening for a minute, or froze it for hours, d#2166, d#3200).
     pub font_installs: Vec<std::sync::mpsc::Receiver<Vec<String>>>,
+    /// Whether the window had the focus last frame, and whether the
+    /// system's fonts are being read again (#5550).
+    pub fonts_focus: (bool, bool),
     /// What the Font Manager loaded and drew.
     pub font_catalog: crate::ui::font_manager::Catalog,
     /// Free Font Gallery (#5454).
@@ -3972,6 +3975,7 @@ impl App {
             wireframe: false,
             font_families: tracedraw_text::fonts().available_families(),
             font_installs: Vec::new(),
+            fonts_focus: (true, false),
             font_catalog: Default::default(),
             font_gallery: Default::default(),
             font_previews: Default::default(),
@@ -4779,12 +4783,58 @@ impl App {
         }
         self.font_families = tracedraw_text::fonts().available_families();
         if self.font_installs.is_empty() {
+            self.fonts_focus.1 = false;
             if !crate::files::WEB {
                 self.keep_default_font_installed();
             }
             self.check_missing_fonts();
         }
         !self.font_installs.is_empty()
+    }
+
+    /// Options > Text > Fonts, "Find fonts installed while open" (#5550):
+    /// when the window gets the focus back (the user comes back from
+    /// installing a font), the system's font folders are read again off
+    /// the interface's thread, and the font lists then name the fonts
+    /// installed meanwhile and drop the ones removed. Whether a reading
+    /// was started.
+    pub fn watch_installed_fonts(&mut self, focused: bool) -> bool {
+        let came_back = focused && !self.fonts_focus.0;
+        self.fonts_focus.0 = focused;
+        if !came_back
+            || !self.settings.watch_fonts
+            || self.fonts_focus.1
+            || crate::files::WEB
+            || !tracedraw_text::fonts_loaded()
+        {
+            return false;
+        }
+        self.refresh_system_fonts()
+    }
+
+    /// Read the system's font folders again on a worker thread (#5550);
+    /// [`App::poll_font_installs`] takes the result. False when no thread
+    /// could be made.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn refresh_system_fonts(&mut self) -> bool {
+        let (tx, rx) = std::sync::mpsc::channel();
+        let spawned = std::thread::Builder::new()
+            .name("tracedraw-font-refresh".into())
+            .spawn(move || {
+                let (added, _) = tracedraw_text::fonts().refresh_system_fonts();
+                let _ = tx.send(added);
+            })
+            .is_ok();
+        if spawned {
+            self.fonts_focus.1 = true;
+            self.font_installs.push(rx);
+        }
+        spawned
+    }
+
+    #[cfg(target_arch = "wasm32")]
+    pub fn refresh_system_fonts(&mut self) -> bool {
+        false
     }
 
     /// A font for new text that is no longer installed gives way to Arial,
@@ -17600,5 +17650,35 @@ mod open_on_start_tests {
         app.settings.startup = crate::settings::Startup::NewDocument;
         app.open_on_start();
         assert!(app.has_document());
+    }
+}
+
+#[cfg(test)]
+mod watch_fonts_tests {
+    use super::*;
+
+    /// #5550: with the option on, the window getting the focus back reads
+    /// the system's fonts again once (not while a reading runs, not with
+    /// the option off, not every frame the window keeps the focus).
+    #[test]
+    fn focus_back_reads_the_fonts_again_with_the_option_on() {
+        let mut app = App::headless();
+        let _ = tracedraw_text::fonts();
+        assert!(!app.watch_installed_fonts(false));
+        assert!(!app.watch_installed_fonts(true), "the option is off at first");
+        app.settings.watch_fonts = true;
+        assert!(!app.watch_installed_fonts(true), "it kept the focus");
+        assert!(!app.watch_installed_fonts(false));
+        assert!(app.watch_installed_fonts(true), "the focus came back");
+        assert!(app.fonts_focus.1);
+        assert!(!app.watch_installed_fonts(false));
+        assert!(!app.watch_installed_fonts(true), "a reading still runs");
+        let start = std::time::Instant::now();
+        while app.poll_font_installs() && start.elapsed().as_secs() < 120 {
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        assert!(!app.fonts_focus.1, "the reading ended");
+        assert!(!app.watch_installed_fonts(false));
+        assert!(app.watch_installed_fonts(true));
     }
 }

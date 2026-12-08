@@ -1339,6 +1339,14 @@ impl eframe::App for Shell {
         if app.sync_mcp_link(ui.ctx()) {
             ui.ctx().request_repaint();
         }
+        // Fonts installed with the program open, read again when the
+        // window gets the focus back (#5550, an option).
+        if app.settings.watch_fonts {
+            let focused = ui.ctx().input(|i| i.viewport().focused.unwrap_or(true));
+            if app.watch_installed_fonts(focused) {
+                ui.ctx().request_repaint();
+            }
+        }
         // Fonts being installed off the interface's thread (d#3200).
         if app.poll_font_installs() {
             ui.ctx()

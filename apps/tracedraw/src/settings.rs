@@ -1221,6 +1221,16 @@ pub struct Settings {
     /// the last-selected one (#5512). Off at first.
     #[serde(default)]
     pub butt_shapes: bool,
+    /// Options > Text > Fonts: fonts installed or removed while the
+    /// program is open show in the font lists when the window gets the
+    /// focus back (#5550). Off at first.
+    #[serde(default)]
+    pub watch_fonts: bool,
+    /// Options > Edit: with several tables selected (a calendar's months),
+    /// the table bar and Table Styles change them all at once (#5558).
+    /// Off at first.
+    #[serde(default)]
+    pub table_style_many: bool,
     /// Options > Curves: the width shape new lines take (#5521); None
     /// (the default) keeps the even outline.
     #[serde(default)]
@@ -3518,6 +3528,8 @@ impl Default for Settings {
             more_envelope_presets: false,
             more_arrowheads: false,
             butt_shapes: false,
+            watch_fonts: false,
+            table_style_many: false,
             line_profile: crate::line_profile::LineProfile::None,
             line_profile_scale_mm: default_line_profile_scale(),
             magnific: Default::default(),

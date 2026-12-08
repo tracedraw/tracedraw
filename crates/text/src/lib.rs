@@ -833,6 +833,41 @@ fn code_page_face_infos(data: &[u8], source: &fontdb::Source) -> Vec<fontdb::Fac
     out
 }
 
+/// The file a face was read from, if it came from a file.
+#[cfg(not(target_arch = "wasm32"))]
+fn face_file(f: &fontdb::FaceInfo) -> Option<std::path::PathBuf> {
+    match &f.source {
+        fontdb::Source::File(p) | fontdb::Source::SharedFile(p, _) => Some(p.clone()),
+        fontdb::Source::Binary(_) => None,
+    }
+}
+
+/// What changed in the system's fonts (#5550): the files of `fresh` (the
+/// folders read again) not among the files of `known` (each once, in
+/// order), and the faces of `known` whose files are no longer there.
+/// Only a missing file drops a face: fonts read from other folders (the
+/// Font Manager's) are not in `fresh` and stay.
+#[cfg_attr(target_arch = "wasm32", allow(dead_code))]
+fn font_file_changes(
+    known: &[(fontdb::ID, std::path::PathBuf)],
+    fresh: &[std::path::PathBuf],
+    exists: impl Fn(&std::path::Path) -> bool,
+) -> (Vec<std::path::PathBuf>, Vec<fontdb::ID>) {
+    let have: std::collections::HashSet<&std::path::PathBuf> = known.iter().map(|(_, p)| p).collect();
+    let mut seen = std::collections::HashSet::new();
+    let new_files = fresh
+        .iter()
+        .filter(|p| !have.contains(p) && seen.insert((*p).clone()))
+        .cloned()
+        .collect();
+    let gone = known
+        .iter()
+        .filter(|(_, p)| !exists(p))
+        .map(|(id, _)| *id)
+        .collect();
+    (new_files, gone)
+}
+
 /// Load a font into `db`: as the font database loads it, else, when it
 /// takes no face from it, the faces named only in a code page (see
 /// [`code_page_face_infos`]). The faces added.
@@ -3166,6 +3201,99 @@ impl FontSystem {
         self.fonts_changed();
         log::info!("fonts added: {}", added.join(", "));
         added
+    }
+
+    /// Read the system's font folders again and take in the font files
+    /// installed since the fonts were read, and drop the faces whose
+    /// files were removed (#5550: a font installed with the program open
+    /// was missing from the font lists until a restart). Returns the
+    /// families added and the families gone. Reading the folders takes
+    /// a while: call it off the interface's thread.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn refresh_system_fonts(&self) -> (Vec<String>, Vec<String>) {
+        let mut fresh = fontdb::Database::new();
+        fresh.load_system_fonts();
+        #[cfg(target_os = "android")]
+        for dir in ANDROID_FONT_DIRS {
+            fresh.load_fonts_dir(dir);
+        }
+        #[cfg(windows)]
+        installed::drop_unregistered(&mut fresh);
+        let fresh_files: Vec<std::path::PathBuf> = fresh.faces().filter_map(face_file).collect();
+        let (new_files, gone) = {
+            let db = self.db();
+            let known: Vec<(fontdb::ID, std::path::PathBuf)> = db
+                .faces()
+                .filter_map(|f| face_file(f).map(|p| (f.id, p)))
+                .collect();
+            font_file_changes(&known, &fresh_files, |p| p.exists())
+        };
+        if new_files.is_empty() && gone.is_empty() {
+            return (Vec::new(), Vec::new());
+        }
+        let before = self.families();
+        let mut loaded = Vec::new();
+        {
+            let mut db = self.db.write().unwrap_or_else(|e| e.into_inner());
+            for id in &gone {
+                db.remove_face(*id);
+            }
+            for path in new_files {
+                loaded.extend(load_source(&mut db, fontdb::Source::File(path)));
+            }
+        }
+        if let Ok(mut faces) = self.faces.lock() {
+            faces.retain(|id, _| !gone.contains(id));
+        }
+        {
+            let mut legacy = self.legacy.write().unwrap_or_else(|e| e.into_inner());
+            for ids in legacy.values_mut() {
+                ids.retain(|id| !gone.contains(id));
+            }
+            legacy.retain(|_, ids| !ids.is_empty());
+        }
+        self.register_legacy(&loaded);
+        // The list again from the faces there are now, with the legacy
+        // names.
+        let mut families: Vec<String> = {
+            let db = self.db();
+            db.faces()
+                .flat_map(|f| f.families.iter().map(|(n, _)| n.clone()))
+                .collect()
+        };
+        families.extend(
+            self.legacy
+                .read()
+                .unwrap_or_else(|e| e.into_inner())
+                .keys()
+                .cloned(),
+        );
+        families.sort();
+        families.dedup();
+        let added: Vec<String> = families
+            .iter()
+            .filter(|f| before.binary_search(f).is_err())
+            .cloned()
+            .collect();
+        let removed: Vec<String> = before
+            .iter()
+            .filter(|f| families.binary_search(f).is_err())
+            .cloned()
+            .collect();
+        *self.families.write().unwrap_or_else(|e| e.into_inner()) = families;
+        self.offered
+            .write()
+            .unwrap_or_else(|e| e.into_inner())
+            .retain(|f| !added.contains(f));
+        self.fonts_changed();
+        if !added.is_empty() || !removed.is_empty() {
+            log::info!(
+                "system fonts read again: {} families added, {} gone",
+                added.len(),
+                removed.len()
+            );
+        }
+        (added, removed)
     }
 
     /// The font database to read (a lock poisoned by a panic elsewhere
@@ -14542,5 +14670,35 @@ mod family_spelling {
         assert_eq!(f.face_for("RobotoFlex", false, false), own);
         assert_eq!(f.face_for("roboto-flex", false, false), own);
         assert_ne!(f.face_for("Quicksand", false, false), own);
+    }
+}
+
+#[cfg(test)]
+mod font_refresh_tests {
+    use super::font_file_changes;
+    use std::path::{Path, PathBuf};
+
+    /// Fonts installed with the program open are taken in, each file
+    /// once; a removed file drops its faces; a font from another folder
+    /// (not read again with the system's) stays (#5550).
+    #[test]
+    fn new_and_removed_font_files_are_found() {
+        let id = fontdb::ID::dummy();
+        let known = vec![
+            (id, PathBuf::from("/fonts/a.ttf")),
+            (id, PathBuf::from("/fonts/b.ttf")),
+            (id, PathBuf::from("/library/own.otf")),
+        ];
+        let fresh = vec![
+            PathBuf::from("/fonts/a.ttf"),
+            PathBuf::from("/fonts/new.ttc"),
+            PathBuf::from("/fonts/new.ttc"),
+        ];
+        let exists = |p: &Path| p != Path::new("/fonts/b.ttf");
+        let (new_files, gone) = font_file_changes(&known, &fresh, exists);
+        assert_eq!(new_files, vec![PathBuf::from("/fonts/new.ttc")]);
+        assert_eq!(gone.len(), 1, "only the removed file's face goes");
+        let (none, kept) = font_file_changes(&known, &fresh[..1], |_| true);
+        assert!(none.is_empty() && kept.is_empty());
     }
 }

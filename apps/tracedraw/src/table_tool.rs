@@ -108,7 +108,12 @@ impl App {
     pub fn table_target(&self) -> Option<(ShapeId, Affine, Table)> {
         let id = match &self.table_edit {
             Some(e) => e.shape,
-            None => self.selected_table()?.0,
+            None => match self.selected_table() {
+                Some((id, _)) => id,
+                // Several tables selected (a calendar's months), with the
+                // option on: the first stands for them all (#5558).
+                None => *self.many_tables()?.first()?,
+            },
         };
         let s = self.table_shape(id)?;
         match &s.kind {
@@ -125,8 +130,66 @@ impl App {
         }
     }
 
-    /// Store an edited table as one labelled undo step.
+    /// The tables a table style change goes to (#5558, Options > Edit,
+    /// off at first): two or more tables selected, also inside selected
+    /// groups (a calendar is a group of one table per month), while no
+    /// table is being edited with the Table tool. `None` otherwise.
+    pub fn many_tables(&self) -> Option<Vec<ShapeId>> {
+        if !self.settings.table_style_many || self.table_edit.is_some() {
+            return None;
+        }
+        fn walk(s: &tracedraw_core::Shape, out: &mut Vec<ShapeId>) {
+            match &s.kind {
+                ShapeKind::Table(_) => out.push(s.id),
+                ShapeKind::Group { children } => {
+                    for c in children {
+                        walk(c, out);
+                    }
+                }
+                _ => {}
+            }
+        }
+        let mut out = Vec::new();
+        for id in &self.selection {
+            if let Some(s) = self.doc().find_shape(*id) {
+                walk(s, &mut out);
+            }
+        }
+        out.dedup();
+        (out.len() >= 2).then_some(out)
+    }
+
+    /// Store an edited table as one labelled undo step. With several
+    /// tables selected and the option on (#5558), what changed in the
+    /// table's look goes to the other selected tables too, in the same
+    /// step.
     pub fn set_table_as(&mut self, id: ShapeId, mut t: Table, label: &'static str) {
+        if let Some(ids) = self.many_tables().filter(|ids| ids.contains(&id)) {
+            if let Some(before) = self.table_of(id) {
+                let mut cmds = Vec::new();
+                for other in ids {
+                    let new = if other == id {
+                        t.clone()
+                    } else {
+                        let Some(mut o) = self.table_of(other) else {
+                            continue;
+                        };
+                        crate::table_tool::copy_table_look(&before, &t, &mut o);
+                        o
+                    };
+                    let mut new = new;
+                    new.refit();
+                    cmds.push(Command::SetShapeKind {
+                        shape: other,
+                        kind: ShapeKind::Table(new),
+                    });
+                }
+                if let Err(e) = self.engine.run_batch(label, &cmds) {
+                    self.status = e.to_string();
+                }
+                return;
+            }
+        }
         t.refit();
         if let Err(e) = self.engine.run_with_label(
             &Command::SetShapeKind {
@@ -1741,5 +1804,139 @@ mod tests {
         app.apply_text_style();
         assert!(app.doc().find_shape(id).is_some());
         assert_eq!(app.cell_text(), "abc");
+    }
+}
+
+/// Carry what changed in a table's look from `before` to `after` over to
+/// `other` (#5558): the table's border, cell fill, margins, separated
+/// borders and rounding where they changed, and the cells' borders and
+/// fills that changed, in the cell of the same row and column; a change
+/// every cell got alike goes to every cell of `other` (a month of six
+/// weeks gets it in its last row too). Text, sizes, rows and columns
+/// stay as they are.
+pub fn copy_table_look(before: &Table, after: &Table, other: &mut Table) {
+    if before.border != after.border {
+        other.border = after.border.clone();
+    }
+    if before.cell_fill != after.cell_fill {
+        other.cell_fill = after.cell_fill.clone();
+    }
+    if before.padding != after.padding {
+        other.padding = after.padding;
+    }
+    if before.margins != after.margins {
+        other.margins = after.margins.clone();
+    }
+    if before.spacing != after.spacing {
+        other.spacing = after.spacing;
+    }
+    if before.rounding != after.rounding {
+        other.rounding = after.rounding.clone();
+    }
+    let pairs: Vec<(&tracedraw_core::TableCell, &tracedraw_core::TableCell)> = before
+        .cells
+        .iter()
+        .filter_map(|b| {
+            let a = after
+                .cells
+                .iter()
+                .find(|a| a.row == b.row && a.col == b.col)?;
+            Some((b, a))
+        })
+        .collect();
+    let borders: Vec<_> = pairs.iter().filter(|(b, a)| b.borders != a.borders).collect();
+    let fills: Vec<_> = pairs.iter().filter(|(b, a)| b.fill != a.fill).collect();
+    let all = |changed: usize| changed == pairs.len() && changed > 0;
+    if all(borders.len()) && borders.iter().all(|(_, a)| a.borders == borders[0].1.borders) {
+        for c in other.cells.iter_mut() {
+            c.borders = borders[0].1.borders.clone();
+        }
+    } else {
+        for (_, a) in &borders {
+            if let Some(c) = other.cells.iter_mut().find(|c| c.row == a.row && c.col == a.col) {
+                c.borders = a.borders.clone();
+            }
+        }
+    }
+    if all(fills.len()) && fills.iter().all(|(_, a)| a.fill == fills[0].1.fill) {
+        for c in other.cells.iter_mut() {
+            c.fill = fills[0].1.fill.clone();
+        }
+    } else {
+        for (_, a) in &fills {
+            if let Some(c) = other.cells.iter_mut().find(|c| c.row == a.row && c.col == a.col) {
+                c.fill = a.fill.clone();
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod many_tables_tests {
+    use super::*;
+    use crate::ui::calendar::Calendar;
+
+    fn month_tables(app: &App) -> Vec<Table> {
+        let mut out = Vec::new();
+        for id in app.many_tables().unwrap_or_default() {
+            if let Some(ShapeKind::Table(t)) = app.doc().find_shape(id).map(|s| &s.kind) {
+                out.push(t.clone());
+            }
+        }
+        out
+    }
+
+    /// #5558: a year calendar selected, with the option on, takes a table
+    /// style, a border and separated borders in all twelve months at
+    /// once, each in one undo step; with the option off nothing is a
+    /// table target.
+    #[test]
+    fn a_calendar_takes_table_settings_in_every_month() {
+        let mut app = App::headless();
+        let cal = Calendar {
+            year: 2027,
+            month: 0,
+            ..Default::default()
+        };
+        app.insert_calendar(&cal).expect("a calendar");
+        assert!(app.many_tables().is_none(), "off at first");
+        assert!(app.table_target().is_none());
+        app.settings.table_style_many = true;
+        assert_eq!(app.many_tables().map(|v| v.len()), Some(12));
+        assert!(app.table_target().is_some());
+
+        let red = Stroke::new(tracedraw_core::Color::rgb8(255, 0, 0), 0.7);
+        app.table_apply_borders(Some(red.clone()));
+        assert!(month_tables(&app).iter().all(|t| t.border.as_ref() == Some(&red)));
+        app.table_set_spacing(Some([1.0, 1.5]));
+        assert!(month_tables(&app).iter().all(|t| t.spacing == Some([1.0, 1.5])));
+        app.engine.undo().expect("undo");
+        assert!(month_tables(&app).iter().all(|t| t.spacing.is_none()), "one step");
+
+        let tpl = &crate::table_templates::TEMPLATES[1];
+        app.table_apply_template(tpl);
+        let tables = month_tables(&app);
+        for t in &tables {
+            let mut want = t.clone();
+            (tpl.apply)(&mut want);
+            assert_eq!(t.cells.iter().map(|c| &c.fill).collect::<Vec<_>>(), want.cells.iter().map(|c| &c.fill).collect::<Vec<_>>());
+        }
+    }
+
+    /// The cells' own borders changed alike in every cell go to every
+    /// cell of a taller month; the text stays.
+    #[test]
+    fn a_change_in_every_cell_reaches_the_extra_row() {
+        let small = Table::new(tracedraw_core::geometry::Rect::new(0.0, 0.0, 70.0, 50.0), 5, 7, None);
+        let mut after = small.clone();
+        let edge = tracedraw_core::table::EdgeBorder::None;
+        let all = after.all_cells();
+        after.apply_borders(&all, BorderSet::All, edge);
+        let mut tall = Table::new(tracedraw_core::geometry::Rect::new(0.0, 0.0, 70.0, 60.0), 6, 7, None);
+        tall.cells[40].text = vec![tracedraw_core::TextSpan::new("31", "Arial", 9.0)];
+        copy_table_look(&small, &after, &mut tall);
+        let want = &after.cells[0].borders;
+        assert!(tall.cells.iter().all(|c| &c.borders == want));
+        assert_eq!(tall.cells[40].text[0].text, "31");
     }
 }

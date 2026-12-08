@@ -1738,6 +1738,13 @@ pub fn property_bar(app: &mut App, ui: &mut Ui) {
                 vsep(ui);
                 crate::ui::table_bar::table_bar(app, ui, false);
             }
+            // Several tables selected (a calendar's months) with the
+            // option on: the table fields change them all (#5558).
+            Tool::Pick | Tool::FreeformPick if app.many_tables().is_some() => {
+                object_properties(app, ui);
+                vsep(ui);
+                crate::ui::table_bar::table_bar(app, ui, false);
+            }
             Tool::Pick | Tool::FreeformPick
                 if shapes
                     .iter()

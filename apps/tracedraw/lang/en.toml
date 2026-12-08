@@ -13940,3 +13940,7 @@ options.shelf_folder_tip = "The folder the Shelf keeps its items in, for example
 options.shelf_folder_default = "The preferences folder"
 options.zoom_wheel_speed = "Zoom more when the wheel turns fast"
 options.zoom_wheel_speed_tip = "A quick spin of the mouse wheel zooms up to four times as far for each notch, so you get from the whole page to a detail at once; a slow turn still zooms one step a notch."
+options.watch_fonts = "Find fonts installed while TraceDraw is open"
+options.watch_fonts_tip = "When the window gets the focus back, the system's font folders are read again: fonts installed meanwhile show in the font lists, and fonts removed leave them, without a restart."
+options.table_style_many = "Table settings change every selected table"
+options.table_style_many_tip = "With several tables selected, such as the months of a calendar, the table bar and Table Styles change all of them at once: borders, line style and colour, rounded corners, separate borders and margins."

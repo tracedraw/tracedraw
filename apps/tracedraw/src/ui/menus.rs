@@ -6373,9 +6373,10 @@ fn table_menu(app: &mut App, ui: &mut Ui) {
     if item(ui, "menu.table.flow_pages", "", in_table) {
         app.table_flow_to_pages();
     }
+    let many = app.many_tables().is_some();
     sub(ui, "menu.table.templates", |ui| {
         for t in crate::table_templates::TEMPLATES {
-            if item(ui, t.key, "", in_table) {
+            if item(ui, t.key, "", in_table || many) {
                 app.table_apply_template(t);
             }
         }
