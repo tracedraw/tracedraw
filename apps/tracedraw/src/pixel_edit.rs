@@ -373,6 +373,20 @@ pub struct BrushOpts {
     /// The selection tools: new selections are feathered by this many
     /// pixels (#4393).
     pub sel_feather: f32,
+    /// What the brush's tip lays down (round, chalk, charcoal,
+    /// watercolour, airbrush).
+    pub tip: crate::pixel_brush::BrushTip,
+    /// Pen pressure changes the size, the opacity and the flow.
+    pub pressure_size: bool,
+    pub pressure_opacity: bool,
+    pub pressure_flow: bool,
+    /// The stabilizer's string, screen points (0 off).
+    pub stabilize: f32,
+    /// Painting in symmetry: how, the copies round the centre and the
+    /// centre as a share of the picture's width and height.
+    pub symmetry: crate::pixel_brush::Symmetry,
+    pub sym_count: u32,
+    pub sym_center: (f32, f32),
 }
 
 /// What the clone and heal brushes copy from.
@@ -476,6 +490,14 @@ impl Default for BrushOpts {
             clone_sample: CloneSample::Layer,
             clone_aligned: true,
             sel_feather: 0.0,
+            tip: crate::pixel_brush::BrushTip::Round,
+            pressure_size: false,
+            pressure_opacity: false,
+            pressure_flow: false,
+            stabilize: 0.0,
+            symmetry: crate::pixel_brush::Symmetry::Off,
+            sym_count: 6,
+            sym_center: (0.5, 0.5),
         }
     }
 }
@@ -1885,6 +1907,33 @@ pub struct Stroke {
     /// picture copied from when it is not the layer (#4394).
     xform: Option<CloneXform>,
     sample: Option<std::rc::Rc<RgbaImage>>,
+    /// The pen's pressure at the dab being made (1 with the mouse).
+    pressure: f32,
+    /// The stabilizer's string, and where the pointer itself last was.
+    rope: Option<crate::pixel_brush::Rope>,
+    raw: Option<(f32, f32)>,
+    /// Which way the stroke goes (a unit vector), for the streaks of the
+    /// charcoal tip.
+    dir: (f32, f32),
+    /// The tip's angle for the dab being made (symmetry turns it).
+    dab_angle: f32,
+    /// The airbrush: when it last sprayed while the pointer rested.
+    sprayed_at: Option<web_time::Instant>,
+}
+
+/// What a dab needs to work out each pixel, borrowed from the stroke so
+/// the rows of a big dab can be shared out on the cores.
+struct Shade<'a> {
+    tool: PixelTool,
+    opts: &'a BrushOpts,
+    base: &'a RgbaImage,
+    original: Option<&'a RgbaImage>,
+    origin: (i64, i64),
+    target: Option<Rgba<u8>>,
+    surface: Option<&'a crate::pixel_surface::SurfaceMap>,
+    xform: Option<CloneXform>,
+    sample: Option<&'a RgbaImage>,
+    offset: (f32, f32),
 }
 
 impl Stroke {
@@ -1906,6 +1955,12 @@ impl Stroke {
             surface: None,
             xform: None,
             sample: None,
+            pressure: 1.0,
+            rope: None,
+            raw: None,
+            dir: (1.0, 0.0),
+            dab_angle: opts.angle,
+            sprayed_at: None,
         }
     }
 
@@ -1917,15 +1972,19 @@ impl Stroke {
         self
     }
 
-    /// Where the source of pixel (x, y) lies.
-    fn source_point(&self, x: u32, y: u32) -> (f32, f32) {
-        match &self.xform {
-            Some(t) => {
-                let (sx, sy) = t.source(x as f32 + 0.5, y as f32 + 0.5);
-                (sx - 0.5, sy - 0.5)
-            }
-            None => (x as f32 + self.offset.0, y as f32 + self.offset.1),
+    /// The stabilizer: the brush trails the pointer, from `at`, on a
+    /// string `len` picture pixels long (nothing when 0).
+    pub fn with_stabilizer(mut self, at: (f32, f32), len: f32) -> Self {
+        if len > 0.0 {
+            self.rope = Some(crate::pixel_brush::Rope::new(at, len));
         }
+        self
+    }
+
+    /// Where the brush and the pointer are while the stabilizer holds
+    /// the brush back (for the string drawn between them).
+    pub fn rope(&self) -> Option<((f32, f32), (f32, f32))> {
+        Some((self.rope?.at, self.raw?))
     }
 
     /// The relief the brush and the stamp follow, when the option is on.
@@ -1950,57 +2009,141 @@ impl Stroke {
         (self.seed as f32 / u32::MAX as f32) * 2.0 - 1.0
     }
 
-    /// A dab at (x, y), strayed by the scatter.
+    /// A dab at (x, y), strayed by the scatter and repeated by the
+    /// symmetry.
     fn scattered_dab(&mut self, pi: &mut PixelImage, x: f32, y: f32) -> Option<Dirty> {
         let s = self.opts.scatter.max(0.0) * self.opts.size * 0.5;
-        if s > 0.0 {
+        let (x, y) = if s > 0.0 {
             let (jx, jy) = (self.jitter(), self.jitter());
-            self.dab(pi, x + jx * s, y + jy * s)
+            (x + jx * s, y + jy * s)
         } else {
-            self.dab(pi, x, y)
+            (x, y)
+        };
+        use crate::pixel_brush::Symmetry;
+        if self.opts.symmetry == Symmetry::Off || self.tool == PixelTool::Smudge {
+            self.dab_angle = self.opts.angle;
+            return self.dab(pi, x, y);
         }
+        let (w, h) = pi.img.dimensions();
+        let c = (
+            self.opts.sym_center.0 * w as f32,
+            self.opts.sym_center.1 * h as f32,
+        );
+        let mut changed: Option<Dirty> = None;
+        let pts = crate::pixel_brush::symmetry_points(
+            self.opts.symmetry,
+            self.opts.sym_count,
+            c,
+            x,
+            y,
+            self.opts.angle,
+        );
+        for (px, py, a) in pts {
+            self.dab_angle = a;
+            if let Some(b) = self.dab(pi, px, py) {
+                changed = Some(union(changed, b));
+            }
+        }
+        changed
     }
 
     /// The brush taken to (x, y): dabs along the way from the last
     /// point, the spacing apart (a quarter of the brush by default).
     pub fn to(&mut self, pi: &mut PixelImage, x: f32, y: f32) -> Option<Dirty> {
-        let step = (self.opts.size * self.opts.spacing.clamp(0.01, 5.0)).max(1.0);
-        let mut changed: Option<Dirty> = None;
-        match self.last {
-            None => {
-                changed = self.scattered_dab(pi, x, y);
-            }
-            Some((lx, ly)) => {
-                let d = ((x - lx).powi(2) + (y - ly).powi(2)).sqrt();
-                if d < step {
-                    return None;
-                }
-                let n = (d / step).floor() as usize;
-                for i in 1..=n {
-                    let t = i as f32 * step / d;
-                    let (px, py) = (lx + (x - lx) * t, ly + (y - ly) * t);
-                    if let Some(b) = self.scattered_dab(pi, px, py) {
-                        changed = Some(union(changed, b));
-                    }
-                }
-                let t = n as f32 * step / d;
-                self.last = Some((lx + (x - lx) * t, ly + (y - ly) * t));
-                if let Some(b) = changed {
-                    self.dirty = Some(union(self.dirty, b));
-                }
-                return changed;
-            }
-        }
-        self.last = Some((x, y));
+        self.to_with(pi, x, y, None)
+    }
+
+    /// The brush taken to (x, y) with the pen's pressure there (0 to 1,
+    /// `None` with the mouse), held back by the stabilizer when on.
+    pub fn to_with(
+        &mut self,
+        pi: &mut PixelImage,
+        x: f32,
+        y: f32,
+        pressure: Option<f32>,
+    ) -> Option<Dirty> {
+        let p = pressure.unwrap_or(1.0).clamp(0.0, 1.0);
+        self.raw = Some((x, y));
+        let (x, y) = match self.rope.as_mut() {
+            Some(r) => r.pull((x, y)),
+            None => (x, y),
+        };
+        let changed = self.walk(pi, x, y, p);
         if let Some(b) = changed {
             self.dirty = Some(union(self.dirty, b));
         }
         changed
     }
 
+    /// The stroke's end: with the stabilizer on, the brush is drawn the
+    /// rest of the way to where the pointer was let go.
+    pub fn finish(&mut self, pi: &mut PixelImage) -> Option<Dirty> {
+        let raw = self.raw?;
+        self.rope.take()?;
+        let p = self.pressure;
+        let changed = self.walk(pi, raw.0, raw.1, p);
+        if let Some(b) = changed {
+            self.dirty = Some(union(self.dirty, b));
+        }
+        changed
+    }
+
+    /// Dabs from the last point to (x, y), the pressure going from the
+    /// last one to `p` along the way.
+    fn walk(&mut self, pi: &mut PixelImage, x: f32, y: f32, p: f32) -> Option<Dirty> {
+        use crate::pixel_brush::{pressure_scale, BrushTip};
+        let p0 = self.pressure;
+        let size = self.opts.size * pressure_scale(self.opts.pressure_size, p.min(p0));
+        let step = (size * self.opts.spacing.clamp(0.01, 5.0)).max(1.0);
+        let Some((lx, ly)) = self.last else {
+            self.pressure = p;
+            self.last = Some((x, y));
+            self.sprayed_at = Some(web_time::Instant::now());
+            return self.scattered_dab(pi, x, y);
+        };
+        let d = ((x - lx).powi(2) + (y - ly).powi(2)).sqrt();
+        if d < step {
+            // The airbrush keeps spraying while the pointer rests.
+            let resting = self.opts.tip == BrushTip::Airbrush
+                && self.tool != PixelTool::Smudge
+                && self
+                    .sprayed_at
+                    .is_none_or(|t| t.elapsed() >= std::time::Duration::from_millis(30));
+            if resting {
+                self.pressure = p;
+                self.sprayed_at = Some(web_time::Instant::now());
+                return self.scattered_dab(pi, lx, ly);
+            }
+            return None;
+        }
+        self.dir = ((x - lx) / d, (y - ly) / d);
+        let n = (d / step).floor() as usize;
+        let mut changed: Option<Dirty> = None;
+        for i in 1..=n {
+            let t = i as f32 * step / d;
+            let (px, py) = (lx + (x - lx) * t, ly + (y - ly) * t);
+            self.pressure = p0 + (p - p0) * t;
+            if let Some(b) = self.scattered_dab(pi, px, py) {
+                changed = Some(union(changed, b));
+            }
+        }
+        let t = n as f32 * step / d;
+        self.last = Some((lx + (x - lx) * t, ly + (y - ly) * t));
+        self.sprayed_at = Some(web_time::Instant::now());
+        changed
+    }
+
     fn dab(&mut self, pi: &mut PixelImage, cx: f32, cy: f32) -> Option<Dirty> {
+        use crate::pixel_brush::{pressure_scale, BrushTip};
         let (w, h) = pi.img.dimensions();
-        let r = (self.opts.size / 2.0).max(0.5);
+        let p = self.pressure;
+        let size = if self.tool == PixelTool::Smudge {
+            self.opts.size
+        } else {
+            self.opts.size * pressure_scale(self.opts.pressure_size, p)
+        }
+        .max(1.0);
+        let r = (size / 2.0).max(0.5);
         let x0 = (cx - r).floor().max(0.0) as u32;
         let y0 = (cy - r).floor().max(0.0) as u32;
         let x1 = ((cx + r).ceil().max(0.0) as u32).min(w);
@@ -2031,44 +2174,145 @@ impl Stroke {
             let (tx, ty) = (cx.floor().max(0.0) as u32, cy.floor().max(0.0) as u32);
             self.target = self.base.get_pixel_checked(tx, ty).copied();
         }
-        let flow = self.opts.flow.clamp(0.01, 1.0);
-        let opacity = self.opts.opacity.clamp(0.0, 1.0);
+        let flow = (self.opts.flow * pressure_scale(self.opts.pressure_flow, p)).clamp(0.01, 1.0);
+        let opacity =
+            (self.opts.opacity * pressure_scale(self.opts.pressure_opacity, p)).clamp(0.0, 1.0);
         // The tip turned by its angle and flattened by its roundness.
-        let (sin, cos) = self.opts.angle.to_radians().sin_cos();
+        let (sin, cos) = self.dab_angle.to_radians().sin_cos();
         let round = self.opts.roundness.clamp(0.05, 1.0);
-        for y in y0..y1 {
-            for x in x0..x1 {
-                let (mut px, mut py) = (x as f32 + 0.5 - cx, y as f32 + 0.5 - cy);
-                if let Some(s) = &self.surface {
-                    // The dab seen through the relief: bent along the folds.
-                    let (ox, oy) =
-                        s.offset(x as f32 + 0.5, y as f32 + 0.5, self.opts.surface_depth);
-                    px += ox;
-                    py += oy;
+        let (tip, hardness, depth, dir) =
+            (self.opts.tip, self.opts.hardness, self.opts.surface_depth, self.dir);
+        let shade = Shade {
+            tool: self.tool,
+            opts: &self.opts,
+            base: &self.base,
+            original: self.original.as_deref(),
+            origin: self.origin,
+            target: self.target,
+            surface: self.surface.as_deref(),
+            xform: self.xform,
+            sample: self.sample.as_deref(),
+            offset: self.offset,
+        };
+        let sel = pi.sel.as_ref();
+        let cover = &mut self.cover;
+        if cover.len() != (w as usize) * (h as usize) {
+            return None;
+        }
+        // Each row on its own: a big dab's rows go to several cores.
+        crate::pixel_brush::par_dab_rows(
+            &mut pi.img,
+            cover,
+            w as usize,
+            x0 as usize,
+            x1 as usize,
+            y0 as usize,
+            y1 as usize,
+            |yy, row, cov| {
+                let y = yy as u32;
+                for (i, c) in cov.iter_mut().enumerate() {
+                    let x = x0 + i as u32;
+                    let (mut px, mut py) = (x as f32 + 0.5 - cx, y as f32 + 0.5 - cy);
+                    if let Some(s) = shade.surface {
+                        // The dab seen through the relief: bent along the folds.
+                        let (ox, oy) = s.offset(x as f32 + 0.5, y as f32 + 0.5, depth);
+                        px += ox;
+                        py += oy;
+                    }
+                    let d = if round < 1.0 {
+                        let u = px * cos + py * sin;
+                        let v = (py * cos - px * sin) / round;
+                        (u * u + v * v).sqrt()
+                    } else {
+                        (px * px + py * py).sqrt()
+                    };
+                    let mut wgt = if tip == BrushTip::Airbrush {
+                        crate::pixel_brush::airbrush_weight(d / r)
+                    } else {
+                        dab_weight(d, size, hardness)
+                    };
+                    if wgt <= 0.0 {
+                        continue;
+                    }
+                    wgt *= match sel {
+                        None => 1.0,
+                        Some(m) => m.get_pixel_checked(x, y).map_or(0.0, |v| v[0] as f32 / 255.0),
+                    };
+                    if !matches!(tip, BrushTip::Round | BrushTip::Airbrush) && wgt > 0.0 {
+                        wgt *= crate::pixel_brush::tip_factor(
+                            tip,
+                            x as f32 + 0.5,
+                            y as f32 + 0.5,
+                            d / r,
+                            dir,
+                            p,
+                        );
+                    }
+                    if wgt <= 0.0 {
+                        continue;
+                    }
+                    *c = (*c + (opacity - *c).max(0.0) * wgt * flow).min(opacity);
+                    let base = *shade.base.get_pixel(x, y);
+                    let out = shade.shade(&base, x, y, *c, local.as_ref());
+                    row[i * 4..i * 4 + 4].copy_from_slice(&out.0);
                 }
-                let d = if round < 1.0 {
-                    let u = px * cos + py * sin;
-                    let v = (py * cos - px * sin) / round;
-                    (u * u + v * v).sqrt()
-                } else {
-                    (px * px + py * py).sqrt()
-                };
+            },
+        );
+        Some(b)
+    }
+
+    /// Smudge: the colours carried from the last dab mixed into the
+    /// picture under the brush, and picked up again from it.
+    fn smudge(&mut self, pi: &mut PixelImage, cx: f32, cy: f32, b: Dirty) {
+        let side = self.opts.size.ceil().max(1.0) as i64;
+        let n = (side * side) as usize;
+        let strength = (self.opts.opacity * 0.9).clamp(0.0, 0.95);
+        let first = self.carried.len() != n;
+        if first {
+            self.carried = vec![[0.0; 4]; n];
+        }
+        let half = side as f32 / 2.0;
+        for y in b[1]..b[3] {
+            for x in b[0]..b[2] {
+                let lx = (x as f32 + 0.5 - cx + half).floor() as i64;
+                let ly = (y as f32 + 0.5 - cy + half).floor() as i64;
+                if lx < 0 || ly < 0 || lx >= side || ly >= side {
+                    continue;
+                }
+                let k = (ly * side + lx) as usize;
+                let d = ((x as f32 + 0.5 - cx).powi(2) + (y as f32 + 0.5 - cy).powi(2)).sqrt();
                 let wgt = dab_weight(d, self.opts.size, self.opts.hardness) * pi.sel_at(x, y);
-                if wgt <= 0.0 {
-                    continue;
-                }
-                let i = (y * w + x) as usize;
-                let Some(c) = self.cover.get_mut(i) else {
+                let cur = *pi.img.get_pixel(x, y);
+                let curf = [cur[0] as f32, cur[1] as f32, cur[2] as f32, cur[3] as f32];
+                let Some(car) = self.carried.get_mut(k) else {
                     continue;
                 };
-                *c = (*c + (opacity - *c).max(0.0) * wgt * flow).min(opacity);
-                let cov = *c;
-                let base = *self.base.get_pixel(x, y);
-                let out = self.shade(&base, x, y, cov, local.as_ref());
-                pi.img.put_pixel(x, y, out);
+                if first {
+                    *car = curf;
+                    continue;
+                }
+                if wgt > 0.0 {
+                    let t = strength * wgt;
+                    let out = [0, 1, 2, 3].map(|i| curf[i] + (car[i] - curf[i]) * t);
+                    pi.img
+                        .put_pixel(x, y, Rgba(out.map(|v| v.round().clamp(0.0, 255.0) as u8)));
+                    *car = [0, 1, 2, 3].map(|i| car[i] * strength + out[i] * (1.0 - strength));
+                }
             }
         }
-        Some(b)
+    }
+}
+
+impl Shade<'_> {
+    /// Where the source of pixel (x, y) lies.
+    fn source_point(&self, x: u32, y: u32) -> (f32, f32) {
+        match &self.xform {
+            Some(t) => {
+                let (sx, sy) = t.source(x as f32 + 0.5, y as f32 + 0.5);
+                (sx - 0.5, sy - 0.5)
+            }
+            None => (x as f32 + self.offset.0, y as f32 + self.offset.1),
+        }
     }
 
     /// The pixel the tool makes of `base` at (x, y) with coverage `t`.
@@ -2087,6 +2331,13 @@ impl Stroke {
                     s.shade(self.opts.color, x, y, self.opts.surface_light),
                     t,
                 ),
+                None if self.opts.tip == crate::pixel_brush::BrushTip::Watercolor && base[3] > 0 => {
+                    // Wet paint takes in some of the colour under it.
+                    let k = crate::pixel_brush::WATER_MIX;
+                    let c = self.opts.color;
+                    let ch = |i: usize| (c[i] as f32 * (1.0 - k) + base[i] as f32 * k).round() as u8;
+                    over(base, [ch(0), ch(1), ch(2), c[3]], t)
+                }
                 None => over(base, self.opts.color, t),
             },
             PixelTool::Eraser => Rgba([
@@ -2125,7 +2376,7 @@ impl Stroke {
                 let (fx, fy) = self.source_point(x, y);
                 let (sx, sy) = (fx.round() as i64, fy.round() as i64);
                 let here = lb.at(x as i64, y as i64);
-                let from = self.sample.as_deref().unwrap_or(&self.base);
+                let from = self.sample.as_deref().unwrap_or(self.base);
                 let there = blur_at(from, sx, sy, (self.opts.size * 0.25).max(1.0) as i64);
                 let ch = |i: usize| {
                     (src[i] as f32 - there[i] + here[i])
@@ -2226,7 +2477,7 @@ impl Stroke {
     }
 
     fn source(&self, x: u32, y: u32) -> Option<Rgba<u8>> {
-        let from = self.sample.as_deref().unwrap_or(&self.base);
+        let from = self.sample.as_deref().unwrap_or(self.base);
         let (sx, sy) = self.source_point(x, y);
         if self.xform.is_none_or(|t| t.angle % 360.0 == 0.0 && (t.scale - 1.0).abs() < 1e-4) {
             let (sx, sy) = (sx.round(), sy.round());
@@ -2238,46 +2489,6 @@ impl Stroke {
         sample_bilinear(from, sx, sy)
     }
 
-    /// Smudge: the colours carried from the last dab mixed into the
-    /// picture under the brush, and picked up again from it.
-    fn smudge(&mut self, pi: &mut PixelImage, cx: f32, cy: f32, b: Dirty) {
-        let side = self.opts.size.ceil().max(1.0) as i64;
-        let n = (side * side) as usize;
-        let strength = (self.opts.opacity * 0.9).clamp(0.0, 0.95);
-        let first = self.carried.len() != n;
-        if first {
-            self.carried = vec![[0.0; 4]; n];
-        }
-        let half = side as f32 / 2.0;
-        for y in b[1]..b[3] {
-            for x in b[0]..b[2] {
-                let lx = (x as f32 + 0.5 - cx + half).floor() as i64;
-                let ly = (y as f32 + 0.5 - cy + half).floor() as i64;
-                if lx < 0 || ly < 0 || lx >= side || ly >= side {
-                    continue;
-                }
-                let k = (ly * side + lx) as usize;
-                let d = ((x as f32 + 0.5 - cx).powi(2) + (y as f32 + 0.5 - cy).powi(2)).sqrt();
-                let wgt = dab_weight(d, self.opts.size, self.opts.hardness) * pi.sel_at(x, y);
-                let cur = *pi.img.get_pixel(x, y);
-                let curf = [cur[0] as f32, cur[1] as f32, cur[2] as f32, cur[3] as f32];
-                let Some(car) = self.carried.get_mut(k) else {
-                    continue;
-                };
-                if first {
-                    *car = curf;
-                    continue;
-                }
-                if wgt > 0.0 {
-                    let t = strength * wgt;
-                    let out = [0, 1, 2, 3].map(|i| curf[i] + (car[i] - curf[i]) * t);
-                    pi.img
-                        .put_pixel(x, y, Rgba(out.map(|v| v.round().clamp(0.0, 255.0) as u8)));
-                    *car = [0, 1, 2, 3].map(|i| car[i] * strength + out[i] * (1.0 - strength));
-                }
-            }
-        }
-    }
 }
 
 /// A box blur of a picture over a region and a margin around it.

@@ -136,6 +136,7 @@ pub mod status;
 pub mod straighten_dialog;
 pub mod stretch_zones_dialog;
 pub mod pixel_bar;
+pub mod pixel_brush_ui;
 pub mod pixel_canvas;
 pub mod pixel_layers;
 pub mod pixel_cmds;

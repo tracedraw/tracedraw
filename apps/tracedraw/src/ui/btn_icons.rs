@@ -530,7 +530,12 @@ fn exact(key: &str) -> Option<Src> {
         "pixel.light.add" | "pixel.light.remove" | "pixel.light.clear" | "pixel.light.fill" => {
             Src::B(B::Light)
         }
-        "pixel.opt.tip" => Src::Tool(Tool::BrushStrokes),
+        "pixel.opt.tip" | "pixel.opt.brushes" => Src::Tool(Tool::BrushStrokes),
+        "pixel.opt.pen" => Src::Tool(Tool::OutlinePen),
+        "pixel.opt.symmetry" => Src::Pic(Pic::MirrorH),
+        "pixel.preset.delete" => Src::Action(Action::Delete),
+        "pixel.preset.save" => Src::Action(Action::Save),
+        "pixel.sym.recenter" => Src::B(B::Target),
         "pixel.opt.surface" => Src::Fill(4),
         "pixel.warp.start" => Src::B(B::Play),
         "dialog.lab_auto_adjust" | "dialog.auto_balance_tone" => Src::B(B::Wand),

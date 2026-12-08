@@ -273,6 +273,8 @@ pub struct PixelEdit {
     /// A layer style setting is being dragged (its undo step is already
     /// remembered).
     pub style_drag: bool,
+    /// The Colour Range box, while it is open.
+    pub color_range: Option<crate::pixel_brush::ColorRange>,
 }
 
 /// The text layer the Text tool types into.
@@ -1287,6 +1289,7 @@ impl App {
             ask_px: Default::default(),
             stroke_at: Default::default(),
             style_drag: false,
+            color_range: None,
         }));
         // No selection handles over the pixels being edited.
         self.selection.clear();
@@ -1497,6 +1500,7 @@ impl App {
         }
         let Some((x, y)) = px else {
             if response.drag_stopped() {
+                end_stroke(pe);
                 pe.lights.end_stroke();
                 if let Some(d) = pe.move_drag.take() {
                     pe.apply_placement(Some(d.b));
@@ -1511,6 +1515,19 @@ impl App {
         let clicked = response.clicked_by(PointerButton::Primary);
         let (w, h) = pe.pi.img.dimensions();
         let inside = x >= 0.0 && y >= 0.0 && x < w as f32 && y < h as f32;
+        // The pen's pressure (none with the mouse).
+        let pressure = crate::pen::pressure(&response.ctx);
+        // While the Colour Range box is open a click picks a colour from
+        // what is seen: Shift adds it, Alt takes it away.
+        if pe.color_range.is_some() {
+            if clicked && inside {
+                let c = pe.pi.seen_at(x as u32, y as u32).map(|p| p.0);
+                if let (Some(c), Some(cr)) = (c, pe.color_range.as_mut()) {
+                    cr.pick(c, mods.shift, mods.alt);
+                }
+            }
+            return;
+        }
         let mode = select_mode(pe.opts.sel_mode, mods);
         let tool = pe.tool;
         // The Text tool: a click on a text layer types into it, a drag
@@ -1888,7 +1905,11 @@ impl App {
                 if pe.opts.surface && matches!(tool, PixelTool::Brush | PixelTool::Clone) {
                     s = s.with_surface(std::rc::Rc::new(pe.surface_map()));
                 }
-                let b = s.to(&mut pe.pi, x, y);
+                if !clicked {
+                    // The stabilizer's string, screen points to pixels.
+                    s = s.with_stabilizer((x, y), pe.opts.stabilize / screen_per_px.max(1e-6));
+                }
+                let b = s.to_with(&mut pe.pi, x, y, pressure);
                 pe.mark(b);
                 pe.stroke = Some(s);
                 if clicked {
@@ -1897,13 +1918,17 @@ impl App {
             } else if dragged {
                 let pe = &mut **pe;
                 let b = match pe.stroke.as_mut() {
-                    Some(s) => s.to(&mut pe.pi, x, y),
+                    Some(s) => s.to_with(&mut pe.pi, x, y, pressure),
                     None => None,
                 };
                 pe.mark(b);
+                // The airbrush keeps spraying while the pointer rests.
+                if pe.opts.tip == crate::pixel_brush::BrushTip::Airbrush && pe.stroke.is_some() {
+                    response.ctx.request_repaint();
+                }
             }
             if stopped {
-                pe.stroke = None;
+                end_stroke(pe);
             }
             return;
         }
@@ -2372,6 +2397,15 @@ pub fn close_pen(pe: &mut PixelEdit, mode: SelectMode) {
 }
 
 /// The end of a drag of a selection tool or the gradient.
+/// A brush stroke let go: the stabilizer's brush is drawn the rest of
+/// the way to the pointer first.
+fn end_stroke(pe: &mut PixelEdit) {
+    if let Some(mut s) = pe.stroke.take() {
+        let b = s.finish(&mut pe.pi);
+        pe.mark(b);
+    }
+}
+
 fn pixel_release(pe: &mut PixelEdit, mods: Modifiers) {
     let mode = select_mode(pe.opts.sel_mode, mods);
     let (w, h) = pe.pi.img.dimensions();
@@ -2844,6 +2878,23 @@ pub fn draw_mapped(
     // ring stands in for the pointer (none is shown over the picture),
     // with a dot at its centre; a brush too small to see on the screen
     // gets a small cross instead, so the place it paints shows.
+    if pe.tool.is_brush() && pe.tool != PixelTool::Smudge {
+        // The lines the symmetry mirrors across, dashed.
+        let (fw, fh) = (pe.pi.img.width() as f32, pe.pi.img.height() as f32);
+        let c = (pe.opts.sym_center.0 * fw, pe.opts.sym_center.1 * fh);
+        let guides =
+            crate::pixel_brush::symmetry_guides(pe.opts.symmetry, pe.opts.sym_count, c, fw, fh);
+        let st = egui::Stroke::new(1.0, egui::Color32::from_rgb(0x1E, 0x7C, 0xE8));
+        for [a, b] in guides {
+            painter.extend(egui::Shape::dashed_line(&[to_screen(a), to_screen(b)], st, 6.0, 4.0));
+        }
+        // The stabilizer's string from the brush to the pointer.
+        if let Some((a, b)) = pe.stroke.as_ref().and_then(|s| s.rope()) {
+            let st = egui::Stroke::new(1.0, egui::Color32::from_rgb(0xE8, 0x3A, 0x1E));
+            painter.line_segment([to_screen(a), to_screen(b)], st);
+            painter.circle_filled(to_screen(a), 2.5, st.color);
+        }
+    }
     if pe.tool.shows_brush_ring() {
         if let Some((x, y)) = pointer {
             let r = pe.opts.size / 2.0;

@@ -517,6 +517,67 @@ each stroke starts again at the source). **New layer for cloning** adds
 a clear layer and copies from all layers onto it, keeping the picture
 beneath as it is.
 
+## Brushes: tips, pen, symmetry and saved brushes
+
+The brush tools' property bar has, after the Tip menu:
+
+- **Brushes**: brushes that come with the program (Soft round, Hard round,
+  Ink pen, Pencil, Chalk, Charcoal, Watercolor, Airbrush), the brushes
+  saved by name (each with a Delete button) and a name box with
+  **Save brush**, which keeps the tip, size, hardness, opacity, flow,
+  spacing, scatter, angle, roundness, pen settings and stabilizer in the
+  settings. Picking a brush keeps the colour.
+- **Tip kind**: Round (as before); Chalk (the paper's grain shows
+  through, filled more the harder the pen presses; the grain is fixed to
+  the picture, so a second pass fills the same hollows); Charcoal
+  (coarse, streaked along the stroke, ragged edge); Watercolor
+  (see-through paint that takes in 30 % of the colour under it, darker
+  at the rim); Airbrush (a soft falloff that ignores the hardness and
+  keeps spraying every 30 ms while the pointer rests with the button
+  down).
+- **Pen**: pen pressure (from a graphics tablet; see `pen-pressure.md`)
+  can change the size, the opacity and the flow, each from 5 % at the
+  lightest touch to 100 %; the mouse paints at 100 %. The pressure is
+  spread between the dabs of a move. **Stabilizer** (0 to 100 screen
+  points): the brush hangs on a string that long behind the pointer and
+  moves only when the string is pulled tight; a red line shows the
+  string while painting, and on release the brush is drawn the rest of
+  the way to the pointer.
+- **Symmetry**: Off, Mirror left and right, Mirror top and bottom,
+  Mirror both ways, Radial (Copies 2 to 32 round the centre) and
+  Kaleidoscope (each radial copy mirrored too). The centre is set as a
+  share of the picture's width and height (middle by default). Each dab
+  is repeated at the mirrored places with the tip's angle mirrored or
+  turned; dabs share the stroke's coverage, so copies that overlap never
+  pass the opacity. Dashed blue lines show the mirror lines or spokes.
+  Smudge paints without symmetry.
+
+Big dabs (24 000 pixels or more) are worked out in bands of rows on the
+computer's cores; the result is the same pixel for pixel as on one core
+(one core in the browser).
+
+## Colour Range
+
+Selection > Color Range opens a box starting with the brush colour: a
+click on the picture picks the colour seen there (Shift+click adds a
+colour, Alt+click takes away the picked colour nearest the one
+clicked). **Range** (0 to 200) is how far round the colours the
+selection reaches: full up to half of it, fading to nothing at it (0:
+only those exact colours). See-through pixels are left out. New, Add or
+Subtract joins it to the selection there was. The selection shows as
+it will be while the box is open; OK keeps it as one undo step, Cancel
+or Esc puts the selection before back.
+
+## Lens correction
+
+Image > Lens Correction opens Effects > Camera > Lens Correction in the
+Effects panel. Besides Distortion, Fringe (red and cyan), Corner light
+and Scale it has Blue fringe (blue and yellow), Vertical and Horizontal
+(leaning lines: the top or bottom, the left or right side taken from a
+narrower or wider part of the photo), Angle (-45 to 45 degrees, to
+straighten) and Edge (repeat the edge pixels, or leave the corners
+clear). With every setting at its default the picture stays as it is.
+
 ## Checks
 
 - Given a picture, when a page point is mapped to pixels and back, then

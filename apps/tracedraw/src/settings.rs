@@ -1436,6 +1436,9 @@ pub struct Settings {
     /// drawing's file too (#4112), off by default: the file grows.
     #[serde(default)]
     pub pixel_save_layers: bool,
+    /// The brushes saved in the image editing mode (name and settings).
+    #[serde(default)]
+    pub pixel_brushes: Vec<crate::pixel_brush::BrushPreset>,
     /// The font lists' fonts used last, newest first.
     #[serde(default)]
     pub recent_fonts: Vec<String>,
@@ -3649,6 +3652,7 @@ impl Default for Settings {
             pixel_hints_added: false,
             pixel_keep_layers: true,
             pixel_save_layers: false,
+            pixel_brushes: Vec::new(),
             recent_fonts: Vec::new(),
             font_filter_open: false,
             font_english_names: true,

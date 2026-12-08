@@ -243,6 +243,7 @@ mod pick_drag_tests;
 mod picture_mosaic;
 mod picture_plates;
 mod pixel_adjust;
+mod pixel_brush;
 mod pixel_edit;
 mod pixel_edit_app;
 mod pixel_keep;

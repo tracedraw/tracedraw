@@ -6,6 +6,7 @@ full, row-by-row status.
 
 ## Unreleased
 
+- Image editing mode: brushes follow the pen's pressure (size, opacity and flow, each on its own) and have a stabilizer that keeps lines smooth; brushes paint in symmetry (mirrored left and right, top and bottom, both, radial or kaleidoscope, with guide lines); new tip kinds Chalk, Charcoal, Watercolor and Airbrush, with ready brushes and brushes saved by name; Selection > Color Range picks colours from the picture with a live preview; Lens Correction gains Blue fringe, Vertical, Horizontal, Angle and Edge and opens from the Image menu; big brushes use every core of the computer.
 - Join Curves: joining thousands of open curves with a gap tolerance takes a moment instead of minutes; the pairs of ends within the gap are found once, not searched again after every joint (#5647).
 - Join Curves: a closed curve selected along with the open ones is left as the object it is; it became part of the joined curve, or the curve that took the others in (#5648).
 - Close Curve: on open curves combined into one object, every open curve closes (with nodes chosen, the curves those nodes are on); only the first one closed, and the button was off when one of the curves was closed already (#5649).

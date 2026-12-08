@@ -403,6 +403,7 @@ fn selection_menu(app: &mut App, ui: &mut Ui) {
         cmd(app, ui, PixelCmd::Midtones);
         cmd(app, ui, PixelCmd::Highlights);
     });
+    cmd(app, ui, PixelCmd::ColorRange);
     cmd(app, ui, PixelCmd::QuickMask);
     cmd(app, ui, PixelCmd::SaveSelection);
 }
@@ -583,6 +584,7 @@ fn image_menu(app: &mut App, ui: &mut Ui) {
     cmd(app, ui, PixelCmd::SmartResize);
     sep(ui);
     cmd(app, ui, PixelCmd::RedEye);
+    cmd(app, ui, PixelCmd::LensCorrection);
     cmd(app, ui, PixelCmd::Histogram);
 }
 
@@ -992,7 +994,9 @@ pub fn property_bar(app: &mut App, ui: &mut Ui) {
         );
         ui.label(egui::RichText::new(tr(pe.tool.key())).strong());
         ui.separator();
-        crate::ui::pixel_bar::tool_options(ui, pe);
+        if crate::ui::pixel_bar::tool_options(ui, pe, &mut app.settings.pixel_brushes) {
+            app.settings.save();
+        }
     });
 }
 
