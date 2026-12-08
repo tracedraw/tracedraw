@@ -311,6 +311,9 @@ pub enum Item {
     /// A placeable Windows metafile file's bytes and its size in
     /// millimetres (`CF_METAFILEPICT`).
     OldMetafile(Vec<u8>, f64, f64),
+    /// A device-independent bitmap: a `BITMAPINFOHEADER` and its pixels
+    /// (`CF_DIB`), for the programs that paste pictures only (#5552).
+    Dib(Vec<u8>),
 }
 
 /// A movable memory block holding `bytes`, as `SetClipboardData` takes.
@@ -366,6 +369,7 @@ pub fn write(items: Vec<Item>) -> bool {
                 ok
             }
             Item::Metafile(bytes) => set_metafile(&bytes),
+            Item::Dib(bytes) => set_global(CF_DIB, &bytes),
             // A help beside the enhanced metafile: without it the copy
             // still holds everything.
             Item::OldMetafile(bytes, w, h) => {

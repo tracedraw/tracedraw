@@ -799,6 +799,36 @@ fn copy_picture_dpi(width_mm: f64, height_mm: f64) -> f64 {
     DPI.min(MOST_PX * 25.4 / side).max(1.0)
 }
 
+/// `img` as a device-independent bitmap (`CF_DIB`): a 40-byte
+/// `BITMAPINFOHEADER`, then its rows bottom up, 32 bits a pixel (blue,
+/// green, red, unused), the see-through parts on white, as programs that
+/// paste such bitmaps draw them opaque (#5552).
+#[cfg_attr(not(windows), allow(dead_code))]
+fn dib_on_white(img: &image::RgbaImage) -> Vec<u8> {
+    let (w, h) = img.dimensions();
+    let mut out = Vec::with_capacity(40 + (w as usize) * (h as usize) * 4);
+    out.extend_from_slice(&40u32.to_le_bytes());
+    out.extend_from_slice(&(w as i32).to_le_bytes());
+    out.extend_from_slice(&(h as i32).to_le_bytes());
+    out.extend_from_slice(&1u16.to_le_bytes()); // planes
+    out.extend_from_slice(&32u16.to_le_bytes()); // bits a pixel
+    out.extend_from_slice(&0u32.to_le_bytes()); // BI_RGB
+    out.extend_from_slice(&(w * h * 4).to_le_bytes());
+    out.extend_from_slice(&3780i32.to_le_bytes()); // 96 dpi in pixels a metre
+    out.extend_from_slice(&3780i32.to_le_bytes());
+    out.extend_from_slice(&0u32.to_le_bytes());
+    out.extend_from_slice(&0u32.to_le_bytes());
+    for y in (0..h).rev() {
+        for x in 0..w {
+            let p = img.get_pixel(x, y).0;
+            let a = u32::from(p[3]);
+            let on_white = |c: u8| ((u32::from(c) * a + 255 * (255 - a) + 127) / 255) as u8;
+            out.extend_from_slice(&[on_white(p[2]), on_white(p[1]), on_white(p[0]), 255]);
+        }
+    }
+    out
+}
+
 /// Put text on the system clipboard (best effort); whether it went there.
 #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
 pub fn write_text(text: &str) -> bool {
@@ -1028,9 +1058,10 @@ impl App {
     }
 
     /// Windows (#1539): the copy as an enhanced metafile, a PDF and SVG,
-    /// all at once: CorelDRAW and office programs paste the metafile (or
-    /// the PDF) as objects, with their colours, outlines and text. The
-    /// metafile and the PDF are the size of the selection. The SVG text
+    /// then a picture (#5552), all at once: CorelDRAW and office programs
+    /// paste the metafile (or the PDF) as objects, with their colours,
+    /// outlines and text. The metafile and the PDF are the size of the
+    /// selection. The SVG text
     /// goes too only when there is no metafile ([`svg_text_beside`]).
     #[cfg(windows)]
     fn offer_copy(&self, svg: &str) -> bool {
@@ -1056,6 +1087,18 @@ impl App {
                 "Portable Document Format",
                 tracedraw_io::pdf::document_to_pdf(&alone),
             ));
+            // A picture too, PNG and a bitmap, after the vector formats
+            // (programs take the first they read): the programs that
+            // paste pictures only found nothing to paste (#5552).
+            if let Some(page) = alone.pages.first() {
+                let dpi = copy_picture_dpi(page.size.width, page.size.height);
+                if let Some((png, _, _)) = crate::ops2::render_alone_png(&alone, dpi, true, true) {
+                    if let Ok(img) = image::load_from_memory(&png) {
+                        items.push(Item::Dib(dib_on_white(&img.to_rgba8())));
+                    }
+                    items.push(Item::Named("PNG", png));
+                }
+            }
         }
         if svg_text_beside(picture) {
             items.push(Item::Text(svg.to_string()));
@@ -3991,5 +4034,39 @@ mod corel_tests {
             (b.width() - 30.0).abs() < 0.1 && (b.height() - 20.0).abs() < 0.1,
             "{b:?}"
         );
+    }
+}
+
+#[cfg(test)]
+mod dib_tests {
+    use super::*;
+
+    /// #5552: the bitmap put beside the vector formats on the Windows
+    /// clipboard reads as the picture: rows the right way up, colours in
+    /// place, the see-through parts white.
+    #[test]
+    fn the_copied_bitmap_reads_as_the_picture() {
+        let mut img = image::RgbaImage::from_pixel(3, 2, image::Rgba([0, 0, 0, 0]));
+        img.put_pixel(0, 0, image::Rgba([255, 0, 0, 255]));
+        img.put_pixel(2, 1, image::Rgba([0, 0, 255, 255]));
+        img.put_pixel(1, 0, image::Rgba([0, 0, 0, 128]));
+        let dib = dib_on_white(&img);
+        assert_eq!(dib.len(), 40 + 3 * 2 * 4);
+        // As a BMP file: the 14-byte file header, then the DIB.
+        let mut bmp = Vec::new();
+        bmp.extend_from_slice(b"BM");
+        bmp.extend_from_slice(&((14 + dib.len()) as u32).to_le_bytes());
+        bmp.extend_from_slice(&[0; 4]);
+        bmp.extend_from_slice(&(14u32 + 40).to_le_bytes());
+        bmp.extend_from_slice(&dib);
+        let back = image::load_from_memory_with_format(&bmp, image::ImageFormat::Bmp)
+            .expect("a bitmap")
+            .to_rgb8();
+        assert_eq!(back.dimensions(), (3, 2));
+        assert_eq!(back.get_pixel(0, 0).0, [255, 0, 0]);
+        assert_eq!(back.get_pixel(2, 1).0, [0, 0, 255]);
+        assert_eq!(back.get_pixel(2, 0).0, [255, 255, 255]);
+        let half = back.get_pixel(1, 0).0;
+        assert!(half.iter().all(|v| (126..=128).contains(v)), "{half:?}");
     }
 }
