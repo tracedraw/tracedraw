@@ -10,6 +10,7 @@ full, row-by-row status.
 - Picture Captions: a picture named after its file shows the name without the file's extension ("Shirt front", not "Shirt front.jpg") (#2180).
 - Print, several pages per sheet: the grid goes up to 99 columns and 99 rows, as the fields allow, so small labels fill a large sheet with more than 108 copies (3/4 inch labels on a tabloid sheet: 308), with Repeat the pages to fill the sheet too (#4806).
 - Text (Options > Text, off at first): a text inside an envelope, a perspective or a distortion shows straight on its lines while the Text tool edits it, and the warp comes back when editing ends (#3010).
+- .cdr: range kerning, all capitals, small capitals and titling capitals now open as they were made, and are saved back to .cdr (#5578).
 - Import (Options > Global > Warnings, off at first): opening or importing a Duotone Photoshop file says on the status line that it came in as its grey picture and that its inks are not read (#3025).
 - Shelf (Options > File Locations, the preferences folder at first): the Shelf can keep its items in a folder of choice, on another disk or shared with other computers; a Shelf already there is used, otherwise the items move there (#1987).
 - Zoom (Options > Tools > Zoom/Pan, off at first): a mouse wheel turned fast zooms up to four steps a notch, from the whole page to a detail at once; a slow turn still zooms one step (#1648).

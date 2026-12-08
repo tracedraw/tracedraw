@@ -978,6 +978,45 @@ fn runs_lines_and_alignment_round_trip() {
     }
 }
 
+/// #5578: range kerning, all capitals and the small capitals feature
+/// read back the same from version 16 on (letters kerned by a fifth of
+/// the space, the width the files give it in).
+#[test]
+fn range_kerning_and_capitals_round_trip() {
+    let mut doc = doc_with(Vec::new());
+    let mut ids = doc.ids().clone();
+    let mut tight = TextSpan::new("tight ", "Arial", 20.0);
+    tight.tracking_pct = -20.0 * crate::parse::SPACE_EM;
+    let mut caps = TextSpan::new("caps ", "Arial", 20.0);
+    caps.all_caps = true;
+    caps.tracking_pct = 30.0 * crate::parse::SPACE_EM;
+    let mut small = TextSpan::new("small", "Arial", 20.0);
+    small.set_feature("smcp", Some(true));
+    doc.pages[0].layers[0].shapes =
+        vec![text_shape(&mut ids, vec![tight, caps, small], TextAlign::Left)];
+    doc.set_ids(ids);
+    for v in versions().into_iter().filter(|v| *v >= 16) {
+        let (back, rep) =
+            crate::open_bytes(&document_to_cdr_version(&doc, v), "back").expect("reads back");
+        let read = &back.pages[0].layers[0].shapes;
+        let ShapeKind::Text { spans, .. } = &read[0].kind else {
+            panic!("{v}: {:?} {:?}", read[0].kind, rep.warnings);
+        };
+        let of = |t: &str| {
+            spans
+                .iter()
+                .find(|s| s.text.starts_with(t))
+                .unwrap_or_else(|| panic!("{v}: {t} in {spans:?}"))
+        };
+        assert!((of("tight").tracking_pct / crate::parse::SPACE_EM + 20.0).abs() < 0.2, "{v}: {spans:?}");
+        assert!(!of("tight").all_caps, "{v}");
+        let c = of("caps");
+        assert!(c.all_caps && (c.tracking_pct / crate::parse::SPACE_EM - 30.0).abs() < 0.2, "{v}: {c:?}");
+        let s = of("small");
+        assert!(s.feature_on("smcp") && !s.all_caps && s.tracking_pct == 0.0, "{v}: {s:?}");
+    }
+}
+
 /// A line break inside a paragraph (Shift+Enter, U+2028) reads back as
 /// a line break from version 12: it came back as a paragraph break, so
 /// the line after it took the first-line indent, the space before and a

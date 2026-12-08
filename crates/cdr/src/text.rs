@@ -298,6 +298,16 @@ pub(crate) struct RunStyle {
     /// Version 16+ style strings: superscript or subscript (`script` 1
     /// and 2, #5579).
     pub position: Option<tracedraw_core::TextPosition>,
+    /// Version 16+ style strings: the letters' case (`effect` 1 small
+    /// capitals, 2 all capitals, 0 as typed; #5578).
+    pub caps: Option<u8>,
+    /// Version 16+ style strings: the capitals OpenType features the
+    /// character section turns on (`smcp`, `c2sc`, `titl`... "1" on);
+    /// `Some` once one of them is named, also when none is on (#5578).
+    pub caps_features: Option<Vec<&'static str>>,
+    /// Version 16+ character records: the letter's range kerning, as a
+    /// fraction of the width of the space character (#5578).
+    pub range_kern: Option<f64>,
     /// Versions 7 to 15: a character's own placement, as (angle in
     /// degrees counter-clockwise, horizontal shift and vertical shift in
     /// percent of the font size, up positive).
@@ -506,6 +516,12 @@ impl RunStyle {
             underline: self.underline.or(base.underline),
             strikethrough: self.strikethrough.or(base.strikethrough),
             position: self.position.or(base.position),
+            caps: self.caps.or(base.caps),
+            caps_features: self
+                .caps_features
+                .clone()
+                .or_else(|| base.caps_features.clone()),
+            range_kern: self.range_kern.or(base.range_kern),
             char_shift: self.char_shift.or(base.char_shift),
             // A style naming its own font sets it for every script; one
             // that only changes the size or the face keeps the base's
@@ -1917,12 +1933,15 @@ fn read_txsm_16(d: &[u8], v: u16, charset: u8, warn: &mut dyn FnMut(String)) -> 
         }
         let mut overrides = Vec::with_capacity(nc);
         let mut wide = Vec::with_capacity(nc);
+        let mut kerns = Vec::with_capacity(nc);
         for _ in 0..nc {
             let flags = r.u16()?;
-            let idx = r.u8()? >> 1;
+            let third = r.u8()?;
+            let idx = third >> 1;
             r.skip(5);
             overrides.push(idx as usize);
             wide.push(flags & 1 != 0);
+            kerns.push(range_kern(flags, third));
         }
         let nbytes = r.u32()? as usize;
         let text = d.get(r.pos..r.pos.checked_add(nbytes)?)?;
@@ -1969,11 +1988,15 @@ fn read_txsm_16(d: &[u8], v: u16, charset: u8, warn: &mut dyn FnMut(String)) -> 
         let mut i = 0usize;
         for ch in text.chars() {
             let idx = overrides.get(i).copied().unwrap_or(usize::MAX);
+            let kern = kerns.get(i).copied().unwrap_or(0.0);
             i += ch.len_utf16();
             let mut style = match records.get(idx) {
                 Some(s) => s.over(&default),
                 None => default.clone(),
             };
+            if kern != 0.0 {
+                style.range_kern = Some(kern);
+            }
             // Letters of a run in an East Asian language take the size
             // of the style's East Asian font, also the Latin letters and
             // digits among them: a version 22 file's Chinese captions hold
@@ -2019,6 +2042,34 @@ fn read_txsm_16(d: &[u8], v: u16, charset: u8, warn: &mut dyn FnMut(String)) -> 
         ));
     }
     Some(out)
+}
+
+/// A version 16+ character record's range kerning, as a fraction of the
+/// width of the space character: a signed number of 17 bits, its low 16
+/// in the record's first word and its sign in bit 0 of its third byte
+/// (whose other bits number the letter's style record), with bit 0 of the
+/// word the wide-letter flag. 640 is the whole space: a version 27 file's
+/// lines kerned by -20 % and +30 % hold -128 and 192 (#5578; the widths
+/// of the lines in the reporter's screenshot agree with the width of the
+/// space, not the em).
+pub(crate) fn range_kern(word: u16, third: u8) -> f64 {
+    let raw = (u32::from(word) & 0xfffe) | (u32::from(third & 1) << 16);
+    let signed = if raw & 0x1_0000 != 0 {
+        raw as i64 - 0x2_0000
+    } else {
+        raw as i64
+    };
+    signed as f64 / 640.0
+}
+
+/// The 17 bits of a range kerning of `share` of the space (see
+/// [`range_kern`]), bit 0 clear: what a character record holds.
+pub(crate) fn range_kern_raw(share: f64) -> u32 {
+    if !share.is_finite() {
+        return 0;
+    }
+    let n = (share * 640.0 / 2.0).round().clamp(-32768.0, 32767.0) as i32 * 2;
+    (n as u32) & 0x1_fffe
 }
 
 /// How many line breaks a text's spans start with.
@@ -2311,6 +2362,13 @@ fn style_size_pt(n: f64) -> Option<f64> {
     Some(if n > 1000.0 { n * PT_PER_UNIT } else { n })
 }
 
+/// The OpenType features of capitals a version 16+ style string's
+/// character section names by their tags, "1" on and "0" off (a version
+/// 27 file sets small capitals with `smcp`, small capitals from capitals
+/// with `c2sc` and titling capitals with `titl`, #5578; the others are
+/// assumed to follow the same pattern).
+pub(crate) const CAPS_FEATURES: [&str; 6] = ["smcp", "c2sc", "pcap", "c2pc", "unic", "titl"];
+
 /// Apply one (key, value) pair of a style string to `s`, matching keys
 /// loosely so both the JSON and the `key:value;` spellings work.
 fn apply_style_key(s: &mut RunStyle, key: &str, value: &Json) {
@@ -2329,6 +2387,23 @@ fn apply_style_key(s: &mut RunStyle, key: &str, value: &Json) {
             } else {
                 s.strikethrough = Some(style);
             }
+        }
+        return;
+    }
+    if k == "effect" {
+        if let Some(n) = value.num() {
+            s.caps = Some(match n as i64 {
+                1 => 1,
+                2 => 2,
+                _ => 0,
+            });
+        }
+        return;
+    }
+    if let Some(tag) = CAPS_FEATURES.iter().find(|t| **t == k) {
+        let list = s.caps_features.get_or_insert_with(Vec::new);
+        if value.num().is_some_and(|n| n != 0.0) && !list.contains(tag) {
+            list.push(tag);
         }
         return;
     }
@@ -3876,6 +3951,41 @@ mod tests {
         assert_eq!(latin(r#""script":"2""#).position, Some(P::Subscript));
         assert_eq!(latin(r#""script":"0""#).position, Some(P::Normal));
         assert_eq!(latin(r#""size":"1""#).position, None);
+    }
+
+    /// #5578: a version 27 file's lines kerned by -20 % and +30 % of
+    /// the space, set in all capitals, small capitals, small capitals
+    /// from capitals and titling capitals.
+    #[test]
+    fn range_kerning_and_capitals_come_from_the_records_and_styles() {
+        // The first word and the third byte of the records.
+        assert!((range_kern(0xff80, 0x01) + 0.2).abs() < 1e-12);
+        assert!((range_kern(0xff80, 0x03) + 0.2).abs() < 1e-12);
+        assert!((range_kern(0x00c0, 0x02) - 0.3).abs() < 1e-12);
+        // The wide flag and the record number are no kerning.
+        assert_eq!(range_kern(0x0001, 0x04), 0.0);
+        for share in [-0.2, 0.3, 0.0, -1.0, 2.5] {
+            let raw = range_kern_raw(share);
+            assert_eq!(raw & 1, 0);
+            let back = range_kern(raw as u16, (raw >> 16) as u8);
+            assert!((back - share).abs() < 1.0 / 320.0, "{share} {back}");
+        }
+        let character = |inner: &str| {
+            parse_style_string(&format!(
+                r#"{{"character":{{{inner}"latin":{{"effect":"0","font":"Arial"}}}}}}"#
+            ))
+        };
+        let plain = character("");
+        assert_eq!((plain.caps, plain.caps_features.clone()), (Some(0), None));
+        let all = parse_style_string(r#"{"character":{"latin":{"effect":"2"}}}"#);
+        assert_eq!(all.caps, Some(2));
+        let small = character(r#""smcp":"1","titl":"0","#);
+        assert_eq!(small.caps_features, Some(vec!["smcp"]));
+        let from_caps = character(r#""c2sc":"1","#);
+        assert_eq!(from_caps.caps_features, Some(vec!["c2sc"]));
+        // A record naming none keeps the paragraph's.
+        let over = RunStyle::default().over(&small);
+        assert_eq!(over.caps_features, Some(vec!["smcp"]));
     }
 
     #[test]

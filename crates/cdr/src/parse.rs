@@ -340,6 +340,10 @@ fn name_weight(span: &mut TextSpan, weight: Option<u16>) {
     span.bold = false;
 }
 const DEFAULT_SIZE_PT: f64 = 24.0;
+/// The width of the space of the common sans faces (Arial and its
+/// metric twins: 569 of 2048 units), as a share of the em: the range
+/// kerning of a version 16+ file is a fraction of it (#5578).
+pub(crate) const SPACE_EM: f64 = 569.0 / 2048.0;
 
 /// Object types stored in the `loda` header.
 pub(crate) const OBJ_RECT: u32 = 0x01;
@@ -2817,6 +2821,23 @@ impl<'a> Ctx<'a> {
         if let Some(p) = style.position {
             span.position = p;
         }
+        // The letters' case and capitals features (#5578): all capitals
+        // are drawn so; small capitals and the others go to the font's
+        // OpenType forms.
+        if style.caps == Some(2) {
+            span.all_caps = true;
+        }
+        if let Some(tags) = &style.caps_features {
+            for tag in tags {
+                span.set_feature(tag, Some(true));
+            }
+        }
+        // Range kerning (#5578), kept as a fraction of the space, the
+        // span's as a share of the em: the space of the common sans faces
+        // is 0.278 em wide.
+        if let Some(k) = style.range_kern.filter(|k| k.is_finite()) {
+            span.tracking_pct = (k * SPACE_EM * 100.0).clamp(-100.0, 1000.0);
+        }
         if let Some(c) = style.char_shift {
             span.angle_deg = c.angle_deg;
             span.offset_x_pct = c.x_pct;
@@ -3091,7 +3112,10 @@ impl<'a> Ctx<'a> {
                                 && last.angle_deg == span.angle_deg
                                 && last.offset_x_pct == span.offset_x_pct
                                 && last.baseline_shift_pt == span.baseline_shift_pt
-                                && last.position == span.position =>
+                                && last.position == span.position
+                                && last.all_caps == span.all_caps
+                                && last.features == span.features
+                                && last.tracking_pct == span.tracking_pct =>
                         {
                             last.text.push_str(&span.text)
                         }

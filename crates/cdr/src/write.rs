@@ -4000,6 +4000,16 @@ fn weight_member(sp: &TextSpan) -> u32 {
     1 << (2 * (span_weight(sp) / 100 - 1))
 }
 
+/// The capitals features a run turns on, as members of its character
+/// style ("1" as files hold them, #5578), each with its comma.
+fn caps_features_json(sp: &TextSpan) -> String {
+    crate::text::CAPS_FEATURES
+        .iter()
+        .filter(|t| sp.feature_on(t))
+        .map(|t| format!(r#""{t}":"1","#))
+        .collect()
+}
+
 /// The style string of a run with a look of its own (versions 16+):
 /// its colour and its font, size, weight, slant and lines for the three
 /// scripts, with the members the paragraph's default style holds besides
@@ -4012,8 +4022,9 @@ fn run_style_json(v: Ver, sp: &TextSpan, fill: Option<&Fill>, tech: &fonts::Face
         None => String::new(),
     };
     format!(
-        r#"{{"character":{{{}"angle":"0","outline":{},"RTL":{},"latin":{},"h_shift":"0","v_shift":"0","farEast":{}}}}}"#,
+        r#"{{"character":{{{}{}"angle":"0","outline":{},"RTL":{},"latin":{},"h_shift":"0","v_shift":"0","farEast":{}}}}}"#,
         fill,
+        caps_features_json(sp),
         character_outline_json(v, sp.outline.as_ref()),
         font_json(v, Some(sp), 178, tech),
         font_json(v, Some(sp), 0, tech),
@@ -4085,8 +4096,9 @@ fn character_json(v: Ver, sp: &TextSpan, fill: Option<&Fill>, tech: &fonts::Face
         Some(c) => format!("{},", fill_json(&colour_spec(c))),
         None => String::new(),
     };
+    let features = caps_features_json(sp);
     format!(
-        r#""character":{{{fill}"latin":{},"RTL":{},"farEast":{}}}"#,
+        r#""character":{{{fill}{features}"latin":{},"RTL":{},"farEast":{}}}"#,
         font_json(v, Some(sp), 0, tech),
         font_json(v, Some(sp), 178, tech),
         font_json(v, Some(sp), 128, tech)
@@ -4099,6 +4111,18 @@ fn fill_json(colour: &str) -> String {
     format!(
         r#""fill":{{"type":"1","overprint":"0","secondaryColor":"CMYK,USER,0,0,0,0,100,00000000-0000-0000-0000-000000000000","primaryColor":"{colour}","screenSpec":"0,0,45000000,60,0"}}"#
     )
+}
+
+/// The `effect` member of a character style's fonts (#5578): 2 all
+/// capitals, 1 small capitals (the files set it with `smcp`), else 0.
+fn caps_effect(sp: &TextSpan) -> u8 {
+    if sp.all_caps {
+        2
+    } else if sp.feature_on("smcp") {
+        1
+    } else {
+        0
+    }
 }
 
 /// The font of one script in a character style (`latin`, `RTL` with
@@ -4117,6 +4141,7 @@ fn font_json(v: Ver, sp: Option<&TextSpan>, charset: u32, tech: &fonts::FaceTech
         .map_or((4, String::new()), |(k, v)| {
             (*k, v.replace('\\', "\\\\").replace('"', "\\\""))
         });
+    let effect = sp.map_or(0, caps_effect);
     let (family, size, weight, italic, underline, strike, script) = match sp {
         Some(sp) => (
             sp.font_family.replace('\\', "\\\\").replace('"', "\\\""),
@@ -4135,7 +4160,7 @@ fn font_json(v: Ver, sp: Option<&TextSpan>, charset: u32, tech: &fonts::FaceTech
     };
     let axes = if v.0 >= 22 { r#","font_axes":"""# } else { "" };
     format!(
-        r#"{{"overline":"0","effect":"0","version":"{version}","italic":"{italic}","weight":"{weight}","underline":"{underline}","charset":"{charset}","technology":"{technology}","size":"{size}","font":"{family}","script":"{script}","strikeout":"{strike}"{axes}}}"#
+        r#"{{"overline":"0","effect":"{effect}","version":"{version}","italic":"{italic}","weight":"{weight}","underline":"{underline}","charset":"{charset}","technology":"{technology}","size":"{size}","font":"{family}","script":"{script}","strikeout":"{strike}"{axes}}}"#
     )
 }
 
@@ -7782,7 +7807,11 @@ impl<'a> Writer<'a> {
             let mut index = Vec::new();
             for (sp, k) in runs.iter().zip(&looks.record_of_run) {
                 text.push_str(&sp.text);
-                index.extend(std::iter::repeat_n(*k, sp.text.encode_utf16().count()));
+                let kern = crate::text::range_kern_raw(sp.tracking_pct / 100.0 / crate::parse::SPACE_EM);
+                index.extend(std::iter::repeat_n(
+                    (*k, kern),
+                    sp.text.encode_utf16().count(),
+                ));
             }
             t.u32(index.len() as u32);
             // The letters are one byte each from version 16 (files saved
@@ -7802,11 +7831,14 @@ impl<'a> Writer<'a> {
                 let n = c.encode_utf16(&mut pair).len();
                 (0..n).map(move |k| (c, pair[k]))
             });
-            for ((c, unit), k) in units.zip(&index) {
+            for ((c, unit), (k, kern)) in units.zip(&index) {
                 let one = if v.0 >= 16 { text_byte(c) } else { None };
                 let wide = one.is_none();
-                t.u16(u16::from(wide && v.0 >= 16))
-                    .u8(k.saturating_mul(2))
+                // The letter's range kerning (#5578): its low 16 bits
+                // over the wide flag, its sign in bit 0 of the record's
+                // number byte.
+                t.u16(u16::from(wide && v.0 >= 16) | (*kern as u16 & 0xfffe))
+                    .u8(k.saturating_mul(2) | ((*kern >> 16) & 1) as u8)
                     .zeros(5);
                 match one {
                     Some(b) => bytes.push(b),
