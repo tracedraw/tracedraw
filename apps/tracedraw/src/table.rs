@@ -4,8 +4,8 @@
 use crate::app::App;
 use tracedraw_core::{
     document::ShapeKind,
-    geometry::{Point, Rect},
-    Command, ShapeId, Table, TableCell, TextSpan,
+    geometry::{Affine, Point, Rect},
+    Command, Shape, ShapeId, Table, TableCell, TextSpan,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -129,14 +129,44 @@ impl TableEdit {
 }
 
 impl App {
+    /// Object `id` wherever it lies, inside a group too (a month of a
+    /// calendar, #5559), with its transform taken to the page.
+    pub fn table_shape(&self, id: ShapeId) -> Option<Shape> {
+        let parent = self.doc().parent_transform(id)?;
+        let mut s = self.doc().find_shape(id)?.clone();
+        s.transform = parent * s.transform;
+        Some(s)
+    }
+
+    /// The table under page point `p`: the object a click hits, or the
+    /// table under `p` inside the group it hits (#5559).
+    pub fn table_under(&self, p: Point) -> Option<ShapeId> {
+        fn walk(s: &Shape, above: Affine, p: Point) -> Option<ShapeId> {
+            if !s.visible {
+                return None;
+            }
+            let tf = above * s.transform;
+            match &s.kind {
+                ShapeKind::Table(t) => t.rect.contains(tf.inverse() * p).then_some(s.id),
+                ShapeKind::Group { children } => children.iter().rev().find_map(|c| walk(c, tf, p)),
+                _ => None,
+            }
+        }
+        let id = self.hit_test(p)?;
+        let top = self.doc().find_shape(id)?;
+        if matches!(top.kind, ShapeKind::Table(_)) {
+            return Some(id);
+        }
+        walk(top, self.doc().parent_transform(id)?, p)
+    }
+
     /// The selected table shape, if the selection is exactly one table.
     pub fn selected_table(&self) -> Option<(ShapeId, Table)> {
         if self.selection.len() != 1 {
             return None;
         }
         let id = self.selection[0];
-        let (_, s) = self.doc().shape(id).ok()?;
-        match &s.kind {
+        match &self.doc().find_shape(id)?.kind {
             ShapeKind::Table(t) => Some((id, t.clone())),
             _ => None,
         }
@@ -148,8 +178,7 @@ impl App {
         if self.selection.len() != 1 {
             return None;
         }
-        let (_, s) = self.doc().shape(self.selection[0]).ok()?;
-        match &s.kind {
+        match &self.doc().find_shape(self.selection[0])?.kind {
             ShapeKind::Table(t) => Some((t.rows(), t.cols())),
             _ => None,
         }
@@ -199,7 +228,7 @@ impl App {
 
     /// Start editing the cell under a local point (Table tool click).
     pub fn table_click(&mut self, id: ShapeId, local: Point, extend: bool) {
-        let Some((_, s)) = self.doc().shape(id).ok() else {
+        let Some(s) = self.table_shape(id) else {
             return;
         };
         let ShapeKind::Table(t) = &s.kind else {
@@ -234,7 +263,7 @@ impl App {
         let Some(e) = self.table_edit.clone() else {
             return;
         };
-        let Some((_, s)) = self.doc().shape(e.shape).ok() else {
+        let Some(s) = self.table_shape(e.shape) else {
             return;
         };
         let ShapeKind::Table(t) = &s.kind else {
@@ -274,7 +303,7 @@ impl App {
         let Some(e) = self.table_edit.clone() else {
             return;
         };
-        let Some((_, s)) = self.doc().shape(e.shape).ok() else {
+        let Some(s) = self.table_shape(e.shape) else {
             return;
         };
         let ShapeKind::Table(t) = &s.kind else {
@@ -309,7 +338,7 @@ impl App {
     /// Spans of the active cell.
     pub fn cell_spans(&self) -> Option<Vec<TextSpan>> {
         let e = self.table_edit.as_ref()?;
-        let (_, s) = self.doc().shape(e.shape).ok()?;
+        let s = self.table_shape(e.shape)?;
         let ShapeKind::Table(t) = &s.kind else {
             return None;
         };
@@ -353,7 +382,7 @@ impl App {
         let Some(e) = self.table_edit.clone() else {
             return;
         };
-        let Some((_, s)) = self.doc().shape(e.shape).ok() else {
+        let Some(s) = self.table_shape(e.shape) else {
             return;
         };
         let ShapeKind::Table(t) = &s.kind else {
@@ -613,7 +642,7 @@ impl App {
     /// table-local space.
     pub(crate) fn cell_text_shape(&self) -> Option<tracedraw_core::Shape> {
         let e = self.table_edit.as_ref()?;
-        let (_, s) = self.doc().shape(e.shape).ok()?;
+        let s = self.table_shape(e.shape)?;
         let ShapeKind::Table(t) = &s.kind else {
             return None;
         };
@@ -657,7 +686,7 @@ impl App {
     /// Caret segment and selection quads of the active cell, on the page.
     pub fn cell_caret_geometry(&self) -> Option<(Point, Point, Vec<[Point; 4]>)> {
         let e = self.table_edit.as_ref()?;
-        let (_, s) = self.doc().shape(e.shape).ok()?;
+        let s = self.table_shape(e.shape)?;
         let tx = self.cell_text_shape()?;
         let (layout, to_page) = crate::text_editing::layout_of_text_shape(&tx, s.transform)?;
         crate::text_editing::caret_geometry(&layout, &to_page, e.caret, e.selection())

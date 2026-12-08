@@ -34538,3 +34538,55 @@ fn a_live_fill_object_follows_a_wide_line_that_jumps_over_its_middle() {
     app.undo();
     assert!((bounds(&app).x0 - 106.0).abs() < 0.1, "{:?}", bounds(&app));
 }
+
+/// Ctrl+click on a month of an inserted calendar chooses that month's
+/// table inside the calendar group, and the table options reach it
+/// without ungrouping the calendar (#5559).
+#[test]
+fn ctrl_click_chooses_a_month_table_inside_a_calendar() {
+    crate::i18n::set_language("en");
+    let (ctx, mut app, first) = setup();
+    app.select(vec![first]);
+    app.delete_selection();
+    let c = crate::ui::calendar::Calendar {
+        year: 2027,
+        month: 3,
+        ..Default::default()
+    };
+    let cal = app.insert_calendar(&c).expect("calendar");
+    let g = app.doc().find_shape(cal).expect("group").clone();
+    let tracedraw_core::ShapeKind::Group { children } = &g.kind else {
+        panic!("a group");
+    };
+    let (month, rect) = children
+        .iter()
+        .find_map(|s| match &s.kind {
+            tracedraw_core::ShapeKind::Table(t) => Some((s.id, t.rect)),
+            _ => None,
+        })
+        .expect("a month");
+    app.select(Vec::new());
+    frame(&ctx, &mut app, Vec::new(), Modifiers::NONE);
+    // A cell in the middle of the month, away from its lines.
+    let inside = Point::new(rect.x0 + rect.width() * 0.37, rect.y0 + rect.height() * 0.55);
+    let at = app.view.to_screen(inside);
+    click_at(&ctx, &mut app, at, Modifiers::NONE);
+    assert_eq!(app.selection, vec![cal], "a plain click takes the calendar");
+    click_at(&ctx, &mut app, at, Modifiers::CTRL);
+    assert_eq!(app.selection, vec![month], "Ctrl+click takes the month");
+    let (rows, cols) = app.selected_table_counts().expect("table options");
+    let (_, tf, _) = app.table_target().expect("a table target");
+    // Its transform is the one on the page, with the calendar's moves.
+    assert!(rect.contains(tf.inverse() * inside));
+    // A table option changes that month only, still in the calendar.
+    app.table_set_counts(rows + 1, cols);
+    assert_eq!(app.doc().top_level_of(month), Some(cal));
+    match &app.doc().find_shape(month).expect("month").kind {
+        tracedraw_core::ShapeKind::Table(t) => assert_eq!(t.rows(), rows + 1),
+        _ => panic!("a table"),
+    }
+    // The Table tool reaches a cell of a month inside the calendar too.
+    app.select(Vec::new());
+    assert!(app.pick_table_cell(inside, crate::table_tool::CellPick::One));
+    assert_eq!(app.table_edit.as_ref().map(|e| e.shape), Some(month));
+}

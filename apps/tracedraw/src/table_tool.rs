@@ -110,7 +110,7 @@ impl App {
             Some(e) => e.shape,
             None => self.selected_table()?.0,
         };
-        let (_, s) = self.doc().shape(id).ok()?;
+        let s = self.table_shape(id)?;
         match &s.kind {
             ShapeKind::Table(t) => Some((id, s.transform, t.clone())),
             _ => None,
@@ -140,7 +140,7 @@ impl App {
     }
 
     fn table_of(&self, id: ShapeId) -> Option<Table> {
-        let (_, s) = self.doc().shape(id).ok()?;
+        let s = self.table_shape(id)?;
         match &s.kind {
             ShapeKind::Table(t) => Some(t.clone()),
             _ => None,
@@ -179,15 +179,13 @@ impl App {
     /// the property bar has the cells' borders, fill, merge and split.
     /// False when no table is under `p` (#2434, #2436).
     pub fn pick_table_cell(&mut self, p: Point, how: CellPick) -> bool {
-        let Some(id) = self.hit_test(p) else {
+        let Some(id) = self.table_under(p) else {
             return false;
         };
         let Some(tf) = self
-            .doc()
-            .shape(id)
-            .ok()
-            .filter(|(_, s)| matches!(s.kind, ShapeKind::Table(_)))
-            .map(|(_, s)| s.transform)
+            .table_shape(id)
+            .filter(|s| matches!(s.kind, ShapeKind::Table(_)))
+            .map(|s| s.transform)
         else {
             return false;
         };
@@ -508,8 +506,8 @@ impl App {
             let local = tf.inverse() * p;
             t.hit(local, tol / scale_of(tf)).map(|h| (*id, h))
         });
-        let over_table = self.hit_test(p).and_then(|id| {
-            let (_, s) = self.doc().shape(id).ok()?;
+        let over_table = self.table_under(p).and_then(|id| {
+            let s = self.table_shape(id)?;
             matches!(s.kind, ShapeKind::Table(_)).then_some((id, s.transform))
         });
         if response.clicked_by(PointerButton::Primary) {
@@ -542,9 +540,8 @@ impl App {
             let start = hit.map(|(id, _)| id).or(over_table.map(|(id, _)| id));
             if let Some(id) = start {
                 let tf = self
-                    .doc()
-                    .shape(id)
-                    .map(|(_, s)| s.transform)
+                    .table_shape(id)
+                    .map(|s| s.transform)
                     .unwrap_or(Affine::IDENTITY);
                 if self.table_drag_begin(id, tf.inverse() * p, tol / scale_of(&tf)) {
                     self.select(vec![id]);
@@ -555,9 +552,8 @@ impl App {
         }
         if let Some(d) = self.table_ui.drag {
             let tf = self
-                .doc()
-                .shape(d.shape)
-                .map(|(_, s)| s.transform)
+                .table_shape(d.shape)
+                .map(|s| s.transform)
                 .unwrap_or(Affine::IDENTITY);
             if response.dragged_by(PointerButton::Primary) {
                 self.table_drag_to(tf.inverse() * p);
@@ -594,9 +590,8 @@ impl App {
             return false;
         };
         let tf = self
-            .doc()
-            .shape(d.shape)
-            .map(|(_, s)| s.transform)
+            .table_shape(d.shape)
+            .map(|s| s.transform)
             .unwrap_or(Affine::IDENTITY);
         let primary_down = response.ctx.input(|i| i.pointer.primary_down());
         if response.dragged_by(PointerButton::Primary) {
@@ -644,10 +639,7 @@ impl App {
                 None => {}
             }
         }
-        let over = self
-            .hit_test(p)
-            .and_then(|id| self.doc().find_shape(id))
-            .is_some_and(|s| matches!(s.kind, ShapeKind::Table(_)));
+        let over = self.table_under(p).is_some();
         if over {
             ToolCursor::IBeam
         } else {
@@ -1197,7 +1189,7 @@ pub fn draw_table_drag(app: &App, painter: &egui::Painter) {
     let Some(d) = &app.table_ui.drag else {
         return;
     };
-    let Ok((_, s)) = app.doc().shape(d.shape) else {
+    let Some(s) = app.table_shape(d.shape) else {
         return;
     };
     let ShapeKind::Table(t) = &s.kind else {
