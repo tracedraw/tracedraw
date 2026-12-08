@@ -1314,6 +1314,7 @@ docker.outline_color_desc = "选择轮廓的颜料:颜色或任何类型的填�
 docker.dash_desc = "为轮廓选择虚线图案。" # mt
 docker.group_opacity = "不透明度和打印" # mt
 docker.output = "输出"
+docker.output_tip = "脚本打印的内容。拖动选择或按 Ctrl+A 选中各行，按 Ctrl+C 复制。"
 docker.outside = "向外"
 docker.contour_both = "双向"
 docker.overprint_fill = "叠印填充" # mt

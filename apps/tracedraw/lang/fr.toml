@@ -1314,6 +1314,7 @@ docker.outline_color_desc = "Choisissez la peinture du contour : une couleur ou 
 docker.dash_desc = "Choisissez un motif de tirets pour le contour." # mt
 docker.group_opacity = "Opacité et impression" # mt
 docker.output = "Sortie"
+docker.output_tip = "Ce que le script a affiché. Faites glisser dessus ou appuyez sur Ctrl+A pour sélectionner les lignes, Ctrl+C pour les copier."
 docker.outside = "Extérieur"
 docker.contour_both = "Les deux"
 docker.overprint_fill = "Surimpression du fond" # mt

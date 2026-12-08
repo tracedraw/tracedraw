@@ -1406,6 +1406,7 @@ docker.outline_color_desc = "Chọn màu cho viền: một màu hoặc mọi ki�
 docker.dash_desc = "Chọn mẫu nét đứt cho viền." # mt
 docker.group_opacity = "Độ mờ và in ấn"
 docker.output = "đầu ra"
+docker.output_tip = "Những gì script đã in ra. Kéo qua hoặc nhấn Ctrl+A để chọn các dòng, Ctrl+C để sao chép."
 docker.outside = "Bên ngoài"
 docker.contour_both = "Both" # mt
 docker.overprint_fill = "In đè"

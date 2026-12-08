@@ -1314,6 +1314,7 @@ docker.outline_color_desc = "選擇外框的顏料:顏色或任何類型的填�
 docker.dash_desc = "為外框選擇虛線圖樣。" # mt
 docker.group_opacity = "不透明度和列印" # mt
 docker.output = "輸出"
+docker.output_tip = "腳本印出的內容。拖曳選取或按 Ctrl+A 選取各行，按 Ctrl+C 複製。"
 docker.outside = "外側"
 docker.contour_both = "雙向"
 docker.overprint_fill = "疊印填色" # mt

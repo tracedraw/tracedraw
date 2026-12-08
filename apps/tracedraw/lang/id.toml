@@ -1314,6 +1314,7 @@ docker.outline_color_desc = "Pilih cat garis tepi: warna atau jenis isian apa pu
 docker.dash_desc = "Pilih pola putus-putus untuk garis tepi." # mt
 docker.group_opacity = "Opasitas dan cetak" # mt
 docker.output = "Keluaran"
+docker.output_tip = "Yang dicetak skrip. Seret di atasnya atau tekan Ctrl+A untuk memilih baris, Ctrl+C untuk menyalinnya."
 docker.outside = "Luar"
 docker.contour_both = "Keduanya"
 docker.overprint_fill = "Cetak tindih isian" # mt

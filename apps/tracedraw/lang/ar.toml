@@ -1314,6 +1314,7 @@ docker.outline_color_desc = "اختر طلاء الحد: لونًا أو أي ن
 docker.dash_desc = "اختر نمط تقطيع للحد." # mt
 docker.group_opacity = "العتامة والطباعة" # mt
 docker.output = "الإخراج"
+docker.output_tip = "ما طبعه البرنامج النصي. اسحب فوقه أو اضغط Ctrl+A لتحديد الأسطر، وCtrl+C لنسخها."
 docker.outside = "خارجي"
 docker.contour_both = "كلاهما"
 docker.overprint_fill = "طباعة التعبئة فوقية" # mt

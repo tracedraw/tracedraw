@@ -1314,6 +1314,7 @@ docker.outline_color_desc = "आउटलाइन का रंग चुने
 docker.dash_desc = "आउटलाइन के लिए डैश पैटर्न चुनें।" # mt
 docker.group_opacity = "अपारदर्शिता और छपाई" # mt
 docker.output = "आउटपुट"
+docker.output_tip = "स्क्रिप्ट ने जो छापा। पंक्तियाँ चुनने के लिए उस पर खींचें या Ctrl+A दबाएँ, कॉपी करने के लिए Ctrl+C।"
 docker.outside = "बाहर"
 docker.contour_both = "दोनों"
 docker.overprint_fill = "भराव ओवरप्रिंट" # mt

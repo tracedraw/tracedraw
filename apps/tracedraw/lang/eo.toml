@@ -1414,6 +1414,7 @@ docker.outline_color_desc = "Elektu la farbon de la konturo: koloron aŭ ajnan s
 docker.dash_desc = "Elektu streketan ŝablonon por la konturo." # mt
 docker.group_opacity = "Opakeco kaj presado" # mt
 docker.output = "Eligo" # mt
+docker.output_tip = "Kion la skripto presis. Trenu super ĝi aŭ premu Ctrl+A por elekti la liniojn, Ctrl+C por kopii ilin." # mt
 docker.outside = "Ekstera" # mt
 docker.contour_both = "Ambaŭ" # mt
 docker.overprint_fill = "Superpresi plenigon" # mt

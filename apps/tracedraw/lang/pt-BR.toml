@@ -1314,6 +1314,7 @@ docker.outline_color_desc = "Escolha a tinta do contorno: uma cor ou qualquer ti
 docker.dash_desc = "Escolha um padrão de traços para o contorno."
 docker.group_opacity = "Opacidade e impressão"
 docker.output = "Saída"
+docker.output_tip = "O que o script imprimiu. Arraste sobre o texto ou pressione Ctrl+A para selecionar as linhas e Ctrl+C para copiá-las."
 docker.outside = "Externo"
 docker.contour_both = "Ambos"
 docker.overprint_fill = "Sobreimprimir preenchimento" # mt

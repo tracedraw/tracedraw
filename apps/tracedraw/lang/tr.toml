@@ -1314,6 +1314,7 @@ docker.outline_color_desc = "Konturun boyasını seçin: bir renk ya da her tür
 docker.dash_desc = "Kontur için bir kesik çizgi deseni seçin." # mt
 docker.group_opacity = "Opaklık ve baskı" # mt
 docker.output = "Çıktı"
+docker.output_tip = "Betiğin yazdırdıkları. Satırları seçmek için üzerinde sürükleyin veya Ctrl+A'ya basın, kopyalamak için Ctrl+C."
 docker.outside = "Dışarı"
 docker.contour_both = "Her ikisi"
 docker.overprint_fill = "Dolguyu üst baskı yap" # mt

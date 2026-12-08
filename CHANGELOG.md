@@ -6,6 +6,7 @@ full, row-by-row status.
 
 ## Unreleased
 
+- Scripts docker: the output is one text, so Ctrl+A or a drag selects all of a long output and Ctrl+C copies it, and it grows with the docker instead of stopping at a few lines (#5599).
 - .cdr: superscript and subscript text, strikeouts and underlines drawn double or on words only now open as they were made, so lines no longer wrap early and the last line stays inside its frame (#5579).
 - Picture Captions: a picture named after its file shows the name without the file's extension ("Shirt front", not "Shirt front.jpg") (#2180).
 - PDF import: a gradient painted through text drawn as a clip opens as that text filled with the gradient, instead of a box metres wide behind the page (#5580).

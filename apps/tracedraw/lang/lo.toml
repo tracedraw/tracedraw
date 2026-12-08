@@ -1316,6 +1316,7 @@ docker.outline_color_desc = "ເລືອກສີຂອງເສັ້ນຂອ
 docker.dash_desc = "ເລືອກຮູບແບບເສັ້ນປະສຳລັບເສັ້ນຂອບ." # mt
 docker.group_opacity = "ຄວາມທຶບ ແລະ ການພິມ" # mt
 docker.output = "ຜົນຜະລິດ"
+docker.output_tip = "ສິ່ງທີ່ສະຄຣິບພິມອອກ. ລາກທັບ ຫຼື ກົດ Ctrl+A ເພື່ອເລືອກແຖວ, Ctrl+C ເພື່ອສຳເນົາ."
 docker.outside = "ດ້ານນອກ"
 docker.contour_both = "ທັງສອງ"
 docker.overprint_fill = "ພິມທັບສີພື້ນ" # mt

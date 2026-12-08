@@ -1314,6 +1314,7 @@ docker.outline_color_desc = "輪郭線の塗りを選択: 色またはあらゆ�
 docker.dash_desc = "輪郭線の破線パターンを選択します。" # mt
 docker.group_opacity = "不透明度と印刷" # mt
 docker.output = "出力"
+docker.output_tip = "スクリプトが出力した内容。ドラッグするか Ctrl+A で行を選択し、Ctrl+C でコピーします。"
 docker.outside = "外側"
 docker.contour_both = "両側"
 docker.overprint_fill = "塗りをオーバープリント" # mt

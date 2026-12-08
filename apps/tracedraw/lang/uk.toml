@@ -1235,6 +1235,7 @@ docker.group_line_style = "Стиль лінії" # mt
 docker.group_position = "Position and behavior" # review
 docker.group_opacity = "Opacity and printing" # review
 docker.output = "Виведення" # mt
+docker.output_tip = "Те, що вивів скрипт. Проведіть по тексту або натисніть Ctrl+A, щоб виділити рядки, Ctrl+C, щоб скопіювати їх." # mt
 docker.outside = "Зовні" # mt
 docker.contour_both = "Обидва" # mt
 docker.overprint_fill = "Накладання заливки" # mt

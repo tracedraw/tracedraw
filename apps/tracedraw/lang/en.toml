@@ -1316,6 +1316,7 @@ docker.outline_color_desc = "Pick the outline's paint: a color or any kind of fi
 docker.dash_desc = "Pick a dash pattern for the outline."
 docker.group_opacity = "Opacity and printing"
 docker.output = "Output"
+docker.output_tip = "What the script printed. Drag over it or press Ctrl+A to select the lines, Ctrl+C to copy them."
 docker.outside = "Outside"
 docker.contour_both = "Both"
 docker.overprint_fill = "Overprint fill"

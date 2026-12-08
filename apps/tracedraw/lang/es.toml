@@ -1314,6 +1314,7 @@ docker.outline_color_desc = "Elija la pintura del contorno: un color o cualquier
 docker.dash_desc = "Elija un patrón de guiones para el contorno." # mt
 docker.group_opacity = "Opacidad e impresión" # mt
 docker.output = "Salida"
+docker.output_tip = "Lo que imprimió el script. Arrastre sobre el texto o pulse Ctrl+A para seleccionar las líneas y Ctrl+C para copiarlas."
 docker.outside = "Exterior"
 docker.contour_both = "Ambos"
 docker.overprint_fill = "Sobreimprimir relleno" # mt

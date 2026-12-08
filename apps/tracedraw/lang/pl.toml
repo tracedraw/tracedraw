@@ -1314,6 +1314,7 @@ docker.outline_color_desc = "Wybierz farbę konturu: kolor lub dowolny rodzaj wy
 docker.dash_desc = "Wybierz wzór kreskowania konturu." # mt
 docker.group_opacity = "Krycie i drukowanie" # mt
 docker.output = "Wynik"
+docker.output_tip = "To, co wypisał skrypt. Przeciągnij po nim lub naciśnij Ctrl+A, aby zaznaczyć wiersze, Ctrl+C, aby je skopiować."
 docker.outside = "Na zewnątrz"
 docker.contour_both = "Oba"
 docker.overprint_fill = "Nadruk wypełnienia" # mt

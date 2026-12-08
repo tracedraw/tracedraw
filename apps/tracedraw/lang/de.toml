@@ -1314,6 +1314,7 @@ docker.outline_color_desc = "Farbe der Kontur wählen: eine Farbe oder jede Art 
 docker.dash_desc = "Ein Strichmuster für die Kontur wählen." # mt
 docker.group_opacity = "Deckkraft und Druck" # mt
 docker.output = "Ausgabe"
+docker.output_tip = "Was das Skript ausgegeben hat. Darüber ziehen oder Strg+A drücken, um die Zeilen auszuwählen, Strg+C zum Kopieren."
 docker.outside = "Außen"
 docker.contour_both = "Beides"
 docker.overprint_fill = "Füllung überdrucken" # mt

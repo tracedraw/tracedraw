@@ -1314,6 +1314,7 @@ docker.outline_color_desc = "Vyberte barvu obrysu: barvu nebo jakýkoli druh vý
 docker.dash_desc = "Vyberte vzor čárkování obrysu." # mt
 docker.group_opacity = "Krytí a tisk" # mt
 docker.output = "Výstup"
+docker.output_tip = "Co skript vypsal. Tažením nebo Ctrl+A vyberete řádky, Ctrl+C je zkopíruje."
 docker.outside = "Ven"
 docker.contour_both = "Obojí"
 docker.overprint_fill = "Přetisk výplně" # mt

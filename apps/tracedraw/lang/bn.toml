@@ -1314,6 +1314,7 @@ docker.outline_color_desc = "আউটলাইনের রং বাছুন:
 docker.dash_desc = "আউটলাইনের জন্য একটি ড্যাশ প্যাটার্ন বাছুন।" # mt
 docker.group_opacity = "অস্বচ্ছতা ও মুদ্রণ" # mt
 docker.output = "আউটপুট"
+docker.output_tip = "স্ক্রিপ্ট যা প্রিন্ট করেছে। লাইনগুলো বাছতে এর উপর টানুন বা Ctrl+A চাপুন, কপি করতে Ctrl+C।"
 docker.outside = "বাইরে"
 docker.contour_both = "উভয় দিকে"
 docker.overprint_fill = "ভরাট ওভারপ্রিন্ট" # mt
