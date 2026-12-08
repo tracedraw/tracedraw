@@ -486,7 +486,10 @@ fn exact(key: &str) -> Option<Src> {
         "font_list.filter_clear" | "font_manager.clear_filters" => Src::B(B::Clear),
         "font_manager.favorites" | "font_manager.add_favorite" => Src::B(B::Star),
         "font_manager.remove_favorite" => Src::B(B::StarOff),
-        "font_manager.add_font" | "missing_fonts.add_font" | "font_manager.install" => {
+        "font_manager.add_font"
+        | "missing_fonts.add_font"
+        | "font_manager.install"
+        | "font_gallery.open" => {
             Src::Glyph(Glyph::FontManager)
         }
         "font_manager.uninstall" => Src::B(B::Uninstall),
@@ -571,6 +574,8 @@ fn exact(key: &str) -> Option<Src> {
         // Cutting.
         "tracecut.test_cut" => Src::B(B::Flask),
         "tracecut.send_to_cutter" => Src::B(B::Play),
+        "font_gallery.download" => Src::B(B::Download),
+        "font_gallery.retry" => Src::B(B::Refresh),
         "tracecut.laser_frame" => Src::B(B::Border),
         "tracecut.laser_test" => Src::B(B::Cells),
         "tracecut.laser_dxf" => Src::Action(Action::Export),

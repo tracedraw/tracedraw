@@ -3235,6 +3235,13 @@ fn fonts_tab(app: &mut App, ui: &mut Ui) {
             "options.font_sample_size_tip",
         ));
     });
+    if !crate::files::WEB {
+        ui.checkbox(&mut app.settings.font_gallery, tr("options.font_gallery"))
+            .rich_tip(crate::ui::tips::pair(
+                "options.font_gallery",
+                "options.font_gallery_tip",
+            ));
+    }
 }
 
 /// Options > Text > Spelling: download a dictionary of the collection, or

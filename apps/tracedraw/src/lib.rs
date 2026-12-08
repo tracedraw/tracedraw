@@ -133,7 +133,7 @@ mod formula;
 mod pins;
 mod symbol_copies;
 mod weave;
-#[cfg(any(target_arch = "wasm32", test))]
+#[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
 mod font_folder;
 mod font_install;
 #[cfg(not(target_arch = "wasm32"))]

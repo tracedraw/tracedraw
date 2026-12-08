@@ -1280,6 +1280,10 @@ pub struct Settings {
     /// drawn on a thread for the next step of the pan.
     #[serde(default)]
     pub pan_prefetch: bool,
+    /// Options > Text > Free Font Gallery in the Font Manager (#5454):
+    /// off at first.
+    #[serde(default)]
+    pub font_gallery: bool,
     /// Options > Tools > Zoom/Pan > Sharpen pictures shown smaller
     /// (#4923): off at first. On, a picture drawn much smaller than its
     /// pixels is lightly sharpened on screen, so small print and fine
@@ -3505,6 +3509,7 @@ impl Default for Settings {
             light_zoom: false,
             pan_reuse: false,
             pan_prefetch: false,
+            font_gallery: false,
             sharpen_reduced: false,
             tiny_text_strips: false,
             quick_curves: false,

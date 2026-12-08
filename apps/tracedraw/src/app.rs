@@ -1739,6 +1739,8 @@ pub struct App {
     pub font_installs: Vec<std::sync::mpsc::Receiver<Vec<String>>>,
     /// What the Font Manager loaded and drew.
     pub font_catalog: crate::ui::font_manager::Catalog,
+    /// Free Font Gallery (#5454).
+    pub font_gallery: crate::ui::font_gallery::Gallery,
     /// The font lists' pictures of family names in their own fonts.
     pub font_previews: crate::ui::font_list::FontPreviews,
     /// `tracedraw_text::fonts().generation()` when `font_families` was
@@ -3966,6 +3968,7 @@ impl App {
             font_families: tracedraw_text::fonts().available_families(),
             font_installs: Vec::new(),
             font_catalog: Default::default(),
+            font_gallery: Default::default(),
             font_previews: Default::default(),
             font_generation: tracedraw_text::fonts().generation(),
             color_profile_key: None,
