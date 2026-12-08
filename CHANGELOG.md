@@ -6,6 +6,7 @@ full, row-by-row status.
 
 ## Unreleased
 
+- Text in older Tamil fonts that draw their letters small (Senthamil among them): ஷ, kept at code 0xAD, now draws in them too; 0.59.0 drew it only when the letter stood taller than a third of the font size, so in these fonts it stayed blank. A letter shape there draws, a dash stays hidden as the soft hyphen (#5202).
 - Windows: a copy also puts a picture of the selection on the clipboard (PNG and a bitmap), after the vector formats, so programs that paste pictures only (image editors, chat and web apps) paste it; they found no picture to paste (#5552).
 - Snapping: resizing by a corner that keeps the proportions stops only on points near the pointer; it also stopped level with a node or midpoint far along its side, across the screen, and as the scale then followed that one axis the size jumped (#5546).
 - Colour boxes on the property bar and in dialogs: a box whose colour is close to the bar behind it (black on the dark theme, white on the light one) gets a light or dark frame, so it no longer blends into the bar (#5542).

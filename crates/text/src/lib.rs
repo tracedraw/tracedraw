@@ -1942,21 +1942,34 @@ fn shapes_alike(a: &TextSpan, b: &TextSpan) -> bool {
 }
 
 /// The font draws a letter at U+00AD, the soft hyphen: a glyph of its own
-/// (not the hyphen's) taller than a third of the em, as older fonts made
-/// over the Latin codes keep a letter of their script there (#5202). A
-/// soft hyphen proper is a short dash and stays out of sight.
+/// (not the hyphen's) shaped like a letter, as older fonts made over the
+/// Latin codes keep a letter of their script there (#5202). The glyph may
+/// sit in the Unicode map or, for a font with a symbol map beside it, at
+/// the symbol code. A soft hyphen proper is a dash, much wider than tall,
+/// and stays out of sight. Older Tamil faces draw their letters small in
+/// the em (Senthamil's ஷ is well under a third of it), so the test is the
+/// glyph's shape, not its size.
 fn soft_hyphen_is_letter(face: &ttf_parser::Face) -> bool {
-    let Some(g) = face.glyph_index('\u{AD}') else {
+    let symbol = || {
+        face.tables().cmap.and_then(|c| {
+            c.subtables
+                .into_iter()
+                .filter(|s| s.platform_id == ttf_parser::PlatformId::Windows && s.encoding_id == 0)
+                .find_map(|s| s.glyph_index(0xF0AD).or_else(|| s.glyph_index(0xAD)))
+        })
+    };
+    let Some(g) = face.glyph_index('\u{AD}').or_else(symbol) else {
         return false;
     };
-    if face.glyph_index('-') == Some(g) {
+    if g.0 == 0 || face.glyph_index('-') == Some(g) {
         return false;
     }
     let Some(b) = face.glyph_bounding_box(g) else {
         return false;
     };
     let tall = f64::from(b.y_max) - f64::from(b.y_min);
-    tall > f64::from(face.units_per_em()) / 3.0
+    let wide = f64::from(b.x_max) - f64::from(b.x_min);
+    tall > f64::from(face.units_per_em()) / 8.0 && tall > wide * 0.45
 }
 
 /// Text in which a character may continue the syllable before it: any
@@ -5073,8 +5086,8 @@ impl FontSystem {
         // font as a character nobody sees. In such a font it is drawn
         // like the other codes (#1937). So is it in a font whose Unicode
         // map puts a letter there (older Tamil fonts made over the Latin
-        // codes, Senthamil among them, #5202): its glyph is as tall as a
-        // letter, where a soft hyphen is a short dash.
+        // codes, Senthamil among them, #5202): its glyph is shaped like a
+        // letter, where a soft hyphen is a short, wide dash.
         let symbol_only = text.contains('\u{AD}')
             && (soft_hyphen_is_letter(&face)
                 || face.tables().cmap.is_some_and(|c| {
@@ -12996,8 +13009,22 @@ mod tests {
     /// character the shaper hides in every font of letters (#5202).
     #[test]
     fn a_letter_at_the_soft_hyphen_of_a_unicode_map_draws() {
+        letter_at_the_soft_hyphen_draws('A');
+        // Senthamil draws its ஷ small in the em, under a third of it: a
+        // letter shape that low (the degree sign stands in) draws too.
+        letter_at_the_soft_hyphen_draws('\u{B0}');
+        // Selawik's own soft hyphen stays out of sight.
+        let plain = system_with(&[SELAWIK]);
+        let one = plain.outline(&[TextSpan::new("A", "Selawik", 100.0)]);
+        let with = plain.outline(&[TextSpan::new("A\u{AD}", "Selawik", 100.0)]);
+        assert_eq!(with.path.elements().len(), one.path.elements().len());
+    }
+
+    /// Selawik with U+00AD mapped to the glyph of `letter`: typing the
+    /// soft hyphen draws that glyph.
+    fn letter_at_the_soft_hyphen_draws(letter: char) {
         let face = ttf_parser::Face::parse(SELAWIK, 0).expect("font");
-        let a = face.glyph_index('A').expect("A").0;
+        let a = face.glyph_index(letter).expect("letter").0;
         let mut map = Vec::new();
         for v in [
             4u16,
@@ -13028,15 +13055,12 @@ mod tests {
         let font = with_table(SELAWIK, b"cmap", &table);
         let fonts = system_with(&[&font, QUICKSAND]);
         let plain = system_with(&[SELAWIK]);
-        let want = plain.outline(&[TextSpan::new("A", "Selawik", 100.0)]);
+        let text = letter.to_string();
+        let want = plain.outline(&[TextSpan::new(&text, "Selawik", 100.0)]);
         let got = fonts.outline(&[TextSpan::new("\u{AD}", "Selawik", 100.0)]);
-        assert_eq!(got.path.elements().len(), want.path.elements().len());
+        assert_eq!(got.path.elements().len(), want.path.elements().len(), "{letter}");
         let (g, w) = (got.path.bounding_box(), want.path.bounding_box());
-        assert!((g.width() - w.width()).abs() < 1e-6, "{g:?} {w:?}");
-        // Selawik's own soft hyphen stays out of sight.
-        let one = plain.outline(&[TextSpan::new("A", "Selawik", 100.0)]);
-        let with = plain.outline(&[TextSpan::new("A\u{AD}", "Selawik", 100.0)]);
-        assert_eq!(with.path.elements().len(), one.path.elements().len());
+        assert!((g.width() - w.width()).abs() < 1e-6, "{letter} {g:?} {w:?}");
     }
 
     /// #5143: a face whose Windows ascent is larger than its line ascent.
