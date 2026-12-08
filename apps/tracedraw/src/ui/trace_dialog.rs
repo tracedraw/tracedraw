@@ -422,6 +422,7 @@ pub fn trace_dialog(app: &mut App, ctx: &Context, st: &mut TraceState, close: &m
             a.mode,
             a.centerline,
             a.optimize,
+            a.noise.to_bits(),
         ) != (
             b.detail,
             b.smoothing,
@@ -430,6 +431,7 @@ pub fn trace_dialog(app: &mut App, ctx: &Context, st: &mut TraceState, close: &m
             b.mode,
             b.centerline,
             b.optimize,
+            b.noise.to_bits(),
         )
     };
     let arrowed = st.cursor != cursor;
@@ -794,6 +796,11 @@ fn settings_tab(app: &mut App, ui: &mut Ui, st: &mut TraceState) {
             "dialog.corner_smoothness",
             &mut st.settings.corner_smoothness,
         );
+        // Noise (#5448, Options > Tools > Trace Bitmap, off at first):
+        // the smallest spot kept, in pixels; 0 leaves it to the detail.
+        if app.settings.trace_noise {
+            slider(ui, "noise", "dialog.trace_noise", &mut st.settings.noise);
+        }
     });
     before_after::rule(ui);
     ui.add_enabled_ui(outline, |ui| {

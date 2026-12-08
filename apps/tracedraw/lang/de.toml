@@ -13917,3 +13917,7 @@ font_gallery.no_list = "die Antwort enthielt keine Schriften" # mt
 font_gallery.no_files = "es kamen keine Schriftdateien" # mt
 font_gallery.no_folder = "es gibt keinen Ordner für Schriften" # mt
 font_gallery.too_big = "eine Datei ist zu groß" # mt
+options.trace_noise = "Regler Rauschen in Bitmap vektorisieren" # mt
+options.trace_noise_tip = "Bild > Bitmap vektorisieren zeigt unter Eckenglättung einen Regler Rauschen: Flecken einer Farbe, die kleiner als die gewählten Pixel sind, nehmen die Farbe der Umgebung an, unabhängig vom Detail. Bei 0 entscheidet das Detail wie bisher." # mt
+dialog.trace_noise = "Rauschen (kleinster behaltener Fleck, Pixel)" # mt
+dialog.trace_noise_desc = "Flecken einer Farbe unter dieser Pixelzahl nehmen die Farbe der Umgebung an, unabhängig vom Detail. 0 überlässt es dem Detail." # mt

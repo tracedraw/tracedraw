@@ -13917,3 +13917,7 @@ font_gallery.no_list = "回應中沒有字型" # mt
 font_gallery.no_files = "沒有收到字型檔" # mt
 font_gallery.no_folder = "沒有儲存字型的資料夾" # mt
 font_gallery.too_big = "檔案過大" # mt
+options.trace_noise = "描繪點陣圖中的「雜點」滑桿" # mt
+options.trace_noise_tip = "「影像 > 描繪點陣圖」會在「轉角平滑度」下方顯示「雜點」滑桿：小於所設像素數的單色斑點會變成周圍的顏色，不論細節如何。為 0 時仍由細節決定。" # mt
+dialog.trace_noise = "雜點（保留的最小斑點，像素）" # mt
+dialog.trace_noise_desc = "小於此像素數的單色斑點會變成周圍的顏色，不論細節如何。0 表示由細節決定。" # mt

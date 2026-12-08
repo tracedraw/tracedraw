@@ -13917,3 +13917,7 @@ font_gallery.no_list = "odpowiedź nie zawierała czcionek" # mt
 font_gallery.no_files = "nie przyszły żadne pliki czcionek" # mt
 font_gallery.no_folder = "brak folderu na czcionki" # mt
 font_gallery.too_big = "plik jest za duży" # mt
+options.trace_noise = "Suwak Szum w Wektoryzuj bitmapę" # mt
+options.trace_noise_tip = "Obraz > Wektoryzuj bitmapę pokazuje pod Wygładzeniem narożników suwak Szum: plamki jednego koloru mniejsze niż podana liczba pikseli przyjmują kolor otoczenia, niezależnie od szczegółowości. Przy 0 decyduje szczegółowość, jak dotąd." # mt
+dialog.trace_noise = "Szum (najmniejsza zachowana plamka, piksele)" # mt
+dialog.trace_noise_desc = "Plamki jednego koloru mniejsze niż ta liczba pikseli przyjmują kolor otoczenia, niezależnie od szczegółowości. 0 zostawia to szczegółowości." # mt

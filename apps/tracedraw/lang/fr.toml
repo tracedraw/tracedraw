@@ -13917,3 +13917,7 @@ font_gallery.no_list = "la réponse ne contenait aucune police" # mt
 font_gallery.no_files = "aucun fichier de police n'est arrivé" # mt
 font_gallery.no_folder = "aucun dossier pour conserver les polices" # mt
 font_gallery.too_big = "un fichier est trop volumineux" # mt
+options.trace_noise = "Curseur Bruit dans Vectoriser l'image bitmap" # mt
+options.trace_noise_tip = "Image > Vectoriser l'image bitmap affiche un curseur Bruit sous Lissage des angles : les taches d'une couleur plus petites que le nombre de pixels choisi prennent la couleur autour, quel que soit le détail. À 0, le détail décide, comme avant." # mt
+dialog.trace_noise = "Bruit (plus petite tache gardée, pixels)" # mt
+dialog.trace_noise_desc = "Les taches d'une couleur plus petites que ce nombre de pixels prennent la couleur autour, quel que soit le détail. 0 laisse le détail décider." # mt

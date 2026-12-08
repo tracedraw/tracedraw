@@ -13917,3 +13917,7 @@ font_gallery.no_list = "返回内容中没有字体" # mt
 font_gallery.no_files = "没有收到字体文件" # mt
 font_gallery.no_folder = "没有保存字体的文件夹" # mt
 font_gallery.too_big = "文件过大" # mt
+options.trace_noise = "描摹位图中的“杂点”滑块" # mt
+options.trace_noise_tip = "“图像 > 描摹位图”会在“角平滑度”下方显示“杂点”滑块：小于所设像素数的单色斑点会变成周围的颜色，不论细节如何。为 0 时仍由细节决定。" # mt
+dialog.trace_noise = "杂点（保留的最小斑点，像素）" # mt
+dialog.trace_noise_desc = "小于此像素数的单色斑点会变成周围的颜色，不论细节如何。0 表示由细节决定。" # mt

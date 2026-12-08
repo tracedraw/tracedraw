@@ -1284,6 +1284,9 @@ pub struct Settings {
     /// off at first.
     #[serde(default)]
     pub font_gallery: bool,
+    /// Image > Trace Bitmap shows a Noise slider (#5448): off at first.
+    #[serde(default)]
+    pub trace_noise: bool,
     /// Options > Tools > Zoom/Pan > Sharpen pictures shown smaller
     /// (#4923): off at first. On, a picture drawn much smaller than its
     /// pixels is lightly sharpened on screen, so small print and fine
@@ -3510,6 +3513,7 @@ impl Default for Settings {
             pan_reuse: false,
             pan_prefetch: false,
             font_gallery: false,
+            trace_noise: false,
             sharpen_reduced: false,
             tiny_text_strips: false,
             quick_curves: false,

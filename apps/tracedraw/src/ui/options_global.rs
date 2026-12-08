@@ -409,6 +409,12 @@ pub fn bitmap_tracing_page(app: &mut App, ui: &mut Ui) {
         ));
     ui.checkbox(&mut t.delete_original, tr("dialog.delete_original"))
         .rich_tip(crate::ui::tips::keyed("dialog.delete_original"));
+    // A Noise slider in Image > Trace Bitmap (#5448), off at first.
+    ui.checkbox(&mut app.settings.trace_noise, tr("options.trace_noise"))
+        .rich_tip(crate::ui::tips::pair(
+            "options.trace_noise",
+            "options.trace_noise_tip",
+        ));
     hint(ui, "options.trace_hint");
 }
 

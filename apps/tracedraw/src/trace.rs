@@ -102,6 +102,7 @@ impl Preset {
             clean_sketch: false,
             geometric: false,
             color_tolerance: 0.0,
+            noise: 0.0,
         }
     }
 }
@@ -207,9 +208,23 @@ pub struct Settings {
     /// shades the noise of a compressed picture splits a flat colour
     /// into (#4661). 0: only the shades the detail joins by itself.
     pub color_tolerance: f64,
+    /// Noise (#5448): patches of one colour smaller than this many
+    /// pixels of the art take the colour around them. 0: the size the
+    /// detail gives ([`speck_area`]).
+    pub noise: f64,
 }
 
 impl Settings {
+    /// The smallest patch kept, in pixels of the art: [`Settings::noise`]
+    /// when set, else what the detail gives.
+    pub fn speck(&self) -> usize {
+        if self.noise >= 1.0 {
+            self.noise.round() as usize
+        } else {
+            speck_area(self.detail)
+        }
+    }
+
     /// Whether the background is removed at all.
     pub fn removes_background(&self) -> bool {
         self.remove != Remove::None
@@ -1110,16 +1125,18 @@ fn outline(img: &RgbaImage, s: &Settings, cancel: Option<&Cancel>) -> Option<Vec
     // Specks: patches of one colour smaller than the detail allows take
     // the colour around them, so stray dots and the fringes of soft edges
     // do not become curves of their own (#611).
-    despeckle_of(
-        &mut labels,
-        w,
-        h,
-        area(speck_area(s.detail)),
-        area(dot_area(s.detail)),
-        (enlarged * enlarged).round() as usize,
-        &palette,
-        cancel,
-    );
+    // With Noise set (#5448) every spot below it goes: no small dot,
+    // glint or gap is kept for standing out (their least sizes, counted
+    // in `unit`s, are put out of reach).
+    let (keep, unit) = if s.noise >= 1.0 {
+        (area(s.speck()), usize::MAX / 64)
+    } else {
+        (
+            area(dot_area(s.speck())),
+            (enlarged * enlarged).round() as usize,
+        )
+    };
+    despeckle_of(&mut labels, w, h, area(s.speck()), keep, unit, &palette, cancel);
     if cancelled(cancel) {
         return None;
     }
@@ -1155,14 +1172,14 @@ fn outline(img: &RgbaImage, s: &Settings, cancel: Option<&Cancel>) -> Option<Vec
     // The specks a compressed picture leaves along its edges (the
     // rings of lighter and darker pixels beside a strong edge) go to
     // the colour beside them they are a shade of (#5087).
-    if speck_area(s.detail) > 1 && !black_white {
-        let most = area((3 * speck_area(s.detail)).max(EDGE_SPECK_AREA));
+    if s.speck() > 1 && !black_white {
+        let most = area((3 * s.speck()).max(EDGE_SPECK_AREA));
         let ringing = enlarged <= 1.0 && is_compressed(img);
         join_edge_specks(&mut labels, w, h, &palette, most, ringing);
     }
     // The one-pixel bumps and notches left along the edges go, so the
     // curves fitted to them are smooth (#1250).
-    if speck_area(s.detail) > 1 {
+    if s.speck() > 1 {
         smooth_labels(&mut labels, w, h, cancel)?;
     }
     let art = !black_white && flat_art(img);
@@ -4227,11 +4244,11 @@ const ALL_DETAIL: f64 = 99.5;
 const NOISE_STAYS: f64 = 88.0;
 
 /// The smallest dot of the art kept however small the detail asks
-/// patches to be: a quarter of [`speck_area`], at least 2 pixels (4 at
-/// the Clipart detail of 60), so the dots of a halftone and the ends of
-/// fine hatching stay.
-fn dot_area(detail: f64) -> usize {
-    (speck_area(detail) / 4).max(2)
+/// patches to be: a quarter of the smallest patch kept
+/// ([`Settings::speck`]), at least 2 pixels (4 at the Clipart detail of
+/// 60), so the dots of a halftone and the ends of fine hatching stay.
+fn dot_area(speck: usize) -> usize {
+    (speck / 4).max(2)
 }
 
 /// How far (RGB distance) a small patch's colour must be from every
@@ -8154,6 +8171,42 @@ mod tests {
         assert_eq!(denoise_passes(90.0), 0);
         assert_eq!(denoise_passes(80.0), 1);
         assert_eq!(denoise_passes(60.0), 2);
+    }
+
+    /// Noise (#5448) sets the smallest spot kept, whatever the detail: a
+    /// dot of six by six pixels stays at a high detail, goes once Noise
+    /// asks for spots of 100 pixels, and the square stays either way.
+    #[test]
+    fn noise_takes_out_spots_smaller_than_it_asks_whatever_the_detail() {
+        let black = [0u8, 0, 0];
+        let img = antialiased(200, |x, y| {
+            let square = (40.0..90.0).contains(&x) && (40.0..90.0).contains(&y);
+            let dot = (140.0..146.0).contains(&x) && (100.0..106.0).contains(&y);
+            if square || dot {
+                black
+            } else {
+                WHITE
+            }
+        });
+        let pieces = |noise: f64| {
+            let mut s = Preset::Logo.settings();
+            s.detail = 95.0;
+            s.noise = noise;
+            let t = trace(&img, &s);
+            assert_eq!(t.len(), 1, "one colour");
+            t[0].path
+                .elements()
+                .iter()
+                .filter(|e| matches!(e, tracedraw_core::geometry::PathEl::MoveTo(..)))
+                .count()
+        };
+        assert_eq!(pieces(0.0), 2, "the detail keeps the dot");
+        assert_eq!(pieces(100.0), 1, "Noise takes it out");
+        let mut s = Preset::Logo.settings();
+        s.detail = 95.0;
+        assert_eq!(s.speck(), speck_area(95.0));
+        s.noise = 40.0;
+        assert_eq!(s.speck(), 40);
     }
 
     /// A picture enlarged four times is measured in pixels of the art:

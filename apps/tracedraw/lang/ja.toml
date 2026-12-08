@@ -13917,3 +13917,7 @@ font_gallery.no_list = "応答にフォントがありませんでした" # mt
 font_gallery.no_files = "フォント ファイルが届きませんでした" # mt
 font_gallery.no_folder = "フォントを保存するフォルダーがありません" # mt
 font_gallery.too_big = "ファイルが大きすぎます" # mt
+options.trace_noise = "ビットマップのトレースにノイズ スライダー" # mt
+options.trace_noise_tip = "［画像］>［ビットマップのトレース］の［角の滑らかさ］の下にノイズ スライダーを表示します。指定したピクセル数より小さい単色の斑点は、詳細度にかかわらず周囲の色になります。0 では従来どおり詳細度で決まります。" # mt
+dialog.trace_noise = "ノイズ（残す最小の斑点、ピクセル）" # mt
+dialog.trace_noise_desc = "このピクセル数より小さい単色の斑点は、詳細度にかかわらず周囲の色になります。0 は詳細度に任せます。" # mt

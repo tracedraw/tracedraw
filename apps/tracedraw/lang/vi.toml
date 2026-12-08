@@ -13912,3 +13912,7 @@ font_gallery.no_list = "câu trả lời không có phông chữ" # mt
 font_gallery.no_files = "không nhận được tệp phông chữ nào" # mt
 font_gallery.no_folder = "không có thư mục để lưu phông chữ" # mt
 font_gallery.too_big = "một tệp quá lớn" # mt
+options.trace_noise = "Thanh trượt Nhiễu trong Dấu vết bitmap" # mt
+options.trace_noise_tip = "Hình ảnh > Dấu vết bitmap hiện thanh trượt Nhiễu dưới Độ mịn góc: các đốm một màu nhỏ hơn số điểm ảnh đã đặt sẽ lấy màu xung quanh, bất kể độ chi tiết. Ở 0, độ chi tiết quyết định như trước." # mt
+dialog.trace_noise = "Nhiễu (đốm nhỏ nhất được giữ, điểm ảnh)" # mt
+dialog.trace_noise_desc = "Các đốm một màu nhỏ hơn số điểm ảnh này lấy màu xung quanh, bất kể độ chi tiết. 0 để độ chi tiết quyết định." # mt

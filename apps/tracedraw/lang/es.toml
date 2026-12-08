@@ -13917,3 +13917,7 @@ font_gallery.no_list = "la respuesta no contenía fuentes" # mt
 font_gallery.no_files = "no llegó ningún archivo de fuente" # mt
 font_gallery.no_folder = "no hay carpeta donde guardar fuentes" # mt
 font_gallery.too_big = "un archivo es demasiado grande" # mt
+options.trace_noise = "Control de Ruido en Vectorizar mapa de bits" # mt
+options.trace_noise_tip = "Imagen > Vectorizar mapa de bits muestra un control Ruido bajo Suavidad de esquinas: las manchas de un color menores que los píxeles indicados toman el color de alrededor, sea cual sea el detalle. En 0 decide el detalle, como antes." # mt
+dialog.trace_noise = "Ruido (mancha mínima conservada, píxeles)" # mt
+dialog.trace_noise_desc = "Las manchas de un color menores que estos píxeles toman el color de alrededor, sea cual sea el detalle. 0 lo deja al detalle." # mt

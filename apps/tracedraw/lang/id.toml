@@ -13917,3 +13917,7 @@ font_gallery.no_list = "jawaban tidak berisi font" # mt
 font_gallery.no_files = "tidak ada berkas font yang datang" # mt
 font_gallery.no_folder = "tidak ada folder untuk menyimpan font" # mt
 font_gallery.too_big = "sebuah berkas terlalu besar" # mt
+options.trace_noise = "Penggeser Derau di Jiplak Bitmap" # mt
+options.trace_noise_tip = "Gambar > Jiplak Bitmap menampilkan penggeser Derau di bawah Kehalusan sudut: bercak satu warna yang lebih kecil dari jumlah piksel yang ditetapkan mengambil warna sekitarnya, apa pun detailnya. Pada 0 detail yang menentukan, seperti sebelumnya." # mt
+dialog.trace_noise = "Derau (bercak terkecil yang disimpan, piksel)" # mt
+dialog.trace_noise_desc = "Bercak satu warna yang lebih kecil dari jumlah piksel ini mengambil warna sekitarnya, apa pun detailnya. 0 menyerahkannya pada detail." # mt

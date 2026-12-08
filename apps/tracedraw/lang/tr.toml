@@ -13917,3 +13917,7 @@ font_gallery.no_list = "yanıtta yazı tipi yoktu" # mt
 font_gallery.no_files = "hiç yazı tipi dosyası gelmedi" # mt
 font_gallery.no_folder = "yazı tiplerini saklayacak klasör yok" # mt
 font_gallery.too_big = "bir dosya çok büyük" # mt
+options.trace_noise = "Bitmap izlemede Gürültü kaydırıcısı" # mt
+options.trace_noise_tip = "Görüntü > Bitmap'i İzle, Köşe yumuşaklığı altında bir Gürültü kaydırıcısı gösterir: belirtilen pikselden küçük tek renkli lekeler, ayrıntı ne olursa olsun çevrelerinin rengini alır. 0'da önceki gibi ayrıntı karar verir." # mt
+dialog.trace_noise = "Gürültü (korunan en küçük leke, piksel)" # mt
+dialog.trace_noise_desc = "Bu kadar pikselden küçük tek renkli lekeler, ayrıntı ne olursa olsun çevrelerinin rengini alır. 0 kararı ayrıntıya bırakır." # mt

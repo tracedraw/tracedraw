@@ -13917,3 +13917,7 @@ font_gallery.no_list = "a resposta não tinha fontes" # mt
 font_gallery.no_files = "nenhum arquivo de fonte chegou" # mt
 font_gallery.no_folder = "não há pasta para guardar fontes" # mt
 font_gallery.too_big = "um arquivo é grande demais" # mt
+options.trace_noise = "Controle de Ruído em Traçar bitmap" # mt
+options.trace_noise_tip = "Imagem > Traçar bitmap mostra um controle Ruído abaixo de Suavidade dos cantos: manchas de uma cor menores que os pixels indicados ficam com a cor em volta, seja qual for o detalhe. Em 0 o detalhe decide, como antes." # mt
+dialog.trace_noise = "Ruído (menor mancha mantida, pixels)" # mt
+dialog.trace_noise_desc = "Manchas de uma cor menores que este número de pixels ficam com a cor em volta, seja qual for o detalhe. 0 deixa para o detalhe." # mt

@@ -13910,3 +13910,7 @@ font_gallery.no_list = "la respondo enhavis neniun tiparon" # mt
 font_gallery.no_files = "neniu tipara dosiero alvenis" # mt
 font_gallery.no_folder = "mankas dosierujo por konservi tiparojn" # mt
 font_gallery.too_big = "dosiero estas tro granda" # mt
+options.trace_noise = "Ŝovilo Bruo en Vektorigi rastruman bildon" # mt
+options.trace_noise_tip = "Bildo > Vektorigi rastruman bildon montras ŝovilon Bruo sub Glateco de anguloj: makuloj de unu koloro pli malgrandaj ol la elektita nombro da bilderoj prenas la koloron ĉirkaŭe, kia ajn la detalo. Ĉe 0 la detalo decidas, kiel antaŭe." # mt
+dialog.trace_noise = "Bruo (plej malgranda konservata makulo, bilderoj)" # mt
+dialog.trace_noise_desc = "Makuloj de unu koloro pli malgrandaj ol ĉi tiu nombro da bilderoj prenas la koloron ĉirkaŭe, kia ajn la detalo. 0 lasas tion al la detalo." # mt

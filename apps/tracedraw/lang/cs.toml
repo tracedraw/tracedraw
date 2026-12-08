@@ -13917,3 +13917,7 @@ font_gallery.no_list = "odpověď neobsahovala žádná písma" # mt
 font_gallery.no_files = "nepřišly žádné soubory písem" # mt
 font_gallery.no_folder = "není složka pro uložení písem" # mt
 font_gallery.too_big = "soubor je příliš velký" # mt
+options.trace_noise = "Posuvník Šum ve Vektorizovat bitmapu" # mt
+options.trace_noise_tip = "Obrázek > Vektorizovat bitmapu ukáže pod Vyhlazením rohů posuvník Šum: skvrny jedné barvy menší než zadaný počet pixelů převezmou barvu okolí bez ohledu na detail. Při 0 rozhoduje detail jako dosud." # mt
+dialog.trace_noise = "Šum (nejmenší ponechaná skvrna, pixely)" # mt
+dialog.trace_noise_desc = "Skvrny jedné barvy menší než tento počet pixelů převezmou barvu okolí bez ohledu na detail. 0 to nechá na detailu." # mt
