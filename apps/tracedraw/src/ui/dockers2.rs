@@ -1487,13 +1487,24 @@ fn scripts(app: &mut App, ui: &mut Ui) {
         .show(ui, |ui| script_editor(app, ui));
     ui.separator();
     ui.strong(tr("docker.output"));
+    // One read-only text box, so a drag or Ctrl+A selects every line and
+    // Ctrl+C copies them all; it takes the docker's free height, so a
+    // taller docker shows more of a long output (#5599).
+    let out_height = (ui.available_height() - 48.0).max(140.0);
     egui::ScrollArea::vertical()
         .id_salt("script_out")
-        .max_height(140.0)
+        .max_height(out_height)
+        .stick_to_bottom(true)
         .show(ui, |ui| {
-            for line in &app.scripts_output {
-                ui.label(egui::RichText::new(line).monospace().size(11.0));
-            }
+            let text = script_output_text(&app.scripts_output);
+            ui.add(
+                egui::TextEdit::multiline(&mut text.as_str())
+                    .id_salt("script_out_text")
+                    .font(egui::FontId::monospace(11.0))
+                    .desired_width(f32::INFINITY)
+                    .desired_rows(1)
+                    .frame(egui::Frame::NONE),
+            );
         });
     dim(
         ui,
@@ -1503,6 +1514,12 @@ fn scripts(app: &mut App, ui: &mut Ui) {
             "docker.scripts_hint"
         }),
     );
+}
+
+/// The Scripts docker's output as one text, a line for each printed
+/// line (#5599).
+fn script_output_text(lines: &[String]) -> String {
+    lines.join("\n")
 }
 
 /// Continue, Step and Stop for a script in the debugger, where it is,
@@ -5512,5 +5529,17 @@ mod find_field_tests {
         for (key, _) in FIND_CODES {
             assert_ne!(tr(key), key, "{key} is in the language files");
         }
+    }
+}
+
+#[cfg(test)]
+mod script_output_tests {
+    #[test]
+    fn the_output_is_one_text_of_every_line() {
+        let lines: Vec<String> = (1..=500).map(|n| format!("line {n}")).collect();
+        let text = super::script_output_text(&lines);
+        assert_eq!(text.lines().count(), 500);
+        assert!(text.starts_with("line 1\n") && text.ends_with("line 500"));
+        assert_eq!(super::script_output_text(&[]), "");
     }
 }
