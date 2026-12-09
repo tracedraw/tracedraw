@@ -90,6 +90,23 @@ pub fn set_fallback_cmyk_profile(data: Option<Vec<u8>>) {
     *FALLBACK_CMYK.write().unwrap_or_else(|e| e.into_inner()) = data.map(std::sync::Arc::new);
 }
 
+/// Colour Management's rendering intent and black point compensation,
+/// for CMYK pictures as for the CMYK colours (#5450).
+static PICTURE_INTENT: std::sync::RwLock<(tracedraw_core::icc::Intent, bool)> =
+    std::sync::RwLock::new((tracedraw_core::icc::Intent::RelativeColorimetric, false));
+
+pub fn set_cmyk_picture_intent(intent: tracedraw_core::icc::Intent, black_point: bool) {
+    *PICTURE_INTENT.write().unwrap_or_else(|e| e.into_inner()) = (intent, black_point);
+}
+
+/// A table from `p`'s inks to the screen, with that intent.
+fn picture_lut(p: &tracedraw_core::icc::Profile) -> Option<tracedraw_core::icc::CmykLut> {
+    let (intent, black_point) = *PICTURE_INTENT.read().unwrap_or_else(|e| e.into_inner());
+    let srgb = tracedraw_core::icc::Profile::srgb();
+    let t = tracedraw_core::icc::Transform::new(p, &srgb, intent, black_point)?;
+    tracedraw_core::icc::CmykLut::new(&t)
+}
+
 /// CMYK to RGB for the pictures of a file with no CMYK profile of its
 /// own: through Colour Management's profile when one is set, else the
 /// built-in press model the drawing's CMYK colours show with, so that a
@@ -104,15 +121,7 @@ fn fallback_cmyk_lut() -> Option<tracedraw_core::icc::CmykLut> {
     let from_profile = data
         .and_then(|b| tracedraw_core::icc::Profile::parse(&b).ok())
         .filter(|p| p.color_space() == tracedraw_core::icc::ColorSpace::Cmyk)
-        .and_then(|p| {
-            let t = tracedraw_core::icc::Transform::new(
-                &p,
-                &tracedraw_core::icc::Profile::srgb(),
-                tracedraw_core::icc::Intent::default(),
-                false,
-            )?;
-            tracedraw_core::icc::CmykLut::new(&t)
-        });
+        .and_then(|p| picture_lut(&p));
     from_profile.or_else(|| {
         tracedraw_core::icc::CmykLut::with_points(tracedraw_core::icc::CmykLut::POINTS, |[c, m, y, k]| {
             Some(tracedraw_core::Color::Cmyk { c, m, y, k }.to_rgb_f32_builtin())
@@ -7492,15 +7501,7 @@ impl<'a> Ctx<'a> {
             .iter()
             .any(|d| bitmap_header(d, v).is_some_and(|h| h.model == BITMAP_CMYK && h.bpp == 32));
         if cmyk && self.cmyk_lut.is_none() {
-            self.cmyk_lut = self.cmyk_profile.as_ref().and_then(|p| {
-                let t = tracedraw_core::icc::Transform::new(
-                    p,
-                    &tracedraw_core::icc::Profile::srgb(),
-                    tracedraw_core::icc::Intent::default(),
-                    false,
-                )?;
-                tracedraw_core::icc::CmykLut::new(&t)
-            });
+            self.cmyk_lut = self.cmyk_profile.as_ref().and_then(picture_lut);
             if self.cmyk_profile.is_none() {
                 self.cmyk_lut = fallback_cmyk_lut();
             }
@@ -13501,6 +13502,20 @@ pub(crate) mod tests {
             .flat_map(|row| [row[1], row[5]])
             .collect();
         assert_eq!(planes, [255, 0, 0, 0, 0, 0, 0, 128]);
+        // The rendering intent reaches the pictures: on a paper darker than
+        // white, absolute colorimetric shows its shade.
+        use tracedraw_core::icc::{test_profiles as tp, Intent};
+        let icc = tp::Builder::new(b"prtr", b"CMYK", b"Lab ", 2)
+            .tag(b"wtpt", tp::xyz_tag([0.77, 0.8, 0.66]))
+            .tag(b"A2B0", tp::lut16_cmyk_lab_tag())
+            .build();
+        let profile = tracedraw_core::icc::Profile::parse(&icc).unwrap();
+        let ink = [0.2, 0.1, 0.1, 0.0];
+        let relative = picture_lut(&profile).unwrap().eval(ink);
+        set_cmyk_picture_intent(Intent::AbsoluteColorimetric, false);
+        let absolute = picture_lut(&profile).unwrap().eval(ink);
+        set_cmyk_picture_intent(Intent::default(), false);
+        assert_ne!(relative, absolute);
         // Through a table, the table decides.
         let lut =
             tracedraw_core::icc::CmykLut::with_points(3, |[c, _, _, k]| Some([1.0 - c, 0.5, k]))

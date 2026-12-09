@@ -190,7 +190,8 @@ the symbols too); Convert spot colors too (off).
   model the drawing's CMYK colours show with, so a picture matches the
   objects round it (#5450; one minus the ink times one minus the black
   made pictures brighter and yellower than in the program that saved
-  them). Saving `.cdr`
+  them). The rendering intent and black point compensation chosen here
+  apply to pictures as to colours, as the file opens. Saving `.cdr`
   writes every picture's RGB pixels still (the 32-bit CMYK record is
   read, but no file of ours confirms its header to write it).
 - The status line says how many colours changed; with none to change (or

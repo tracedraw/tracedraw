@@ -267,6 +267,13 @@ pub fn set_fallback_cmyk_profile(data: Option<Vec<u8>>) {
     parse::set_fallback_cmyk_profile(data);
 }
 
+/// The rendering intent and black point compensation CMYK pictures are
+/// read with, as Colour Management shows CMYK colours (#5450). Call this
+/// before [`open_bytes`].
+pub fn set_cmyk_picture_intent(intent: tracedraw_core::icc::Intent, black_point: bool) {
+    parse::set_cmyk_picture_intent(intent, black_point);
+}
+
 /// [`open_bytes`] that also hands back the records the reader left
 /// uninterpreted (the chunks and `loda` arguments it does not read),
 /// keyed by object, as bytes shared with the file's streams. Empty for

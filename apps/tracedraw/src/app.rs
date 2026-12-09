@@ -4978,6 +4978,7 @@ impl App {
             .then(|| crate::files::read(std::path::Path::new(&c.cmyk_profile_path)).ok())
             .flatten();
         tracedraw_cdr::set_fallback_cmyk_profile(fallback);
+        tracedraw_cdr::set_cmyk_picture_intent(intent, bpc);
         self.color_profile_key = carried.map(|p| std::sync::Arc::as_ptr(&p.data) as usize);
         tracedraw_core::color::engine::set_map_gray_to_black(c.map_gray_to_black);
         self.gray_gain_key = self.gray_dot_gain();
