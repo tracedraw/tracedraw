@@ -31948,10 +31948,10 @@ fn the_text_bar_has_more_settings_and_a_plus_list() {
     assert!(!app.settings.bar_items.contains_key(text_bar::HIDDEN));
 }
 
-/// Paragraph text selected with the Pick tool: the object fields come
-/// first, and the Bullets button is still in view on the bar without
-/// sliding it, next to the alignment, as with the Text tool (#3586,
-/// #3592).
+/// Paragraph text selected with the Pick tool: the text fields come
+/// first, so the Bullets button is still in view on the bar without
+/// sliding it, next to the alignment, and at the same place as with the
+/// Text tool (#3586, #3592, #5536).
 #[test]
 fn bullets_stay_in_view_with_paragraph_text_picked() {
     use crate::ui::text_bar;
@@ -31972,7 +31972,10 @@ fn bullets_stay_in_view_with_paragraph_text_picked() {
         );
         at.push(b);
     }
-    assert!(at[0].left() > at[1].left(), "the object fields come first");
+    assert!(
+        (at[0].left() - at[1].left()).abs() < 1.0,
+        "the text fields keep their place: {at:?}"
+    );
 }
 
 /// Ctrl+Shift+L turns bullets on and off (#3593): for the selected
