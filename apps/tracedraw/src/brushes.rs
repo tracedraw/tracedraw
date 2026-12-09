@@ -64,6 +64,17 @@ pub struct StrokeBase {
     /// Smudge: where the stroke began and the farthest the nib went from
     /// there; a move against that way is the way back (#2710).
     pub smudge_out: Option<(Point, Point)>,
+    /// Smudge: the selected curves on the page as the stroke's steps
+    /// left them, before their changed stretches are put in few curves
+    /// for the object (#5660).
+    pub raw: Vec<(ShapeId, BezPath)>,
+}
+
+/// How far the few curves Smudge leaves may lie from the outline its
+/// steps made, mm: a fiftieth of the nib, so a fine nib keeps fine
+/// detail.
+pub fn smudge_accuracy(radius: f64) -> f64 {
+    (radius * 0.02).clamp(0.02, 0.2)
 }
 
 /// The smallest and the largest nib radius (mm), as the property bar
@@ -272,6 +283,11 @@ impl App {
             }
             self.brush_stroke.angle += step;
         }
+        // Smooth keeps within its setting of the outline the stroke
+        // began on (#5657); Smudge tells by it what the stroke changed.
+        if matches!(self.tool, Tool::Smooth | Tool::Smudge) && self.brush_stroke.base.is_empty() {
+            self.brush_stroke.base = self.brush_page_paths();
+        }
         if self.tool == Tool::Roughen {
             if self.brush_stroke.base.is_empty() {
                 self.brush_stroke.base = self.brush_page_paths();
@@ -296,6 +312,8 @@ impl App {
         };
         let dose = self.brush_stroke.dose;
         let mut cmds = Vec::new();
+        let raws = std::mem::take(&mut self.brush_stroke.raw);
+        let mut new_raws: Vec<(ShapeId, BezPath)> = Vec::new();
         for s in self.selected_shapes() {
             let Some((page_path, closed, to_page)) = brush_curve(&s) else {
                 continue;
@@ -323,20 +341,29 @@ impl App {
                     effects::twirl(from, p, self.brush_stroke.angle, radius)
                 }
                 (Tool::AttractRepel, Some(from)) => effects::attract(from, p, radius, dose),
-                (Tool::Smudge, _) if smudge_back => effects::smudge_back(
-                    &page_path,
-                    last,
-                    p,
-                    radius,
-                    BrushSettings::pressure(b.smudge_pressure),
-                ),
-                (Tool::Smudge, _) => effects::smudge(
-                    &page_path,
-                    last,
-                    p,
-                    radius,
-                    BrushSettings::pressure(b.smudge_pressure),
-                ),
+                (Tool::Smudge, _) => {
+                    // The stroke works on from its own outline, with a
+                    // node at every step; the object gets it with those
+                    // stretches in few curves (#5660).
+                    let from = raws
+                        .iter()
+                        .find(|(id, _)| *id == s.id)
+                        .map_or(&page_path, |(_, raw)| raw);
+                    let pressure = BrushSettings::pressure(b.smudge_pressure);
+                    let raw = if smudge_back {
+                        effects::smudge_back(from, last, p, radius, pressure)
+                    } else {
+                        effects::smudge(from, last, p, radius, pressure)
+                    };
+                    let shown = match base {
+                        Some(began) => {
+                            effects::tidy_stroke(began, &raw, smudge_accuracy(radius))
+                        }
+                        None => raw.clone(),
+                    };
+                    new_raws.push((s.id, raw));
+                    shown
+                }
                 (Tool::Roughen, Some(from)) => effects::roughen_stroke_edge(
                     from,
                     &self.brush_stroke.swath,
@@ -345,7 +372,12 @@ impl App {
                     b.roughen_spacing(),
                     b.roughen_edge,
                 ),
-                (Tool::Smooth, _) => effects::smooth(&page_path, p, radius, b.smooth_tolerance()),
+                (Tool::Smooth, Some(from)) => {
+                    effects::smooth_within(&page_path, from, p, radius, b.smooth_tolerance())
+                }
+                (Tool::Smooth, None) => {
+                    effects::smooth(&page_path, p, radius, b.smooth_tolerance())
+                }
                 _ => continue,
             };
             if new_page == page_path {
@@ -371,6 +403,14 @@ impl App {
         if cmds.is_empty() {
             return;
         }
+        let mut raws = raws;
+        for (id, raw) in new_raws {
+            match raws.iter_mut().find(|(i, _)| *i == id) {
+                Some(slot) => slot.1 = raw,
+                None => raws.push((id, raw)),
+            }
+        }
+        self.brush_stroke.raw = raws;
         let label = match self.tool {
             Tool::Smear => "Smear",
             Tool::Twirl => "Twirl",
@@ -655,6 +695,44 @@ mod tests {
         }
         let back = bounds(&app, id).y1;
         assert!(back < 44.0, "the edge stayed out at {back}");
+    }
+
+    /// #5660: a Smudge stroke that draws a tongue out of the square's
+    /// top edge in forty small moves leaves a handful of nodes on it, on
+    /// the outline the moves made; there was a node on each side of the
+    /// tongue for every move.
+    #[test]
+    fn a_smudge_stroke_leaves_few_nodes() {
+        use tracedraw_core::geometry::Shape as _;
+        let mut app = App::headless();
+        let id = square(&mut app);
+        app.tool = Tool::Smudge;
+        app.brush.smudge_pressure = 100;
+        app.brush_radius = 8.0;
+        app.brush_begin(Point::new(20.0, 34.0));
+        for k in 1..=40 {
+            app.brush_step(Point::new(20.0, 34.0 + k as f64 * 0.75), false, 0.0);
+        }
+        let raw = app.brush_stroke.raw.first().expect("the stroke's outline").1.clone();
+        let s = app.doc().shape(id).expect("the square").1.clone();
+        let ShapeKind::Path { path, .. } = &s.kind else {
+            panic!("a curve");
+        };
+        let shown = s.transform * path.clone();
+        let (nodes, was) = (shown.segments().count(), raw.segments().count());
+        assert!(was > 30, "the moves left {was} nodes");
+        assert!(nodes <= 12, "{nodes} nodes left");
+        // The same outline: the tongue reaches as far and is as wide.
+        let (a, b) = (shown.bounding_box(), raw.bounding_box());
+        assert!((a.y1 - b.y1).abs() < 0.2 && a.y1 > 60.0, "{a:?} {b:?}");
+        assert!((shown.area() - raw.area()).abs() < raw.area().abs() * 0.005);
+        // The square's other corners are where they were.
+        for q in [Point::new(0.0, 0.0), Point::new(40.0, 0.0)] {
+            assert!(shown.segments().any(|g| {
+                use tracedraw_core::geometry::ParamCurve as _;
+                (g.start() - q).hypot() < 1e-9
+            }));
+        }
     }
 
     /// Roughen's Edge on the bar: Thorns stick out of the square only,
