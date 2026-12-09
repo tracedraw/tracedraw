@@ -531,13 +531,37 @@ pub fn dialog(app: &mut App, ctx: &Context, st: &mut Calendar, close: &mut bool)
             ui.add(NumField::new(&mut st.size_pt).range(2.0..=400.0).speed(0.1).suffix(" pt"))
                 .rich_tip(crate::ui::tips::keyed("calendar.size"));
             ui.end_row();
+            // The fonts are picked from the list of installed fonts, with
+            // a preview of each, as everywhere else (#5557).
             ui.label(tr("calendar.font"));
-            ui.text_edit_singleline(&mut st.font)
-                .rich_tip(crate::ui::tips::keyed("calendar.font"));
+            let (pick, _) = crate::ui::tips::tip_over(ui, crate::ui::tips::keyed("calendar.font"), |ui| {
+                crate::ui::font_list::font_list_live(app, ui, "calendar_font", &st.font, 180.0)
+            });
+            if let Some(p) = pick {
+                st.font = p.family;
+            }
             ui.end_row();
             ui.label(tr("calendar.title_font"));
-            ui.add(egui::TextEdit::singleline(&mut st.title_font).hint_text(st.font.clone()))
-                .rich_tip(crate::ui::tips::keyed("calendar.title_font"));
+            ui.horizontal(|ui| {
+                // Empty (the same font as the days) shows the days' font.
+                let current = st.title_font().to_string();
+                let (pick, _) =
+                    crate::ui::tips::tip_over(ui, crate::ui::tips::keyed("calendar.title_font"), |ui| {
+                        crate::ui::font_list::font_list_live(app, ui, "calendar_title_font", &current, 150.0)
+                    });
+                if let Some(p) = pick {
+                    st.title_font = p.family;
+                }
+                // Back to the days' font.
+                if !st.title_font.is_empty()
+                    && ui
+                        .small_button("\u{2715}")
+                        .rich_tip(crate::ui::tips::keyed("calendar.title_font"))
+                        .clicked()
+                {
+                    st.title_font.clear();
+                }
+            });
             ui.end_row();
             ui.label(tr("calendar.holiday"));
             crate::ui::color_picker::color_button(ui, &mut st.holiday);
