@@ -2228,6 +2228,13 @@ impl App {
         ) && !self.dimension_points.is_empty()
     }
 
+    /// A curve tool (Bezier, Pen, Polyline, B-Spline and the others that
+    /// draw click by click) has placed its first point and waits for the
+    /// click of the next one (#5493).
+    pub(crate) fn placing_curve_point(&self) -> bool {
+        self.curve.as_ref().is_some_and(|c| !c.nodes.is_empty())
+    }
+
     /// Auto-scroll (#2051): while a drag that [`App::scrolls_at_edge`]
     /// has the left button held within [`EDGE_SCROLL_BAND`] of the
     /// drawing window's edge, or past it, the view scrolls toward that
@@ -2239,12 +2246,15 @@ impl App {
     /// its second, and between its clicks, with the pointer resting near
     /// the edge inside the window, so its far end can be put on a part of
     /// the drawing out of view.
+    ///
+    /// A curve drawn click by click scrolls between its clicks the same
+    /// way (#5493), so its next point can be put out of view.
     fn edge_scroll(&mut self, response: &Response) {
         if !self.settings.auto_pan {
             return;
         }
         let dragging = self.scrolls_at_edge() || self.dimension_dragging;
-        if !dragging && !self.placing_dimension() {
+        if !dragging && !self.placing_dimension() && !self.placing_curve_point() {
             return;
         }
         let (held, dt) = response
