@@ -522,6 +522,9 @@ fn finish_group(
     if opacity < 1.0 {
         shape.opacity *= opacity;
     }
+    if let Some(m) = g.mask() {
+        mask_picture(m, &mut shape, to_page * to_affine(g.abs_transform()));
+    }
     if let Some(mask) = g
         .mask()
         .and_then(|m| mask_fill(m, &shape, to_page * to_affine(g.abs_transform())))
@@ -590,6 +593,141 @@ fn mask_fill(mask: &usvg::Mask, shape: &Shape, to_page: Affine) -> Option<Fill> 
         to_page * to_affine(p.abs_transform()),
     );
     matches!(fill, Fill::Solid(_) | Fill::Fountain(_)).then_some(fill)
+}
+
+/// A luminance mask that is one picture, laid exactly over the one
+/// picture `shape` holds: the mask becomes the picture's transparency,
+/// white keeping it and black clearing it. This is how a picture with
+/// see-through parts is written by programs that keep the colours and
+/// the transparency apart (a photograph and its mask); the picture came
+/// in whole, its cut-out corners and background filled in (#5651). Any
+/// other mask is left to [`mask_fill`].
+fn mask_picture(mask: &usvg::Mask, shape: &mut Shape, to_page: Affine) {
+    if mask.kind() != usvg::MaskType::Luminance || mask.mask().is_some() {
+        return;
+    }
+    fn sole_image(g: &usvg::Group) -> Option<&usvg::Image> {
+        let [n] = g.children() else {
+            return None;
+        };
+        match n {
+            usvg::Node::Image(i) => Some(i),
+            usvg::Node::Group(g)
+                if g.clip_path().is_none() && g.mask().is_none() && g.opacity().get() >= 1.0 =>
+            {
+                sole_image(g)
+            }
+            _ => None,
+        }
+    }
+    fn sole_bitmap(s: &mut Shape) -> Option<&mut Shape> {
+        if s.opacity < 1.0 || !s.effects.is_empty() {
+            return None;
+        }
+        match &s.kind {
+            ShapeKind::Bitmap { .. } => Some(s),
+            ShapeKind::Group { children } if children.len() == 1 && s.transform == Affine::IDENTITY => {
+                let ShapeKind::Group { children } = &mut s.kind else {
+                    return None;
+                };
+                sole_bitmap(children.first_mut()?)
+            }
+            _ => None,
+        }
+    }
+    let Some(img) = sole_image(mask.root()) else {
+        return;
+    };
+    if !img.is_visible() {
+        return;
+    }
+    let Some(picture) = sole_bitmap(shape) else {
+        return;
+    };
+    let ShapeKind::Bitmap {
+        rect,
+        width_px,
+        height_px,
+        png,
+        ..
+    } = &picture.kind
+    else {
+        return;
+    };
+    let (w, h) = (*width_px, *height_px);
+    // The same place on the page: the corners of both, top left first.
+    let sz = img.size();
+    let t = to_page * to_affine(img.abs_transform());
+    let mask_corners = [
+        t * Point::new(0.0, 0.0),
+        t * Point::new(sz.width() as f64, 0.0),
+        t * Point::new(sz.width() as f64, sz.height() as f64),
+        t * Point::new(0.0, sz.height() as f64),
+    ];
+    let upright = picture.transform == Affine::IDENTITY;
+    let own = if upright {
+        // The box on the page, Y up: its top row is at `y1`.
+        [
+            Point::new(rect.x0, rect.y1),
+            Point::new(rect.x1, rect.y1),
+            Point::new(rect.x1, rect.y0),
+            Point::new(rect.x0, rect.y0),
+        ]
+    } else {
+        // In its own box, top row up (see [`convert_image`]).
+        let t = picture.transform;
+        [
+            t * Point::new(rect.x0, rect.y1),
+            t * Point::new(rect.x1, rect.y1),
+            t * Point::new(rect.x1, rect.y0),
+            t * Point::new(rect.x0, rect.y0),
+        ]
+    };
+    let near = (rect.width().abs() + rect.height().abs()).max(1e-6) * 1e-3;
+    if mask_corners
+        .iter()
+        .zip(own.iter())
+        .any(|(a, b)| (*a - *b).hypot() > near)
+    {
+        return;
+    }
+    let data: &[u8] = match img.kind() {
+        usvg::ImageKind::PNG(d)
+        | usvg::ImageKind::JPEG(d)
+        | usvg::ImageKind::GIF(d)
+        | usvg::ImageKind::WEBP(d) => d,
+        usvg::ImageKind::SVG(_) => return,
+    };
+    let Some((mask_png, mw, mh)) = decoded_png(data) else {
+        return;
+    };
+    let (Ok(mask_px), Ok(own_px)) = (
+        image::load_from_memory_with_format(&mask_png, image::ImageFormat::Png),
+        image::load_from_memory_with_format(png, image::ImageFormat::Png),
+    ) else {
+        return;
+    };
+    // How much each pixel keeps: the mask's brightness times its own
+    // opacity, at the picture's size.
+    let mut keep = mask_px.to_luma_alpha8();
+    if (mw, mh) != (w, h) {
+        keep = image::imageops::resize(&keep, w, h, image::imageops::FilterType::Triangle);
+    }
+    let mut out = own_px.to_rgba8();
+    if out.dimensions() != (w, h) {
+        return;
+    }
+    for (px, k) in out.pixels_mut().zip(keep.pixels()) {
+        let share = u32::from(k[0]) * u32::from(k[1]);
+        px[3] = ((u32::from(px[3]) * share + 32_512) / 65_025) as u8;
+    }
+    let new_png = crate::svg::encode_png(w, h, out.as_raw());
+    if new_png.is_empty() {
+        return;
+    }
+    if let ShapeKind::Bitmap { png, .. } = &mut picture.kind {
+        *png = new_png.into();
+    }
 }
 
 fn group_of(children: Vec<Shape>, ids: &mut IdSource) -> Shape {
@@ -829,9 +967,14 @@ fn convert_image(img: &usvg::Image, to_page: Affine, ids: &mut IdSource) -> Opti
             let (w, h) = png_size(&data)?;
             (data.as_ref().clone(), w, h)
         }
-        // Other encodings are left to the host application's image decoder;
-        // here only PNG is embedded directly.
-        _ => return None,
+        // A JPEG, GIF or WebP picture becomes a PNG, as the document
+        // keeps its bitmaps; they were left out, so a drawing with
+        // photographs in it opened without them (#5651).
+        usvg::ImageKind::JPEG(data) | usvg::ImageKind::GIF(data) | usvg::ImageKind::WEBP(data) => {
+            decoded_png(data)?
+        }
+        // A drawing inside the drawing is not read.
+        usvg::ImageKind::SVG(_) => return None,
     };
     let t = to_page * to_affine(img.abs_transform());
     let sz = img.size();
@@ -865,6 +1008,26 @@ fn convert_image(img: &usvg::Image, to_page: Affine, ids: &mut IdSource) -> Opti
     Some(shape)
 }
 
+/// The most pixels a picture of an SVG file may have to be decoded.
+const MAX_PICTURE_PIXELS: u64 = 120_000_000;
+
+/// A JPEG, GIF (its first frame) or WebP picture as a PNG with its size
+/// in pixels; `None` when it does not decode or is too large.
+fn decoded_png(data: &[u8]) -> Option<(Vec<u8>, u32, u32)> {
+    let reader = || {
+        image::ImageReader::new(std::io::Cursor::new(data))
+            .with_guessed_format()
+            .ok()
+    };
+    let (w, h) = reader()?.into_dimensions().ok()?;
+    if w == 0 || h == 0 || u64::from(w) * u64::from(h) > MAX_PICTURE_PIXELS {
+        return None;
+    }
+    let img = reader()?.decode().ok()?.to_rgba8();
+    let png = crate::svg::encode_png(w, h, img.as_raw());
+    (!png.is_empty()).then_some((png, w, h))
+}
+
 /// Width and height from a PNG header (IHDR).
 fn png_size(data: &[u8]) -> Option<(u32, u32)> {
     if data.len() < 24 || &data[1..4] != b"PNG" {
@@ -878,6 +1041,87 @@ fn png_size(data: &[u8]) -> Option<(u32, u32)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// #5651: pictures stored as JPEG, GIF or WebP come in as bitmaps,
+    /// in their place and at their size, like PNG ones.
+    #[test]
+    fn jpeg_gif_and_webp_pictures_are_read() {
+        use base64::Engine as _;
+        let px = image::RgbImage::from_fn(8, 4, |x, _| image::Rgb([if x < 4 { 250 } else { 10 }, 20, 30]));
+        for (format, mime) in [
+            (image::ImageFormat::Jpeg, "image/jpeg"),
+            (image::ImageFormat::Gif, "image/gif"),
+            (image::ImageFormat::WebP, "image/webp"),
+        ] {
+            let mut bytes = std::io::Cursor::new(Vec::new());
+            image::DynamicImage::ImageRgb8(px.clone())
+                .write_to(&mut bytes, format)
+                .expect("encodes");
+            let b64 = base64::engine::general_purpose::STANDARD.encode(bytes.into_inner());
+            let svg = format!(
+                r#"<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="96" height="96" viewBox="0 0 96 96"><image id="photo" x="24" y="48" width="48" height="24" xlink:href="data:{mime};base64,{b64}"/></svg>"#
+            );
+            let mut ids = IdSource::default();
+            let out = parse(&svg, &mut ids).expect("parses");
+            assert_eq!(out.shapes.len(), 1, "{mime}");
+            // The picture, in the group its id makes.
+            let picture = match &out.shapes[0].kind {
+                ShapeKind::Group { children } => &children[0],
+                _ => &out.shapes[0],
+            };
+            let ShapeKind::Bitmap { rect, width_px, height_px, png, .. } = &picture.kind else {
+                panic!("{mime}: not a bitmap");
+            };
+            assert_eq!((*width_px, *height_px), (8, 4), "{mime}");
+            let mm = 25.4 / 96.0;
+            assert!((rect.x0 - 24.0 * mm).abs() < 1e-6 && (rect.width() - 48.0 * mm).abs() < 1e-6);
+            assert!((rect.y1 - 48.0 * mm).abs() < 1e-6 && (rect.height() - 24.0 * mm).abs() < 1e-6);
+            let back = image::load_from_memory(png).expect("a PNG").to_rgba8();
+            assert!(back.get_pixel(1, 1)[0] > 200 && back.get_pixel(6, 1)[0] < 60, "{mime}");
+        }
+        // A picture that does not decode is left out, the rest is read.
+        let svg = r#"<svg xmlns="http://www.w3.org/2000/svg" width="96" height="96"><image width="10" height="10" href="data:image/jpeg;base64,/9j/4AAQSkZJRg=="/><rect width="10" height="10"/></svg>"#;
+        let mut ids = IdSource::default();
+        let out = parse(svg, &mut ids).expect("parses");
+        assert!(out.shapes.iter().all(|s| !matches!(s.kind, ShapeKind::Bitmap { .. })));
+    }
+
+    /// #5651: a picture under a mask that is a picture of the same place
+    /// (colours and transparency kept apart) comes in with the mask as
+    /// its transparency.
+    #[test]
+    fn a_picture_mask_becomes_the_pictures_transparency() {
+        use base64::Engine as _;
+        let b64 = |img: image::DynamicImage, format| {
+            let mut bytes = std::io::Cursor::new(Vec::new());
+            img.write_to(&mut bytes, format).expect("encodes");
+            base64::engine::general_purpose::STANDARD.encode(bytes.into_inner())
+        };
+        let photo = image::RgbImage::from_pixel(8, 4, image::Rgb([200, 30, 30]));
+        let mask = image::GrayImage::from_fn(8, 4, |x, _| image::Luma([if x < 4 { 255 } else { 0 }]));
+        let svg = format!(
+            r#"<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="96" height="96" viewBox="0 0 96 96"><defs><mask id="m"><g transform="matrix(3,0,0,3,24,48)"><image width="8" height="4" xlink:href="data:image/png;base64,{}"/></g></mask></defs><g mask="url(#m)"><g transform="matrix(3,0,0,3,24,48)"><image id="photo" width="8" height="4" xlink:href="data:image/jpeg;base64,{}"/></g></g></svg>"#,
+            b64(image::DynamicImage::ImageLuma8(mask), image::ImageFormat::Png),
+            b64(image::DynamicImage::ImageRgb8(photo), image::ImageFormat::Jpeg),
+        );
+        let mut ids = IdSource::default();
+        let out = parse(&svg, &mut ids).expect("parses");
+        fn bitmap(s: &Shape) -> Option<&Shape> {
+            match &s.kind {
+                ShapeKind::Bitmap { .. } => Some(s),
+                ShapeKind::Group { children } => children.iter().find_map(bitmap),
+                _ => None,
+            }
+        }
+        let picture = out.shapes.iter().find_map(bitmap).expect("the picture");
+        let ShapeKind::Bitmap { png, .. } = &picture.kind else {
+            unreachable!()
+        };
+        let px = image::load_from_memory(png).expect("a PNG").to_rgba8();
+        assert_eq!(px.get_pixel(1, 1)[3], 255, "kept where the mask is white");
+        assert_eq!(px.get_pixel(6, 2)[3], 0, "cleared where it is black");
+        assert!(px.get_pixel(1, 1)[0] > 150);
+    }
 
     #[test]
     fn rect_and_gradient_round_trip_to_page_space() {
