@@ -4392,7 +4392,10 @@ impl WmfWriter<'_> {
         let mut body = Vec::new();
         body.extend_from_slice(&0x00CC0020u32.to_le_bytes());
         body.extend_from_slice(&0u16.to_le_bytes());
-        for v in [h as i16, w as i16, 0, 0, y1 - y0, x1 - x0, y0, x0] {
+        // A picture placed out of the 16-bit sheet has its far corners at
+        // the two ends of it.
+        let (high, wide) = (y1.saturating_sub(y0), x1.saturating_sub(x0));
+        for v in [h as i16, w as i16, 0, 0, high, wide, y0, x0] {
             body.extend_from_slice(&v.to_le_bytes());
         }
         let mut bmi = Vec::new();
@@ -4876,6 +4879,31 @@ mod wmf_export_tests {
             }
             k => panic!("{k:?}"),
         }
+    }
+
+    /// A picture reaching far past both sides of the sheet (a damaged
+    /// file) is still written: its size went past what 16 bits hold.
+    #[test]
+    fn a_picture_wider_than_the_sheet_is_written_to_wmf() {
+        let mut doc = Document::new("t", Size::new(100.0, 50.0));
+        let mut ids = doc.ids().clone();
+        let png = crate::svg::encode_png(1, 1, &[255, 0, 0, 255]);
+        let mut b = Shape::new(
+            ids.shape(),
+            ShapeKind::Bitmap {
+                rect: Rect::new(-1e9, -1e9, 1e9, 1e9),
+                width_px: 1,
+                height_px: 1,
+                png: png.into(),
+                fx: None,
+            },
+        );
+        b.fill = Fill::None;
+        b.stroke = None;
+        doc.pages[0].layers[0].shapes.push(b);
+        doc.set_ids(ids);
+        let bytes = page_to_wmf(&doc, 0);
+        assert!(bytes.len() > 22);
     }
 
     #[test]

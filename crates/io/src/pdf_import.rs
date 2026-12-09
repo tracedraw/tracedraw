@@ -5840,7 +5840,8 @@ fn parse_tounicode(data: &[u8]) -> HashMap<u32, String> {
         let t: String = t.chars().filter(|c| !c.is_whitespace()).collect();
         (0..t.len().saturating_sub(1))
             .step_by(2)
-            .map(|i| u8::from_str_radix(&t[i..i + 2], 16).ok())
+            // A damaged map can hold anything between the brackets.
+            .map(|i| u8::from_str_radix(t.get(i..i + 2)?, 16).ok())
             .collect()
     };
     let code_of = |b: &[u8]| -> u32 { b.iter().fold(0u32, |a, x| (a << 8) | *x as u32) };
@@ -8705,6 +8706,18 @@ mod tests {
             split_font_name("ABCDEF+TimesNewRomanPS-BoldItalicMT"),
             ("Times New Roman".into(), true, true)
         );
+    }
+
+    /// A damaged map with other bytes between the brackets is read past, and
+    /// the entries that are whole still count.
+    #[test]
+    fn a_damaged_tounicode_map_is_read_past() {
+        let mut cmap = b"1 beginbfchar <".to_vec();
+        cmap.extend_from_slice(&[0x41, 0xEF, 0xBF, 0xBD, 0x31]);
+        cmap.extend_from_slice(b"> <0041> <\xE2\x82\xAC> <0042> <43> <0043> endbfchar");
+        let map = parse_tounicode(&cmap);
+        assert_eq!(map.get(&0x43).map(String::as_str), Some("C"));
+        assert_eq!(map.len(), 1);
     }
 
     #[test]

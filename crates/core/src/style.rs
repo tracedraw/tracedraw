@@ -4767,7 +4767,9 @@ fn subpaths(path: &crate::geometry::BezPath) -> Vec<crate::geometry::BezPath> {
     use crate::geometry::{BezPath, PathEl};
     let mut out: Vec<BezPath> = Vec::new();
     for el in path.elements() {
-        if matches!(el, PathEl::MoveTo(_)) || out.is_empty() {
+        // What comes before the first MoveTo (a damaged file) has no
+        // start to be drawn from.
+        if matches!(el, PathEl::MoveTo(_)) {
             out.push(BezPath::new());
         }
         if let Some(last) = out.last_mut() {
@@ -4861,6 +4863,12 @@ pub fn arrowhead_paths(
 ) -> Vec<crate::geometry::BezPath> {
     use crate::geometry::{BezPath, PathEl, Shape as _, Vec2};
     let (size, w) = head_size_for_width(stroke.width);
+    // A damaged file can hold a point as far as a number goes: a curve to
+    // it has more pieces than memory holds, and such a line has no end to
+    // put a head on.
+    if !crate::geometry::within_reach(path) {
+        return Vec::new();
+    }
     let mut pts: Vec<Point> = Vec::new();
     let mut closed = false;
     kurbo::flatten(path.elements().iter().copied(), 0.05, &mut |el| match el {
@@ -5554,6 +5562,43 @@ mod arrowhead_tests {
         assert_eq!(stroke.end_arrow, Arrowhead::Diamond);
         assert_eq!(stroke.end_head, stroke.start_head);
         assert_eq!(arrowhead_paths(&line(), &stroke).len(), 2);
+    }
+
+    /// A curve to a point as far as a number goes (a damaged file) gets no
+    /// head: working out its pieces ran out of memory and ended the program.
+    #[test]
+    fn a_line_to_a_far_off_point_gets_no_head() {
+        let stroke = Stroke {
+            end_arrow: Arrowhead::Diamond,
+            ..Stroke::new(Color::BLACK, 1.0)
+        };
+        for far in [-1e300, 1e300, f64::NAN, f64::INFINITY] {
+            let mut p = crate::geometry::BezPath::new();
+            p.move_to((0.0, 0.0));
+            p.curve_to((10.0, 0.0), (20.0, 5.0), (30.0, far));
+            assert!(arrowhead_paths(&p, &stroke).is_empty(), "{far}");
+        }
+    }
+
+    /// A path whose first piece is not a MoveTo (a damaged file) is read
+    /// from its first MoveTo on.
+    #[test]
+    fn pieces_before_the_first_move_are_left_out() {
+        use crate::geometry::{BezPath, PathEl};
+        // As a file gives it: the path's own makers refuse such a start.
+        let p: BezPath = serde_json::from_str(
+            r#"[{"LineTo":{"x":5.0,"y":5.0}},{"MoveTo":{"x":0.0,"y":0.0}},{"LineTo":{"x":50.0,"y":0.0}}]"#,
+        )
+        .expect("a path");
+        assert!(matches!(p.elements()[0], PathEl::LineTo(_)));
+        let subs = subpaths(&p);
+        assert_eq!(subs.len(), 1);
+        assert!(matches!(subs[0].elements()[0], PathEl::MoveTo(_)));
+        let stroke = Stroke {
+            end_arrow: Arrowhead::Diamond,
+            ..Stroke::new(Color::BLACK, 1.0)
+        };
+        assert_eq!(arrowhead_paths(&p, &stroke).len(), 1);
     }
 
     /// Placements and Share attributes round trip through JSON; untouched
