@@ -229,6 +229,8 @@ const ARG_LEGACY_TRANSFORM: u32 = 100;
 pub(crate) const ARG_STYLE_STRING: u32 = 201;
 pub(crate) const ARG_NAME: u32 = 1000;
 pub(crate) const ARG_OPACITY: u32 = 8000;
+/// Where a linear fountain fill starts and ends (versions 13 to 15).
+const ARG_FILL_AXIS: u32 = 12010;
 const ARG_POLYGON: u32 = 11000;
 /// The contents of a clip container (versions 12, 25 and 27 seen): the
 /// `spnd` number of a group in the document's `LIST clpt`, then three
@@ -5287,6 +5289,9 @@ impl<'a> Ctx<'a> {
         // Where a version 15 graded transparency starts and ends, in the
         // object's own space.
         let mut v15_mask_axis: Option<(Point, Point)> = None;
+        // Where a linear fountain fill starts and ends, in the object's own
+        // space (argument 12010 before version 16, #5587).
+        let mut fill_axis: Option<(Point, Point)> = None;
         // A version 16+ uniform transparency held in argument 8000 (#1706).
         let mut record_opacity: Option<f64> = None;
         // A version 16+ transparency record read on its own, for a style
@@ -5338,6 +5343,9 @@ impl<'a> Ctx<'a> {
                         transform = self.outer_transform * t.after * t.before;
                         v3_envelope_of = t.envelope.map(|(r, f)| (t.before, r, f, t.after));
                     }
+                }
+                ARG_FILL_AXIS if (13..16).contains(&self.v) => {
+                    fill_axis = self.read_fill_axis(d, *arg);
                 }
                 ARG_FILL if self.v >= 4 => {
                     if let Some(fid) = self.reader_at(d, arg.off).u32() {
@@ -5691,6 +5699,12 @@ impl<'a> Ctx<'a> {
         if let Some(turn) = vertical_font_text(&mut kind) {
             transform *= turn;
         }
+        // The fill's angle as the file gives it, in the object's own
+        // space, where its two points are (#5587).
+        let fill_angle = match &fill {
+            Fill::Fountain(f) => Some(f.angle),
+            _ => None,
+        };
         // The fill's angle is measured from the object's x axis (#1257).
         if let Fill::Fountain(f) = &mut fill {
             crate::turn_fountain(f, fill_axes.unwrap_or(transform), 1.0);
@@ -5822,6 +5836,36 @@ impl<'a> Ctx<'a> {
         }
         if let Some(e) = perspective {
             shape.effects.push(e);
+        }
+        // The fill runs between the points its object keeps for it
+        // (#5587), when they agree with the fill's own angle: the edge
+        // pad only says how long the run is, not where it lies.
+        if let Some((start, end)) = fill_axis {
+            use tracedraw_core::geometry::Shape as _;
+            let d = end - start;
+            let turn = (d.y.atan2(d.x).to_degrees() - fill_angle.unwrap_or(f64::NAN))
+                .rem_euclid(360.0);
+            let pb = (shape.transform * shape.local_path()).bounding_box();
+            let (s, e) = (shape.transform * start, shape.transform * end);
+            let plain = shape.effects.is_empty()
+                && pb.width() > 1e-9
+                && pb.height() > 1e-9
+                && (e - s).hypot() > 1e-9
+                && !(0.5..=359.5).contains(&turn);
+            if let Fill::Fountain(f) = &mut shape.fill {
+                if f.kind == FountainKind::Linear && f.handles.is_none() && plain {
+                    let place = |p: Point| Fountain::page_to_rel(pb, p);
+                    f.edge_pad = 0.0;
+                    f.set_handles(
+                        pb,
+                        tracedraw_core::style::FountainHandles {
+                            start: place(s),
+                            end: place(e),
+                            skew: place(s + (e - s).turn_90()),
+                        },
+                    );
+                }
+            }
         }
         // A version 15 graded transparency runs between its record's two
         // points: they become the mask's nodes on the page.
@@ -6892,6 +6936,29 @@ impl<'a> Ctx<'a> {
             return None;
         };
         Some((1.0, Some((grey_mask(f), 2))))
+    }
+
+    /// Where a linear fountain fill runs (#5587, a version 15 file): an
+    /// object's argument 12010 holds 24 bytes, a u32 and two u16 (21, 1
+    /// and a number that differs between objects; not understood) and
+    /// two points in the object's own space, the fill's first colour at
+    /// the first and its last at the second. The reporter's logo, 97 by
+    /// 50 mm with a fill at 103 degrees and an edge pad of 45 %, holds a
+    /// run of 8.3 mm at 103.0 degrees that lies 10.6 mm below the middle
+    /// of its box; the screenshot of the program that wrote the file
+    /// shows the colours changing exactly there. Read from the angle and
+    /// the edge pad alone the run lay in the middle.
+    fn read_fill_axis(&mut self, d: &'a [u8], arg: Arg) -> Option<(Point, Point)> {
+        if arg.end.checked_sub(arg.off)? != 24 {
+            return None;
+        }
+        let data = d.get(..arg.end)?;
+        let mut r = self.reader_at(data, arg.off + 8);
+        let start = Point::new(r.coord()?, r.coord()?);
+        let end = Point::new(r.coord()?, r.coord()?);
+        ([start.x, start.y, end.x, end.y].iter().all(|x| x.is_finite())
+            && (end - start).hypot() > 1e-6)
+            .then_some((start, end))
     }
 
     /// The graded transparency record of a version 15 file (#1257, two
@@ -11412,6 +11479,23 @@ pub(crate) mod tests {
     /// A version 13 file with one square curve (1 inch) filled with
     /// `fild` (id 1) and placed by the file matrix `m` (a, c, e, b, d, f).
     fn fountain_square_v13(fild: Vec<u8>, m: [f64; 6]) -> (Document, ParseReport) {
+        fountain_square_v13_with(fild, m, None)
+    }
+
+    /// [`fountain_square_v13`], the square holding the fill's two points
+    /// `axis` (file units) as its argument 12010.
+    fn fountain_square_v13_with(
+        fild: Vec<u8>,
+        m: [f64; 6],
+        axis: Option<[i32; 4]>,
+    ) -> (Document, ParseReport) {
+        let mut args = Vec::new();
+        if let Some(a) = axis {
+            let mut body = u32s(&[21]);
+            body.extend_from_slice(&u16s(&[1, 0x3939]));
+            body.extend_from_slice(&i32s(&a));
+            args.push((ARG_FILL_AXIS, body));
+        }
         let mut coords = u32s(&[5]);
         coords.extend_from_slice(&i32s(&[0, 0, 254000, 0, 254000, 254000, 0, 254000, 0, 0]));
         coords.extend_from_slice(&[0x08, 0x40, 0x40, 0x40, 0x48]);
@@ -11420,7 +11504,11 @@ pub(crate) mod tests {
             &[
                 chunk(
                     b"loda",
-                    &loda(OBJ_CURVE, &[(ARG_COORDS, coords), (ARG_FILL, u32s(&[1]))]),
+                    &loda(OBJ_CURVE, &{
+                        args.push((ARG_COORDS, coords));
+                        args.push((ARG_FILL, u32s(&[1])));
+                        args
+                    }),
                 ),
                 chunk(b"trfd", &trfd(13, m)),
             ]
@@ -11433,6 +11521,63 @@ pub(crate) mod tests {
         ]
         .concat();
         parse(&riff(b"CDRD", &body), 13)
+    }
+
+    /// #5587: a linear fill runs between the two points its object holds
+    /// for it (argument 12010, the object's own space), not round the
+    /// middle of the object: the edge pad says only how long the run is.
+    /// The reporter's logo showed its colours changing 10.6 mm below the
+    /// middle of the letters; read from the angle and the pad alone they
+    /// changed in the middle. Points that do not agree with the fill's
+    /// angle are left alone.
+    #[test]
+    fn a_linear_fill_runs_between_the_points_its_object_holds() {
+        let fild = || {
+            fountain_fild_v13(
+                1,
+                1,
+                40,
+                90_000_000,
+                50,
+                &[((254, 183, 0), 0), ((255, 255, 255), 100)],
+            )
+        };
+        let plain = [1.0, 0.0, 0.0, 0.0, 1.0, 0.0];
+        // The square is 25.4 mm; the run goes up from 2.54 to 7.62 mm
+        // above its bottom side, on its middle line.
+        let (doc, rep) =
+            fountain_square_v13_with(fild(), plain, Some([127_000, 25_400, 127_000, 76_200]));
+        assert_eq!(rep.shapes, 1, "{:?}", rep.warnings);
+        let Fill::Fountain(f) = &first_shape(&doc).fill else {
+            panic!("a fountain");
+        };
+        let h = f.handles.expect("the run is placed");
+        assert!(h.start.x.abs() < 1e-6 && (h.start.y + 0.8).abs() < 1e-6, "{h:?}");
+        assert!(h.end.x.abs() < 1e-6 && (h.end.y + 0.4).abs() < 1e-6, "{h:?}");
+        assert_eq!(f.edge_pad, 0.0);
+        assert!((f.angle - 90.0).abs() < 1e-6, "{}", f.angle);
+        // Without the points, and with points that run another way than
+        // the fill's angle: the angle and the edge pad place the fill.
+        for axis in [None, Some([25_400, 127_000, 76_200, 127_000])] {
+            let (doc, _) = fountain_square_v13_with(fild(), plain, axis);
+            let Fill::Fountain(f) = &first_shape(&doc).fill else {
+                panic!("a fountain");
+            };
+            assert!(f.handles.is_none(), "{axis:?}");
+            assert!((f.edge_pad - 0.4).abs() < 1e-9, "{axis:?}");
+        }
+        // The points turn with the object, as the angle does: a quarter
+        // turn takes the run to the left of the middle.
+        let turned = [0.0, -1.0, 0.0, 1.0, 0.0, 0.0];
+        let (doc, _) =
+            fountain_square_v13_with(fild(), turned, Some([127_000, 25_400, 127_000, 76_200]));
+        let Fill::Fountain(f) = &first_shape(&doc).fill else {
+            panic!("a fountain");
+        };
+        let h = f.handles.expect("the run is placed");
+        assert!(h.start.y.abs() < 1e-6 && h.end.y.abs() < 1e-6, "{h:?}");
+        assert!((h.start.x.abs() - 0.8).abs() < 1e-6, "{h:?}");
+        assert!((h.end.x.abs() - 0.4).abs() < 1e-6, "{h:?}");
     }
 
     /// A fountain fill's angle is measured from its object's own x axis:
