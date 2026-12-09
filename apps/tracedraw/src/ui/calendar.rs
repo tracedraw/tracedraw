@@ -823,4 +823,95 @@ mod tests {
         );
         assert!((b.center() - box_.center()).hypot() < 0.5);
     }
+    /// #5557: the style picked with the font makes every number bold and
+    /// all the text italic; the names of the months and days are bold
+    /// anyway.
+    #[test]
+    fn the_style_picked_with_the_font_applies_to_the_text() {
+        crate::i18n::set_language("en");
+        let day = |t: &Table, text: &str| {
+            let cell = t
+                .cells
+                .iter()
+                .find(|c| c.text.first().is_some_and(|s| s.text == text))
+                .expect("the day");
+            (cell.text[0].bold, cell.text[0].italic)
+        };
+        let plain = Calendar {
+            year: 2026,
+            month: 12,
+            ..Default::default()
+        };
+        let t = month_table(&plain, 12, Point::ZERO, true);
+        assert_eq!(day(&t, "15"), (false, false));
+        let styled = Calendar {
+            bold: true,
+            italic: true,
+            ..plain.clone()
+        };
+        let t = month_table(&styled, 12, Point::ZERO, true);
+        assert_eq!(day(&t, "15"), (true, true));
+        let italic = Calendar {
+            italic: true,
+            ..plain
+        };
+        let t = month_table(&italic, 12, Point::ZERO, true);
+        assert_eq!(day(&t, "15"), (false, true));
+        let name = tr("calendar.month_12");
+        assert!(t.cells.iter().any(|c| {
+            c.text
+                .first()
+                .is_some_and(|s| s.text.starts_with(&name) && s.bold && s.italic)
+        }));
+    }
+
+    /// #5557: the dialog has the program's font list for the font and the
+    /// font of the months, not text boxes; the font of the months shows
+    /// the days' font while it is empty and gets a cross to go back to it
+    /// once it is set.
+    #[test]
+    fn the_dialog_has_font_lists_and_a_way_back_for_the_months_font() {
+        tracedraw_text::install();
+        crate::i18n::set_language("en");
+        let mut app = App::headless();
+        let ctx = crate::theme::ui_context();
+        let mut st = Calendar {
+            font: "Arial".into(),
+            ..Default::default()
+        };
+        let mut run = |app: &mut App, st: &mut Calendar| {
+            let mut texts = Vec::new();
+            for _ in 0..2 {
+                let mut close = false;
+                let mut out = ctx.run_ui(
+                    egui::RawInput {
+                        screen_rect: Some(egui::Rect::from_min_size(
+                            egui::Pos2::ZERO,
+                            egui::vec2(900.0, 900.0),
+                        )),
+                        ..Default::default()
+                    },
+                    |ui| dialog(app, ui.ctx(), st, &mut close),
+                );
+                out.textures_delta.clear();
+                texts = out
+                    .shapes
+                    .iter()
+                    .filter_map(|c| match &c.shape {
+                        egui::epaint::Shape::Text(t) => Some(t.galley.text().to_string()),
+                        _ => None,
+                    })
+                    .collect();
+            }
+            texts
+        };
+        let texts = run(&mut app, &mut st);
+        // Two lists show the font, and the months' one shows the days'.
+        assert_eq!(texts.iter().filter(|t| t.as_str() == "Arial").count(), 2, "{texts:?}");
+        assert!(!texts.iter().any(|t| t == "\u{2715}"), "no cross while empty");
+        st.title_font = "Georgia".into();
+        let texts = run(&mut app, &mut st);
+        assert!(texts.iter().any(|t| t == "Georgia"), "{texts:?}");
+        assert!(texts.iter().any(|t| t == "\u{2715}"), "a cross once set");
+    }
 }
