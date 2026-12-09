@@ -69,6 +69,10 @@ pub(crate) fn tool_options(
         text_options(ui, pe);
         return false;
     }
+    if matches!(t, PixelTool::Transform | PixelTool::Crop) {
+        crate::ui::pixel_lotc::quad_options(ui, pe);
+        return false;
+    }
     if matches!(t, PixelTool::Clone | PixelTool::Heal) {
         // Where the source comes from and how it is turned (#4394).
         let mut new_layer = false;
@@ -481,6 +485,7 @@ fn text_options(ui: &mut egui::Ui, pe: &mut crate::pixel_edit_app::PixelEdit) {
     ui.label(tr("pixel.text.tracking"));
     ui.add(egui::DragValue::new(&mut t.tracking).range(-50.0..=500.0).speed(0.5).suffix(" %"))
         .rich_tip(tr("pixel.text.tracking_tip"));
+    crate::ui::pixel_lotc::text_shape_options(ui, &mut t);
     let is_text = pe.active_text().is_some();
     if is_text {
         ui.separator();
@@ -1106,7 +1111,9 @@ pub(crate) fn apply_panel_effect(pe: &mut crate::pixel_edit_app::PixelEdit) {
         return;
     }
     pe.panels.next_label = Some(crate::i18n::tr(&format!("fx.{}", e.id)));
-    pe.apply(true, |pi| pixel_edit::apply_effect(pi, &e));
+    if pe.apply(true, |pi| pixel_edit::apply_effect(pi, &e)) {
+        crate::pixel_actions::record_effect(&e);
+    }
     pe.panels.next_label = None;
     pe.effect = Some(crate::fx::new_effect(&e.id));
     pe.effect_applied = true;

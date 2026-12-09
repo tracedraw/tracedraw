@@ -3783,6 +3783,15 @@ fn file_menu(app: &mut App, ui: &mut Ui) {
     if item(ui, "menu.file.open", "Ctrl+O", true) {
         app.open_dialog();
     }
+    // A picture of its own, in the image editor.
+    sub(ui, "menu.file.image_editor", |ui| {
+        if item(ui, "menu.file.new_bitmap", "", true) {
+            crate::ui::pixel_lotc::open_new_bitmap(app);
+        }
+        if item(ui, "menu.file.open_image_editor", "", true) {
+            app.open_image_in_editor_dialog();
+        }
+    });
     let recent = app.settings.recent_files.clone();
     sub(ui, "menu.file.open_recent", |ui| {
         if recent.is_empty() {

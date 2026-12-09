@@ -278,6 +278,9 @@ pub struct PixelEdit {
     pub style_drag: bool,
     /// The Colour Range box, while it is open.
     pub color_range: Option<crate::pixel_brush::ColorRange>,
+    /// The Transform or Crop box being set, and the two tools' settings.
+    pub quad: Option<crate::pixel_quad::QuadEdit>,
+    pub quad_opts: crate::pixel_quad::QuadOpts,
 }
 
 /// The text layer the Text tool types into.
@@ -679,6 +682,7 @@ impl PixelEdit {
             let b = f(pi)?;
             if let Some(l) = pi.layers.get_mut(i) {
                 l.text = None;
+                l.fill = None;
             }
             Some(b)
         })
@@ -1313,6 +1317,8 @@ impl App {
             },
             text_undo_open: false,
             px_ask: None,
+            quad: None,
+            quad_opts: Default::default(),
             ask_px: Default::default(),
             stroke_at: Default::default(),
             style_drag: false,
@@ -1514,6 +1520,9 @@ impl App {
         if pe.tool != PixelTool::Move {
             pe.sync_place_preview();
         }
+        // The Transform box goes into the layer, a Crop box is left off,
+        // once another tool is taken.
+        pe.leave_quad_for_other_tool();
         let busy = response.is_pointer_button_down_on();
         pe.keep_preview_current(busy);
         // A run of changes to a text layer's settings ends once nothing
@@ -1557,6 +1566,12 @@ impl App {
         }
         let mode = select_mode(pe.opts.sel_mode, mods);
         let tool = pe.tool;
+        if matches!(tool, PixelTool::Transform | PixelTool::Crop) {
+            if let Some(key) = pe.quad_input(response, x, y, mods, screen_per_px) {
+                self.status = tr(key);
+            }
+            return;
+        }
         // The Text tool: a click on a text layer types into it, a drag
         // of one moves it, a click elsewhere starts a new one (#4370).
         if tool == PixelTool::Text {
@@ -1700,6 +1715,16 @@ impl App {
                 l.text = None;
             }
             self.status = tr("pixel.status.text_to_pixels");
+        }
+        // A fill layer painted on keeps the pixels painted.
+        if paints && (started || clicked) && !pe.pi.active_locked() {
+            let i = pe.pi.active;
+            if pe.pi.layers.get(i).is_some_and(|l| l.fill.is_some()) {
+                pe.remember();
+                if let Some(l) = pe.pi.layers.get_mut(i) {
+                    l.fill = None;
+                }
+            }
         }
         if paints && pe.pi.active_locked() {
             if started || clicked {
@@ -2140,6 +2165,7 @@ impl App {
                     close_pen(pe, mode);
                 }
                 Some(pe) if pe.warp.is_some() => pe.apply_warp(),
+                Some(pe) if pe.quad.is_some() => pe.apply_quad(),
                 Some(pe) if pe.tool == PixelTool::Move && !pe.placement.is_identity() => {
                     pe.apply_placement(None)
                 }
@@ -2212,6 +2238,8 @@ impl App {
                 pe.sync_place_preview();
             } else if pe.warp.is_some() {
                 pe.cancel_warp();
+            } else if pe.quad.is_some() {
+                pe.cancel_quad();
             } else if pe.pi.sel.is_some() {
                 pe.set_selection(None);
             } else {
@@ -2853,6 +2881,7 @@ pub fn draw_mapped(
             }
         }
     }
+    crate::pixel_quad::draw_quad(pe, painter, map);
     if pe.tool == PixelTool::Move && pe.warp.is_none() {
         draw_move_box(pe, painter, map);
     }

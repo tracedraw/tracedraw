@@ -628,7 +628,91 @@ narrower or wider part of the photo), Angle (-45 to 45 degrees, to
 straighten) and Edge (repeat the edge pixels, or leave the corners
 clear). With every setting at its default the picture stays as it is.
 
+## Files
+
+The image File menu: New Bitmap Image (width, height and resolution,
+with presets; a white, clear or coloured background) opens a new drawing
+whose page is the picture, in the image editor; Open Image does the same
+with a picture file, a layered .psd or .tif opening with its layers;
+Place Image as Layer puts a picture on a new layer over the one in use,
+in the middle, made smaller when it is larger than the picture. The
+drawing's own File menu has New Bitmap Image and Open in Image Editor.
+
+Save with Layers writes a .psd (8 bits per channel, RGB with
+see-through, each layer's pixels, name, opacity, merge mode, visibility,
+clipping and mask, then the whole picture) or a .tif whose first page is
+the whole picture and each further page a layer, naming it and its
+settings in the page's description (its mask put into its see-through).
+Text, fill and adjustment layers and layer styles are written as the
+pixels they show. Export Image writes the picture as seen to PNG, JPEG,
+WebP, TIFF or BMP, with a quality for JPEG and WebP, WebP without loss,
+a background colour for formats without see-through and a size in
+percent; its settings are remembered.
+
+## Transform and Crop
+
+Transform (Shift+V): a box with eight handles round the selected pixels
+of the layer in use (its pixels that are not clear with no selection).
+In Scale and Turn a corner or side scales (Shift keeps the shape, and
+turns by 15 degrees), a drag inside moves and one outside turns about
+the middle. Skew slides a side along itself, Perspective moves a corner
+with its neighbour the mirror way, Distort puts each corner anywhere;
+Ctrl, Ctrl+Shift and Ctrl+Alt+Shift pick Distort, Skew and Perspective
+for one drag. The pixels follow the box (drawn again as often as the
+picture's size allows while a handle moves) and go into the layer with
+Enter or Apply, one undo step, the selection taken along; Esc or Cancel
+leaves the layer as it was, and another tool taken applies it. A box
+folded over itself is not taken.
+
+Crop (M): a box over the whole picture, or drawn by a drag; its handles
+size it, a drag inside moves it and one outside a corner turns it. A
+shape picked on the property bar (the picture's own, 1:1, 4:3, 3:2,
+16:9, 3:4, 2:3) fits the box to it and keeps it. In Perspective its
+corners go anywhere and the part they hold is drawn square. Upright
+boxes snap to whole pixels and cut the pixels as they are (reaching
+past the picture adds clear pixels, text layers stay text); a turned
+box or one in perspective is drawn into a picture of its sides' size.
+Enter crops every layer and mask, one undo step; the size shows beside
+the box. Fill layers are drawn again at the new size.
+
+## Fill layers, satin and pattern
+
+New Fill Layer in the Layers panel adds a layer of one colour, a
+gradient (start and end colours, angle, round, length) or a pattern
+(checks, stripes, dots, grid, diamonds, waves, bricks, noise; two
+colours, size, angle) above the one in use. Its settings show under the
+layers while it is in use and its pixels are drawn again from them;
+painted on, it becomes plain pixels. The layer styles add Satin (light
+and dark bands inside the edge: colour, merge mode, opacity, angle,
+distance, size, invert) and Pattern Overlay (the same patterns, two
+colours, merge mode, opacity, size, angle), saved with the layers.
+
+## Text along a curve and warped
+
+A text layer's property bar sets it along a circle, over an arch, along
+a bowl or a wave (the drawing's Curve Text curves, its middle left
+where it was), and warps the letters as a whole: arch, arc top, arc
+bottom, bulge, squeeze, flag, wave, rise or fish, by -100 to 100 %. Both
+stay changeable with the rest of the text.
+
+## Actions and batch
+
+File > Actions opens a window: Record keeps the commands (turns,
+mirrors, crops, greys, black and white, selections, delete, red eye,
+content fill, flatten) and the effects applied from the Effects panel
+with their settings; Stop keeps them as a named action. An action's
+steps are listed (each can be taken out), it can be renamed, deleted or
+played on the picture as one undo step. Actions are kept in the
+settings. File > Batch plays an action (or none, to convert only) on
+picture files chosen and exports each into a folder in the format
+chosen, the same name with an optional addition (a number when two
+would clash); files that cannot be read are listed.
+
 ## Checks
+
+- Files, Transform, Crop, fill layers, actions: `pixel_files::tests`,
+  `pixel_quad::tests`, `pixel_fill::tests`, `pixel_actions::tests`,
+  `ui::pixel_lotc::tests`.
 
 - Given a picture, when a page point is mapped to pixels and back, then
   it lands on the same point

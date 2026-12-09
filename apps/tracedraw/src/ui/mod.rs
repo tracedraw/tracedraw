@@ -145,6 +145,7 @@ pub mod pixel_menu_icons;
 pub mod pixel_mode;
 pub mod pixel_styles;
 pub mod pixel_lights;
+pub mod pixel_lotc;
 pub mod symmetry_bar;
 pub mod font_size_popup;
 pub mod tab_focus;

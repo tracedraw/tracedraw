@@ -24,8 +24,9 @@ use egui::{Color32, Rect, Sense, Stroke, Ui, Vec2};
 /// another is picked from its flyout. Pick first, then the selections,
 /// the view, the retouching, the distortions, the paint, the
 /// transparency and the colours.
-pub const GROUPS: [&[PixelTool]; 14] = [
-    &[PixelTool::Move],
+pub const GROUPS: [&[PixelTool]; 15] = [
+    &[PixelTool::Move, PixelTool::Transform],
+    &[PixelTool::Crop],
     &[
         PixelTool::RectSelect,
         PixelTool::EllipseSelect,
@@ -81,11 +82,11 @@ pub const GROUPS: [&[PixelTool]; 14] = [
 ];
 
 /// A line after these groups.
-const BREAKS: [usize; 4] = [1, 2, 5, 9];
+const BREAKS: [usize; 4] = [2, 3, 6, 10];
 
 /// Each tool's key (with Shift when the flag is on), shown in its
 /// flyout and its tip.
-pub const SHORTCUTS: [(PixelTool, egui::Key, bool); 43] = {
+pub const SHORTCUTS: [(PixelTool, egui::Key, bool); 45] = {
     use egui::Key as K;
     use PixelTool as T;
     [
@@ -132,6 +133,8 @@ pub const SHORTCUTS: [(PixelTool, egui::Key, bool); 43] = {
         (T::Fill, K::F, false),
         (T::Gradient, K::G, false),
         (T::Text, K::T, false),
+        (T::Transform, K::V, true),
+        (T::Crop, K::M, false),
     ]
 };
 
@@ -400,6 +403,7 @@ pub fn menu_bar(app: &mut App, ui: &mut Ui) {
 
 /// The image File menu.
 fn file_menu(app: &mut App, ui: &mut Ui) {
+    crate::ui::pixel_lotc::file_menu(app, ui);
     cmd(app, ui, PixelCmd::Finish);
     cmd(app, ui, PixelCmd::Cancel);
 }
@@ -1712,8 +1716,9 @@ mod tests {
 
     #[test]
     fn pick_and_the_view_tools_lead_the_toolbox_and_every_tool_has_a_key() {
-        assert_eq!(GROUPS[0], &[PixelTool::Move]);
-        assert!(GROUPS[2].contains(&PixelTool::Pan));
+        assert_eq!(GROUPS[0][0], PixelTool::Move);
+        assert_eq!(GROUPS[1], &[PixelTool::Crop]);
+        assert!(GROUPS[3].contains(&PixelTool::Pan));
         for t in PixelTool::ALL {
             assert!(!shortcut(t).is_empty(), "{t:?}");
         }

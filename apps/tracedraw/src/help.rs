@@ -156,6 +156,7 @@ pub fn dialog_topic(d: &Dialog, options: OptionsPage) -> &'static str {
         Dialog::PictureColors(_) => "color/palettes#using",
         Dialog::ConfirmResetPalette => "color/palettes#document-palette",
         Dialog::NewDocument(_) => "get-started/new-document",
+        Dialog::PixelFiles(_) => "bitmaps/resample-and-straighten#other",
         Dialog::About => "welcome/about-and-updates#about",
         Dialog::GithubOpen(_) => "get-started/github#open",
         Dialog::GithubSave(_) => "get-started/github#save",

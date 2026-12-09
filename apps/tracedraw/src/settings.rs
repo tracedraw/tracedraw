@@ -1448,6 +1448,12 @@ pub struct Settings {
     /// The brushes saved in the image editing mode (name and settings).
     #[serde(default)]
     pub pixel_brushes: Vec<crate::pixel_brush::BrushPreset>,
+    /// The image editing mode's recorded actions (File > Actions).
+    #[serde(default)]
+    pub pixel_actions: Vec<crate::pixel_actions::PixelAction>,
+    /// The last settings of File > Export Image in the image editing mode.
+    #[serde(default)]
+    pub pixel_export: crate::pixel_files::ExportOpts,
     /// The font lists' fonts used last, newest first.
     #[serde(default)]
     pub recent_fonts: Vec<String>,
@@ -3664,6 +3670,8 @@ impl Default for Settings {
             pixel_keep_layers: true,
             pixel_save_layers: false,
             pixel_brushes: Vec::new(),
+            pixel_actions: Vec::new(),
+            pixel_export: Default::default(),
             recent_fonts: Vec::new(),
             font_filter_open: false,
             font_english_names: true,

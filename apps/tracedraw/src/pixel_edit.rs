@@ -90,10 +90,17 @@ pub enum PixelTool {
     /// A click puts a text layer there (or edits the text clicked): its
     /// text, font, size and colour stay changeable (#4370).
     Text,
+    /// A box with handles over the selected pixels (all of the layer's
+    /// with no selection): moves, scales, turns, slants, narrows (in
+    /// perspective) or puts each corner anywhere; Enter applies.
+    Transform,
+    /// A box with handles over the part of the picture to keep: sized,
+    /// turned or in perspective; Enter crops.
+    Crop,
 }
 
 impl PixelTool {
-    pub const ALL: [PixelTool; 43] = [
+    pub const ALL: [PixelTool; 45] = [
         PixelTool::RectSelect,
         PixelTool::EllipseSelect,
         PixelTool::Lasso,
@@ -137,6 +144,8 @@ impl PixelTool {
         PixelTool::ColorToClear,
         PixelTool::TransparencyBrush,
         PixelTool::Text,
+        PixelTool::Transform,
+        PixelTool::Crop,
     ];
 
     /// The tool's i18n key (`pixel.tool.<name>`).
@@ -185,6 +194,8 @@ impl PixelTool {
             PixelTool::ColorToClear => "pixel.tool.color_to_clear",
             PixelTool::TransparencyBrush => "pixel.tool.transparency_brush",
             PixelTool::Text => "pixel.tool.text",
+            PixelTool::Transform => "pixel.tool.transform",
+            PixelTool::Crop => "pixel.tool.crop",
         }
     }
 
@@ -537,6 +548,9 @@ pub struct PixelLayer {
     pub style: Option<crate::pixel_style::LayerStyle>,
     /// A text layer: its pixels are drawn from this text (#4370).
     pub text: Option<crate::pixel_text::PixelText>,
+    /// A fill layer: its pixels are drawn from this colour, gradient or
+    /// pattern.
+    pub fill: Option<crate::pixel_fill::FillLayer>,
 }
 
 impl PixelLayer {
@@ -553,6 +567,7 @@ impl PixelLayer {
             adjust: None,
             style: None,
             text: None,
+            fill: None,
         }
     }
 
@@ -1203,6 +1218,7 @@ impl PixelImage {
             n.clip = f.clip;
             n.style = f.style;
             n.text = f.text;
+            n.fill = f.fill;
         }
     }
 

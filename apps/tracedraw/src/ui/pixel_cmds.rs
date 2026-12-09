@@ -357,6 +357,7 @@ impl PixelCmd {
         if !self.enabled(app) {
             return;
         }
+        crate::pixel_actions::record_cmd(self);
         // The change the command makes is named after it in the History
         // panel.
         if let Some(pe) = app.pixel_edit.as_mut() {
@@ -373,6 +374,7 @@ impl PixelCmd {
             PixelCmd::Finish => {
                 match app.pixel_edit.as_mut() {
                     Some(pe) if pe.warp.is_some() => pe.apply_warp(),
+                    Some(pe) if pe.quad.is_some() => pe.apply_quad(),
                     _ => app.finish_pixel_edit(),
                 }
                 return;

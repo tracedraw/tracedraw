@@ -21,6 +21,7 @@ pub fn draw(painter: &Painter, r: Rect, tool: PixelTool, color: Color32) {
         PixelTool::Smear => Some(Tool::Smear),
         PixelTool::LayerFade => Some(Tool::Transparency),
         PixelTool::Text => Some(Tool::Text),
+        PixelTool::Crop => Some(Tool::Crop),
         _ => None,
     };
     if let Some(t) = drawing {
@@ -144,6 +145,14 @@ pub fn draw(painter: &Painter, r: Rect, tool: PixelTool, color: Color32) {
             pen.arrow_head(12.0, 21.0, 0.0, 1.0, 3.0, acc);
             pen.arrow_head(3.0, 12.0, -1.0, 0.0, 3.0, acc);
             pen.arrow_head(21.0, 12.0, 1.0, 0.0, 3.0, acc);
+        }
+        PixelTool::Transform => {
+            // A box pulled into perspective, its corners held.
+            pen.ghost("M7 5h10l3 14H4z", ink);
+            pen.node(7.0, 5.0, false);
+            pen.node(17.0, 5.0, false);
+            pen.node(20.0, 19.0, true);
+            pen.node(4.0, 19.0, false);
         }
         PixelTool::Light => {
             // A sun: a disc and its rays.
@@ -279,7 +288,8 @@ pub fn draw(painter: &Painter, r: Rect, tool: PixelTool, color: Color32) {
         | PixelTool::Twirl
         | PixelTool::Smear
         | PixelTool::LayerFade
-        | PixelTool::Text => {}
+        | PixelTool::Text
+        | PixelTool::Crop => {}
     }
 }
 
