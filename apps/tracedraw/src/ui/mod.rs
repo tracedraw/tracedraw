@@ -716,6 +716,8 @@ fn root_frame(app: &mut App, ui: &mut Ui) {
             let split = full.right() - crate::window_buttons::WIDTH;
             let left = egui::Rect::from_min_max(full.min, egui::pos2(split, full.bottom()));
             let right = egui::Rect::from_min_max(egui::pos2(split, full.top()), full.max);
+            let field_id = egui::Id::new(command_search::FIELD_RECT);
+            ui.ctx().data_mut(|d| d.remove::<egui::Rect>(field_id));
             ui.scope_builder(egui::UiBuilder::new().max_rect(left), |ui| menus(app, ui));
             // The bar takes the whole width it is given: the empty part
             // starts after its last title. Taken from the bar's width it
@@ -728,9 +730,16 @@ fn root_frame(app: &mut App, ui: &mut Ui) {
                 .and_then(|(titles, _)| titles.iter().map(|r| r.right()).reduce(f32::max))
                 .unwrap_or(left.left())
                 .clamp(left.left(), split);
+            // The Find Functions field stands at the end of that part:
+            // the title area stops before it. Laid over the field, it took
+            // the field's clicks (#5684).
+            let end = ui
+                .ctx()
+                .data(|d| d.get_temp::<egui::Rect>(field_id))
+                .map_or(split, |f| f.left().clamp(used, split));
             let gap = egui::Rect::from_min_max(
                 egui::pos2(used, full.top()),
-                egui::pos2(split, full.bottom()),
+                egui::pos2(end, full.bottom()),
             );
             crate::window_buttons::title_area(ui, gap);
             ui.scope_builder(egui::UiBuilder::new().max_rect(right), |ui| {
