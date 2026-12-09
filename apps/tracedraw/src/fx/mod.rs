@@ -1362,6 +1362,64 @@ mod tests {
         );
     }
 
+    /// Found by running every effect with every setting changed: with
+    /// the samples left at black and white, the low and high targets of
+    /// Target Balance did nothing (the ends of the line won over them),
+    /// and the flips of Frame changed no frame.
+    #[test]
+    fn end_targets_and_frame_flips_do_something() {
+        let ramp: RgbaImage = ImageBuffer::from_fn(256, 1, |x, _| {
+            let v = x as u8;
+            Rgba([v, v, v, 255])
+        });
+        let out = run(
+            &ramp,
+            "target_balance",
+            &[
+                ("high_target", 0xC0C0C0 as f64),
+                ("low_target", 0x202020 as f64),
+            ],
+        );
+        assert_eq!(out.get_pixel(255, 0).0, [192, 192, 192, 255]);
+        assert_eq!(out.get_pixel(0, 0).0, [32, 32, 32, 255]);
+        // Samples away from the ends leave black and white where they are.
+        let out = run(
+            &ramp,
+            "target_balance",
+            &[
+                ("low_sample", 0x404040 as f64),
+                ("low_target", 0x202020 as f64),
+            ],
+        );
+        assert_eq!(out.get_pixel(0, 0).0, [0, 0, 0, 255]);
+        assert_eq!(out.get_pixel(64, 0).0, [32, 32, 32, 255]);
+        assert_eq!(out.get_pixel(255, 0).0, [255, 255, 255, 255]);
+
+        let flat: RgbaImage = ImageBuffer::from_pixel(60, 40, Rgba([10, 20, 30, 255]));
+        let (w, h) = flat.dimensions();
+        for style in [2.0, 4.0] {
+            let plain = run(&flat, "frame", &[("frame_style", style)]);
+            let across = run(
+                &flat,
+                "frame",
+                &[("frame_style", style), ("flip_horizontal", 1.0)],
+            );
+            let down = run(
+                &flat,
+                "frame",
+                &[("frame_style", style), ("flip_vertical", 1.0)],
+            );
+            assert!(plain != across && plain != down, "style {style}");
+            // The same frame, mirrored about the picture's middle.
+            for y in 1..h {
+                for x in 1..w {
+                    assert_eq!(across.get_pixel(x, y), plain.get_pixel(w - x, y));
+                    assert_eq!(down.get_pixel(x, y), plain.get_pixel(x, h - y));
+                }
+            }
+        }
+    }
+
     #[test]
     fn previews_scale_pixel_sizes_only() {
         let mut e = new_effect("unsharp_mask");

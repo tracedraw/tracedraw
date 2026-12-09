@@ -623,10 +623,14 @@ pub fn target_balance(img: &RgbaImage, p: &P) -> RgbaImage {
     ];
     let mut luts = [[0u8; 256]; 3];
     for (c, lut) in luts.iter_mut().enumerate() {
-        let mut pts: Vec<(f32, f32)> = vec![(0.0, 0.0), (255.0, 255.0)];
+        // The samples first: a sample at black or white takes the place
+        // of the line's own end there (a white sample sent to a grey
+        // target was dropped for the end, so the target did nothing).
+        let mut pts: Vec<(f32, f32)> = Vec::with_capacity(5);
         for (s, t) in &pairs {
             pts.push((s[c] as f32, t[c] as f32));
         }
+        pts.extend([(0.0, 0.0), (255.0, 255.0)]);
         pts.sort_by(|a, b| a.0.total_cmp(&b.0));
         pts.dedup_by(|a, b| (a.0 - b.0).abs() < 0.5);
         let curve = crate::bitmap_modes::ToneCurve {
