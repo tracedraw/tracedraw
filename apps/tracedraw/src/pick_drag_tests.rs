@@ -15960,6 +15960,81 @@ fn arrow_keys_nudge_the_selected_guidelines() {
     assert!(close(y(&app), 150.0 + step - sup), "{}", y(&app));
 }
 
+/// With guidelines selected and no object, C, E and P put them on the
+/// middle of the page: C across (vertical lines), E along (horizontal
+/// lines), P both; locked ones stay, one undo step per press (#5594).
+#[test]
+fn align_keys_centre_the_selected_guidelines_on_the_page() {
+    use tracedraw_core::document::{Guide, GuideLine};
+    let (ctx, mut app, _id) = setup();
+    app.add_guide(Guide::horizontal(10.0));
+    app.add_guide(Guide::vertical(20.0));
+    app.add_guide(Guide::vertical(30.0));
+    app.set_guides_locked(&[2], true);
+    let mid = app.page_rect().center();
+    let press = |app: &mut App, k: egui::Key| {
+        frame(&ctx, app, vec![key(k, Modifiers::NONE)], Modifiers::NONE);
+        frame(&ctx, app, Vec::new(), Modifiers::NONE);
+    };
+    let steps = |app: &App| {
+        app.engine
+            .history_labels()
+            .0
+            .iter()
+            .filter(|l| **l == "Centre Guidelines")
+            .count()
+    };
+    app.select_all_guides();
+    // C moves the vertical guidelines across; the horizontal one and the
+    // locked one stay.
+    press(&mut app, egui::Key::C);
+    let g = app.page_guides();
+    assert_eq!(g[0].line, GuideLine::Horizontal { y: 10.0 });
+    assert_eq!(g[1].line, GuideLine::Vertical { x: mid.x });
+    assert_eq!(g[2].line, GuideLine::Vertical { x: 30.0 });
+    assert_eq!(steps(&app), 1);
+    // The same press again moves nothing and adds no step.
+    press(&mut app, egui::Key::C);
+    assert_eq!(steps(&app), 1);
+    // E moves the horizontal one along.
+    press(&mut app, egui::Key::E);
+    assert_eq!(
+        app.page_guides()[0].line,
+        GuideLine::Horizontal { y: mid.y }
+    );
+    assert_eq!(steps(&app), 2);
+    // P centres a slanted one on both axes, keeping its angle.
+    app.add_guide(Guide {
+        line: GuideLine::Angled {
+            x: 5.0,
+            y: 6.0,
+            angle: 30.0,
+        },
+        ..Guide::horizontal(0.0)
+    });
+    app.selected_guides = vec![3];
+    press(&mut app, egui::Key::P);
+    assert_eq!(
+        app.page_guides()[3].line,
+        GuideLine::Angled {
+            x: mid.x,
+            y: mid.y,
+            angle: 30.0
+        }
+    );
+    assert_eq!(steps(&app), 3);
+    // One undo step takes it back.
+    app.undo();
+    assert_eq!(
+        app.page_guides()[3].line,
+        GuideLine::Angled {
+            x: 5.0,
+            y: 6.0,
+            angle: 30.0
+        }
+    );
+}
+
 /// Ctrl+A with a guideline selected selects every guideline of the page,
 /// not the objects; with no guideline selected it selects the objects as
 /// before (#1753).
