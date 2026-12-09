@@ -537,6 +537,21 @@ impl Color {
         rgb_to_oklab(r, g, b)
     }
 
+    /// The sRGB colour of an OKLab triple `[L, a, b]`, each channel
+    /// clamped into 0..1 (#5583, colour family replacement).
+    pub fn from_oklab(lab: [f32; 3]) -> Color {
+        let [l, a, b] = lab;
+        let l_ = l + 0.396_337_78 * a + 0.215_803_76 * b;
+        let m_ = l - 0.105_561_346 * a - 0.063_854_17 * b;
+        let s_ = l - 0.089_484_18 * a - 1.291_485_5 * b;
+        let (l3, m3, s3) = (l_ * l_ * l_, m_ * m_ * m_, s_ * s_ * s_);
+        let r = 4.076_741_7 * l3 - 3.307_711_6 * m3 + 0.230_969_94 * s3;
+        let g = -1.268_438 * l3 + 2.609_757_4 * m3 - 0.341_319_38 * s3;
+        let bb = -0.004_196_086_3 * l3 - 0.703_418_6 * m3 + 1.707_614_7 * s3;
+        let f = |v: f32| linear_to_srgb(v.clamp(0.0, 1.0)).clamp(0.0, 1.0);
+        Color::Rgb { r: f(r), g: f(g), b: f(bb) }
+    }
+
     /// Delta between two colours in Lab (CIE76), for gamut and harmony tools.
     pub fn delta_e(self, other: Color) -> f32 {
         let [r1, g1, b1] = self.to_rgb_f32();
@@ -985,6 +1000,14 @@ mod tests {
         assert_eq!(Color::from_hex("#ff8000").unwrap().to_rgb8(), [255, 128, 0]);
         assert_eq!(Color::from_hex("f80").unwrap().to_rgb8(), [255, 136, 0]);
         assert!(Color::from_hex("zz").is_none());
+    }
+
+    #[test]
+    fn oklab_goes_there_and_back() {
+        for c in [Color::rgb8(200, 30, 30), Color::rgb8(12, 140, 230), Color::rgb8(250, 250, 240)] {
+            let back = Color::from_oklab(c.to_oklab());
+            assert_eq!(back.to_rgb8(), c.to_rgb8());
+        }
     }
 
     #[test]

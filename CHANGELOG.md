@@ -15,6 +15,10 @@ full, row-by-row status.
 - Select Same, more: Separate H/S/L measure with its own hue, saturation and lightness tolerances, Delta E 76, OKLab and HSB measures, an opacity tolerance, and Same spot ink picks objects that use one of the selected object's spot colours (#5583).
 - Diamond fountain fill: colours run out from the centre in diamonds; Edit Fill also gets Duplicate, which copies the picked colour node half way to the next one (#5584).
 - Palette Generator, more: the base colour can be typed as a hex or rgb() code or taken from the selected object's fill, and a Values table shows each colour in the chosen models (hex, RGB, 0-1 RGB, CMYK, HSL, HSB, Lab, LCh, OKLab, OKLCh, grey, print gamut) with Copy Values for a spreadsheet (#5585).
+- Recolor, part 3: Replace Family turns a whole colour family into another colour with its lighter, darker, softer and stronger shades kept; Map to Palette gives the colours the Palette Generator's colours by lightness; Shuffle, Invert and Keep Neutrals (black, white and greys left out) (#5582, #5583).
+- Preflight checks CMYK colours whose inks add up to more than the ink limit (300 % by default, set in the dialog) (#5584).
+- Object > Shaping > White Underbase: a white spot ink object under the selection, 0.3 mm inside its edge, for printing on dark garments and film (#5584).
+- Palette Generator: Back and Forward through the generated palettes, and a right-click menu on each swatch (apply to fill or outline, copy HEX, RGB, CMYK or all codes, set as base, lock) (#5585).
 - Bitmaps > Perspective Crop opens the picture in the image editor with the Crop tool set to perspective, to straighten a photo of a flat thing taken at an angle (#5439).
 - Palette Editor: Precise values shows the selected colour large, the new and the old side by side, with its values in RGB, CMYK, HSB and Lab to decimals; the colour stays in its own model (#5601).
 - Open Spot Colors: a built-in palette of spot inks made from a formula on CIE Lab values, named by their exact values so anyone can rebuild, share and embed it; Save As in the Palette Editor writes it as .ase, .gpl or .tdpal (D#1600).

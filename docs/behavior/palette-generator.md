@@ -98,3 +98,14 @@ shows as a strip: a click on it or **Load** shows it in the generator,
   and **Copy Values** copies them as tab-separated rows with a title row.
 
 Test: `palette_gen::tests::details_table_and_base_from_code`.
+
+## History and swatch menu
+
+- **Back** and **Forward** go through the palettes Generate made (up to
+  50; base, rule and colours come back, locks stay). Generating after
+  going back drops the palettes after it.
+- A right click on a swatch: Apply to Fill, Apply to Outline, Copy HEX,
+  Copy RGB, Copy CMYK, Copy All Codes (every value, tab-separated), Set
+  as Base, Lock or Unlock.
+
+Test: `palette_gen::tests::generated_palettes_go_back_and_forward`.

@@ -544,7 +544,14 @@ pub struct Generator {
     pub details: Vec<Detail>,
     /// The base colour's code as typed (#5585).
     pub base_text: String,
+    /// The palettes Generate made, oldest first, and the one shown
+    /// (#5585, Back and Forward); at most [`HISTORY`] kept.
+    pub history: Vec<(Color, Rule, Vec<Color>)>,
+    pub history_at: usize,
 }
+
+/// How many generated palettes Back can go through.
+pub const HISTORY: usize = 50;
 
 impl Default for Generator {
     fn default() -> Self {
@@ -569,6 +576,8 @@ impl Default for Generator {
             code: CodeFormat::Hex,
             details: vec![Detail::Hex, Detail::Rgb, Detail::Cmyk, Detail::Lab],
             base_text: String::new(),
+            history: Vec::new(),
+            history_at: 0,
         }
     }
 }
@@ -642,6 +651,51 @@ impl Generator {
     /// locked colour, if any, gives the base), the unlocked colours made
     /// again.
     pub fn shuffle(&mut self) {
+        self.remember();
+        self.shuffle_colors();
+        self.remember();
+    }
+
+    /// The palette shown kept in the history, after the one shown; what
+    /// came after it there goes (a new branch), as Undo does.
+    fn remember(&mut self) {
+        let now = (self.base, self.rule, self.colors.clone());
+        if self.history.get(self.history_at) == Some(&now) {
+            return;
+        }
+        if !self.history.is_empty() {
+            self.history.truncate(self.history_at + 1);
+        }
+        self.history.push(now);
+        if self.history.len() > HISTORY {
+            self.history.remove(0);
+        }
+        self.history_at = self.history.len() - 1;
+    }
+
+    /// Whether Back (`-1`) or Forward (`1`) has a palette to show.
+    pub fn can_step(&self, by: isize) -> bool {
+        let to = self.history_at as isize + by;
+        !self.history.is_empty() && to >= 0 && (to as usize) < self.history.len()
+    }
+
+    /// Back (`-1`) or Forward (`1`) through the generated palettes
+    /// (#5585): the palette, its base and rule come back; locks stay.
+    pub fn step(&mut self, by: isize) {
+        if !self.can_step(by) {
+            return;
+        }
+        self.history_at = (self.history_at as isize + by) as usize;
+        let (base, rule, colors) = self.history[self.history_at].clone();
+        self.base = base;
+        self.rule = rule;
+        self.count = colors.len();
+        self.locked.resize(self.count, false);
+        self.colors = colors;
+        self.current = self.current.min(self.count.saturating_sub(1));
+    }
+
+    fn shuffle_colors(&mut self) {
         let locked_base = (0..self.colors.len()).find(|i| self.locked.get(*i) == Some(&true));
         self.rule = Rule::ALL[(next(&mut self.seed) * Rule::ALL.len() as f64) as usize % Rule::ALL.len()];
         self.base = match locked_base {
@@ -1041,6 +1095,30 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn generated_palettes_go_back_and_forward() {
+        let mut g = Generator::default();
+        let first = g.colors.clone();
+        assert!(!g.can_step(-1));
+        g.shuffle();
+        let second = g.colors.clone();
+        g.shuffle();
+        let third = g.colors.clone();
+        assert!(g.can_step(-1) && !g.can_step(1));
+        g.step(-1);
+        assert_eq!(g.colors, second);
+        g.step(-1);
+        assert_eq!(g.colors, first);
+        g.step(1);
+        g.step(1);
+        assert_eq!(g.colors, third);
+        // A new palette after going back drops what came after.
+        g.step(-1);
+        g.shuffle();
+        assert!(!g.can_step(1));
+        assert!(g.history.len() <= HISTORY);
+    }
 
     #[test]
     fn details_table_and_base_from_code() {

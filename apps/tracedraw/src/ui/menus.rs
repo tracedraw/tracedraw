@@ -1015,6 +1015,7 @@ fn menu_pic(key: &str) -> Option<crate::ui::propbar::Pic> {
         "menu.object.front_minus_back" => Pic::FrontMinusBack,
         "menu.object.back_minus_front" => Pic::BackMinusFront,
         "menu.object.boundary" => Pic::Boundary,
+        "menu.object.white_underbase" => Pic::Boundary,
         "menu.object.to_front_of_page" => Pic::ToFront,
         "menu.object.to_front_of_layer" => Pic::ToFront,
         "menu.object.to_back_of_page" => Pic::ToBack,
@@ -5322,6 +5323,11 @@ fn object_menu(app: &mut App, ui: &mut Ui) {
             if item(ui, key, "", on) {
                 app.shaping(op);
             }
+        }
+        // A white ink object under the selection, for dark garments
+        // and film (#5584).
+        if item(ui, "menu.object.white_underbase", "", has) && app.white_underbase(crate::underbase::CHOKE_MM) {
+            app.status = crate::i18n::tr("menu.object.white_underbase_done");
         }
         sep(ui);
         // Pieces of overlapping objects, and the live combine.

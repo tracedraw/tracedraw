@@ -11,7 +11,7 @@ use crate::app::App;
 use crate::i18n::tr;
 use crate::palette_gen::{chart_color, filtered, from_hsl, to_hsl, Rule, SwatchLabel, MAX_COLORS, MIN_COLORS};
 use crate::ui::field::NumField;
-use crate::ui::btn_icons::Ib;
+use crate::ui::btn_icons::{IconUi, Ib};
 use crate::ui::docker_form::{row, section};
 use crate::ui::tips::{keyed, RichTip};
 use egui::{Color32, Sense, Stroke, Ui, Vec2};
@@ -43,6 +43,12 @@ fn strip(ui: &mut Ui, colors: &[Color], h: f32) -> egui::Response {
         egui::StrokeKind::Inside,
     );
     resp
+}
+
+/// What a swatch's right-click menu asked of the drawing (#5585).
+enum SwatchAct {
+    Fill(Color),
+    Outline(Color),
 }
 
 /// The key of a swatch's lock: its picture shows whether it is locked.
@@ -256,6 +262,7 @@ pub fn palette_generator(app: &mut App, ui: &mut Ui) {
     // The palette: a swatch per colour, a lock under each; a click picks
     // the colour for its own sliders.
     section(ui, Some(&tr("palgen.palette")));
+    let mut swatch_act: Option<SwatchAct> = None;
     let w = crate::ui::docker_form::fit_w(ui, f32::INFINITY);
     let n = g.colors.len().max(1);
     let cell = ((w - 2.0 * (n as f32 - 1.0)) / n as f32).max(14.0);
@@ -273,9 +280,51 @@ pub fn palette_generator(app: &mut App, ui: &mut Ui) {
                 };
                 ui.painter().rect_stroke(rect, 3.0, edge, egui::StrokeKind::Inside);
                 let code = g.code.code(g.colors[i]);
-                if resp.rich_tip(format!("{code}\n{}", tr("palgen.swatch_desc"))).clicked() {
+                let resp = resp.rich_tip(format!("{code}\n{}", tr("palgen.swatch_desc")));
+                if resp.clicked() {
                     g.current = i;
                 }
+                // A right click: what can be done with this colour (#5585).
+                resp.context_menu(|ui| {
+                    let c = g.colors[i];
+                    if ui.ibutton("palgen.apply_fill").clicked() {
+                        swatch_act = Some(SwatchAct::Fill(c));
+                        ui.close();
+                    }
+                    if ui.ibutton("palgen.apply_outline").clicked() {
+                        swatch_act = Some(SwatchAct::Outline(c));
+                        ui.close();
+                    }
+                    ui.separator();
+                    for (key, f) in [
+                        ("palgen.copy_hex", crate::palette_gen::CodeFormat::Hex),
+                        ("palgen.copy_rgb", crate::palette_gen::CodeFormat::Rgb),
+                        ("palgen.copy_cmyk", crate::palette_gen::CodeFormat::Cmyk),
+                    ] {
+                        if ui.ibutton(key).clicked() {
+                            ui.ctx().copy_text(f.code(c));
+                            ui.close();
+                        }
+                    }
+                    if ui.ibutton("palgen.copy_all").clicked() {
+                        let all: Vec<String> = crate::palette_gen::Detail::ALL.iter().map(|d| d.value(c)).collect();
+                        ui.ctx().copy_text(all.join("\t"));
+                        ui.close();
+                    }
+                    ui.separator();
+                    if ui.ibutton("palgen.set_base").clicked() {
+                        g.base = c;
+                        g.base_text.clear();
+                        g.regenerate();
+                        ui.close();
+                    }
+                    if let Some(lock) = g.locked.get_mut(i) {
+                        if ui.ibutton(lock_key(!*lock)).clicked() {
+                            *lock = !*lock;
+                            ui.close();
+                        }
+                    }
+                });
                 // The code in the form chosen, when it fits (#5585).
                 let font = egui::FontId::proportional(9.5);
                 let wide = ui.fonts_mut(|f| f.layout_no_wrap(code.clone(), font.clone(), Color32::WHITE).size().x);
@@ -316,6 +365,30 @@ pub fn palette_generator(app: &mut App, ui: &mut Ui) {
         && ui.input(|i| i.key_pressed(egui::Key::Space));
     if crate::ui::docker_form::wide_button(ui, "palgen.generate", true, &keyed("palgen.generate")) || space {
         g.shuffle();
+    }
+    // Back and Forward through the generated palettes (#5585).
+    ui.horizontal(|ui| {
+        if ui
+            .add_enabled(g.can_step(-1), Ib::new("palgen.back"))
+            .rich_tip(keyed("palgen.back"))
+            .rich_disabled_tip(keyed("palgen.back"))
+            .clicked()
+        {
+            g.step(-1);
+        }
+        if ui
+            .add_enabled(g.can_step(1), Ib::new("palgen.forward"))
+            .rich_tip(keyed("palgen.forward"))
+            .rich_disabled_tip(keyed("palgen.forward"))
+            .clicked()
+        {
+            g.step(1);
+        }
+    });
+    match swatch_act {
+        Some(SwatchAct::Fill(c)) => app.palette_fill(c),
+        Some(SwatchAct::Outline(c)) => app.apply_outline_color(Some(c)),
+        None => {}
     }
 
     // One colour alone.

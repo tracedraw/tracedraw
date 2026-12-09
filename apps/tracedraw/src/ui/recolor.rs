@@ -55,6 +55,13 @@ pub struct RecolorState {
     pub wheel_segmented: bool,
     /// The colour a double-click on its marker opened for exact editing.
     pub editing: Option<usize>,
+    /// Replace Family's colours and how close (CIEDE2000) a colour must
+    /// be to `family_from` to go with it (#5583).
+    pub family_from: Color,
+    pub family_to: Color,
+    pub family_tolerance: f32,
+    /// How many times Shuffle was pressed (picks the next order).
+    pub shuffles: u64,
     /// The marker being dragged on the wheel and its last place (hue,
     /// saturation).
     drag: Option<(usize, f64, f64)>,
@@ -81,6 +88,10 @@ impl RecolorState {
             wheel_brightness: false,
             wheel_segmented: false,
             editing: None,
+            family_from: Color::rgb8(200, 30, 30),
+            family_to: Color::rgb8(30, 90, 200),
+            family_tolerance: 25.0,
+            shuffles: 0,
             drag: None,
             shown: None,
         }
@@ -317,6 +328,114 @@ impl RecolorState {
                 if *t == gone && !excluded.get(k).copied().unwrap_or(false) {
                     *t = keep;
                 }
+            }
+        }
+    }
+}
+
+/// One colour moved along with a family (#5583, smart replacement):
+/// `c` keeps how it differs from `from` (lightness, chroma ratio, hue
+/// turn, in OKLCh) but around `to`, so the shading of the family stays.
+pub fn family_shift(c: Color, from: Color, to: Color) -> Color {
+    let lch = |c: Color| {
+        let [l, a, b] = c.to_oklab();
+        (l, (a * a + b * b).sqrt(), b.atan2(a))
+    };
+    let (lc, cc, hc) = lch(c);
+    let (lf, cf, hf) = lch(from);
+    let (lt, ct, ht) = lch(to);
+    let l = (lt + (lc - lf)).clamp(0.0, 1.0);
+    let chroma = if cf > 0.02 { cc * ct / cf } else { ct };
+    let chroma = chroma.clamp(0.0, 0.4);
+    let h = ht + (hc - hf);
+    Color::from_oklab([l, chroma * h.cos(), chroma * h.sin()])
+}
+
+impl RecolorState {
+    /// Replace Family (#5583, smart replacement): every colour that is
+    /// within `tolerance` (CIEDE2000) of `from` becomes the same shade of
+    /// `to` that it was of `from`; left-out colours stay. How many
+    /// colours took it.
+    pub fn replace_family(&mut self, from: Color, to: Color, tolerance: f32) -> usize {
+        let mut n = 0;
+        for k in 0..self.colors.len() {
+            if self.is_excluded(k) {
+                continue;
+            }
+            let orig = self.colors[k].0;
+            if orig.delta_e2000(from) <= tolerance {
+                self.colors[k].1 = family_shift(orig, from, to);
+                n += 1;
+            }
+        }
+        n
+    }
+
+    /// Map to Palette (#5582, #5583 colour transfer): the colours, from
+    /// darkest to lightest, take the palette's colours from darkest to
+    /// lightest (each its share of the palette), so light parts stay
+    /// light and dark parts dark.
+    pub fn map_to_palette(&mut self, palette: &[Color]) {
+        if palette.is_empty() {
+            return;
+        }
+        let lum = |c: Color| c.to_oklab()[0];
+        let mut pal: Vec<Color> = palette.to_vec();
+        pal.sort_by(|a, b| lum(*a).total_cmp(&lum(*b)));
+        let mut idx: Vec<usize> = (0..self.colors.len()).filter(|k| !self.is_excluded(*k)).collect();
+        idx.sort_by(|a, b| lum(self.colors[*a].0).total_cmp(&lum(self.colors[*b].0)));
+        let n = idx.len();
+        for (rank, k) in idx.into_iter().enumerate() {
+            let slot = if n <= 1 { pal.len() / 2 } else { rank * (pal.len() - 1) / (n - 1) };
+            self.colors[k].1 = pal[slot.min(pal.len() - 1)];
+        }
+    }
+
+    /// Shuffle (#5582, random recolouring): the new colours of the
+    /// colours taken in change places among them; `seed` picks the order.
+    pub fn shuffle(&mut self, seed: u64) {
+        let idx: Vec<usize> = (0..self.colors.len()).filter(|k| !self.is_excluded(*k)).collect();
+        if idx.len() < 2 {
+            return;
+        }
+        let mut targets: Vec<Color> = idx.iter().map(|&k| self.colors[k].1).collect();
+        let mut x = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407) | 1;
+        for i in (1..targets.len()).rev() {
+            x ^= x << 13;
+            x ^= x >> 7;
+            x ^= x << 17;
+            let j = (x % (i as u64 + 1)) as usize;
+            targets.swap(i, j);
+        }
+        // Never the same order back: a shuffle that changed nothing turns
+        // the list by one.
+        if idx.iter().zip(&targets).all(|(&k, t)| self.colors[k].1 == *t) {
+            targets.rotate_left(1);
+        }
+        for (k, t) in idx.into_iter().zip(targets) {
+            self.colors[k].1 = t;
+        }
+    }
+
+    /// Invert (#5582): each new colour becomes its opposite in RGB.
+    pub fn invert_targets(&mut self) {
+        for k in 0..self.colors.len() {
+            if !self.is_excluded(k) {
+                let [r, g, b] = self.colors[k].1.to_rgb_f32();
+                self.colors[k].1 = Color::Rgb { r: 1.0 - r, g: 1.0 - g, b: 1.0 - b };
+            }
+        }
+    }
+
+    /// Leave black, white and the greys out of the recolouring (#5582,
+    /// preserve neutrals).
+    pub fn leave_neutrals_out(&mut self) {
+        self.excluded.resize(self.colors.len(), false);
+        for k in 0..self.colors.len() {
+            let [_, a, b] = self.colors[k].0.to_oklab();
+            if (a * a + b * b).sqrt() < 0.02 && !self.excluded[k] {
+                self.excluded[k] = true;
+                self.colors[k].1 = self.colors[k].0;
             }
         }
     }
@@ -820,6 +939,62 @@ pub fn dialog(app: &mut App, ctx: &Context, st: &mut RecolorState, close: &mut b
                     }
                 });
             });
+            // Smart replacement (#5583): a whole colour family to another,
+            // its shades kept.
+            ui.horizontal(|ui| {
+                ui.label(tr("recolor.family"));
+                crate::ui::color_picker::color_button(ui, &mut st.family_from);
+                ui.label(">");
+                crate::ui::color_picker::color_button(ui, &mut st.family_to);
+                ui.add(
+                    egui::Slider::new(&mut st.family_tolerance, 1.0..=60.0)
+                        .fixed_decimals(0),
+                )
+                .rich_tip(crate::ui::tips::pair("recolor.family_tolerance", "recolor.family_tolerance_desc"));
+                if ui
+                    .ibutton("recolor.replace_family")
+                    .rich_tip(crate::ui::tips::pair("recolor.replace_family", "recolor.replace_family_desc"))
+                    .clicked()
+                {
+                    let (f, t, tol) = (st.family_from, st.family_to, st.family_tolerance);
+                    st.replace_family(f, t, tol);
+                }
+            });
+            // Palette transfer, random order, inverse and neutrals kept
+            // (#5582).
+            ui.horizontal_wrapped(|ui| {
+                let palette = app.palette_gen.colors.clone();
+                if ui
+                    .add_enabled(!palette.is_empty(), crate::ui::btn_icons::Ib::new("recolor.map_palette"))
+                    .rich_tip(crate::ui::tips::pair("recolor.map_palette", "recolor.map_palette_desc"))
+                    .clicked()
+                {
+                    st.map_to_palette(&palette);
+                }
+                if ui
+                    .ibutton("recolor.shuffle")
+                    .rich_tip(crate::ui::tips::pair("recolor.shuffle", "recolor.shuffle_desc"))
+                    .clicked()
+                {
+                    st.shuffles += 1;
+                    let seed = st.shuffles;
+                    st.shuffle(seed);
+                }
+                if ui
+                    .ibutton("recolor.invert")
+                    .rich_tip(crate::ui::tips::pair("recolor.invert", "recolor.invert_desc"))
+                    .clicked()
+                {
+                    st.invert_targets();
+                }
+                if ui
+                    .ibutton("recolor.keep_neutrals")
+                    .rich_tip(crate::ui::tips::pair("recolor.keep_neutrals", "recolor.keep_neutrals_desc"))
+                    .clicked()
+                {
+                    st.leave_neutrals_out();
+                }
+            });
         }
         ui.add_space(4.0);
         ui.checkbox(&mut st.recolor.spots, tr("recolor.spots"));
@@ -1095,6 +1270,48 @@ mod tests {
 
     /// #5582: on the brightness wheel a drag changes hue and brightness
     /// and keeps the saturation; linked, the others turn alike.
+    #[test]
+    fn family_palette_shuffle_invert_and_neutrals() {
+        let mut st = RecolorState::new(Vec::new());
+        let red = Color::rgb8(200, 30, 30);
+        let dark_red = Color::rgb8(110, 15, 15);
+        let blue = Color::rgb8(30, 60, 200);
+        let grey = Color::rgb8(128, 128, 128);
+        st.colors = vec![(red, red), (dark_red, dark_red), (blue, blue), (grey, grey)];
+        // The red family goes green; the dark red stays darker than the red.
+        let green = Color::rgb8(30, 170, 60);
+        assert_eq!(st.replace_family(red, green, 30.0), 2);
+        let (h, _, _) = crate::palette_gen::to_hsl(st.colors[1].1);
+        assert!((90.0..=160.0).contains(&h), "hue {h}");
+        assert!(st.colors[1].1.to_oklab()[0] < st.colors[0].1.to_oklab()[0]);
+        assert_eq!(st.colors[2].1, blue);
+        assert!(st.colors[0].1.delta_e2000(green) < 2.0, "the reference lands on the new colour");
+        // Neutrals out: the grey keeps its colour from here on.
+        st.leave_neutrals_out();
+        assert!(st.is_excluded(3) && !st.is_excluded(0));
+        // Palette by lightness: darkest to darkest.
+        let pal = [Color::rgb8(250, 240, 200), Color::rgb8(20, 20, 60)];
+        st.map_to_palette(&pal);
+        assert_eq!(st.colors[1].1, pal[1]);
+        assert_eq!(st.colors[3].1, grey);
+        // Shuffle changes the order, keeps the set; invert flips.
+        let before: Vec<Color> = st.colors.iter().map(|c| c.1).collect();
+        st.shuffle(1);
+        let after: Vec<Color> = st.colors.iter().map(|c| c.1).collect();
+        assert_ne!(before, after);
+        assert_eq!(after[3], grey);
+        let mut a = after.clone();
+        let mut b = before.clone();
+        a.sort_by_key(|c| c.to_rgb8());
+        b.sort_by_key(|c| c.to_rgb8());
+        assert_eq!(a, b);
+        st.invert_targets();
+        assert_eq!(st.colors[3].1, grey);
+        let [r, _, _] = st.colors[0].1.to_rgb_f32();
+        let [r0, _, _] = after[0].to_rgb_f32();
+        assert!((r + r0 - 1.0).abs() < 1e-5);
+    }
+
     #[test]
     fn the_brightness_wheel_moves_hue_and_brightness() {
         let mut st = RecolorState::new(Vec::new());

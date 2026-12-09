@@ -89,3 +89,20 @@ Code: `tracedraw_core::recolor` (`Recolor::apply`, `recolor_document`),
 
 Tests: `ui::recolor::tests::prominent_colours_first_and_left_out_colours_stay`,
 `ui::recolor::tests::the_brightness_wheel_moves_hue_and_brightness`.
+
+## Family, palette, shuffle, invert, neutrals
+
+- **Replace Family**: every colour within the reach (CIEDE2000, 1 to 60,
+  default 25) of the first colour becomes the second colour shifted as
+  it was from the first, in OKLCh: lightness difference added, chroma
+  scaled by the ratio of the two colours' chroma, hue turned by the same
+  angle (`family_shift`). Left-out colours stay.
+- **Map to Palette**: the colours taken in, darkest to lightest, take the
+  Palette Generator's colours darkest to lightest, each its share.
+- **Shuffle**: the new colours change places at random (a press gives
+  another order; never the same order twice in a row).
+- **Invert**: each new colour becomes 1 - r, 1 - g, 1 - b.
+- **Keep Neutrals**: colours with OKLab chroma under 0.02 (black, white,
+  greys) are left out.
+
+Test: `ui::recolor::tests::family_palette_shuffle_invert_and_neutrals`.
