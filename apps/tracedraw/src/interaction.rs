@@ -8,6 +8,9 @@ pub const EDGE_SCROLL_BAND: f32 = 24.0;
 /// The fastest the view scrolls during a drag, interface points a
 /// second, with the pointer at the edge or past it.
 pub const EDGE_SCROLL_SPEED: f32 = 900.0;
+/// How far one press of Alt with an arrow key scrolls the view, in
+/// interface points (#5607).
+pub const ALT_ARROW_PAN_PX: f32 = 50.0;
 
 /// How far the view scrolls this frame (`dt` seconds) for a drag with the
 /// pointer at `p` in the drawing window `rect`: toward each edge the
@@ -7115,6 +7118,23 @@ impl App {
                     }
                 }
             }
+        }
+        // Alt with an arrow key scrolls the view that way, a step a press,
+        // so the drawing can be moved about from the keyboard (#5607).
+        for (key, mods) in &presses {
+            if !mods.matches_exact(Modifiers::ALT) {
+                continue;
+            }
+            let step = match key {
+                Key::ArrowLeft => egui::vec2(ALT_ARROW_PAN_PX, 0.0),
+                Key::ArrowRight => egui::vec2(-ALT_ARROW_PAN_PX, 0.0),
+                Key::ArrowUp => egui::vec2(0.0, ALT_ARROW_PAN_PX),
+                Key::ArrowDown => egui::vec2(0.0, -ALT_ARROW_PAN_PX),
+                _ => continue,
+            };
+            self.view.pan(step);
+            self.pan_inertia.stop();
+            ctx.request_repaint();
         }
         // Arrow nudge: plain, Shift super nudge, Ctrl micro nudge
         // (Document Setup > Rulers).
