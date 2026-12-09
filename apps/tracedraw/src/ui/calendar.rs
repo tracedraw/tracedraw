@@ -569,7 +569,7 @@ pub fn dialog(app: &mut App, ctx: &Context, st: &mut Calendar, close: &mut bool)
                 // Back to the days' font.
                 if !st.title_font.is_empty()
                     && ui
-                        .small_button("\u{2715}")
+                        .small_button("x")
                         .rich_tip(crate::ui::tips::keyed("calendar.title_font"))
                         .clicked()
                 {
@@ -908,10 +908,10 @@ mod tests {
         let texts = run(&mut app, &mut st);
         // Two lists show the font, and the months' one shows the days'.
         assert_eq!(texts.iter().filter(|t| t.as_str() == "Arial").count(), 2, "{texts:?}");
-        assert!(!texts.iter().any(|t| t == "\u{2715}"), "no cross while empty");
+        assert!(!texts.iter().any(|t| t == "x"), "no cross while empty");
         st.title_font = "Georgia".into();
         let texts = run(&mut app, &mut st);
         assert!(texts.iter().any(|t| t == "Georgia"), "{texts:?}");
-        assert!(texts.iter().any(|t| t == "\u{2715}"), "a cross once set");
+        assert!(texts.iter().any(|t| t == "x"), "a cross once set");
     }
 }
