@@ -808,6 +808,49 @@ impl App {
         true
     }
 
+    /// Put the selected guidelines that are not locked on the middle of
+    /// the page, as the align keys do for objects (#5594): `CenterV` moves
+    /// them across to the page's vertical middle line (the `x` of a
+    /// vertical or slanted one), `CenterH` along to its horizontal middle
+    /// line (the `y` of a horizontal or slanted one), `CenterPage` both.
+    /// A guideline already there, and the other sides, stay. One undo step
+    /// "Centre Guidelines"; false when none moved.
+    pub fn center_selected_guides(&mut self, how: crate::ops::Align) -> bool {
+        use crate::ops::Align;
+        let (to_x, to_y) = match how {
+            Align::CenterV => (true, false),
+            Align::CenterH => (false, true),
+            Align::CenterPage => (true, true),
+            _ => return false,
+        };
+        let mid = self.page_rect().center();
+        let mut guides = self.page_guides();
+        let before = guides.clone();
+        for &i in &self.selected_guides {
+            let Some(g) = guides.get_mut(i).filter(|g| !g.locked) else {
+                continue;
+            };
+            g.line = match g.line {
+                GuideLine::Horizontal { y } => GuideLine::Horizontal {
+                    y: if to_y { mid.y } else { y },
+                },
+                GuideLine::Vertical { x } => GuideLine::Vertical {
+                    x: if to_x { mid.x } else { x },
+                },
+                GuideLine::Angled { x, y, angle } => GuideLine::Angled {
+                    x: if to_x { mid.x } else { x },
+                    y: if to_y { mid.y } else { y },
+                    angle,
+                },
+            };
+        }
+        if guides == before {
+            return false;
+        }
+        self.set_guides(guides, "Centre Guidelines");
+        true
+    }
+
     /// Edit > Select All > Guidelines: every guideline of the page.
     pub fn select_all_guides(&mut self) {
         self.select(Vec::new());
