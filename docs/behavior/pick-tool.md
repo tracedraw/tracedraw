@@ -186,7 +186,10 @@ tool, the pointer over a node of a selected curve takes the Shape tool's
 arrow with the node mark, and a drag there moves that node (snapping
 like the Shape tool's node drags; Ctrl keeps it horizontal or vertical;
 one undo step). The object can then no longer be moved by dragging it at
-one of its nodes. Not in rotate mode.
+one of its nodes. Not in rotate mode. Only with one object selected:
+with several selected a drag moves them all wherever it begins, also on
+one of their node marks (#5687,
+`pick_drag_tests::node_tracking_leaves_a_selection_of_several_objects_whole`).
 
 ## Dragging the selection
 

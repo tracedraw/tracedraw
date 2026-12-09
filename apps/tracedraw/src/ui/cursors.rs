@@ -209,10 +209,7 @@ fn pick_cursor(app: &App, pos: Option<Pos2>) -> Option<ToolCursor> {
     let pos = pos?;
     // Node tracking: over a node of a selected curve, the Shape tool's
     // arrow with the node mark.
-    if app.settings.node_tracking
-        && !app.rotate_mode
-        && app.node_at(app.view.to_page(pos)).is_some()
-    {
+    if !app.rotate_mode && app.tracks_node_at(app.view.to_page(pos)) {
         return Some(ToolCursor::ShapeArrow(ShapeMark::Node));
     }
     if app.pivot_at(pos) || app.center_mark_at(pos) {

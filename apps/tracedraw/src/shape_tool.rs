@@ -110,10 +110,19 @@ impl App {
         };
     }
 
+    /// Whether node tracking (Options > Display) takes a press at `p`
+    /// (page space) for a node: it is on, one object is selected and `p`
+    /// is on one of its nodes. With several objects selected a drag moves
+    /// them all, wherever it begins: begun on a node, it pulled that node
+    /// out of its curve instead (#5687).
+    pub(crate) fn tracks_node_at(&self, p: Point) -> bool {
+        self.settings.node_tracking && self.selection.len() == 1 && self.node_at(p).is_some()
+    }
+
     /// Node tracking (Options > Display): a press with the Pick tool on a
     /// node of a selected curve chooses that node and starts dragging it.
     pub(crate) fn start_tracked_node_drag(&mut self, p: Point) -> bool {
-        if !self.settings.node_tracking {
+        if !self.tracks_node_at(p) {
             return false;
         }
         let Some(hit) = self.node_at(p) else {

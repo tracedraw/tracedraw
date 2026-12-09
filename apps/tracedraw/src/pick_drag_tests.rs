@@ -5605,6 +5605,42 @@ fn node_tracking_drags_a_curves_node_with_the_pick_tool() {
     assert!(close(bounds(&app, id).x1, before.x1));
 }
 
+/// Node tracking is for the curve that is selected: with several objects
+/// selected a drag begun on one of their nodes moves them all. It pulled
+/// that one node out of its curve and left the rest where they were
+/// (#5687).
+#[test]
+fn node_tracking_leaves_a_selection_of_several_objects_whole() {
+    let (ctx, mut app, id) = setup();
+    app.convert_to_curves();
+    let other = app
+        .new_shape(ShapeKind::Rect {
+            rect: Rect::new(100.0, 100.0, 140.0, 130.0),
+            radius: 0.0,
+            corners: None,
+        })
+        .expect("rect");
+    app.settings.node_tracking = true;
+    app.select(vec![id, other]);
+    frame(&ctx, &mut app, Vec::new(), Modifiers::NONE);
+    let corner = app.view.to_screen(Point::new(60.0, 40.0));
+    let to = app.view.to_screen(Point::new(70.0, 40.0));
+    // No node arrow over the node: the pointer shows the move.
+    assert!(!app.tracks_node_at(Point::new(60.0, 40.0)));
+    let (a, b) = (bounds(&app, id), bounds(&app, other));
+    drag(&ctx, &mut app, corner, to, Modifiers::NONE, Vec::new());
+    let (a2, b2) = (bounds(&app, id), bounds(&app, other));
+    assert!(close(a2.width(), a.width()), "{a:?} {a2:?}");
+    assert!(close(a2.x0 - a.x0, 10.0), "{a:?} {a2:?}");
+    assert!(close(b2.x0 - b.x0, 10.0), "{b:?} {b2:?}");
+    assert!(app.node_selection.is_empty());
+    // The curve alone again: its node is tracked.
+    app.undo();
+    app.select(vec![id]);
+    frame(&ctx, &mut app, Vec::new(), Modifiers::NONE);
+    assert!(app.tracks_node_at(Point::new(60.0, 40.0)));
+}
+
 #[test]
 fn bspline_clicks_place_control_points_of_a_smooth_curve() {
     let (ctx, mut app, _) = setup();
