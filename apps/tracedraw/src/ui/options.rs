@@ -1519,6 +1519,9 @@ fn display_page(app: &mut App, ui: &mut Ui) {
                 "options.show_tooltips",
                 "options.show_tooltips_tip",
             ));
+        // The selection's area in the status bar (#5508).
+        ui.checkbox(&mut app.settings.status_area, tr("options.status_area"))
+            .rich_tip(crate::ui::tips::pair("options.status_area", "options.status_area_tip"));
         ui.checkbox(
             &mut app.settings.hover_opens_lists,
             tr("options.hover_opens_lists"),
@@ -2166,6 +2169,16 @@ fn edit_page(app: &mut App, ui: &mut Ui) {
         "options.drag_selected_text",
         "options.drag_selected_text_tip",
     ));
+    ui.checkbox(
+        &mut app.settings.select_all_same_kind_first,
+        tr("options.select_all_same_kind_first"),
+    )
+    .rich_tip(crate::ui::tips::pair(
+        "options.select_all_same_kind_first",
+        "options.select_all_same_kind_first_tip",
+    ));
+    ui.checkbox(&mut app.settings.fx_window, tr("options.fx_window"))
+        .rich_tip(crate::ui::tips::pair("options.fx_window", "options.fx_window_tip"));
 }
 
 fn shape_label(s: NodeShape) -> String {
@@ -9449,6 +9462,8 @@ fn layout_choices(app: &mut App, ui: &mut Ui) {
         (&mut s.properties_compact, "options.properties_compact"),
         (&mut s.propbar_names_above, "options.propbar_names_above"),
         (&mut s.value_bars, "options.value_bars"),
+        (&mut s.graduated_sliders, "options.graduated_sliders"),
+        (&mut s.help_strip, "options.help_strip"),
         (&mut s.drawing_bar_compact, "options.drawing_bar_compact"),
         (&mut s.node_bar_one_transparency, "options.node_bar_one_transparency"),
     ] {

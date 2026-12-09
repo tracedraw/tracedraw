@@ -1081,4 +1081,25 @@ mod tests {
         assert!(close(c.quad[0], (100.0, 0.0)));
         assert!(is_plain_box(&snap_box([(0.2, 0.1), (9.8, 0.0), (10.0, 5.1), (0.0, 4.9)])).is_some());
     }
+
+    /// #5439: Bitmaps > Perspective Crop opens the picture with the Crop
+    /// tool, its corners free.
+    #[test]
+    fn perspective_crop_opens_the_crop_tool_with_free_corners() {
+        let mut app = crate::app::App::headless();
+        let img = RgbaImage::from_pixel(8, 6, Rgba([90, 120, 200, 255]));
+        let id = app
+            .new_shape(tracedraw_core::ShapeKind::Bitmap {
+                rect: tracedraw_core::Rect::new(0.0, 0.0, 8.0, 6.0),
+                width_px: 8,
+                height_px: 6,
+                png: crate::bitmap_fx::encode(&img).expect("png").into(),
+                fx: None,
+            })
+            .expect("bitmap");
+        assert!(app.perspective_crop(id));
+        let pe = app.pixel_edit.as_ref().expect("editing");
+        assert_eq!(pe.tool, crate::pixel_edit::PixelTool::Crop);
+        assert!(pe.quad_opts.crop_perspective);
+    }
 }

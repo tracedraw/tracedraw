@@ -503,6 +503,24 @@ set with Ctrl+wheel between two shown as it is); right mouse button: Context men
 outline color (default); Show the document palette (on); Automatically
 update the document palette (on).
 
+## Open Spot Colors (D#1600)
+
+A built-in palette of spot inks made by a formula, not taken from any
+colour book, so anyone can rebuild it, share it and embed it in other
+programs. Each ink is a CIE L\*a\*b\* colour (D65):
+
+- eight neutral grays, L 20 to 90 in steps of 10 (C 0);
+- lightness L 30, 45, 60, 75, 90, chroma C 20, 40, 60, 80 and hue H
+  every 30 degrees, with a\* = C cos H and b\* = C sin H rounded to two
+  decimals, kept only when the colour comes back from sRGB within half
+  a unit in each of L, a and b.
+
+The name holds the exact values, "OS L60 C40 H120", so the same colour
+can be rebuilt from the name alone. Each ink is a spot colour at full
+strength (it prints on a plate of its own), with its process stand-in
+worked out from the Lab values. Save As in the Palette Editor writes the
+palette as .ase, .gpl or .tdpal for use elsewhere.
+
 ## Checks
 
 - `ui::palette::tests::tooltips_name_the_colour_and_its_values`
@@ -541,3 +559,4 @@ update the document palette (on).
   built-in palette, other objects not taken as pictures)
 - `tracedraw_core` `engine::tests::amending_joins_the_last_step_only_right_after_it`
 - `tracedraw_cdr` `container::tests::document_palette_xml_reads_names_and_tints`
+- `tracedraw` `palette::tests::the_open_spot_palette_is_built_from_its_values`

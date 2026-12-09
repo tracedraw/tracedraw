@@ -4795,6 +4795,7 @@ impl PropertyFind {
             font: (self.set_font && !font.is_empty()).then(|| font.to_string()),
             font_chars: self.font_chars,
             western_digits: self.western_digits,
+            font_size: self.set_size.then_some(self.new_size),
         }
     }
 

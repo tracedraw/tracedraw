@@ -540,6 +540,17 @@ impl Color {
         ((l1 - l2).powi(2) + (a1 - a2).powi(2) + (c1 - c2).powi(2)).sqrt()
     }
 
+    /// Delta between two colours by CIEDE2000, which follows how far apart
+    /// people see two colours more closely than [`Self::delta_e`] does:
+    /// about 1 is a just visible difference, 100 is black from white.
+    pub fn delta_e2000(self, other: Color) -> f32 {
+        let [r1, g1, b1] = self.to_rgb_f32();
+        let [r2, g2, b2] = other.to_rgb_f32();
+        let (l1, a1, bb1) = rgb_to_lab(r1, g1, b1);
+        let (l2, a2, bb2) = rgb_to_lab(r2, g2, b2);
+        delta_e2000_lab([l1, a1, bb1], [l2, a2, bb2])
+    }
+
     /// Whether the colour is printable in CMYK: round trip error under the
     /// given tolerance. Uses the CMYK profile of the ICC engine when one is
     /// installed, else the press model. Used by the gamut alarm.
@@ -631,6 +642,74 @@ fn linear_to_srgb(v: f32) -> f32 {
     } else {
         1.055 * v.powf(1.0 / 2.4) - 0.055
     }
+}
+
+/// CIEDE2000 between two L*a*b* colours (the formula as published by
+/// the CIE, with unit weights).
+pub fn delta_e2000_lab(c1: [f32; 3], c2: [f32; 3]) -> f32 {
+    let [l1, a1, b1] = c1.map(f64::from);
+    let [l2, a2, b2] = c2.map(f64::from);
+    let deg = std::f64::consts::PI / 180.0;
+    let c1s = (a1 * a1 + b1 * b1).sqrt();
+    let c2s = (a2 * a2 + b2 * b2).sqrt();
+    let cm = (c1s + c2s) / 2.0;
+    let g = 0.5 * (1.0 - (cm.powi(7) / (cm.powi(7) + 25f64.powi(7))).sqrt());
+    let a1p = a1 * (1.0 + g);
+    let a2p = a2 * (1.0 + g);
+    let c1p = (a1p * a1p + b1 * b1).sqrt();
+    let c2p = (a2p * a2p + b2 * b2).sqrt();
+    let hue = |b: f64, a: f64| {
+        if a == 0.0 && b == 0.0 {
+            0.0
+        } else {
+            let h = b.atan2(a) / deg;
+            if h < 0.0 {
+                h + 360.0
+            } else {
+                h
+            }
+        }
+    };
+    let h1p = hue(b1, a1p);
+    let h2p = hue(b2, a2p);
+    let dl = l2 - l1;
+    let dc = c2p - c1p;
+    let dh = if c1p * c2p == 0.0 {
+        0.0
+    } else {
+        let d = h2p - h1p;
+        if d.abs() <= 180.0 {
+            d
+        } else if d > 180.0 {
+            d - 360.0
+        } else {
+            d + 360.0
+        }
+    };
+    let dhh = 2.0 * (c1p * c2p).sqrt() * (dh * deg / 2.0).sin();
+    let lm = (l1 + l2) / 2.0;
+    let cmp = (c1p + c2p) / 2.0;
+    let hm = if c1p * c2p == 0.0 {
+        h1p + h2p
+    } else if (h1p - h2p).abs() <= 180.0 {
+        (h1p + h2p) / 2.0
+    } else if h1p + h2p < 360.0 {
+        (h1p + h2p + 360.0) / 2.0
+    } else {
+        (h1p + h2p - 360.0) / 2.0
+    };
+    let t = 1.0 - 0.17 * ((hm - 30.0) * deg).cos()
+        + 0.24 * ((2.0 * hm) * deg).cos()
+        + 0.32 * ((3.0 * hm + 6.0) * deg).cos()
+        - 0.20 * ((4.0 * hm - 63.0) * deg).cos();
+    let dtheta = 30.0 * (-((hm - 275.0) / 25.0).powi(2)).exp();
+    let rc = 2.0 * (cmp.powi(7) / (cmp.powi(7) + 25f64.powi(7))).sqrt();
+    let sl = 1.0 + 0.015 * (lm - 50.0).powi(2) / (20.0 + (lm - 50.0).powi(2)).sqrt();
+    let sc = 1.0 + 0.045 * cmp;
+    let sh = 1.0 + 0.015 * cmp * t;
+    let rt = -(2.0 * dtheta * deg).sin() * rc;
+    let (x, y, z) = (dl / sl, dc / sc, dhh / sh);
+    (x * x + y * y + z * z + rt * y * z).max(0.0).sqrt() as f32
 }
 
 pub fn rgb_to_lab(r: f32, g: f32, b: f32) -> (f32, f32, f32) {
@@ -976,5 +1055,27 @@ mod tests {
             assert!((*a as i32 - b as i32).abs() <= 1, "{screen:?}");
         }
         assert!(e.rgb_profile().is_some());
+    }
+
+    /// Published test pairs of the CIEDE2000 formula (Sharma, Wu and
+    /// Dalal, 2005).
+    #[test]
+    fn delta_e2000_matches_the_published_pairs() {
+        let pairs = [
+            ([50.0, 2.6772, -79.7751], [50.0, 0.0, -82.7485], 2.0425),
+            ([50.0, 3.1571, -77.2803], [50.0, 0.0, -82.7485], 2.8615),
+            ([50.0, 2.5, 0.0], [50.0, 0.0, -2.5], 4.3065),
+            ([50.0, 2.5, 0.0], [73.0, 25.0, -18.0], 27.1492),
+            ([60.2574, -34.0099, 36.2677], [60.4626, -34.1751, 39.4387], 1.2644),
+            ([22.7233, 20.0904, -46.694], [23.0331, 14.973, -42.5619], 2.0373),
+            ([90.8027, -2.0831, 1.441], [91.1528, -1.6435, 0.0447], 1.4441),
+        ];
+        for (a, b, want) in pairs {
+            let got = delta_e2000_lab(a, b);
+            assert!((got - want).abs() < 1e-3, "{a:?} {b:?}: {got} not {want}");
+        }
+        let red = Color::rgb8(255, 0, 0);
+        assert_eq!(red.delta_e2000(red), 0.0);
+        assert!(Color::BLACK.delta_e2000(Color::WHITE) > 99.0);
     }
 }

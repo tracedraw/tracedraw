@@ -2244,7 +2244,10 @@ impl App {
             return;
         }
         let dragging = self.scrolls_at_edge() || self.dimension_dragging;
-        if !dragging && !self.placing_dimension() {
+        // A curve drawn click by click (B-spline, Bezier, Pen, Polyline)
+        // waiting for its next point scrolls the same way (#5493).
+        let placing_curve = self.curve.as_ref().is_some_and(|c| !c.nodes.is_empty());
+        if !dragging && !self.placing_dimension() && !placing_curve {
             return;
         }
         let (held, dt) = response
@@ -6462,7 +6465,7 @@ impl App {
                 self.select_all_guides();
             } else if self.tool == Tool::Shape && !self.selection.is_empty() {
                 self.select_all_nodes();
-            } else {
+            } else if !self.select_all_same_kind() {
                 self.select_all();
             }
         }
@@ -7068,6 +7071,17 @@ impl App {
                 }
             }
         }
+        // Guidelines selected and no objects: P puts them through the
+        // page centre, E centres the vertical ones across and C the
+        // horizontal ones up and down, as the keys align objects (#5594).
+        if self.selection.is_empty() && !self.selected_guides.is_empty() && self.curve.is_none() {
+            for (k, c) in [(Key::P, 'P'), (Key::E, 'E'), (Key::C, 'C')] {
+                if pressed(k, Modifiers::NONE) {
+                    self.centre_selected_guides(c);
+                    return;
+                }
+            }
+        }
         // Tool shortcuts: user overrides from Options, then the defaults.
         for group in crate::tools::GROUPS {
             for t in group.tools {
@@ -7121,7 +7135,13 @@ impl App {
         // Arrow nudge: plain, Shift super nudge, Ctrl micro nudge
         // (Document Setup > Rulers).
         let mut d = Vec2::ZERO;
+        let mut pan = egui::Vec2::ZERO;
         for (key, mods) in &presses {
+            // Alt+arrows scroll the view, Alt+Shift+arrows further (#5607).
+            if mods.matches_exact(Modifiers::ALT) || mods.matches_exact(Modifiers::ALT | Modifiers::SHIFT) {
+                pan += arrow_pan(*key, mods.shift);
+                continue;
+            }
             let step = if mods.matches_exact(Modifiers::NONE) {
                 self.nudge_mm
             } else if mods.matches_exact(Modifiers::SHIFT) {
@@ -7138,6 +7158,9 @@ impl App {
                 Key::ArrowDown => d.y -= step,
                 _ => {}
             }
+        }
+        if pan != egui::Vec2::ZERO {
+            self.view.pan(pan);
         }
         if d.hypot() > 0.0 {
             // With the Shape tool a chosen control handle moves (#2819),
@@ -7254,6 +7277,20 @@ fn text_command_key(key: Key, mods: Modifiers) -> bool {
             | Key::Tab
             | Key::Escape
     )
+}
+
+/// How far Alt+arrow moves the view, in screen points: the drawing
+/// slides the other way, so Alt+Left shows what is left of the window
+/// (#5607). Shift moves four times as far.
+pub(crate) fn arrow_pan(key: Key, far: bool) -> egui::Vec2 {
+    let step = if far { 240.0 } else { 60.0 };
+    match key {
+        Key::ArrowLeft => egui::vec2(step, 0.0),
+        Key::ArrowRight => egui::vec2(-step, 0.0),
+        Key::ArrowUp => egui::vec2(0.0, step),
+        Key::ArrowDown => egui::vec2(0.0, -step),
+        _ => egui::Vec2::ZERO,
+    }
 }
 
 /// A key that, with Ctrl (Command on macOS), edits the text of a field:
@@ -7424,6 +7461,35 @@ mod paste_shortcut_tests {
             }],
             ..Default::default()
         }
+    }
+
+    /// #5607: Alt+arrows scroll the view and move no object.
+    #[test]
+    fn alt_arrows_scroll_the_view() {
+        let ctx = egui::Context::default();
+        let mut app = App::headless();
+        app.canvas_rect = egui::Rect::from_min_max(egui::pos2(50.0, 50.0), egui::pos2(850.0, 650.0));
+        let before = app.view.origin;
+        frame(
+            &ctx,
+            &mut app,
+            vec![
+                key_event(Key::ArrowLeft, true, Modifiers::ALT),
+                key_event(Key::ArrowLeft, false, Modifiers::ALT),
+            ],
+        );
+        assert!(app.view.origin.x > before.x, "the drawing slid right");
+        let before = app.view.origin;
+        frame(
+            &ctx,
+            &mut app,
+            vec![
+                key_event(Key::ArrowDown, true, Modifiers::ALT | Modifiers::SHIFT),
+                key_event(Key::ArrowDown, false, Modifiers::ALT | Modifiers::SHIFT),
+            ],
+        );
+        assert!(app.view.origin.y < before.y);
+        assert_eq!(arrow_pan(Key::ArrowUp, true).y, 4.0 * arrow_pan(Key::ArrowUp, false).y);
     }
 
     /// D#5056: Space given to a command runs it, and the tool stays.

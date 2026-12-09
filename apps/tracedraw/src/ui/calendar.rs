@@ -51,6 +51,10 @@ pub struct Calendar {
     /// The font of the months' names and the year ("" = `font`)
     /// (D#5623).
     pub title_font: String,
+    /// The style of the days' font, picked in the font list: bold and
+    /// italic where the family has them (#5557).
+    pub bold: bool,
+    pub italic: bool,
 }
 
 /// The day cell the text size is given for when it follows the cell.
@@ -138,6 +142,8 @@ impl Default for Calendar {
             scale_text: false,
             holidays: String::new(),
             title_font: String::new(),
+            bold: false,
+            italic: false,
         }
     }
 }
@@ -257,7 +263,8 @@ pub fn month_table(c: &Calendar, m: u32, top_left: Point, with_year: bool) -> Ta
     let special = c.holiday_days();
     let span = |text: &str, size: f64, bold: bool, color: Option<Color>| {
         let mut s = TextSpan::new(text, font, size);
-        s.bold = bold;
+        s.bold = bold || c.bold;
+        s.italic = c.italic;
         if let Some(color) = color {
             s.fill = Some(Fill::Solid(color));
         }
@@ -531,13 +538,28 @@ pub fn dialog(app: &mut App, ctx: &Context, st: &mut Calendar, close: &mut bool)
             ui.add(NumField::new(&mut st.size_pt).range(2.0..=400.0).speed(0.1).suffix(" pt"))
                 .rich_tip(crate::ui::tips::keyed("calendar.size"));
             ui.end_row();
+            // The font list of the rest of the program, with previews,
+            // search and the family's styles, not a name to type (#5557).
             ui.label(tr("calendar.font"));
-            ui.text_edit_singleline(&mut st.font)
-                .rich_tip(crate::ui::tips::keyed("calendar.font"));
+            let (pick, _) = crate::ui::tips::tip_over(ui, crate::ui::tips::keyed("calendar.font"), |ui| {
+            crate::ui::font_list::font_list_live(app, ui, "calendar_font", &st.font, 180.0)
+        });
+            if let Some(p) = pick {
+                st.font = p.family;
+                if let Some((b, i)) = p.style {
+                    st.bold = b;
+                    st.italic = i;
+                }
+            }
             ui.end_row();
             ui.label(tr("calendar.title_font"));
-            ui.add(egui::TextEdit::singleline(&mut st.title_font).hint_text(st.font.clone()))
-                .rich_tip(crate::ui::tips::keyed("calendar.title_font"));
+            let shown = if st.title_font.trim().is_empty() { st.font.clone() } else { st.title_font.clone() };
+            let (pick, _) = crate::ui::tips::tip_over(ui, crate::ui::tips::keyed("calendar.title_font"), |ui| {
+            crate::ui::font_list::font_list_live(app, ui, "calendar_title_font", &shown, 180.0)
+        });
+            if let Some(p) = pick {
+                st.title_font = p.family;
+            }
             ui.end_row();
             ui.label(tr("calendar.holiday"));
             crate::ui::color_picker::color_button(ui, &mut st.holiday);
@@ -647,6 +669,15 @@ mod tests {
         assert_eq!(cell(&t, "25").fill, Some(Fill::Solid(c.holiday)));
         assert_eq!(cell(&t, "8").fill, Some(Fill::Solid(c.holiday)));
         assert_ne!(cell(&t, "24").fill, Some(Fill::Solid(c.holiday)));
+        // The style picked in the font list goes onto the days (#5557).
+        let styled = Calendar {
+            font: "Georgia".into(),
+            italic: true,
+            ..plain.clone()
+        };
+        let t = month_table(&styled, 12, Point::new(0.0, 100.0), true);
+        assert!(cell(&t, "24").italic);
+        assert_eq!(cell(&t, "24").font_family, "Georgia");
         // Fitted to the page, the text is scaled once, with the cells.
         let mut app = App::headless();
         let fitted = Calendar {

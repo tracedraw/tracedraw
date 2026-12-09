@@ -2430,6 +2430,11 @@ pub struct App {
     /// Space by rows and columns: the gap between columns and between
     /// rows, mm, edge to edge (#5180).
     pub rows_columns_gap: [f64; 2],
+    /// Space by rows and columns being previewed (#5437): the drawing's
+    /// revision right after the step that shows it, so a change of gap
+    /// takes that step back before making the new one, and Cancel takes
+    /// it back for good.
+    pub rows_columns_preview: Option<u64>,
     /// The last Distribute button used with a set spacing and the
     /// selection it spread: changing the spacing then spreads it again,
     /// live (`align_docker::GapLive`).
@@ -4314,6 +4319,7 @@ impl App {
             distribute_gap: 1.0,
             key_object: None,
             rows_columns_gap: [5.0, 5.0],
+            rows_columns_preview: None,
             distribute_last: None,
             gap_live: None,
             lens: Default::default(),

@@ -39,10 +39,13 @@ pub enum Rule {
     TetradicSquare,
     /// Two neighbouring hues and their complements.
     DoubleComplementary,
+    /// The base's own family from very light to nearly black (#5585):
+    /// pastel tints, the full colour, then deeper and darker shades.
+    Shades,
 }
 
 impl Rule {
-    pub const ALL: [Rule; 8] = [
+    pub const ALL: [Rule; 9] = [
         Rule::Monochromatic,
         Rule::Analogous,
         Rule::Complementary,
@@ -51,6 +54,7 @@ impl Rule {
         Rule::TetradicRectangle,
         Rule::TetradicSquare,
         Rule::DoubleComplementary,
+        Rule::Shades,
     ];
 
     pub fn key(self) -> &'static str {
@@ -63,13 +67,14 @@ impl Rule {
             Rule::TetradicRectangle => "palgen.rule_rectangle",
             Rule::TetradicSquare => "palgen.rule_square",
             Rule::DoubleComplementary => "palgen.rule_double",
+            Rule::Shades => "palgen.rule_shades",
         }
     }
 
     /// The hue turns of the rule's main colours from the base, degrees.
-    fn hues(self) -> &'static [f64] {
+    pub(crate) fn hues(self) -> &'static [f64] {
         match self {
-            Rule::Monochromatic => &[0.0],
+            Rule::Monochromatic | Rule::Shades => &[0.0],
             Rule::Analogous => &[0.0, -30.0, 30.0, -60.0, 60.0],
             Rule::Complementary => &[0.0, 180.0],
             Rule::SplitComplementary => &[0.0, 150.0, 210.0],
@@ -153,6 +158,9 @@ pub fn from_hsl(h: f64, s: f64, l: f64) -> Color {
 pub fn generate(base: Color, rule: Rule, n: usize) -> Vec<Color> {
     let n = n.clamp(MIN_COLORS, MAX_COLORS);
     let (h, s, l) = to_hsl(base);
+    if rule == Rule::Shades {
+        return shades(base, n);
+    }
     if rule == Rule::Monochromatic {
         // Lightness steps round the base's, from dark to light, with the
         // base itself among them.
@@ -198,6 +206,99 @@ pub fn generate(base: Color, rule: Rule, n: usize) -> Vec<Color> {
     out
 }
 
+/// `n` colours of `base`'s family, lightest first (#5585): from a tint
+/// near white through pastel and soft steps, the colour itself at full
+/// strength, to deep, wine-dark and near-black shades. A grey base gives
+/// greys.
+pub fn shades(base: Color, n: usize) -> Vec<Color> {
+    let n = n.clamp(MIN_COLORS, MAX_COLORS);
+    let (h, s, l) = to_hsl(base);
+    let mut out: Vec<Color> = (0..n)
+        .map(|i| {
+            let t = i as f64 / (n - 1) as f64;
+            // Lightness from 0.96 down to 0.08.
+            let li = 0.96 - 0.88 * t;
+            // Saturation fullest round the middle, softer for the pale
+            // tints and a little for the darkest shades.
+            let sat = if li > 0.5 {
+                s * (0.55 + 0.45 * (0.96 - li) / 0.46)
+            } else {
+                s * (0.75 + 0.25 * (li - 0.08) / 0.42)
+            };
+            from_hsl(h, sat.clamp(0.0, 1.0), li)
+        })
+        .collect();
+    // The base itself takes the step nearest its lightness.
+    if let Some(k) = (0..n).min_by(|a, b| {
+        let la = to_hsl(out[*a]).2;
+        let lb = to_hsl(out[*b]).2;
+        (la - l).abs().total_cmp(&(lb - l).abs())
+    }) {
+        out[k] = base;
+    }
+    out
+}
+
+/// How the Palette Generator writes each colour's code (#5585): one
+/// form at a time, under each swatch and for Copy Codes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum CodeFormat {
+    #[default]
+    Hex,
+    Rgb,
+    Cmyk,
+    Hsl,
+    Lab,
+}
+
+impl CodeFormat {
+    pub const ALL: [CodeFormat; 5] =
+        [CodeFormat::Hex, CodeFormat::Rgb, CodeFormat::Cmyk, CodeFormat::Hsl, CodeFormat::Lab];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            CodeFormat::Hex => "HEX",
+            CodeFormat::Rgb => "RGB",
+            CodeFormat::Cmyk => "CMYK",
+            CodeFormat::Hsl => "HSL",
+            CodeFormat::Lab => "Lab",
+        }
+    }
+
+    /// `c` written this way: "#FF0000", "RGB (255, 0, 0)", "C0 M100 Y100
+    /// K0" (the CMYK the colour settings give), "HSL (0°, 100%, 50%)",
+    /// "Lab (53, 80, 67)". A CMYK or spot colour keeps its own inks.
+    pub fn code(self, c: Color) -> String {
+        match self {
+            CodeFormat::Hex => c.to_hex().to_uppercase(),
+            CodeFormat::Rgb => {
+                let [r, g, b] = c.to_rgb8();
+                format!("RGB ({r}, {g}, {b})")
+            }
+            CodeFormat::Cmyk => {
+                let (cc, m, y, k) = match c {
+                    Color::Cmyk { c, m, y, k } | Color::Spot { c, m, y, k, .. } => (c, m, y, k),
+                    other => match other.convert_to("CMYK") {
+                        Color::Cmyk { c, m, y, k } => (c, m, y, k),
+                        _ => (0.0, 0.0, 0.0, 1.0),
+                    },
+                };
+                let p = |v: f32| (v * 100.0).round() as i32;
+                format!("C{} M{} Y{} K{}", p(cc), p(m), p(y), p(k))
+            }
+            CodeFormat::Hsl => {
+                let (h, s, l) = to_hsl(c);
+                format!("HSL ({:.0}°, {:.0}%, {:.0}%)", h, s * 100.0, l * 100.0)
+            }
+            CodeFormat::Lab => {
+                let [r, g, b] = c.to_rgb_f32();
+                let (l, a, bb) = tracedraw_core::color::rgb_to_lab(r, g, b);
+                format!("Lab ({:.0}, {:.0}, {:.0})", l, a, bb)
+            }
+        }
+    }
+}
+
 /// A random number source for Generate (splitmix64).
 fn next(seed: &mut u64) -> f64 {
     *seed = seed.wrapping_add(0x9E37_79B9_7F4A_7C15);
@@ -217,6 +318,92 @@ pub struct SavedPalette {
     /// The collection (project) it is filed under; empty for none.
     pub collection: String,
     pub colors: Vec<Color>,
+}
+
+/// What each swatch of a chart put on the page carries under it (#5711).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SwatchLabel {
+    None,
+    Hex,
+    Values,
+}
+
+impl SwatchLabel {
+    pub const ALL: [SwatchLabel; 3] = [SwatchLabel::None, SwatchLabel::Hex, SwatchLabel::Values];
+
+    pub fn key(self) -> &'static str {
+        match self {
+            SwatchLabel::None => "palgen.chart_label_none",
+            SwatchLabel::Hex => "palgen.chart_label_hex",
+            SwatchLabel::Values => "palgen.chart_label_values",
+        }
+    }
+}
+
+/// Insert Swatches on Page (#5711): how the chart is laid out, in
+/// millimetres.
+#[derive(Debug, Clone, PartialEq)]
+pub struct SwatchChart {
+    /// Swatches across before the next row; 0 puts them all in one row.
+    pub columns: usize,
+    pub width: f64,
+    pub height: f64,
+    pub gap: f64,
+    pub label: SwatchLabel,
+}
+
+impl Default for SwatchChart {
+    fn default() -> Self {
+        SwatchChart {
+            columns: 0,
+            width: 20.0,
+            height: 20.0,
+            gap: 4.0,
+            label: SwatchLabel::Hex,
+        }
+    }
+}
+
+impl SwatchChart {
+    /// The rectangle of swatch `i`, its top left corner at the origin.
+    pub fn cell(&self, i: usize) -> tracedraw_core::geometry::Rect {
+        let (w, h, gap) = self.sizes();
+        let cols = self.columns.max(1);
+        let (col, row) = if self.columns == 0 { (i, 0) } else { (i % cols, i / cols) };
+        let x = col as f64 * (w + gap);
+        let y = row as f64 * (h + gap + self.label_room());
+        tracedraw_core::geometry::Rect::new(x, y, x + w, y + h)
+    }
+
+    /// Width, height and gap kept to sizes that print.
+    fn sizes(&self) -> (f64, f64, f64) {
+        let fix = |v: f64, lo: f64, d: f64| if v.is_finite() { v.clamp(lo, 1000.0) } else { d };
+        (fix(self.width, 1.0, 20.0), fix(self.height, 1.0, 20.0), fix(self.gap, 0.0, 4.0))
+    }
+
+    /// The room a label takes under its swatch.
+    pub fn label_room(&self) -> f64 {
+        if self.label == SwatchLabel::None {
+            0.0
+        } else {
+            self.label_size_pt() * 0.3528 * 1.6
+        }
+    }
+
+    /// A label's size: small enough to stay under its swatch.
+    pub fn label_size_pt(&self) -> f64 {
+        (self.sizes().0 * 0.35).clamp(4.0, 10.0)
+    }
+}
+
+/// The colour a chart swatch is painted with: a CMYK, spot or
+/// registration colour stays as it is; the others come in the model
+/// chosen for the drawing.
+pub fn chart_color(c: Color, model: &'static str) -> Color {
+    match c {
+        Color::Cmyk { .. } | Color::Spot { .. } | Color::Registration => c,
+        _ => c.convert_to(model),
+    }
 }
 
 /// The generator's state while TraceDraw runs.
@@ -242,6 +429,10 @@ pub struct Generator {
     pub filter: String,
     /// The hex list typed or pasted for Import.
     pub hex_text: String,
+    /// Insert Swatches on Page's layout (#5711).
+    pub chart: SwatchChart,
+    /// The form each colour's code is shown and copied in (#5585).
+    pub code: CodeFormat,
 }
 
 impl Default for Generator {
@@ -263,6 +454,8 @@ impl Default for Generator {
             collection: String::new(),
             filter: String::new(),
             hex_text: String::new(),
+            chart: SwatchChart::default(),
+            code: CodeFormat::Hex,
         }
     }
 }
@@ -358,6 +551,11 @@ impl Generator {
         self.colors.iter().map(|c| c.convert_to(self.model)).collect()
     }
 
+    /// The colours' codes in the form chosen, one per line (#5585).
+    pub fn code_list(&self) -> String {
+        self.colors.iter().map(|c| self.code.code(*c)).collect::<Vec<_>>().join("\n")
+    }
+
     /// The colours as hex values, one per line.
     pub fn hex_list(&self) -> String {
         self.colors.iter().map(|c| c.to_hex()).collect::<Vec<_>>().join("\n")
@@ -442,6 +640,79 @@ pub fn assign(colors: &[Color], objects: &[(f64, bool)]) -> Vec<usize> {
 }
 
 impl App {
+    /// Insert Swatches on Page (#5711): every colour of the palette, in
+    /// its order, as a rectangle on the active page (with its hex or
+    /// values under it when asked), all in one group centred on the
+    /// page. One undo step takes the whole chart away.
+    pub fn insert_palette_swatches(
+        &mut self,
+        colors: &[Color],
+        chart: &SwatchChart,
+    ) -> Option<tracedraw_core::ShapeId> {
+        use tracedraw_core::document::{Shape, TextAlign, TextSpan};
+        use tracedraw_core::geometry::{Point, Rect};
+        use tracedraw_core::style::Fill;
+        if colors.is_empty() {
+            return None;
+        }
+        let layer = self.active_layer()?;
+        let mut block: Option<Rect> = None;
+        for i in 0..colors.len() {
+            let c = chart.cell(i);
+            let c = Rect::new(c.x0, c.y0, c.x1, c.y1 + chart.label_room());
+            block = Some(block.map_or(c, |b| b.union(c)));
+        }
+        let b = block?;
+        let centre = self.page_rect().center();
+        let dx = centre.x - (b.x0 + b.x1) / 2.0;
+        let dy = centre.y - (b.y0 + b.y1) / 2.0;
+        let size = chart.label_size_pt();
+        let font = self.text_default_font.clone();
+        let mut kids = Vec::new();
+        for (i, c) in colors.iter().enumerate() {
+            let r = chart.cell(i);
+            let r = Rect::new(r.x0 + dx, r.y0 + dy, r.x1 + dx, r.y1 + dy);
+            let mut s = Shape::new(
+                self.engine.new_shape_id(),
+                ShapeKind::Rect {
+                    rect: r,
+                    radius: 0.0,
+                    corners: Default::default(),
+                },
+            );
+            s.fill = Fill::Solid(*c);
+            s.stroke = None;
+            kids.push(s);
+            let text = match chart.label {
+                SwatchLabel::None => continue,
+                SwatchLabel::Hex => c.to_hex(),
+                SwatchLabel::Values => crate::app::color_description_in(self.doc(), *c),
+            };
+            let mut t = Shape::new(
+                self.engine.new_shape_id(),
+                ShapeKind::Text {
+                    spans: vec![TextSpan::new(&text, &font, size)],
+                    origin: Point::new((r.x0 + r.x1) / 2.0, r.y1 + size * 0.3528 * 1.25),
+                    frame: None,
+                    align: TextAlign::Center,
+                    para: Default::default(),
+                    on_path: None,
+                },
+            );
+            t.fill = Fill::Solid(Color::BLACK);
+            t.stroke = None;
+            kids.push(t);
+        }
+        let id = self.engine.new_shape_id();
+        let mut group = Shape::new(id, ShapeKind::Group { children: kids });
+        group.fill = Fill::None;
+        group.stroke = None;
+        group.name = Some(tr("palgen.chart_name"));
+        self.run(Command::AddShape { layer, shape: group });
+        self.select(vec![id]);
+        Some(id)
+    }
+
     /// Apply to Selection: the palette's colours as fills of the selected
     /// objects (see [`assign`]), one undo step. False with nothing
     /// selected.
@@ -801,5 +1072,91 @@ mod tests {
         assert_eq!(app.settings.saved_palettes[0].tags, vec!["a".to_string(), "b".to_string()]);
         let i = app.palette_as_user_palette("Gen", &colors).expect("palette");
         assert_eq!(app.palettes[i].colors.len(), 3);
+    }
+
+    /// #5711: eight reds go on the page as one group of rectangles in
+    /// their order, a CMYK colour stays CMYK, and one Undo takes the
+    /// chart away and nothing else.
+    #[test]
+    fn swatches_go_on_the_page_as_one_undoable_chart() {
+        use tracedraw_core::document::Shape;
+        use tracedraw_core::style::Fill;
+        let mut app = App::headless();
+        let before = app.doc().clone();
+        let mut colors: Vec<Color> = (0..7).map(|i| Color::rgb8(255 - i * 20, 0, 0)).collect();
+        let cmyk = Color::Cmyk { c: 0.0, m: 1.0, y: 0.8, k: 0.1 };
+        colors.push(chart_color(cmyk, "RGB"));
+        let chart = SwatchChart { columns: 4, label: SwatchLabel::Values, ..Default::default() };
+        let id = app.insert_palette_swatches(&colors, &chart).expect("chart");
+        let group = app.doc().find_shape(id).expect("group").clone();
+        let ShapeKind::Group { children } = &group.kind else { panic!("a group") };
+        let rects: Vec<&Shape> =
+            children.iter().filter(|s| matches!(s.kind, ShapeKind::Rect { .. })).collect();
+        assert_eq!(rects.len(), 8);
+        assert_eq!(children.len(), 16, "a label under each");
+        for (s, c) in rects.iter().zip(&colors) {
+            assert_eq!(s.fill, Fill::Solid(*c));
+        }
+        assert!(matches!(rects[7].fill, Fill::Solid(Color::Cmyk { .. })), "CMYK kept");
+        // Two rows of four, centred on the page.
+        let page = app.page_rect();
+        let ShapeKind::Rect { rect: first, .. } = rects[0].kind else { unreachable!() };
+        let ShapeKind::Rect { rect: last, .. } = rects[3].kind else { unreachable!() };
+        assert!(((first.x0 + last.x1) / 2.0 - page.center().x).abs() < 1e-6);
+        let ShapeKind::Rect { rect: r0, .. } = rects[0].kind else { unreachable!() };
+        let ShapeKind::Rect { rect: r4, .. } = rects[4].kind else { unreachable!() };
+        assert!((r0.x0 - r4.x0).abs() < 1e-9 && r4.y0 > r0.y1);
+        app.undo();
+        assert!(app.doc().find_shape(id).is_none());
+        assert_eq!(
+            serde_json::to_string(&app.doc().pages).unwrap(),
+            serde_json::to_string(&before.pages).unwrap()
+        );
+    }
+
+    #[test]
+    fn one_row_and_a_grid_lay_swatches_out() {
+        let row = SwatchChart::default();
+        assert_eq!(row.cell(5).y0, 0.0);
+        assert!((row.cell(1).x0 - 24.0).abs() < 1e-9);
+        let grid = SwatchChart { columns: 3, label: SwatchLabel::None, ..Default::default() };
+        assert_eq!(grid.cell(3).x0, 0.0);
+        assert!((grid.cell(3).y0 - 24.0).abs() < 1e-9);
+        let odd = SwatchChart { width: f64::NAN, gap: -5.0, ..Default::default() };
+        assert!(odd.cell(1).x0.is_finite() && odd.cell(1).x0 >= 20.0);
+    }
+
+    /// #5585: a red's family runs from a tint near white to a shade
+    /// near black, all of its hue, the red itself among them.
+    #[test]
+    fn shades_run_from_nearly_white_to_nearly_black() {
+        let red = Color::rgb8(220, 30, 30);
+        let fam = generate(red, Rule::Shades, 10);
+        assert_eq!(fam.len(), 10);
+        assert!(fam.contains(&red));
+        let ls: Vec<f64> = fam.iter().map(|c| to_hsl(*c).2).collect();
+        assert!(ls[0] > 0.9 && ls[9] < 0.15, "{ls:?}");
+        assert!(ls.windows(2).all(|w| w[0] >= w[1] - 1e-9), "lightest first: {ls:?}");
+        for c in &fam {
+            assert!(near(hue_of(*c), hue_of(red)), "{c:?}");
+        }
+    }
+
+    #[test]
+    fn codes_show_in_the_form_chosen() {
+        let red = Color::rgb8(255, 0, 0);
+        assert_eq!(CodeFormat::Hex.code(red), "#FF0000");
+        assert_eq!(CodeFormat::Rgb.code(red), "RGB (255, 0, 0)");
+        assert_eq!(CodeFormat::Hsl.code(red), "HSL (0°, 100%, 50%)");
+        assert_eq!(
+            CodeFormat::Cmyk.code(Color::Cmyk { c: 0.0, m: 1.0, y: 0.8, k: 0.1 }),
+            "C0 M100 Y80 K10",
+            "CMYK kept"
+        );
+        assert!(CodeFormat::Lab.code(red).starts_with("Lab (5"));
+        let mut g = Generator::default();
+        g.load(&[red, Color::rgb8(0, 0, 255), Color::rgb8(0, 255, 0)]);
+        g.code = CodeFormat::Rgb;
+        assert_eq!(g.code_list().lines().next(), Some("RGB (255, 0, 0)"));
     }
 }

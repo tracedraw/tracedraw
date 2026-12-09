@@ -1188,6 +1188,23 @@ impl App {
         }
     }
 
+    /// Bitmaps > Perspective Crop (#5439): the picture `id` opened in
+    /// place with the Crop tool, its box's corners free to go anywhere;
+    /// set them on the slanted part (a sign, a page photographed at an
+    /// angle) and Enter makes that part a straight picture. False when
+    /// the picture cannot be opened.
+    pub fn perspective_crop(&mut self, id: ShapeId) -> bool {
+        if !self.edit_bitmap_inside(id) {
+            return false;
+        }
+        if let Some(pe) = self.pixel_edit.as_mut() {
+            pe.quad_opts.crop_perspective = true;
+            crate::ui::pixel_mode::choose_tool(pe, PixelTool::Crop);
+        }
+        self.status = tr("status.perspective_crop");
+        true
+    }
+
     /// Open the picture `id` for editing in place (Bitmaps > Edit Inside,
     /// a double click on it). False when it is not a picture or its
     /// pixels cannot be read.

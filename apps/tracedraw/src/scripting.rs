@@ -1365,6 +1365,10 @@ fn replacement_from_json(a: &Value) -> Result<tracedraw_core::find::Replacement,
             r.font = Some(f.trim().to_string());
         }
     }
+    // The replaced text's new size in points (#5597).
+    if let Some(v) = a.get("new_font_size").and_then(|v| v.as_f64()) {
+        r.font_size = Some(v);
+    }
     // Only the numbers or the letters take the new font (#2585).
     if let Some(c) = a.get("font_chars").and_then(|v| v.as_str()) {
         r.font_chars = tracedraw_core::find::CharClass::ALL

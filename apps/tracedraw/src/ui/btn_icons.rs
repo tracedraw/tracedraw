@@ -189,7 +189,8 @@ fn exact(key: &str) -> Option<Src> {
         "docker.mockup_zoom_fit" => Src::Pic(Pic::ZoomAll),
         "docker.mockup_enlarge" => Src::Pic(Pic::ZoomPage),
         "guides.unlock" => Src::Pic(Pic::Lock(false)),
-        "pixel.cancel" => Src::B(B::Cross),
+        "pixel.cancel" | "docker.rows_columns_cancel" => Src::B(B::Cross),
+        "docker.rows_columns_ok" => Src::B(B::Check),
         "pixel.xf.cancel" | "pixel.batch.clear" => Src::B(B::Cross),
         "pixel.batch.add" => Src::B(B::Plus),
         "pixel.batch.choose" => Src::B(B::Folder),
@@ -205,9 +206,10 @@ fn exact(key: &str) -> Option<Src> {
         "harmony.monochromatic" => Src::B(B::Harmony(0)),
         "palgen.generate" => Src::B(B::Dice),
         "path_pattern.unlink" => Src::B(B::Plug),
-        "palgen.to_document" | "palgen.as_styles" => Src::B(B::Palette),
+        "palgen.to_document" | "palgen.as_styles" | "palgen.insert_swatches" => Src::B(B::Palette),
         "palgen.add_palette" => Src::B(B::PaletteAdd),
         "palgen.lock" => Src::Pic(Pic::Lock(true)),
+        "palgen.unlock" => Src::Pic(Pic::Lock(false)),
         "pixel.sel.shadows" => Src::B(B::Tone(0)),
         "pixel.sel.midtones" => Src::B(B::Tone(1)),
         "pixel.sel.highlights" => Src::B(B::Tone(2)),
@@ -251,6 +253,8 @@ fn exact(key: &str) -> Option<Src> {
         "recolor.pick_none" => Src::B(B::SelectNone),
         "recolor.pick_similar" => Src::Tool(Tool::ColorEyedropper),
         "recolor.replace_picked" => Src::B(B::Swap),
+        "recolor.apply_harmony" => Src::B(B::Harmony(2)),
+        "recolor.reduce" => Src::B(B::Minus),
         "shelf.new_folder" => Src::B(B::FolderPlus),
         "shelf.rename_folder" => Src::B(B::Rename),
         "shelf.delete_folder" => Src::Action(Action::Delete),
@@ -637,6 +641,7 @@ fn exact(key: &str) -> Option<Src> {
         "coords.create" => Src::B(B::Plus),
         "coords.auto_close" => Src::Pic(Pic::CloseCurve),
         "edit_fill.reverse" => Src::B(B::Swap),
+        "edit_fill.distribute" => Src::Glyph(Glyph::DistSpaceH),
         "edit_fill.reset_nodes" => Src::B(B::Reset),
         "effects.preset_apply" => Src::B(B::Check),
         "shapegen.warp_clear" => Src::B(B::Pin),
@@ -798,7 +803,7 @@ pub fn draw(painter: &Painter, r: Rect, key: &str, color: Color32) -> bool {
 
 /// The side of a button's picture: the text's height, so a button
 /// with a picture is no taller than one without.
-fn icon_side(ui: &Ui) -> f32 {
+pub fn icon_side(ui: &Ui) -> f32 {
     ui.text_style_height(&egui::TextStyle::Button).clamp(12.0, 16.0)
 }
 

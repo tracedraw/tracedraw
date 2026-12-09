@@ -309,6 +309,52 @@ pub fn gray_palette() -> Vec<(String, Color)> {
         .collect()
 }
 
+/// The open spot palette (D#1600): spot inks made by a formula, not
+/// taken from any colour book, so anyone can rebuild, share and embed
+/// it. Each ink is a CIE L*a*b* colour on a grid of lightness (L 30 to
+/// 90), chroma (C 20 to 80) and hue (every 30 degrees), kept only when it
+/// fits the screen's colours, plus a row of neutral grays. The name holds
+/// the exact values ("OS L60 C40 H120"), the process stand-in comes from
+/// them.
+pub fn open_spot_palette() -> Vec<(String, Color)> {
+    let mut v = Vec::new();
+    for l in [20u32, 30, 40, 50, 60, 70, 80, 90] {
+        let name = format!("OS L{l} C0 H0");
+        v.push((name.clone(), spot_color(&name, Color::Lab { l: l as f32, a: 0.0, b: 0.0 })));
+    }
+    for h in (0..360u32).step_by(30) {
+        for l in [30u32, 45, 60, 75, 90] {
+            for c in [20u32, 40, 60, 80] {
+                let (a, b) = open_spot_ab(c as f32, h as f32);
+                let lab = Color::Lab { l: l as f32, a, b };
+                if !lab_fits_screen(l as f32, a, b) {
+                    continue;
+                }
+                let name = format!("OS L{l} C{c} H{h}");
+                v.push((name.clone(), spot_color(&name, lab)));
+            }
+        }
+    }
+    v
+}
+
+/// a* and b* of chroma `c` at hue `h` degrees.
+fn open_spot_ab(c: f32, h: f32) -> (f32, f32) {
+    let r = h.to_radians();
+    ((c * r.cos() * 100.0).round() / 100.0, (c * r.sin() * 100.0).round() / 100.0)
+}
+
+/// Whether a Lab colour comes back from sRGB within half a unit.
+fn lab_fits_screen(l: f32, a: f32, b: f32) -> bool {
+    let [r, g, bb] = tracedraw_core::color::lab_to_rgb(l, a, b);
+    match (Color::Rgb { r, g, b: bb }).convert_to("Lab") {
+        Color::Lab { l: l2, a: a2, b: b2 } => {
+            (l - l2).abs() < 0.5 && (a - a2).abs() < 0.5 && (b - b2).abs() < 0.5
+        }
+        _ => false,
+    }
+}
+
 pub fn builtin_palettes() -> Vec<Palette> {
     vec![
         Palette {
@@ -336,6 +382,13 @@ pub fn builtin_palettes() -> Vec<Palette> {
             name: "Grayscale".into(),
             key: "palette.grayscale",
             colors: gray_palette(),
+            builtin: true,
+            path: None,
+        },
+        Palette {
+            name: "Open Spot Colors".into(),
+            key: "palette.open_spot",
+            colors: open_spot_palette(),
             builtin: true,
             path: None,
         },
@@ -1227,6 +1280,31 @@ impl Harmony {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The open spot palette (D#1600): built by its formula, every ink a
+    /// spot colour named by its exact values, no name twice, and the
+    /// stand-in matches the values the name gives.
+    #[test]
+    fn the_open_spot_palette_is_built_from_its_values() {
+        let p = open_spot_palette();
+        assert!(p.len() > 100, "{}", p.len());
+        let names: std::collections::HashSet<_> = p.iter().map(|(n, _)| n.clone()).collect();
+        assert_eq!(names.len(), p.len());
+        for (name, c) in &p {
+            let Color::Spot { ink, tint, .. } = *c else { panic!("{name}") };
+            assert_eq!(ink, spot_ink_id(name));
+            assert_eq!(tint, 1.0);
+            let parts: Vec<f32> = name
+                .trim_start_matches("OS ")
+                .split(' ')
+                .map(|w| w[1..].parse().unwrap())
+                .collect();
+            let (a, b) = open_spot_ab(parts[1], parts[2]);
+            let want = spot_color(name, Color::Lab { l: parts[0], a, b });
+            assert_eq!(*c, want, "{name}");
+        }
+        assert!(builtin_palettes().iter().any(|q| q.key == "palette.open_spot"));
+    }
 
     /// The default palette follows its rule: the basics first (what the
     /// strip always began with), 95 swatches ending with Registration

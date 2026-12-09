@@ -726,7 +726,7 @@ impl App {
             })
             .collect();
         if !cmds.is_empty() {
-            let _ = self.run_batch_keeping_lines("Space Rows and Columns", &cmds);
+            let _ = self.run_batch_keeping_lines(crate::quick_cmds::ROWS_COLUMNS_LABEL, &cmds);
         }
     }
 

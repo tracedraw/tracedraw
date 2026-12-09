@@ -997,6 +997,9 @@ fn menu_pic(key: &str) -> Option<crate::ui::propbar::Pic> {
         "menu.object.group_group" => Pic::Group,
         "menu.object.group_ungroup" => Pic::Ungroup,
         "menu.object.group_ungroup_all" => Pic::UngroupAll,
+        "menu.object.add_to_group" => Pic::Group,
+        "menu.object.extract_from_group" => Pic::Ungroup,
+        "menu.text.highlight" | "menu.text.remove_highlight" => Pic::ChangeCase,
         "menu.object.combine" => Pic::Combine,
         "menu.object.break_apart"
         | "menu.object.break_apart_keep_holes"
@@ -4805,6 +4808,15 @@ fn object_menu(app: &mut App, ui: &mut Ui) {
         if item(ui, "menu.object.clip_frame_extract", "", is_clip) {
             app.extract_clip_contents();
         }
+        // Only the selected objects of the contents (#5617).
+        if item(
+            ui,
+            "menu.object.clip_frame_extract_selected",
+            "",
+            app.can_extract_selected_from_clip(),
+        ) {
+            app.extract_selected_from_clip();
+        }
         // The contents of another clip frame copied into the selected
         // objects (D#4221).
         if item(ui, "menu.object.clip_frame_copy_from", "", has) {
@@ -5242,6 +5254,13 @@ fn object_menu(app: &mut App, ui: &mut Ui) {
         if item(ui, "menu.object.group_ungroup_all", "", has) {
             app.ungroup_all();
         }
+        // Objects into a group, or out of one, without ungrouping (#5718).
+        if item(ui, "menu.object.add_to_group", "", app.can_add_to_group()) {
+            app.add_to_group();
+        }
+        if item(ui, "menu.object.extract_from_group", "", app.can_extract_from_group()) {
+            app.extract_from_group();
+        }
         // How the selected groups put their members together.
         let looks: Vec<_> = app
             .selected_shapes()
@@ -5675,6 +5694,18 @@ fn bitmaps_menu(app: &mut App, ui: &mut Ui) {
             app.edit_bitmap_inside(id);
         }
     }
+    // A crop in perspective (#5439): the picture opens in place with the
+    // Crop tool, its corners free to go anywhere.
+    if item(
+        ui,
+        "menu.bitmaps.perspective_crop",
+        "",
+        app.selected_bitmap().is_some() && app.pixel_edit.is_none(),
+    ) {
+        if let Some(id) = app.selected_bitmap() {
+            app.perspective_crop(id);
+        }
+    }
     // Another picture in its place (#2598).
     if item(
         ui,
@@ -5968,6 +5999,14 @@ fn text_menu(app: &mut App, ui: &mut Ui) {
     if item(ui, "menu.text.font_sampler", "", true) {
         app.show_dockers = true;
         app.docker_tab = DockerTab::FontSampler;
+    }
+    // A colour behind the characters, and off again (#5619).
+    let lit = app.can_highlight();
+    if item(ui, "menu.text.highlight", "", lit) {
+        app.highlight_text();
+    }
+    if item(ui, "menu.text.remove_highlight", "", lit) {
+        app.remove_highlight();
     }
     sep(ui);
     // Vertical text, offered with a CJK interface language or for text

@@ -14,6 +14,83 @@ pub enum SizeComparison {
     Smaller,
 }
 
+/// How close two colours are measured for a colour tolerance (#5583).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ColorMeasure {
+    /// How far apart people see them (CIEDE2000).
+    #[default]
+    Perceptual,
+    /// Their hue alone.
+    Hue,
+    /// Their saturation alone.
+    Saturation,
+    /// Their lightness alone.
+    Lightness,
+    /// Their red, green and blue values.
+    Rgb,
+}
+
+impl ColorMeasure {
+    pub const ALL: [ColorMeasure; 5] = [
+        ColorMeasure::Perceptual,
+        ColorMeasure::Hue,
+        ColorMeasure::Saturation,
+        ColorMeasure::Lightness,
+        ColorMeasure::Rgb,
+    ];
+
+    /// Whether `a` and `b` are within `tolerance` (0 to 100: 0 the same
+    /// colour only, 100 any colour) by this measure.
+    pub fn close(self, a: crate::Color, b: crate::Color, tolerance: f64) -> bool {
+        let t = (tolerance / 100.0).clamp(0.0, 1.0);
+        if t >= 1.0 {
+            return true;
+        }
+        if t <= 0.0 {
+            return a == b || a.to_rgb_f32() == b.to_rgb_f32();
+        }
+        let hsl = |c: crate::Color| match c.convert_to("HSL") {
+            crate::Color::Hsl { h, s, l } => (f64::from(h), f64::from(s), f64::from(l)),
+            _ => (0.0, 0.0, 0.0),
+        };
+        match self {
+            // 10 % takes slight changes (about 2.5), 25 % colours close
+            // to the eye (about 11), 50 % a wide band (about 33).
+            ColorMeasure::Perceptual => f64::from(a.delta_e2000(b)) <= 100.0 * t.powf(1.6) + 1e-6,
+            ColorMeasure::Hue => {
+                let (ha, sa, _) = hsl(a);
+                let (hb, sb, _) = hsl(b);
+                // Greys have no hue: they match greys only.
+                if sa < 0.02 || sb < 0.02 {
+                    return sa < 0.02 && sb < 0.02;
+                }
+                let d = (ha - hb).rem_euclid(360.0);
+                d.min(360.0 - d) <= 180.0 * t + 1e-6
+            }
+            ColorMeasure::Saturation => (hsl(a).1 - hsl(b).1).abs() <= t + 1e-6,
+            ColorMeasure::Lightness => (hsl(a).2 - hsl(b).2).abs() <= t + 1e-6,
+            ColorMeasure::Rgb => {
+                let (p, q) = (a.to_rgb_f32(), b.to_rgb_f32());
+                let d: f32 = p.iter().zip(q).map(|(x, y)| (x - y).powi(2)).sum::<f32>().sqrt();
+                f64::from(d) <= t * 3f64.sqrt() + 1e-6
+            }
+        }
+    }
+}
+
+/// The colours a fill shows: its colour, or with `stops` the colours of
+/// a gradient's stops and a mesh's nodes too.
+pub fn fill_colors(fill: &crate::style::Fill, stops: bool) -> Vec<crate::Color> {
+    use crate::style::Fill;
+    match fill {
+        Fill::Solid(c) => vec![*c],
+        Fill::Fountain(f) if stops => f.stops.iter().map(|s| s.color).collect(),
+        Fill::Mesh(m) if stops => m.nodes.iter().map(|n| n.color).collect(),
+        _ => Vec::new(),
+    }
+}
+
 /// Enabled properties are combined with AND for each reference, then references
 /// are combined with OR. All geometry and its tolerance use millimetres.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -31,6 +108,15 @@ pub struct SelectSameOptions {
     /// Skip groups and clip frames together with all their descendants.
     pub exclude_containers: bool,
     pub current_layer_only: bool,
+    /// Fill and outline colours match within this much (0 to 100, #5583):
+    /// 0 the same colour only, as before; 100 any colour.
+    pub color_tolerance: f64,
+    /// How the tolerance measures two colours.
+    pub color_measure: ColorMeasure,
+    /// A gradient's stop colours (and a mesh's) count as its colours.
+    pub gradient_colors: bool,
+    /// Objects as opaque as the reference, within the colour tolerance.
+    pub opacity: bool,
 }
 
 impl Default for SelectSameOptions {
@@ -47,6 +133,10 @@ impl Default for SelectSameOptions {
             tolerance_mm: 0.5,
             exclude_containers: false,
             current_layer_only: false,
+            color_tolerance: 0.0,
+            color_measure: ColorMeasure::Perceptual,
+            gradient_colors: false,
+            opacity: false,
         }
     }
 }
@@ -60,6 +150,23 @@ impl SelectSameOptions {
             || self.size
             || self.font
             || self.font_size
+            || self.opacity
+    }
+
+    /// Whether colours match by closeness rather than equality.
+    fn by_closeness(&self) -> bool {
+        self.color_tolerance > 0.0 || self.gradient_colors
+    }
+
+    /// Whether two fills match: equal, or with a tolerance or gradient
+    /// colours, any colour of one close to any colour of the other.
+    fn fills_match(&self, a: &crate::style::Fill, b: &crate::style::Fill) -> bool {
+        if !self.by_closeness() || a == b {
+            return a == b;
+        }
+        let (ca, cb) = (fill_colors(a, self.gradient_colors), fill_colors(b, self.gradient_colors));
+        ca.iter()
+            .any(|x| cb.iter().any(|y| self.color_measure.close(*x, *y, self.color_tolerance)))
     }
 }
 
@@ -212,17 +319,29 @@ fn text_matches(reference: &Shape, candidate: &Shape, options: &SelectSameOption
 
 fn matches(reference: &Object<'_>, candidate: &Object<'_>, options: &SelectSameOptions) -> bool {
     let (a, b) = (reference.shape, candidate.shape);
-    if options.fill && a.fill != b.fill {
+    if options.fill && !options.fills_match(&a.fill, &b.fill) {
         return false;
+    }
+    if options.opacity {
+        let t = (options.color_tolerance / 100.0).clamp(0.0, 1.0).max(0.005);
+        if (a.opacity - b.opacity).abs() > t {
+            return false;
+        }
     }
     if options.kind && crate::find::ObjectType::of(&a.kind) != crate::find::ObjectType::of(&b.kind)
     {
         return false;
     }
-    if options.stroke_color
-        && a.stroke.as_ref().map(|s| s.color) != b.stroke.as_ref().map(|s| s.color)
-    {
-        return false;
+    if options.stroke_color {
+        let same = match (a.stroke.as_ref().map(|s| s.color), b.stroke.as_ref().map(|s| s.color)) {
+            (Some(x), Some(y)) if options.color_tolerance > 0.0 => {
+                options.color_measure.close(x, y, options.color_tolerance)
+            }
+            (x, y) => x == y,
+        };
+        if !same {
+            return false;
+        }
     }
     if options.stroke_width {
         match (&a.stroke, &b.stroke) {
@@ -1065,5 +1184,48 @@ mod tests {
             ..Default::default()
         };
         assert_eq!(query(&doc, &[10], &options), vec![ShapeId(10), ShapeId(21)]);
+    }
+
+    /// #5583: colours near the reference's, by a tolerance and a measure;
+    /// 0 keeps the old exact match.
+    #[test]
+    fn similar_colours_match_within_the_tolerance() {
+        let tinted = |id: u64, c: Color| {
+            let mut s = rect(id, 5.0, 5.0, true);
+            s.fill = Fill::Solid(c);
+            s
+        };
+        let doc = document(vec![
+            tinted(1, Color::rgb8(220, 20, 20)),
+            tinted(2, Color::rgb8(226, 26, 22)),
+            tinted(3, Color::rgb8(150, 10, 10)),
+            tinted(4, Color::rgb8(20, 20, 220)),
+        ]);
+        let mut o = SelectSameOptions { kind: false, ..Default::default() };
+        assert_eq!(query(&doc, &[1], &o), vec![ShapeId(1)]);
+        o.color_tolerance = 10.0;
+        assert_eq!(query(&doc, &[1], &o), vec![ShapeId(1), ShapeId(2)]);
+        o.color_tolerance = 50.0;
+        assert_eq!(query(&doc, &[1], &o), vec![ShapeId(1), ShapeId(2), ShapeId(3)]);
+        o.color_measure = ColorMeasure::Hue;
+        o.color_tolerance = 5.0;
+        assert_eq!(query(&doc, &[1], &o), vec![ShapeId(1), ShapeId(2), ShapeId(3)], "all reds");
+        o.color_tolerance = 100.0;
+        assert_eq!(query(&doc, &[1], &o).len(), 4);
+    }
+
+    #[test]
+    fn gradient_stops_and_opacity_count_when_asked() {
+        let mut grad = rect(2, 5.0, 5.0, false);
+        grad.fill = Fill::linear(Color::rgb8(220, 20, 20), Color::rgb8(255, 255, 255), 0.0);
+        let mut faint = rect(3, 5.0, 5.0, true);
+        faint.opacity = 0.4;
+        let doc = document(vec![rect(1, 5.0, 5.0, true), grad, faint]);
+        let mut o = SelectSameOptions { kind: false, ..Default::default() };
+        assert_eq!(query(&doc, &[1], &o), vec![ShapeId(1), ShapeId(3)]);
+        o.gradient_colors = true;
+        assert_eq!(query(&doc, &[1], &o), vec![ShapeId(1), ShapeId(2), ShapeId(3)]);
+        o.opacity = true;
+        assert_eq!(query(&doc, &[1], &o), vec![ShapeId(1), ShapeId(2)]);
     }
 }

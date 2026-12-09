@@ -964,6 +964,10 @@ pub(crate) fn character_panel(
             bg.as_ref(),
             &mut more_bg,
         ) {
+            // The colour Text > Highlight puts behind characters (#5619).
+            if let Some(tracedraw_core::Fill::Solid(c)) = &f {
+                app.settings.highlight_color = *c;
+            }
             edit_spans(app, move |sp| sp.background = f.clone());
         }
         row_check_when(app, ui, "background", show_checks);

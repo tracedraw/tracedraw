@@ -650,6 +650,22 @@ pub struct Settings {
     /// and a double click typing one. Off at first.
     #[serde(default)]
     pub value_bars: bool,
+    /// Customization > Appearance > Sliders beside number boxes (#5712):
+    /// a number box with limits gets a slider track after it, marked at
+    /// its ends, its quarters and zero. Off at first.
+    #[serde(default)]
+    pub graduated_sliders: bool,
+    /// Customization > Appearance > Help strip at the bottom of the
+    /// drawing (#5713): what the active tool or the control pointed at
+    /// does, on a see-through line over the drawing's foot. Off at first.
+    #[serde(default)]
+    pub help_strip: bool,
+    /// Options > Edit > Bitmap effect settings in a window of their own
+    /// (#5714): an effect's settings float apart from the Effects docker,
+    /// leave the docker in front as it was, and stay open after Apply
+    /// until closed. Off at first.
+    #[serde(default)]
+    pub fx_window: bool,
     /// Customization > Appearance > Leaner drawing tools' bar (#5358):
     /// the Freehand, Bezier, Pen and other curve tools' property bar
     /// leaves out the page's controls (size, units, nudge) when nothing
@@ -1666,6 +1682,23 @@ pub struct Settings {
     /// are dragged to another place in it (#5609). Off at first.
     #[serde(default)]
     pub drag_selected_text: bool,
+    /// Options > Edit: Ctrl+A with objects selected first takes every
+    /// object of the page of the same kinds; a second Ctrl+A takes all
+    /// (#5441). Off at first.
+    #[serde(default)]
+    pub select_all_same_kind_first: bool,
+    /// Align and Distribute: Space by rows and columns previews while
+    /// the gaps change, with Apply, OK and Cancel (#5437). Off at first.
+    #[serde(default)]
+    pub rows_columns_live: bool,
+    /// Options > Display: the status bar shows the area the selected
+    /// objects cover and the area of their boxes (#5508). Off at first.
+    #[serde(default)]
+    pub status_area: bool,
+    /// The colour Text > Highlight puts behind characters, the one used
+    /// last (#5619).
+    #[serde(default = "crate::quick_cmds::default_highlight")]
+    pub highlight_color: tracedraw_core::Color,
     /// The Color Eyedropper hands over to the Pick tool once a colour it
     /// sampled went onto the selected objects ("Pick tool after applying
     /// to the selection" on its bar, #3995).
@@ -3652,6 +3685,9 @@ impl Default for Settings {
             properties_compact: false,
             propbar_names_above: false,
             value_bars: false,
+            graduated_sliders: false,
+            help_strip: false,
+            fx_window: false,
             drawing_bar_compact: false,
             node_bar_one_transparency: false,
             show_splash: true,
@@ -3750,6 +3786,10 @@ impl Default for Settings {
             enter_opens_tool_options: false,
             text_key_edits_selected_text: false,
             drag_selected_text: false,
+            select_all_same_kind_first: false,
+            rows_columns_live: false,
+            status_area: false,
+            highlight_color: crate::quick_cmds::default_highlight(),
             eyedropper_pick_after_apply: false,
             path_tick_snap: false,
             path_text_centre_snap: false,

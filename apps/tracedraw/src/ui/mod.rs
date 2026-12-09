@@ -133,6 +133,7 @@ pub mod simple;
 pub mod sizes;
 pub mod slider;
 pub mod status;
+pub mod help_strip;
 pub mod straighten_dialog;
 pub mod stretch_zones_dialog;
 pub mod pixel_bar;
@@ -536,6 +537,8 @@ fn root_frame(app: &mut App, ui: &mut Ui) {
     crate::ui::field::set_tall_fields(app.settings.tall_number_boxes);
     crate::ui::propbar::set_alt_node_pics(app.settings.alt_node_icons);
     crate::ui::field::set_value_bars(app.settings.value_bars);
+    crate::ui::field::set_graduated(app.settings.graduated_sliders);
+    crate::ui::help_strip::begin_frame(app.settings.help_strip);
     crate::ui::propbar::set_names_above(app.settings.propbar_names_above);
     menus::invoke::set_bindings(&app.settings.shortcuts);
     menus::set_command_icons(&app.settings.command_icons);
@@ -1580,6 +1583,7 @@ pub(crate) fn drawing_window(app: &mut App, ui: &mut Ui, full: egui::Rect) {
 
     // Scrollbars, document navigator, page tabs, Navigator button.
     window_bars::window_bars(app, ui, full, canvas_rect, ruler);
+    help_strip::draw(app, ui, canvas_rect);
 
     if app.show_rulers {
         rulers::rulers(app, ui, full);

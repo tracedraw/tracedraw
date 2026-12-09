@@ -9,8 +9,9 @@
 
 use crate::app::App;
 use crate::i18n::tr;
-use crate::palette_gen::{filtered, from_hsl, to_hsl, Rule, MAX_COLORS, MIN_COLORS};
-use crate::ui::btn_icons::{Ib, IconUi};
+use crate::palette_gen::{chart_color, filtered, from_hsl, to_hsl, Rule, SwatchLabel, MAX_COLORS, MIN_COLORS};
+use crate::ui::field::NumField;
+use crate::ui::btn_icons::Ib;
 use crate::ui::docker_form::{row, section};
 use crate::ui::tips::{keyed, RichTip};
 use egui::{Color32, Sense, Stroke, Ui, Vec2};
@@ -42,6 +43,89 @@ fn strip(ui: &mut Ui, colors: &[Color], h: f32) -> egui::Response {
         egui::StrokeKind::Inside,
     );
     resp
+}
+
+/// The key of a swatch's lock: its picture shows whether it is locked.
+fn lock_key(locked: bool) -> &'static str {
+    if locked {
+        "palgen.lock"
+    } else {
+        "palgen.unlock"
+    }
+}
+
+/// Whether a lock with the name `text` fits a swatch `cell` wide; when
+/// it does not, the lock shows its picture alone and its name in the tip
+/// (#5709), so a narrow panel never wraps the name a letter a line.
+fn lock_label_fits(cell: f32, text_w: f32, side: f32, pad: f32) -> bool {
+    cell >= side + text_w + 3.0 * pad
+}
+
+/// A swatch's lock: picture and name when there is room, else the
+/// picture alone (the locked and unlocked pictures differ).
+fn lock_toggle(ui: &mut Ui, lock: &mut bool, cell: f32) {
+    let key = lock_key(*lock);
+    let name = tr(key);
+    let text_w = ui
+        .painter()
+        .layout_no_wrap(name.clone(), egui::TextStyle::Button.resolve(ui.style()), Color32::WHITE)
+        .size()
+        .x;
+    let side = crate::ui::btn_icons::icon_side(ui);
+    let pad = ui.spacing().button_padding.x;
+    let wide = lock_label_fits(cell, text_w, side, pad);
+    let resp = crate::ui::btn_icons::with_icons_only(!wide, || {
+        ui.add(Ib::selectable(*lock, key))
+    });
+    if resp.clicked() {
+        *lock = !*lock;
+    }
+    let resp = resp.rich_tip(keyed(key));
+    // Reached with Tab: the name shows as it does under the pointer.
+    if resp.has_focus() && !wide {
+        resp.show_tooltip_text(name);
+    }
+}
+
+/// Insert Swatches on Page's layout (#5711): one row or a grid, the
+/// swatches' size and the space between them in millimetres, and what
+/// each carries under it.
+fn chart_settings(ui: &mut Ui, c: &mut crate::palette_gen::SwatchChart) {
+    row(ui, &tr("palgen.chart_columns"), |ui| {
+        let mut n = c.columns as f64;
+        if ui
+            .add(NumField::new(&mut n).range(0.0..=crate::palette_gen::MAX_COLORS as f64).max_decimals(0))
+            .rich_tip(keyed("palgen.chart_columns"))
+            .changed()
+        {
+            c.columns = n as usize;
+        }
+    });
+    for (key, v) in [
+        ("palgen.chart_width", &mut c.width),
+        ("palgen.chart_height", &mut c.height),
+        ("palgen.chart_gap", &mut c.gap),
+    ] {
+        row(ui, &tr(key), |ui| {
+            let lo = if key == "palgen.chart_gap" { 0.0 } else { 1.0 };
+            ui.add(NumField::new(v).range(lo..=1000.0).suffix(" mm").unit_mm(1.0).max_decimals(2))
+                .rich_tip(keyed(key));
+        });
+    }
+    row(ui, &tr("palgen.chart_label"), |ui| {
+        crate::ui::keynav::ComboBox::from_id_salt("palgen_chart_label")
+            .selected_text(tr(c.label.key()))
+            .width(crate::ui::docker_form::fit_w(ui, 140.0))
+            .show_ui(ui, |ui| {
+                for l in SwatchLabel::ALL {
+                    if ui.selectable_label(c.label == l, tr(l.key())).clicked() {
+                        c.label = l;
+                    }
+                }
+            })
+            .response
+            .rich_tip(keyed("palgen.chart_label"));
+    });
 }
 
 pub fn palette_generator(app: &mut App, ui: &mut Ui) {
@@ -106,14 +190,35 @@ pub fn palette_generator(app: &mut App, ui: &mut Ui) {
                     Stroke::new(1.0, crate::theme::Tokens::control_border())
                 };
                 ui.painter().rect_stroke(rect, 3.0, edge, egui::StrokeKind::Inside);
-                let hex = g.colors[i].to_hex();
-                if resp.rich_tip(format!("{hex}\n{}", tr("palgen.swatch_desc"))).clicked() {
+                let code = g.code.code(g.colors[i]);
+                if resp.rich_tip(format!("{code}\n{}", tr("palgen.swatch_desc"))).clicked() {
                     g.current = i;
                 }
+                // The code in the form chosen, when it fits (#5585).
+                let font = egui::FontId::proportional(9.5);
+                let wide = ui.fonts_mut(|f| f.layout_no_wrap(code.clone(), font.clone(), Color32::WHITE).size().x);
+                if wide <= cell {
+                    ui.label(egui::RichText::new(&code).font(font).color(crate::theme::Tokens::text_dim()));
+                }
                 if let Some(lock) = g.locked.get_mut(i) {
-                    ui.itoggle(lock, "palgen.lock").rich_tip(keyed("palgen.lock"));
+                    lock_toggle(ui, lock, cell);
                 }
             });
+        }
+    });
+    row(ui, &tr("palgen.code"), |ui| {
+        crate::ui::keynav::ComboBox::from_id_salt("palgen_code")
+            .selected_text(g.code.name())
+            .width(crate::ui::docker_form::fit_w(ui, 90.0))
+            .show_ui(ui, |ui| {
+                for f in crate::palette_gen::CodeFormat::ALL {
+                    ui.selectable_value(&mut g.code, f, f.name());
+                }
+            })
+            .response
+            .rich_tip(keyed("palgen.code"));
+        if ui.add(Ib::new("palgen.copy_codes")).rich_tip(keyed("palgen.copy_codes")).clicked() {
+            ui.ctx().copy_text(g.code_list());
         }
     });
     let hovered = ui.ui_contains_pointer();
@@ -227,6 +332,15 @@ pub fn palette_generator(app: &mut App, ui: &mut Ui) {
         if ui.add(Ib::new("palgen.to_document")).rich_tip(keyed("palgen.to_document")).clicked() {
             app.palette_to_document(&out);
         }
+        // #5711: the palette as a printable chart on the page.
+        if ui
+            .add(Ib::new("palgen.insert_swatches"))
+            .rich_tip(keyed("palgen.insert_swatches"))
+            .clicked()
+        {
+            let colors: Vec<Color> = g.colors.iter().map(|c| chart_color(*c, g.model)).collect();
+            app.insert_palette_swatches(&colors, &g.chart);
+        }
         if ui.add(Ib::new("palgen.add_palette")).rich_tip(keyed("palgen.add_palette")).clicked() {
             let name = if g.name.trim().is_empty() { tr("palgen.default_name") } else { g.name.trim().to_string() };
             app.palette_as_user_palette(&name, &out);
@@ -244,6 +358,11 @@ pub fn palette_generator(app: &mut App, ui: &mut Ui) {
             ui.ctx().copy_text(g.hex_list());
         }
     });
+    egui::CollapsingHeader::new(tr("palgen.chart"))
+        .id_salt("palgen_chart")
+        .show(ui, |ui| chart_settings(ui, &mut g.chart))
+        .header_response
+        .rich_tip(crate::ui::tips::pair("palgen.chart", "palgen.chart_desc"));
     row(ui, &tr("palgen.hex"), |ui| {
         ui.add(
             egui::TextEdit::singleline(&mut g.hex_text)
@@ -354,4 +473,24 @@ pub fn palette_generator(app: &mut App, ui: &mut Ui) {
         app.import_palette_file();
     }
     crate::ui::docker_form::end_page(ui);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_lock_name_shows_only_when_it_fits() {
+        // Eight swatches in a narrow panel: the picture alone.
+        assert!(!lock_label_fits(30.0, 26.0, 14.0, 4.0));
+        // A wide panel: picture and name on one line.
+        assert!(lock_label_fits(80.0, 26.0, 14.0, 4.0));
+    }
+
+    #[test]
+    fn locked_and_unlocked_locks_have_their_own_picture() {
+        assert_ne!(lock_key(true), lock_key(false));
+        assert!(crate::ui::btn_icons::has(lock_key(true)));
+        assert!(crate::ui::btn_icons::has(lock_key(false)));
+    }
 }

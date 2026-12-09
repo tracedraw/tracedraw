@@ -1023,6 +1023,17 @@ fn band(ui: &mut Ui, f: &mut Fountain, node: &mut usize) {
             move_node(f, *node, t_at(at));
         }
     }
+    // Delete, with the pointer on the band, takes the picked node away
+    // (#5584); the ends stay.
+    if resp.hovered()
+        && !ui.ctx().egui_wants_keyboard_input()
+        && ui.input(|i| i.key_pressed(egui::Key::Delete))
+        && *node > 0
+        && *node + 1 < f.stops.len()
+    {
+        f.stops.remove(*node);
+        *node -= 1;
+    }
     ui.horizontal(|ui| {
         if ui
             .ibutton("edit_fill.reverse")
@@ -1031,6 +1042,13 @@ fn band(ui: &mut Ui, f: &mut Fountain, node: &mut usize) {
         {
             reverse(f);
             *node = f.stops.len().saturating_sub(1) - (*node).min(f.stops.len().saturating_sub(1));
+        }
+        if ui
+            .ibutton("edit_fill.distribute")
+            .rich_tip(crate::ui::tips::pair("edit_fill.distribute", "edit_fill.distribute_tip"))
+            .clicked()
+        {
+            distribute(f);
         }
         // Wrapped: a long translation must not widen the page.
         ui.add(
@@ -1083,6 +1101,17 @@ pub fn move_node(f: &mut Fountain, i: usize, t: f64) {
     let hi = f.stops[i + 1].pos - 1e-3;
     if lo <= hi {
         f.stops[i].pos = t.clamp(lo, hi);
+    }
+}
+
+/// The nodes spread evenly from end to end, in their order (#5584).
+pub fn distribute(f: &mut Fountain) {
+    let n = f.stops.len();
+    if n < 3 {
+        return;
+    }
+    for (k, s) in f.stops.iter_mut().enumerate() {
+        s.pos = k as f64 / (n - 1) as f64;
     }
 }
 
@@ -1252,6 +1281,19 @@ mod tests {
 
     fn two() -> Fountain {
         Fountain::two(FountainKind::Linear, Color::BLACK, Color::WHITE, 0.0)
+    }
+
+    #[test]
+    fn nodes_spread_evenly() {
+        let mut f = two();
+        add_node(&mut f, 0.1);
+        add_node(&mut f, 0.2);
+        distribute(&mut f);
+        let pos: Vec<f64> = f.stops.iter().map(|s| s.pos).collect();
+        assert_eq!(pos.len(), 4);
+        for (k, p) in pos.iter().enumerate() {
+            assert!((p - k as f64 / 3.0).abs() < 1e-9, "{pos:?}");
+        }
     }
 
     #[test]

@@ -5268,6 +5268,36 @@ fn a_drag_at_the_window_edge_scrolls_the_view() {
     assert_eq!(app.view.origin, still);
 }
 
+/// #5493: a B-spline waiting for its next point scrolls the view when
+/// the pointer rests at the window's edge, and the next click lands in
+/// the scrolled view.
+#[test]
+fn a_curve_drawn_click_by_click_scrolls_at_the_window_edge() {
+    let n = Modifiers::NONE;
+    let (ctx, mut app, _) = setup();
+    app.select(Vec::new());
+    app.set_tool(Tool::BSpline);
+    frame(&ctx, &mut app, Vec::new(), n);
+    let canvas = app.canvas_rect;
+    let edge = Pos2::new(canvas.right() - 4.0, canvas.center().y);
+    let first = app.view.to_screen(Point::new(20.0, 100.0));
+    click_at(&ctx, &mut app, first, n);
+    assert!(app.curve.as_ref().is_some_and(|c| !c.nodes.is_empty()));
+    frame(&ctx, &mut app, vec![Event::PointerMoved(edge)], n);
+    let origin = app.view.origin.x;
+    for _ in 0..5 {
+        frame(&ctx, &mut app, Vec::new(), n);
+    }
+    assert!(app.view.origin.x < origin - 1.0, "the view scrolls");
+    // Off in Options: it stays.
+    app.settings.auto_pan = false;
+    let held = app.view.origin;
+    for _ in 0..3 {
+        frame(&ctx, &mut app, Vec::new(), n);
+    }
+    assert_eq!(app.view.origin, held);
+}
+
 /// A dimension scrolls the view at the window's edge too (#2051):
 /// between its clicks, with the pointer resting near the edge inside the
 /// window, and dragged from its first point; the next point lands where

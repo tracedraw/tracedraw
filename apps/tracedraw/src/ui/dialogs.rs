@@ -760,6 +760,8 @@ pub struct PrintState {
     /// The booklet bound at the top, a spread's pages one above the
     /// other (#4515).
     pub booklet_top: bool,
+    /// The booklet read right to left (#5592).
+    pub booklet_rtl: bool,
     /// What the preflight found when the dialog opened.
     pub preflight: Option<Vec<crate::preflight::Issue>>,
     /// The dialog's tab: 0 General, 1 Color, 2 Composite, 3 Layout,
@@ -973,6 +975,7 @@ impl PrintState {
                 _ => 2,
             },
             top_bound: self.booklet_top,
+            right_to_left: self.booklet_rtl,
         }
     }
 
@@ -1152,6 +1155,7 @@ impl Default for PrintState {
             creep: 0.0,
             booklet_gap: 0.0,
             booklet_top: false,
+            booklet_rtl: false,
             preflight: None,
             tab: 0,
             destination: 0,
@@ -1329,6 +1333,10 @@ pub struct PropertyFind {
     pub new_width: f64,
     pub set_font: bool,
     pub new_font: String,
+    /// The replaced text takes a new size too (#5597).
+    pub set_size: bool,
+    /// Points.
+    pub new_size: f64,
     /// The characters the new font goes to: all, numbers or letters
     /// (#2585).
     pub font_chars: tracedraw_core::find::CharClass,
@@ -1363,6 +1371,8 @@ impl Default for PropertyFind {
             new_width: 0.2,
             set_font: false,
             new_font: String::new(),
+            set_size: false,
+            new_size: 12.0,
             font_chars: Default::default(),
             western_digits: false,
             hits: Vec::new(),
@@ -2480,6 +2490,7 @@ pub fn show(app: &mut App, ctx: &Context) {
     // And for a bitmap effect's dialog: the effect leaves the drawing,
     // unless the Effects docker holds its settings now (#4253).
     crate::ui::fx_panel::watch(app);
+    crate::ui::fx_panel::window(app, ctx);
     if (app.fx_preview.shown.is_some() || app.fx_preview.busy())
         && !matches!(app.dialog, Dialog::Effect(_))
         && app.fx_panel.is_none()
@@ -7885,6 +7896,17 @@ fn booklet_rows(ui: &mut Ui, st: &mut PrintState) {
             .rich_tip(crate::ui::tips::keyed("print.booklet_bound"));
         ui.radio_value(&mut st.booklet_top, true, tr("print.booklet_bound_top"))
             .rich_tip(crate::ui::tips::keyed("print.booklet_bound"));
+    });
+    ui.end_row();
+    // Which way the pages turn: left to right, or right to left for
+    // Arabic, Hebrew and Urdu (#5592).
+    ui.label(tr("print.booklet_direction"))
+        .rich_tip(crate::ui::tips::keyed("print.booklet_direction"));
+    ui.horizontal(|ui| {
+        ui.radio_value(&mut st.booklet_rtl, false, tr("print.booklet_ltr"))
+            .rich_tip(crate::ui::tips::keyed("print.booklet_direction"));
+        ui.radio_value(&mut st.booklet_rtl, true, tr("print.booklet_rtl"))
+            .rich_tip(crate::ui::tips::keyed("print.booklet_direction"));
     });
     ui.end_row();
     if st.booklet_binding == 1 && st.booklet_up == 0 {

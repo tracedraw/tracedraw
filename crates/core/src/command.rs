@@ -569,6 +569,14 @@ pub enum Command {
     ExtractContents {
         clip: ShapeId,
     },
+    /// Take only `shapes` (objects of its contents, at any depth) out of
+    /// the clip frame `clip`, onto the page just above the object holding
+    /// the frame, where they show; the frame keeps its other contents
+    /// (#5617).
+    ExtractFromClip {
+        clip: ShapeId,
+        shapes: Vec<ShapeId>,
+    },
     RenamePage {
         page: PageId,
         name: String,
@@ -867,6 +875,7 @@ impl Command {
             Command::BreakApart { .. } | Command::BreakApartKeepHoles { .. } => "Break Apart",
             Command::PlaceInside { .. } => "Place Inside Frame",
             Command::ExtractContents { .. } => "Extract Contents",
+            Command::ExtractFromClip { .. } => "Extract Selected Contents",
             Command::RenamePage { .. } => "Rename Page",
             Command::DuplicatePage { .. } => "Duplicate Page",
             Command::RenameLayer { .. } => "Rename Layer",
@@ -2280,6 +2289,9 @@ impl Command {
                 let target = &mut doc.layer_mut(flid)?.shapes;
                 target.insert(fi.min(target.len()), clip);
             }
+            Command::ExtractFromClip { clip, shapes } => {
+                extract_from_clip(doc, *clip, shapes)?;
+            }
             Command::ExtractContents { clip } => {
                 // A clip frame inside a group (a template's): its contents
                 // come out onto the layer above the group, where they show,
@@ -2777,6 +2789,65 @@ fn drop_empty_groups(shapes: &mut Vec<Shape>) {
 
 /// [`Command::PlaceBeside`] (`in_front` given) and
 /// [`Command::PlaceInGroup`] (`None`: into the group `target`, on top).
+/// Take `id` out of `shapes` or the groups and clip frame contents in
+/// them (not out of a frame's own outline).
+fn take_nested(shapes: &mut Vec<Shape>, id: ShapeId) -> Option<Shape> {
+    if let Some(i) = shapes.iter().position(|s| s.id == id) {
+        return Some(shapes.remove(i));
+    }
+    shapes.iter_mut().find_map(|s| match &mut s.kind {
+        ShapeKind::Group { children } => take_nested(children, id),
+        ShapeKind::ClipFrame { contents, .. } => take_nested(contents, id),
+        _ => None,
+    })
+}
+
+/// [`Command::ExtractFromClip`]: each of `shapes` inside the contents of
+/// `clip` comes out with its place on the page, in drawing order, just
+/// above the top object holding the frame.
+fn extract_from_clip(doc: &mut Document, clip: ShapeId, shapes: &[ShapeId]) -> Result<()> {
+    if !matches!(
+        doc.find_shape(clip).ok_or(Error::ShapeNotFound(clip))?.kind,
+        ShapeKind::ClipFrame { .. }
+    ) {
+        return Err(Error::ShapeNotFound(clip));
+    }
+    let top = doc.top_level_of(clip).ok_or(Error::ShapeNotFound(clip))?;
+    let mut moving: Vec<Shape> = Vec::new();
+    for id in shapes {
+        let inside = doc.ancestors(*id);
+        // Only the contents of this frame, each once, and not one whose
+        // holder also comes out.
+        if !inside.contains(&clip) || inside.iter().any(|a| shapes.contains(a)) {
+            continue;
+        }
+        if moving.iter().any(|m| m.id == *id) {
+            continue;
+        }
+        let space = doc.parent_transform(*id).unwrap_or(Affine::IDENTITY);
+        let taken = match doc.find_shape_mut(clip).map(|f| &mut f.kind) {
+            Some(ShapeKind::ClipFrame { contents, .. }) => take_nested(contents, *id),
+            _ => None,
+        };
+        if let Some(mut s) = taken {
+            s.transform_by(space);
+            moving.push(s);
+        }
+    }
+    if moving.is_empty() {
+        return Ok(());
+    }
+    if let Some(ShapeKind::ClipFrame { contents, .. }) = doc.find_shape_mut(clip).map(|f| &mut f.kind) {
+        drop_empty_groups(contents);
+    }
+    let (lid, i) = doc.locate(top)?;
+    let layer = doc.layer_mut(lid)?;
+    for (k, s) in moving.into_iter().enumerate() {
+        layer.shapes.insert(i + 1 + k, s);
+    }
+    Ok(())
+}
+
 fn place_nested(
     doc: &mut Document,
     shapes: &[ShapeId],
@@ -5665,6 +5736,63 @@ mod tests {
             .unwrap();
         assert_eq!(doc.layer(layer).unwrap().shapes.len(), 2);
         assert!(doc.shape(ia).is_ok());
+    }
+
+    /// #5617: only the chosen contents come out of a clip frame, where
+    /// they showed; the frame keeps the rest.
+    #[test]
+    fn extract_from_clip_takes_only_the_chosen_contents() {
+        let mut doc = Document::default();
+        let layer = doc.pages[0].layers[0].id;
+        let a = rect(&mut doc, 0.0);
+        let c = rect(&mut doc, 2.0);
+        let b = rect(&mut doc, 5.0);
+        let (ia, ic, ib) = (a.id, c.id, b.id);
+        for shape in [a, c, b] {
+            Command::AddShape { layer, shape }.apply(&mut doc).unwrap();
+        }
+        Command::PlaceInside {
+            contents: vec![ia, ic],
+            frame: ib,
+        }
+        .apply(&mut doc)
+        .unwrap();
+        // The clip frame moved after the contents went in.
+        Command::TransformShapes {
+            shapes: vec![ib],
+            transform: Affine::translate((10.0, 0.0)),
+        }
+        .apply(&mut doc)
+        .unwrap();
+        let before = doc.shape_on_page(ia).unwrap().bounds();
+        Command::ExtractFromClip {
+            clip: ib,
+            shapes: vec![ia],
+        }
+        .apply(&mut doc)
+        .unwrap();
+        let shapes = &doc.layer(layer).unwrap().shapes;
+        assert_eq!(shapes.len(), 2);
+        assert_eq!(shapes[1].id, ia, "just above the frame");
+        assert!(doc.shape(ia).is_ok());
+        match &doc.shape(ib).unwrap().1.kind {
+            ShapeKind::ClipFrame { contents, .. } => {
+                assert_eq!(contents.len(), 1);
+                assert_eq!(contents[0].id, ic);
+            }
+            _ => panic!("still a clip frame"),
+        }
+        let after = doc.shape_on_page(ia).unwrap().bounds();
+        assert!((before.x0 - after.x0).abs() < 1e-9 && (before.y1 - after.y1).abs() < 1e-9);
+        // An object that is not in the frame is left alone.
+        let mut d = doc.clone();
+        Command::ExtractFromClip {
+            clip: ib,
+            shapes: vec![ia],
+        }
+        .apply(&mut d)
+        .unwrap();
+        assert_eq!(d.layer(layer).unwrap().shapes.len(), 2);
     }
 
     /// Objects placed inside a frame keep their stacking order, the

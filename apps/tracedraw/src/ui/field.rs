@@ -365,8 +365,159 @@ impl<N: Numeric> Widget for NumField<'_, N> {
         // and in a grid each would take a cell of its own, the arrows
         // standing apart from the box at the right of the next column
         // (#948).
-        ui.horizontal(|ui| self.row(ui, slot)).inner
+        let track = if graduated() && !self.mixed && !value_bars() {
+            self.range
+                .and_then(|(lo, hi)| track_range(lo.min(hi), hi.max(lo), self.value.to_f64()))
+        } else {
+            None
+        };
+        let Some((lo, hi)) = track else {
+            return ui.horizontal(|ui| self.row(ui, slot)).inner;
+        };
+        let me = self;
+        let suffix = me.suffix.clone();
+        ui.horizontal(|ui| {
+            let slot = slot.map(|w| (w - TRACK_W - ui.spacing().item_spacing.x).max(40.0));
+            let field = NumField {
+                value: &mut *me.value,
+                ..me
+            };
+            let resp = field.row(ui, slot);
+            let mut v = me.value.to_f64();
+            let track = graduated_track(ui, &mut v, (lo, hi), N::INTEGRAL, &suffix);
+            if track.changed() {
+                *me.value = N::from_f64(v);
+            }
+            let mut out = resp.union(track.clone());
+            if track.changed() {
+                out.mark_changed();
+            }
+            out
+        })
+        .inner
     }
+}
+
+/// How wide the slider after a number box is (#5712).
+pub const TRACK_W: f32 = 72.0;
+
+thread_local! {
+    static GRADUATED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Customization > Appearance > "Sliders beside number boxes" (#5712):
+/// a box with limits gets a slider after it, marked at its ends, its
+/// quarters and zero, that drags the same value the box types.
+pub fn set_graduated(on: bool) {
+    GRADUATED.with(|d| d.set(on));
+}
+
+fn graduated() -> bool {
+    GRADUATED.with(std::cell::Cell::get)
+}
+
+/// The span a field limited to `lo..=hi` slides over (#5712), or none
+/// for a field without real limits. A very wide span (a position, a
+/// size) slides over a practical part of it around zero and the value
+/// held; any value inside the limits can still be typed.
+pub fn track_range(lo: f64, hi: f64, v: f64) -> Option<(f64, f64)> {
+    if !lo.is_finite() || !hi.is_finite() || hi <= lo {
+        return None;
+    }
+    const WIDE: f64 = 10_000.0;
+    if hi - lo <= WIDE {
+        return Some((lo, hi));
+    }
+    let reach = (v.abs() * 2.0).max(1_000.0).min(WIDE);
+    let a = lo.max(-reach);
+    let b = hi.min(reach);
+    (b > a).then_some((a, b))
+}
+
+/// The marks of a slider over `lo..=hi`: its ends, its quarters and zero
+/// when it runs through zero, as fractions of its length.
+pub fn track_marks(lo: f64, hi: f64) -> Vec<f32> {
+    let mut marks = vec![0.0, 0.25, 0.5, 0.75, 1.0];
+    if lo < 0.0 && hi > 0.0 {
+        let z = (-lo / (hi - lo)) as f32;
+        if marks.iter().all(|m| (m - z).abs() > 0.02) {
+            marks.push(z);
+        }
+    }
+    marks
+}
+
+/// The value at fraction `t` of a slider over `lo..=hi`, rounded for a
+/// whole-number field.
+pub fn track_value(t: f32, lo: f64, hi: f64, integral: bool) -> f64 {
+    let v = lo + f64::from(t.clamp(0.0, 1.0)) * (hi - lo);
+    if integral {
+        v.round()
+    } else {
+        // Three decimals are enough for a drag and keep the box tidy.
+        (v * 1000.0).round() / 1000.0
+    }
+}
+
+fn graduated_track(
+    ui: &mut Ui,
+    v: &mut f64,
+    (lo, hi): (f64, f64),
+    integral: bool,
+    suffix: &str,
+) -> Response {
+    let h = ui.spacing().interact_size.y;
+    let (rect, mut resp) =
+        ui.allocate_exact_size(egui::vec2(TRACK_W, h), egui::Sense::click_and_drag());
+    let resp_id = resp.id;
+    let left = rect.left() + 4.0;
+    let right = rect.right() - 4.0;
+    let mid = rect.center().y;
+    let vis = ui.visuals();
+    let line = vis.widgets.noninteractive.fg_stroke.color;
+    let painter = ui.painter_at(rect.expand(1.0));
+    painter.line_segment(
+        [egui::pos2(left, mid), egui::pos2(right, mid)],
+        egui::Stroke::new(2.0, vis.widgets.inactive.bg_fill.gamma_multiply(1.6)),
+    );
+    let zero = (lo < 0.0 && hi > 0.0).then(|| (-lo / (hi - lo)) as f32);
+    for m in track_marks(lo, hi) {
+        let x = left + m * (right - left);
+        let tall = m == 0.0 || m == 1.0 || zero.is_some_and(|z| (z - m).abs() < 1e-6);
+        let reach = if tall { 5.0 } else { 3.0 };
+        painter.line_segment(
+            [egui::pos2(x, mid + 2.0), egui::pos2(x, mid + 2.0 + reach)],
+            egui::Stroke::new(1.0, line.gamma_multiply(0.7)),
+        );
+    }
+    if let Some(p) = resp.interact_pointer_pos() {
+        if resp.dragged() || resp.clicked() {
+            let t = ((p.x - left) / (right - left).max(1.0)).clamp(0.0, 1.0);
+            let nv = track_value(t, lo, hi, integral);
+            if nv != *v {
+                *v = nv;
+                resp.mark_changed();
+            }
+        }
+    }
+    // A drag along the slider is one undo step (see `crate::step_merge`).
+    if resp.changed() {
+        note_step(resp_id.with("wheel"), resp.dragged());
+    }
+    let t = bar_fraction(*v, lo, hi);
+    let knob = egui::pos2(left + t * (right - left), mid);
+    let fill = if resp.hovered() || resp.dragged() {
+        vis.selection.bg_fill
+    } else {
+        vis.widgets.active.fg_stroke.color
+    };
+    painter.circle(knob, 4.5, fill, egui::Stroke::new(1.0, vis.window_fill));
+    resp.on_hover_text(format!("{}{suffix} … {}{suffix}", trim_num(lo), trim_num(hi)))
+}
+
+fn trim_num(v: f64) -> String {
+    let s = format!("{v:.3}");
+    s.trim_end_matches('0').trim_end_matches('.').to_string()
 }
 
 impl<N: Numeric> NumField<'_, N> {
@@ -2473,6 +2624,71 @@ mod tests {
             rects.1.left() >= rects.0.right() + SPIN_W - 0.5,
             "{rects:?}"
         );
+    }
+
+    #[test]
+    fn sliders_mark_ends_quarters_and_zero() {
+        // #5712: degrees, percentages, a signed offset, a wide size.
+        assert_eq!(track_range(0.0, 360.0, 45.0), Some((0.0, 360.0)));
+        assert_eq!(track_range(0.0, 100.0, 50.0), Some((0.0, 100.0)));
+        assert_eq!(track_range(f64::NEG_INFINITY, 10.0, 0.0), None);
+        let (a, b) = track_range(-1e6, 1e6, 0.408).unwrap();
+        assert!(a < 0.0 && b > 0.408 && b - a <= 2_000.0);
+        // A value far out still lies on its slider.
+        let (_, b) = track_range(0.0, 1e6, 3_000.0).unwrap();
+        assert!(b >= 3_000.0);
+        assert_eq!(track_marks(0.0, 100.0), vec![0.0, 0.25, 0.5, 0.75, 1.0]);
+        let marks = track_marks(-30.0, 90.0);
+        assert!(marks.iter().any(|m| (m - 0.25).abs() < 1e-6));
+        assert_eq!(track_marks(-180.0, 180.0).len(), 5);
+        assert_eq!(track_value(0.5, 0.0, 360.0, true), 180.0);
+        assert_eq!(track_value(0.3333, 0.0, 1.0, false), 0.333);
+        assert_eq!(track_value(2.0, 0.0, 10.0, true), 10.0);
+    }
+
+    #[test]
+    fn a_slider_drag_sets_the_box_value() {
+        set_graduated(true);
+        let ctx = crate::theme::ui_context();
+        let mut v = 10.0f64;
+        let run = |ev: Vec<egui::Event>, v: &mut f64| {
+            let input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(400.0, 100.0),
+                )),
+                events: ev,
+                ..Default::default()
+            };
+            let mut out = (false, egui::Rect::NOTHING);
+            let mut o = ctx.run_ui(input, |ui| {
+                egui::Area::new(egui::Id::new("graduated"))
+                    .fixed_pos(egui::pos2(20.0, 20.0))
+                    .show(ui.ctx(), |ui| {
+                        let r = ui.add(NumField::new(v).range(0.0..=100.0).width(80.0));
+                        out = (r.changed(), r.rect);
+                    });
+            });
+            o.textures_delta.clear();
+            out
+        };
+        run(vec![], &mut v);
+        let (_, rect) = run(vec![], &mut v);
+        let right = rect.right() - 4.0;
+        let left = rect.right() - TRACK_W + 4.0;
+        let at = egui::pos2(left + 0.5 * (right - left), rect.center().y);
+        let press = |pressed| egui::Event::PointerButton {
+            pos: at,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        };
+        run(vec![egui::Event::PointerMoved(at)], &mut v);
+        let (a, _) = run(vec![press(true)], &mut v);
+        let (b, _) = run(vec![press(false)], &mut v);
+        set_graduated(false);
+        assert!(a || b, "the slider reports a change {rect:?} {at:?} {v}");
+        assert!((v - 50.0).abs() < 0.6, "{v}");
     }
 
     #[test]
