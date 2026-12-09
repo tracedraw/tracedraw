@@ -1975,6 +1975,45 @@ fn dashed_outline_on_object(s: &Shape) -> Option<Shape> {
     (out != *s).then_some(out)
 }
 
+/// Text whose letters all have one width other than their own (#2190),
+/// with that width on the object instead: the records hold no character
+/// width, so the text came back as wide as its font draws it and ended
+/// somewhere else. Stretched about its origin, the object shows the same
+/// letters in the same places. Text in a frame keeps its frame and its
+/// own widths are left out, as before. `None` when nothing changes.
+fn letter_width_on_object(s: &Shape) -> Option<Shape> {
+    let ShapeKind::Text {
+        spans,
+        origin,
+        frame: None,
+        on_path: None,
+        ..
+    } = &s.kind
+    else {
+        return None;
+    };
+    let mut filled = spans.iter().filter(|sp| sp.char_count() > 0);
+    let w = filled.next()?.width_pct;
+    if !(w.is_finite() && w > 0.0)
+        || (w - 100.0).abs() < 1e-6
+        || filled.any(|sp| (sp.width_pct - w).abs() > 1e-6)
+    {
+        return None;
+    }
+    let origin = *origin;
+    let mut out = s.clone();
+    out.transform = s.transform
+        * Affine::translate(origin.to_vec2())
+        * Affine::scale_non_uniform(w / 100.0, 1.0)
+        * Affine::translate(-origin.to_vec2());
+    if let ShapeKind::Text { spans, .. } = &mut out.kind {
+        for sp in spans.iter_mut() {
+            sp.width_pct = 100.0;
+        }
+    }
+    Some(out)
+}
+
 /// A linear fountain placed by its nodes as the fill records can hold
 /// it (#5125): its angle and an edge pad for a run shorter than the
 /// object's box along that angle (`page_box`), the nodes dropped. The
@@ -6713,6 +6752,15 @@ impl<'a> Writer<'a> {
     }
 
     fn object(&mut self, s: &Shape, centre: Point, depth: usize) -> Placed {
+        // One letter width for the whole text goes out as the object's.
+        let widened;
+        let s = match letter_width_on_object(s) {
+            Some(w) => {
+                widened = w;
+                &widened
+            }
+            None => s,
+        };
         // Dashed characters' outlines go out as the object's (#5138).
         let dashed;
         let s = match dashed_outline_on_object(s) {

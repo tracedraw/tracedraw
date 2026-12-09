@@ -1081,12 +1081,20 @@ fn paint_value(
                 | tracedraw_core::FountainKind::Conical
                 | tracedraw_core::FountainKind::Square => {
                     // SVG has no conical/square gradients; they become linear.
+                    // The line as it is drawn on screen: through the
+                    // centre at the fill's angle, as long as the box is
+                    // across that way. It was stretched with the box (its
+                    // ends half a width and half a height from the centre),
+                    // so on a box that is not square the angle came out
+                    // another one.
                     let a = f.angle.to_radians();
+                    let c = bounds.center();
+                    let half = (bounds.width() * a.cos().abs() + bounds.height() * a.sin().abs()) / 2.0;
                     let (x1, y1, x2, y2) = (
-                        bounds.x0 + bounds.width() * (0.5 - a.cos() / 2.0),
-                        bounds.y0 + bounds.height() * (0.5 + a.sin() / 2.0),
-                        bounds.x0 + bounds.width() * (0.5 + a.cos() / 2.0),
-                        bounds.y0 + bounds.height() * (0.5 - a.sin() / 2.0),
+                        c.x - half * a.cos(),
+                        c.y + half * a.sin(),
+                        c.x + half * a.cos(),
+                        c.y - half * a.sin(),
                     );
                     let _ = writeln!(defs, "    <linearGradient id=\"{id}\" gradientUnits=\"userSpaceOnUse\" x1=\"{x1}\" y1=\"{y1}\" x2=\"{x2}\" y2=\"{y2}\">\n{stop_xml}    </linearGradient>");
                 }

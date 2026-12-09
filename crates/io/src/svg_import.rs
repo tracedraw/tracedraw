@@ -862,14 +862,25 @@ fn convert_paint(paint: &usvg::Paint, opacity: f64, bounds: Rect, to_page: Affin
             let a = t * Point::new(g.x1() as f64, g.y1() as f64);
             let b = t * Point::new(g.x2() as f64, g.y2() as f64);
             let angle = (b - a).atan2().to_degrees();
-            Fill::Fountain(Fountain {
-                kind: FountainKind::Linear,
-                stops,
-                angle,
-                offset: Point::ZERO,
-                edge_pad: 0.0,
-                ..Default::default()
-            })
+            // Where the gradient's line lies, not only its angle: a line
+            // across part of the object came in spread over all of it.
+            let (p1, p2) = (
+                Point::new(g.x1() as f64, g.y1() as f64),
+                Point::new(g.x2() as f64, g.y2() as f64),
+            );
+            let across = t * (p1 + tracedraw_core::geometry::Vec2::new(-(p2.y - p1.y), p2.x - p1.x));
+            crate::place_fountain(
+                Fill::Fountain(Fountain {
+                    kind: FountainKind::Linear,
+                    stops,
+                    angle,
+                    offset: Point::ZERO,
+                    edge_pad: 0.0,
+                    ..Default::default()
+                }),
+                Some([a, b, across]),
+                bounds,
+            )
         }
         usvg::Paint::RadialGradient(g) => {
             let stops = convert_stops(g.stops());
@@ -884,14 +895,29 @@ fn convert_paint(paint: &usvg::Paint, opacity: f64, bounds: Rect, to_page: Affin
             } else {
                 Point::ZERO
             };
-            Fill::Fountain(Fountain {
-                kind: FountainKind::Radial,
-                stops,
-                angle: 0.0,
-                offset: off,
-                edge_pad: 0.0,
-                ..Default::default()
-            })
+            // The circle where it lies, with its size (only its centre
+            // was kept, the circle then as big as the object).
+            let r = g.r().get() as f64;
+            let centre = Point::new(g.cx() as f64, g.cy() as f64);
+            let frame = (r > 0.0).then(|| {
+                [
+                    c,
+                    t * (centre + tracedraw_core::geometry::Vec2::new(r, 0.0)),
+                    t * (centre + tracedraw_core::geometry::Vec2::new(0.0, r)),
+                ]
+            });
+            crate::place_fountain(
+                Fill::Fountain(Fountain {
+                    kind: FountainKind::Radial,
+                    stops,
+                    angle: 0.0,
+                    offset: off,
+                    edge_pad: 0.0,
+                    ..Default::default()
+                }),
+                frame,
+                bounds,
+            )
         }
         usvg::Paint::Pattern(_) => Fill::Solid(Color::rgb8(128, 128, 128)),
     }

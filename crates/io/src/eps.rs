@@ -39,6 +39,24 @@ fn color_op(c: Color) -> String {
     }
 }
 
+/// The colour `c` shows on white paper when `opacity` of it is laid
+/// there, in its own model where that has a white.
+fn on_white(c: Color, opacity: f32) -> Color {
+    let o = opacity.clamp(0.0, 1.0);
+    match c {
+        Color::Cmyk { c, m, y, k } => Color::Cmyk {
+            c: c * o,
+            m: m * o,
+            y: y * o,
+            k: k * o,
+        },
+        Color::Gray { v } => Color::Gray {
+            v: 1.0 - (1.0 - v) * o,
+        },
+        other => tracedraw_core::style::lerp_color(other, Color::WHITE, 1.0 - o),
+    }
+}
+
 /// A PostScript string literal: `(` text `)` with `\`, `(` and `)`
 /// escaped and anything outside printable ASCII as an octal escape.
 fn ps_string(text: &str) -> String {
@@ -325,6 +343,39 @@ impl Writer<'_> {
             f(m[4] * MM_PT),
             f(m[5] * MM_PT)
         );
+        // Clear parts: a masked picture (each sample led by its mask
+        // sample, 0 where it is painted), so what lies under them shows.
+        // Painted white, a cut-out picture hid what it stood on.
+        if pm.pixels().iter().any(|p| p.alpha() < 128) {
+            let _ = writeln!(self.out, "/DeviceRGB setcolorspace");
+            let _ = writeln!(
+                self.out,
+                "<< /ImageType 3 /InterleaveType 1 /DataDict << /ImageType 1 /Width {w} /Height {h} /BitsPerComponent 8 /Decode [0 1 0 1 0 1] /ImageMatrix [{w} 0 0 -{h} 0 {h}] /DataSource currentfile /ASCIIHexDecode filter >> /MaskDict << /ImageType 1 /Width {w} /Height {h} /BitsPerComponent 8 /Decode [0 1] /ImageMatrix [{w} 0 0 -{h} 0 {h}] >> >> image"
+            );
+            let mut line = String::new();
+            for p in pm.pixels() {
+                let d = p.demultiply();
+                let a = d.alpha() as u32;
+                if a < 128 {
+                    line.push_str("ffffffff");
+                } else {
+                    let over = |v: u8| (v as u32 * a + 255 * (255 - a)) / 255;
+                    let _ = write!(
+                        line,
+                        "00{:02x}{:02x}{:02x}",
+                        over(d.red()),
+                        over(d.green()),
+                        over(d.blue())
+                    );
+                }
+                if line.len() >= 72 {
+                    let _ = writeln!(self.out, "{line}");
+                    line.clear();
+                }
+            }
+            let _ = writeln!(self.out, "{line}>");
+            return;
+        }
         let _ = writeln!(self.out, "{w} {h} 8 [{w} 0 0 -{h} 0 {h}]");
         let _ = writeln!(
             self.out,
@@ -354,8 +405,35 @@ impl Writer<'_> {
         if let Some(pic) = shape.drawn_as() {
             return self.shape(&pic, parent);
         }
-        if !shape.visible {
+        // The format has no transparency: an object that is all clear is
+        // left out (it was painted solid, over what it should only lie
+        // on), and a partly clear one goes out in the colour it shows on
+        // white.
+        if !shape.visible || shape.opacity <= 0.0 {
             return;
+        }
+        if shape.opacity < 1.0
+            && !matches!(
+                shape.kind,
+                ShapeKind::Group { .. } | ShapeKind::ClipFrame { .. } | ShapeKind::Bitmap { .. }
+            )
+        {
+            let mut shown = shape.clone();
+            let o = shape.opacity as f32;
+            shown.opacity = 1.0;
+            match &mut shown.fill {
+                Fill::Solid(c) => *c = on_white(*c, o),
+                Fill::Fountain(f) => {
+                    for st in f.stops.iter_mut() {
+                        st.color = on_white(st.color, o);
+                    }
+                }
+                _ => {}
+            }
+            if let Some(st) = shown.stroke.as_mut() {
+                st.color = on_white(st.color, o);
+            }
+            return self.shape(&shown, parent);
         }
         if !shape.effects.is_empty() {
             let ev = tracedraw_core::live::evaluate(shape);
@@ -462,7 +540,7 @@ impl Writer<'_> {
                 self.path_ops(&path);
                 let _ = writeln!(self.out, "{}", if even_odd { "eofill" } else { "fill" });
             }
-            Fill::Fountain(ft) => {
+            Fill::Fountain(ft) => 'drawn: {
                 // Repeats, mirror and inversion worked into the stops; a
                 // shaped gradient as the closest square one.
                 let ft = &ft.to_plain(256);
@@ -514,6 +592,37 @@ impl Writer<'_> {
                     }
                     format!("<< /FunctionType 3 /Domain [0 1] /Functions [{}] /Bounds [{}] /Encode [{}] >>", funcs.trim_end(), bounds_s.trim_end(), enc.trim_end())
                 };
+                // Nodes placed freely (Interactive Fill): a unit shading
+                // drawn through the fill's own frame, as the PDF export
+                // writes it. The fill went out by its angle alone, over
+                // the whole object.
+                if let Some(frame) = ft.frame(bounds) {
+                    let m = frame.as_coeffs();
+                    let coords = if ft.kind == FountainKind::Radial {
+                        "0 0 0 0 0 1"
+                    } else {
+                        "0 0 1 0"
+                    };
+                    let _ = writeln!(self.out, "gsave");
+                    self.path_ops(&path);
+                    let _ = writeln!(
+                        self.out,
+                        "{} [{} {} {} {} {} {}] concat << /ShadingType {} /ColorSpace /DeviceRGB /Coords [{coords}] /Function {func} /Extend [true true] >> shfill grestore",
+                        if even_odd {
+                            "eoclip newpath"
+                        } else {
+                            "clip newpath"
+                        },
+                        f(m[0] * MM_PT),
+                        f(m[1] * MM_PT),
+                        f(m[2] * MM_PT),
+                        f(m[3] * MM_PT),
+                        f(m[4] * MM_PT),
+                        f(m[5] * MM_PT),
+                        if ft.kind == FountainKind::Radial { 3 } else { 2 },
+                    );
+                    break 'drawn;
+                }
                 let c = bounds.center();
                 let shading = match ft.kind {
                     FountainKind::Radial => {
@@ -950,11 +1059,17 @@ mod tests {
         doc.layer_mut(layer).unwrap().shapes.push(s);
         let eps = page_to_eps(&doc, 0);
         assert!(eps.contains("eoclip newpath"));
-        assert!(eps.contains("false 3 colorimage"));
+        // The tiles leave gaps: a masked picture, clear between them.
+        assert!(eps.contains("/ImageType 3 /InterleaveType 1"), "{eps}");
         // 20 mm at 150 dpi is 119 px (ceil of 118.1).
-        assert!(eps.contains("119 119 8 [119 0 0 -119 0 119]"), "{eps}");
-        // Red pixels from the tile appear in the hex data.
-        assert!(eps.contains("ff0000ff0000"));
+        assert!(
+            eps.contains("/Width 119 /Height 119 /BitsPerComponent 8 /Decode [0 1 0 1 0 1] /ImageMatrix [119 0 0 -119 0 119]"),
+            "{eps}"
+        );
+        // Red pixels from the tile (each after its mask sample of 0) and
+        // clear ones appear in the hex data.
+        assert!(eps.contains("00ff000000ff0000"));
+        assert!(eps.contains("ffffffffffffffff"));
     }
 }
 

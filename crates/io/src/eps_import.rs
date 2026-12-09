@@ -899,6 +899,9 @@ struct GState {
     color: Color,
     /// Pattern fill set with `setpattern`.
     pattern: Option<Fill>,
+    /// Where the shading of `pattern` lies on the page (see
+    /// `Interp::shading_frame`).
+    pattern_frame: Option<[Point; 3]>,
     line_width: f64,
     cap: LineCap,
     join: LineJoin,
@@ -929,6 +932,7 @@ impl Default for GState {
             ctm: Affine::IDENTITY,
             color: Color::BLACK,
             pattern: None,
+            pattern_frame: None,
             line_width: 1.0,
             cap: LineCap::Butt,
             join: LineJoin::Miter,
@@ -974,6 +978,13 @@ struct Interp<'a> {
     rand_state: u64,
     /// Device transform: PostScript points, y up (same as ours) to mm.
     base: Affine,
+    /// Where the shading [`Self::shading_fountain`] read last lies on the
+    /// page: the start and the end of its line (the centre and a point
+    /// of the circle of a radial one) and a point square to them.
+    shading_frame: Option<[Point; 3]>,
+    /// The pixels the mask of the masked picture being placed leaves
+    /// clear, row by row.
+    image_clear: Option<Vec<bool>>,
     bbox: Option<Rect>,
     /// Components of the current colour space (setcolor operands).
     color_space: usize,
@@ -1034,6 +1045,8 @@ impl<'a> Interp<'a> {
             resources: HashMap::new(),
             rand_state: 0x2545F4914F6CDD1D,
             base,
+            shading_frame: None,
+            image_clear: None,
             bbox,
             color_space: 1,
             color_space_obj: None,
@@ -1656,7 +1669,7 @@ impl<'a> Interp<'a> {
         });
         shape.fill = if fill {
             match &self.gs.pattern {
-                Some(p) => p.clone(),
+                Some(p) => crate::place_fountain(p.clone(), self.gs.pattern_frame, shape.bounds()),
                 None => Fill::Solid(self.gs.color),
             }
         } else {
@@ -1769,7 +1782,20 @@ impl<'a> Interp<'a> {
                 {
                     old.clone()
                 } else {
-                    ob.intersect(nb).to_path(0.01)
+                    // What the two areas share, not what their boxes do.
+                    let both = tracedraw_core::shaping::overlay(
+                        old,
+                        &path,
+                        tracedraw_core::shaping::Op::Intersect,
+                    );
+                    if both.elements().is_empty() && ob.intersect(nb).area() > 0.0 {
+                        ob.intersect(nb).to_path(0.01)
+                    } else if both.elements().is_empty() {
+                        // Nothing shared: nothing shows.
+                        Rect::new(nb.x0, nb.y0, nb.x0, nb.y0).to_path(0.01)
+                    } else {
+                        both
+                    }
                 }
             }
             None => path,
@@ -3226,6 +3252,7 @@ impl<'a> Interp<'a> {
                     v: v.clamp(0.0, 1.0) as f32,
                 };
                 self.gs.pattern = None;
+                self.gs.pattern_frame = None;
             }
             "setrgbcolor" => {
                 let b = need!(self.pop_num());
@@ -3237,6 +3264,7 @@ impl<'a> Interp<'a> {
                     b: b.clamp(0.0, 1.0) as f32,
                 };
                 self.gs.pattern = None;
+                self.gs.pattern_frame = None;
             }
             "sethsbcolor" => {
                 let b = need!(self.pop_num());
@@ -3248,6 +3276,7 @@ impl<'a> Interp<'a> {
                     b: b.clamp(0.0, 1.0) as f32,
                 };
                 self.gs.pattern = None;
+                self.gs.pattern_frame = None;
             }
             "setcmykcolor" => {
                 let k = need!(self.pop_num());
@@ -3261,6 +3290,7 @@ impl<'a> Interp<'a> {
                     k: k.clamp(0.0, 1.0) as f32,
                 };
                 self.gs.pattern = None;
+                self.gs.pattern_frame = None;
             }
             "setcolorspace" => {
                 let cs = need!(self.pop());
@@ -3353,6 +3383,7 @@ impl<'a> Interp<'a> {
                     _ => self.gs.color,
                 };
                 self.gs.pattern = None;
+                self.gs.pattern_frame = None;
             }
             "currentgray" => {
                 let [r, g, b] = self.gs.color.to_rgb_f32();
@@ -4006,8 +4037,10 @@ impl<'a> Interp<'a> {
         if ptype == 2 {
             let sh = d.borrow().map.get("Shading").cloned();
             if let Some(Obj::Dict(sh)) = sh {
+                self.shading_frame = None;
                 if let Some(f) = self.shading_fountain(&sh, self.base * m) {
                     self.gs.pattern = Some(Fill::Fountain(f));
+                    self.gs.pattern_frame = self.shading_frame.take();
                 }
             }
             return;
@@ -4060,9 +4093,11 @@ impl<'a> Interp<'a> {
     }
 
     fn shfill(&mut self, sh: &Dict) {
+        self.shading_frame = None;
         let Some(f) = self.shading_fountain(sh, self.gs.ctm) else {
             return;
         };
+        let frame = self.shading_frame.take();
         let area = match &self.gs.clip {
             Some(c) => c.clone(),
             None => {
@@ -4077,7 +4112,7 @@ impl<'a> Interp<'a> {
             path: area,
             closed: true,
         });
-        shape.fill = Fill::Fountain(f);
+        shape.fill = crate::place_fountain(Fill::Fountain(f), frame, shape.bounds());
         shape.stroke = None;
         self.shapes.push(shape);
     }
@@ -4117,12 +4152,31 @@ impl<'a> Interp<'a> {
         }
         let (kind, angle) = match (stype, coords.len()) {
             (2, 4) => {
-                let a = m * Point::new(coords[0], coords[1]);
-                let bpt = m * Point::new(coords[2], coords[3]);
+                let (p0, p1) = (
+                    Point::new(coords[0], coords[1]),
+                    Point::new(coords[2], coords[3]),
+                );
+                let a = m * p0;
+                let bpt = m * p1;
                 let d = bpt - a;
+                // The bands run square to the line in the shading's own
+                // space.
+                let across = p0 + Vec2::new(-(p1.y - p0.y), p1.x - p0.x);
+                self.shading_frame = Some([a, bpt, m * across]);
                 (FountainKind::Linear, d.y.atan2(d.x).to_degrees())
             }
-            (3, 6) => (FountainKind::Radial, 0.0),
+            (3, 6) => {
+                // The outer circle: its centre and its radius both ways.
+                let (c, r) = (Point::new(coords[3], coords[4]), coords[5]);
+                if r > 0.0 {
+                    self.shading_frame = Some([
+                        m * c,
+                        m * (c + Vec2::new(r, 0.0)),
+                        m * (c + Vec2::new(0.0, r)),
+                    ]);
+                }
+                (FountainKind::Radial, 0.0)
+            }
             _ => (FountainKind::Linear, 0.0),
         };
         Some(Fountain {
@@ -4439,6 +4493,26 @@ impl<'a> Interp<'a> {
         // Level 2 dictionary form.
         if let Some(Obj::Dict(d)) = self.stack.last().cloned() {
             self.pop();
+            // A masked picture (image type 3) whose samples each come
+            // after their mask sample: read as one picture, clear where
+            // the mask says so. Other layouts: the picture without its
+            // mask.
+            let masked = {
+                let b = d.borrow();
+                let int = |k: &str| b.map.get(k).and_then(|o| o.num()).map(|v| v as i64);
+                match (int("ImageType"), b.map.get("DataDict"), b.map.get("MaskDict")) {
+                    (Some(3), Some(Obj::Dict(data)), Some(Obj::Dict(mask))) => Some((
+                        data.clone(),
+                        mask.borrow().map.get("Decode").map(nums_of).unwrap_or_default(),
+                        int("InterleaveType").unwrap_or(0),
+                    )),
+                    _ => None,
+                }
+            };
+            let (d, mask) = match masked {
+                Some((data, decode, kind)) => (data, (kind == 1).then_some(decode)),
+                None => (d, None),
+            };
             let b = d.borrow();
             let w = b.map.get("Width").and_then(|o| o.num()).unwrap_or(0.0) as u32;
             let h = b.map.get("Height").and_then(|o| o.num()).unwrap_or(0.0) as u32;
@@ -4467,6 +4541,26 @@ impl<'a> Interp<'a> {
             };
             let is_mask = op == "imagemask";
             let Some(src) = src else { return };
+            if let (Some(mask_decode), false) = (&mask, multi || is_mask) {
+                if bpc != 8 || w > 20_000 || h > 20_000 {
+                    self.warn("masked image of this layout skipped");
+                    return;
+                }
+                let each = ncomp + 1;
+                let all = self.read_source(&src, w as usize * h as usize * each);
+                // Mask sample 0 paints (Decode [0 1]); 1 paints with [1 0].
+                let inverted = mask_decode.first().is_some_and(|v| *v == 1.0);
+                let mut data = Vec::with_capacity(all.len() / each * ncomp);
+                let mut clear = Vec::with_capacity(all.len() / each);
+                for px in all.chunks_exact(each) {
+                    clear.push((px[0] == 0) == inverted);
+                    data.extend_from_slice(&px[1..]);
+                }
+                self.image_clear = Some(clear);
+                self.place_image(w, h, bpc, ncomp, false, &decode, &data, m);
+                self.image_clear = None;
+                return;
+            }
             let bytes_needed = ((w as usize * ncomp * bpc as usize).div_ceil(8)) * h as usize;
             let data = if multi {
                 // One source per component, read row by row in turn.
@@ -4707,6 +4801,13 @@ impl<'a> Interp<'a> {
                     }
                 };
                 rgba.extend_from_slice(&[r, g, b, 255]);
+            }
+        }
+        if let Some(clear) = self.image_clear.take() {
+            for (px, c) in rgba.chunks_exact_mut(4).zip(clear) {
+                if c {
+                    px.copy_from_slice(&[0, 0, 0, 0]);
+                }
             }
         }
         let png = crate::svg::encode_png(w, h, &rgba);

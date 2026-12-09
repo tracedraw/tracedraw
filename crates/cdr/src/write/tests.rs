@@ -11532,3 +11532,44 @@ fn dashed_outline_is_in_the_style_string() {
     assert!(crate::text::dash_dot_spec("2,0,0").is_empty());
     assert!(crate::text::dash_dot_spec("x").is_empty());
 }
+
+/// One letter width for the whole text (#2190) goes out as the object's
+/// stretch: the records hold no letter width, so the text came back as
+/// wide as its font draws it and ended somewhere else.
+#[test]
+fn one_letter_width_for_a_text_goes_out_as_its_stretch() {
+    let mut doc = doc_with(Vec::new());
+    let mut ids = doc.ids().clone();
+    let mut narrow = TextSpan::new("Narrow letters", "Arial", 20.0);
+    narrow.width_pct = 80.0;
+    let mut t = text_shape(&mut ids, vec![narrow], TextAlign::Left);
+    t.transform = Affine::translate((30.0, 40.0));
+    let origin = match &t.kind {
+        ShapeKind::Text { origin, .. } => *origin,
+        _ => unreachable!(),
+    };
+    let at = t.transform * origin;
+    doc.pages[0].layers[0].shapes = vec![t];
+    doc.set_ids(ids);
+    for v in versions() {
+        let (back, rep) =
+            crate::open_bytes(&document_to_cdr_version(&doc, v), "back").expect("reads back");
+        let s = &back.pages[0].layers[0].shapes[0];
+        let ShapeKind::Text { spans, origin, .. } = &s.kind else {
+            panic!("{v}: {:?} {:?}", s.kind, rep.warnings);
+        };
+        let [a, b, c, d, _, _] = s.transform.as_coeffs();
+        let wide = a.hypot(b) * spans[0].width_pct / 100.0;
+        assert!((wide - 0.8).abs() < 1e-3, "{v}: {wide} {:?}", s.transform);
+        assert!((c.hypot(d) - 1.0).abs() < 1e-3, "{v}: {:?}", s.transform);
+        let back_at = s.transform * *origin;
+        assert!((back_at - at).hypot() < 0.01, "{v}: {back_at:?} {at:?}");
+    }
+    // Two widths in one text: left as it is.
+    let mut a = TextSpan::new("a", "Arial", 20.0);
+    a.width_pct = 80.0;
+    let b = TextSpan::new("b", "Arial", 20.0);
+    let mut ids = doc.ids().clone();
+    let two = text_shape(&mut ids, vec![a, b], TextAlign::Left);
+    assert!(super::letter_width_on_object(&two).is_none());
+}

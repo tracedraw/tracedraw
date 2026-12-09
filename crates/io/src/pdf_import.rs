@@ -191,6 +191,7 @@ pub fn parse_with_options(
             actual: None,
             second_strike: false,
             last_shown: None,
+            shading_frame: None,
             type3_depth: 0,
             inks: std::mem::take(&mut out.inks),
             max_pixels: options.max_picture_pixels.max(1),
@@ -548,6 +549,9 @@ struct GState {
     fill: Option<Color>,
     stroke: Option<Color>,
     fill_pattern: Option<Fill>,
+    /// Where the shading of `fill_pattern` lies on the page (see
+    /// `Importer::shading_frame`).
+    fill_frame: Option<[Point; 3]>,
     fill_cs: ColorSpace,
     stroke_cs: ColorSpace,
     line_width: f64,
@@ -581,6 +585,7 @@ impl Default for GState {
             fill: Some(Color::BLACK),
             stroke: Some(Color::BLACK),
             fill_pattern: None,
+            fill_frame: None,
             fill_cs: ColorSpace::Gray,
             stroke_cs: ColorSpace::Gray,
             line_width: 1.0,
@@ -1045,6 +1050,12 @@ struct Importer<'a> {
     /// shown, its text and its size on the page: a Type 3 string that
     /// repeats it there is its outline (#5685).
     last_shown: Option<(Point, String, f64)>,
+    /// Where the shading [`Self::shading_fill`] read last lies on the
+    /// page: the start and the end of its line (the centre and a point of
+    /// the circle of a radial one), and a point square to them, as far
+    /// from the start as the end is. [`place_fountain`] sets the fountain's
+    /// nodes from it once the object it fills is known.
+    shading_frame: Option<[Point; 3]>,
     /// Type 3 glyph procedures being run, one inside another.
     type3_depth: usize,
     /// The spot inks met so far (all pages).
@@ -2233,9 +2244,11 @@ impl<'a> Importer<'a> {
                     let vals: Vec<f64> = operands.iter().filter_map(Self::num).collect();
                     if *cs == ColorSpace::Pattern {
                         if let Some(name) = operands.last().and_then(|o| o.as_name().ok()) {
+                            self.shading_frame = None;
                             let pat = self.pattern_fill(resources, name, gs, depth);
                             if is_fill {
                                 gs.fill_pattern = pat.clone();
+                                gs.fill_frame = self.shading_frame.take();
                                 gs.fill = match pat {
                                     Some(Fill::Solid(c)) => Some(c),
                                     Some(_) => Some(Color::Gray { v: 0.5 }),
@@ -2921,7 +2934,7 @@ impl<'a> Importer<'a> {
         });
         shape.fill = if fill {
             match (&gs.fill_pattern, gs.fill) {
-                (Some(p), _) => p.clone(),
+                (Some(p), _) => crate::place_fountain(p.clone(), gs.fill_frame, b),
                 (None, Some(c)) => Fill::Solid(c),
                 (None, None) => Fill::None,
             }
@@ -3671,9 +3684,11 @@ impl<'a> Importer<'a> {
                 gs.ctm * Rect::new(-10_000.0, -10_000.0, 20_000.0, 20_000.0).to_path(0.01)
             }
         };
+        self.shading_frame = None;
         let Some(f) = self.shading_fill(&sh, gs.ctm) else {
             return;
         };
+        let frame = self.shading_frame.take();
         // Painted through text drawn as a clip: the letters filled with
         // the shading, as text that stays text, instead of a box as big
         // as the clip around them (or as the page's surroundings without
@@ -3700,7 +3715,7 @@ impl<'a> Importer<'a> {
             path: area,
             closed: true,
         });
-        shape.fill = Fill::Fountain(f);
+        shape.fill = crate::place_fountain(Fill::Fountain(f), frame, shape.bounds());
         shape.stroke = None;
         shape.opacity = gs.fill_alpha;
         masked(&mut shape, &gs.soft_mask);
@@ -3739,12 +3754,31 @@ impl<'a> Importer<'a> {
             .unwrap_or_default();
         let (kind, angle) = match (stype, coords.len()) {
             (2, 4) => {
-                let a = m * Point::new(coords[0], coords[1]);
-                let b = m * Point::new(coords[2], coords[3]);
+                let (p0, p1) = (
+                    Point::new(coords[0], coords[1]),
+                    Point::new(coords[2], coords[3]),
+                );
+                let a = m * p0;
+                let b = m * p1;
                 let d = b - a;
+                // The bands run square to the line in the shading's own
+                // space.
+                let across = p0 + Vec2::new(-(p1.y - p0.y), p1.x - p0.x);
+                self.shading_frame = Some([a, b, m * across]);
                 (FountainKind::Linear, d.y.atan2(d.x).to_degrees())
             }
-            (3, 6) => (FountainKind::Radial, 0.0),
+            (3, 6) => {
+                // The outer circle: its centre and its radius both ways.
+                let (c, r) = (Point::new(coords[3], coords[4]), coords[5]);
+                if r > 0.0 {
+                    self.shading_frame = Some([
+                        m * c,
+                        m * (c + Vec2::new(r, 0.0)),
+                        m * (c + Vec2::new(0.0, r)),
+                    ]);
+                }
+                (FountainKind::Radial, 0.0)
+            }
             (4..=7, _) => {
                 self.warn("mesh shading approximated by a linear fountain");
                 (FountainKind::Linear, 0.0)

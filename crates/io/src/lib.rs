@@ -43,6 +43,67 @@ pub enum Error {
 
 pub type Result<T> = std::result::Result<T, Error>;
 
+/// `fill`, a fountain read from a file's gradient that lies at `frame` on
+/// the page (the start and the end of its line, or the centre and a point
+/// of the circle of a radial one, and a point square to them as far from
+/// the start as the end is), placed there on an object whose box is `b`:
+/// its nodes are set from the frame. Only the angle of the line was
+/// kept, so a shading that did not run from side to side of its object (a
+/// line across part of it, or one shared by the letters of a word) came in
+/// spread over each object's own box, with other colours showing. A
+/// shading that does run from side to side stays one placed by its angle.
+pub(crate) fn place_fountain(
+    fill: tracedraw_core::Fill,
+    frame: Option<[tracedraw_core::geometry::Point; 3]>,
+    b: tracedraw_core::geometry::Rect,
+) -> tracedraw_core::Fill {
+    use tracedraw_core::geometry::Point;
+    use tracedraw_core::{Fill, Fountain};
+    let (Fill::Fountain(mut f), Some([start, end, skew])) = (fill.clone(), frame) else {
+        return fill;
+    };
+    if !(b.width() > 1e-9 && b.height() > 1e-9)
+        || ![start, end, skew]
+            .iter()
+            .all(|p| p.x.is_finite() && p.y.is_finite())
+        || (end - start).hypot() < 1e-9
+        || (skew - start).hypot() < 1e-9
+    {
+        return fill;
+    }
+    // The third node on the side the fill's own nodes have it (the
+    // colours are the same on either side; the page is flipped from the
+    // file's space).
+    let side = |s: Point, e: Point, k: Point| (e - s).cross(k - s) >= 0.0;
+    let own = {
+        let d = f.default_handles(b);
+        let page = |p: Point| Fountain::rel_to_page(b, p);
+        side(page(d.start), page(d.end), page(d.skew))
+    };
+    let skew = if side(start, end, skew) == own {
+        skew
+    } else {
+        start - (skew - start)
+    };
+    let rel = |p: Point| Fountain::page_to_rel(b, p);
+    let placed = tracedraw_core::style::FountainHandles {
+        start: rel(start),
+        end: rel(end),
+        skew: rel(skew),
+    };
+    f.set_handles(b, placed);
+    // As its angle alone would place it: no nodes to keep. A linear
+    // fill's colours depend only on where its line starts and ends.
+    let mut plain = f.clone();
+    plain.handles = None;
+    let d = plain.default_handles(b);
+    let near = |p: Point, q: Point| (p - q).hypot() <= 1e-6;
+    if near(d.start, placed.start) && near(d.end, placed.end) && near(d.skew, placed.skew) {
+        f.handles = None;
+    }
+    Fill::Fountain(f)
+}
+
 /// Whether the nonzero fill rule can fill `path` differently from
 /// even-odd: when it has more than one subpath, or one subpath that
 /// crosses itself (a glyph drawn as one outline looping over itself, such
