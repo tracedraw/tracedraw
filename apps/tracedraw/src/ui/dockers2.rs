@@ -1662,12 +1662,7 @@ fn current_effect<F: Fn(&Effect) -> bool>(app: &App, f: F) -> Option<Effect> {
 }
 
 fn lens(app: &mut App, ui: &mut Ui) {
-    if let Some(Effect::Lens(l)) = current_effect(app, |e| matches!(e, Effect::Lens(_))) {
-        if app.lens_synced_to != app.selection.first().copied() {
-            app.lens = crate::lens::LensSettings::from_lens(&l);
-            app.lens_synced_to = app.selection.first().copied();
-        }
-    }
+    app.sync_lens_panel();
     let keys = crate::lens::LENS_KEYS;
     crate::ui::keynav::ComboBox::from_id_salt("lens_kind")
         .selected_text(tr(keys[app.lens.kind]))
@@ -1675,6 +1670,9 @@ fn lens(app: &mut App, ui: &mut Ui) {
             for (i, k) in keys.iter().enumerate() {
                 if ui.selectable_label(app.lens.kind == i, tr(k)).clicked() {
                     app.lens.kind = i;
+                    // Transparency starts with the object's own colour
+                    // (#5654).
+                    app.lens_takes_fill();
                     // Tinted grayscale starts black: plain grays (#2800).
                     if i == 9 && app.lens.color == tracedraw_core::Color::WHITE {
                         app.lens.color = tracedraw_core::Color::BLACK;
