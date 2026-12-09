@@ -11,6 +11,11 @@ full, row-by-row status.
 - Join Curves: joining thousands of open curves with a gap tolerance takes a moment instead of minutes; the pairs of ends within the gap are found once, not searched again after every joint (#5647).
 - Join Curves: a closed curve selected along with the open ones is left as the object it is; it became part of the joined curve, or the curve that took the others in (#5648).
 - Close Curve: on open curves combined into one object, every open curve closes (with nodes chosen, the curves those nodes are on); only the first one closed, and the button was off when one of the curves was closed already (#5649).
+- SVG import: pictures stored as JPEG, GIF or WebP come in; only PNG pictures did, so a drawing with photographs opened without them. A picture whose transparency is kept as a mask picture over it comes in with its see-through parts (#5651).
+- Lens: Transparency starts with the colour of the selected object's fill, so the object turns see-through in its own colour; the colour stayed white whatever the fill (#5654).
+- Smooth tool: the Rate is how far one stroke may take the curve (0.05 mm at 1 %, 1.5 mm at 100 %); a low rate only tidies the nodes. The curve was flattened a little more with every move of the pointer whatever the rate (#5657).
+- Smudge: with the nib over an end of an open curve, the curve beside the nib stays where it is; it shifted with every move. A small nib fits the curve it moves more closely (#5658).
+- Smudge: a stroke leaves a handful of nodes; it left a pair for every move of the pointer along the sides of what it drew out (#5660).
 - Number boxes: turning the wheel to scroll a docker, a dialog or a bar no longer changes the number box that comes under the pointer on the way; the wheel changes a box only when the turn starts over it (after a rest, a move of the pointer or a click) (#5604, #5605).
 - Text and number boxes on the bars: a right click opens the box's own menu, which now starts with Undo, then Cut, Copy, Paste, Select All and Delete; the bar's menu opened over it instead (#5611).
 - Text tool: the caret blinks while it rests and shows at once when it moves, in artistic and paragraph text and in table cells (#5616).
