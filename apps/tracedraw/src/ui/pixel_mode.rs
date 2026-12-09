@@ -170,14 +170,45 @@ pub fn shows_bar(bar: Bar) -> bool {
     )
 }
 
-/// The image panels shown the first time.
+/// The image panels shown the first time: the Navigator, Color, Info
+/// and the tool panels above, Layers, Channels and History below.
 pub fn default_dockers() -> crate::settings::DockerSetup {
     let key = |t: DockerTab| t.key().to_string();
+    let lower = [DockerTab::PixelLayers, DockerTab::PixelChannels, DockerTab::PixelHistory];
     crate::settings::DockerSetup {
         open: DockerTab::PIXEL.iter().map(|t| key(*t)).collect(),
-        front: key(DockerTab::PixelLayers),
+        front: key(DockerTab::PixelNavigator),
+        stacks: vec![crate::settings::StackSetup {
+            column: "right".into(),
+            tab: key(DockerTab::PixelLayers),
+            split: 0.42,
+            group: lower.iter().map(|t| key(*t)).collect(),
+        }],
         ..Default::default()
     }
+}
+
+/// The image panels as they were before the Navigator, Color, Info,
+/// Channels and History panels came: the old panels all in one column.
+fn old_default(setup: &crate::settings::DockerSetup) -> bool {
+    use DockerTab as D;
+    let old = [
+        D::PixelHints,
+        D::PixelLayers,
+        D::PixelEffects,
+        D::PixelSelection,
+        D::PixelRetouch,
+        D::PixelDistort,
+        D::PixelImage,
+        D::PixelHistogram,
+    ];
+    setup.left.is_empty()
+        && setup.inner.is_empty()
+        && setup.left_inner.is_empty()
+        && setup.stacks.is_empty()
+        && setup.floating.is_empty()
+        && setup.open.len() == old.len()
+        && old.iter().all(|t| setup.open.iter().any(|k| k == t.key()))
 }
 
 /// Into the image editing mode: the drawing's panels are kept and the
@@ -199,16 +230,45 @@ pub fn enter(app: &mut App) {
         }
         app.settings.pixel_hints_added = true;
     }
+    // The Navigator, Color, Info, Channels and History panels: the old
+    // panels left as they first were take the new arrangement; panels
+    // arranged by the user get the new ones as tabs.
+    if !app.settings.pixel_panels_added {
+        if old_default(&setup) {
+            setup = default_dockers();
+        } else {
+            for t in [
+                DockerTab::PixelNavigator,
+                DockerTab::PixelColor,
+                DockerTab::PixelInfo,
+                DockerTab::PixelChannels,
+                DockerTab::PixelHistory,
+            ] {
+                let key = t.key().to_string();
+                let lists = [&setup.open, &setup.left, &setup.inner, &setup.left_inner];
+                if !lists.iter().any(|l| l.contains(&key)) {
+                    setup.open.push(key);
+                }
+            }
+        }
+        app.settings.pixel_panels_added = true;
+    }
     app.set_docker_setup(&setup);
     app.show_dockers = !app.open_dockers.is_empty();
+    let prefs = app.settings.pixel_view.clone();
     if let Some(pe) = app.pixel_edit.as_mut() {
         pe.main_dockers = Some(main);
+        pe.opts.color2 = prefs.color2;
+        pe.panels.prefs = prefs;
     }
 }
 
 /// Out of it: the image panels are remembered and the drawing's put
 /// back.
 pub fn leave(app: &mut App, pe: &crate::pixel_edit_app::PixelEdit) {
+    let mut prefs = pe.panels.prefs.clone();
+    prefs.color2 = pe.opts.color2;
+    app.settings.pixel_view = prefs;
     if let Some((main, shown)) = &pe.main_dockers {
         app.settings.pixel_dockers = Some(app.docker_setup());
         app.set_docker_setup(main);
@@ -375,6 +435,35 @@ fn view_menu(app: &mut App, ui: &mut Ui) {
     cmd(app, ui, PixelCmd::ZoomOut);
     cmd(app, ui, PixelCmd::ZoomFit);
     cmd(app, ui, PixelCmd::Zoom100);
+    sep(ui);
+    let Some(pe) = app.pixel_edit.as_mut() else {
+        return;
+    };
+    let v = &mut pe.panels.prefs;
+    if check(ui, "menu.view.rulers", "", v.rulers) {
+        v.rulers = !v.rulers;
+    }
+    if check(ui, "menu.view.grid", "", v.grid) {
+        v.grid = !v.grid;
+    }
+    if check(ui, "menu.view.pixel_grid", "", v.pixel_grid) {
+        v.pixel_grid = !v.pixel_grid;
+    }
+    if check(ui, "menu.view.guidelines", "", v.guides) {
+        v.guides = !v.guides;
+    }
+    sub(ui, "menu.view.snap_to", |ui| {
+        if check(ui, "menu.view.snap_guidelines", "", v.snap_guides) {
+            v.snap_guides = !v.snap_guides;
+        }
+    });
+    ui.horizontal(|ui| {
+        ui.label(tr("pixel.grid_step"));
+        ui.add(egui::DragValue::new(&mut v.grid_step).range(2..=2000).suffix(" px"));
+    });
+    if !pe.panels.guides.is_empty() && item(ui, "pixel.guides.clear", "", true) {
+        pe.panels.guides.clear();
+    }
 }
 
 /// The image Effects menu (the adjustments have their own).
@@ -664,6 +753,9 @@ pub fn toolbox(app: &mut App, ui: &mut Ui, dock: Dock) {
                 }
             }
         }
+        // The paint and second colours at the end.
+        ui.add_space(4.0);
+        crate::pixel_panels::swatches(app, ui, side);
     };
     match dock {
         Dock::Top | Dock::Bottom => {
@@ -1026,7 +1118,12 @@ pub fn canvas(app: &mut App, ui: &mut Ui, full: Rect) {
     // Scrollbars along the right and the bottom, the zoom to fit in the
     // corner between them.
     let sb = crate::ui::window_bars::BAR;
-    let area = Rect::from_min_max(full.min, full.max - Vec2::splat(sb));
+    let mut area = Rect::from_min_max(full.min, full.max - Vec2::splat(sb));
+    // The rulers along the top and the left, when shown.
+    let ruled = area;
+    if app.pixel_edit.as_ref().is_some_and(|pe| pe.panels.prefs.rulers) {
+        area.min += Vec2::splat(crate::pixel_panels::ruler_size());
+    }
     scrollbars(app, ui, full, area);
     let resp = ui.allocate_rect(area, Sense::click_and_drag());
     let painter = ui.painter_at(area);
@@ -1072,7 +1169,11 @@ pub fn canvas(app: &mut App, ui: &mut Ui, full: Rect) {
     let pointer = ui.input(|i| i.pointer.latest_pos());
     let ws = pe.ws;
     pe.pointer_px = resp.hover_pos().map(|p| ws.to_px(area, p));
-    if panning {
+    // A guide dragged on the picture takes the pointer from the tools.
+    let guide = !panning && crate::pixel_panels::guide_input(pe, &resp, area);
+    if guide {
+        // The guide follows the pointer (pixel_panels::guide_input).
+    } else if panning {
         pe.ws.pan(resp.drag_delta());
     } else if pe.tool == PixelTool::Zoom {
         ui.ctx().set_cursor_icon(egui::CursorIcon::ZoomIn);
@@ -1086,7 +1187,7 @@ pub fn canvas(app: &mut App, ui: &mut Ui, full: Rect) {
     } else if !space && !pan_tool && !resp.dragged_by(egui::PointerButton::Middle) {
         let active = resp.dragged() || resp.drag_stopped() || resp.clicked();
         let px = if active || resp.hovered() {
-            pointer.map(|p| ws.to_px(area, p))
+            pointer.map(|p| crate::pixel_panels::snap(pe, ws.to_px(area, p)))
         } else {
             None
         };
@@ -1119,6 +1220,7 @@ pub fn canvas(app: &mut App, ui: &mut Ui, full: Rect) {
     );
     let map = |x: f32, y: f32| ws.to_screen(area, x, y);
     crate::pixel_edit_app::draw_mapped(pe, &painter, &map, pe.pointer_px);
+    crate::pixel_panels::overlays(app, ui, ruled, area);
 }
 
 /// The part of `[a0, a1]` (screen points along one side) the
@@ -1302,6 +1404,11 @@ pub fn docker_body(app: &mut App, ui: &mut Ui, tab: DockerTab) {
         DockerTab::PixelImage => b::picture_section(ui, pe),
         DockerTab::PixelHistogram => b::histogram_section(ui, pe),
         DockerTab::PixelHints => hints(ui, pe),
+        DockerTab::PixelNavigator => crate::pixel_panels::navigator_panel(ui, pe),
+        DockerTab::PixelHistory => crate::pixel_panels::history_panel(ui, pe),
+        DockerTab::PixelChannels => crate::pixel_panels::channels_panel(ui, pe),
+        DockerTab::PixelColor => crate::pixel_panels::color_panel(ui, pe),
+        DockerTab::PixelInfo => crate::pixel_panels::info_panel(ui, pe),
         _ => {}
     }
 }
@@ -1362,6 +1469,44 @@ fn dim_text(s: String) -> egui::RichText {
 pub fn docker_icon(tab: DockerTab) -> Option<crate::ui::dockers::TabIcon> {
     Some(match tab {
         DockerTab::PixelHints => return crate::ui::dockers::tab_icon(DockerTab::Hints),
+        DockerTab::PixelNavigator => |p, r| {
+            let s = Stroke::new(1.2, Tokens::icon());
+            let o = r.shrink(r.width() * 0.15);
+            p.rect_stroke(o, 1.0, s, egui::StrokeKind::Inside);
+            let i = Rect::from_center_size(o.center() + Vec2::new(o.width() * 0.1, 0.0), o.size() * 0.45);
+            p.rect_stroke(i, 0.0, Stroke::new(1.6, Tokens::icon()), egui::StrokeKind::Inside);
+        },
+        DockerTab::PixelHistory => |p, r| {
+            let s = Stroke::new(1.2, Tokens::icon());
+            let c = r.center();
+            let rad = r.width() * 0.34;
+            p.circle_stroke(c, rad, s);
+            p.line_segment([c, c + Vec2::new(0.0, -rad * 0.7)], s);
+            p.line_segment([c, c + Vec2::new(rad * 0.55, rad * 0.2)], s);
+        },
+        DockerTab::PixelChannels => |p, r| {
+            let c = r.center();
+            let rad = r.width() * 0.2;
+            let d = r.width() * 0.13;
+            let s = |col| Stroke::new(1.2, col);
+            p.circle_stroke(c + Vec2::new(0.0, -d), rad, s(Tokens::icon()));
+            p.circle_stroke(c + Vec2::new(-d, d * 0.7), rad, s(Tokens::icon()));
+            p.circle_stroke(c + Vec2::new(d, d * 0.7), rad, s(Tokens::icon()));
+        },
+        DockerTab::PixelColor => |p, r| {
+            let s = Stroke::new(1.2, Tokens::icon());
+            let a = Rect::from_min_size(r.min + r.size() * 0.15, r.size() * 0.45);
+            let b = Rect::from_min_size(r.min + r.size() * 0.4, r.size() * 0.45);
+            p.rect_stroke(b, 0.0, s, egui::StrokeKind::Inside);
+            p.rect_filled(a, 0.0, Tokens::icon());
+        },
+        DockerTab::PixelInfo => |p, r| {
+            let s = Stroke::new(1.2, Tokens::icon());
+            let c = r.center();
+            p.circle_stroke(c, r.width() * 0.36, s);
+            p.line_segment([c + Vec2::new(0.0, -r.height() * 0.02), c + Vec2::new(0.0, r.height() * 0.2)], Stroke::new(1.6, Tokens::icon()));
+            p.circle_filled(c + Vec2::new(0.0, -r.height() * 0.16), 1.2, Tokens::icon());
+        },
         DockerTab::PixelLayers => |p, r| {
             let s = Stroke::new(1.2, Tokens::icon());
             for k in 0..3 {

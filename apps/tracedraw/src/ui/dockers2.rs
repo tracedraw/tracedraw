@@ -85,7 +85,12 @@ pub fn show(app: &mut App, ui: &mut Ui, tab: DockerTab) {
         | DockerTab::PixelEffects
         | DockerTab::PixelImage
         | DockerTab::PixelHistogram
-        | DockerTab::PixelHints => crate::ui::pixel_mode::docker_body(app, ui, tab),
+        | DockerTab::PixelHints
+        | DockerTab::PixelNavigator
+        | DockerTab::PixelHistory
+        | DockerTab::PixelChannels
+        | DockerTab::PixelColor
+        | DockerTab::PixelInfo => crate::ui::pixel_mode::docker_body(app, ui, tab),
         _ => {}
     }
 }

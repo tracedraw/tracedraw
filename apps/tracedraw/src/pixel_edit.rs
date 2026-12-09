@@ -304,13 +304,17 @@ pub struct BrushOpts {
     pub flow: f32,
     /// The paint colour (straight RGBA).
     pub color: [u8; 4],
+    /// The second colour, under the paint colour in the toolbox: the
+    /// gradient's far end when it does not fade to see-through.
+    pub color2: [u8; 4],
     /// Colour distance the wand and the fill take in, 0 to 255.
     pub tolerance: u8,
     /// The wand and the fill spread only to touching pixels.
     pub contiguous: bool,
     /// The sponge takes colour away instead of adding it.
     pub desaturate: bool,
-    /// The gradient goes from the colour to see-through (else to white).
+    /// The gradient goes from the colour to see-through (else to the
+    /// second colour).
     pub gradient_to_clear: bool,
     /// How the gradient spreads.
     pub gradient: crate::pixel_paint::GradientKind,
@@ -454,6 +458,7 @@ impl Default for BrushOpts {
             opacity: 1.0,
             flow: 0.6,
             color: [0, 0, 0, 255],
+            color2: [255, 255, 255, 255],
             tolerance: 32,
             contiguous: true,
             desaturate: false,
@@ -958,7 +963,7 @@ pub fn gradient(pi: &mut PixelImage, a: (f32, f32), b: (f32, f32), o: &BrushOpts
     let end = if o.gradient_to_clear {
         [o.color[0], o.color[1], o.color[2], 0]
     } else {
-        [255, 255, 255, 255]
+        o.color2
     };
     for y in bounds[1]..bounds[3] {
         for x in bounds[0]..bounds[2] {
@@ -1897,6 +1902,9 @@ pub struct Stroke {
     /// the picture's top left pixel lies in it.
     original: Option<std::rc::Rc<RgbaImage>>,
     origin: (i64, i64),
+    /// Where the Restore picture's top left pixel lies in the picture as
+    /// first opened (a snapshot's own origin).
+    orig_at: (i64, i64),
     /// Replace colour: the colour under the first dab.
     target: Option<Rgba<u8>>,
     /// Scatter: the state of the dabs' random offsets.
@@ -1929,6 +1937,7 @@ struct Shade<'a> {
     base: &'a RgbaImage,
     original: Option<&'a RgbaImage>,
     origin: (i64, i64),
+    orig_at: (i64, i64),
     target: Option<Rgba<u8>>,
     surface: Option<&'a crate::pixel_surface::SurfaceMap>,
     xform: Option<CloneXform>,
@@ -1950,6 +1959,7 @@ impl Stroke {
             dirty: None,
             original: None,
             origin: pi.origin,
+            orig_at: (0, 0),
             target: None,
             seed: 0x9E37_79B9,
             surface: None,
@@ -1998,6 +2008,14 @@ impl Stroke {
     /// The picture as it was when the editing began, for Restore.
     pub fn with_original(mut self, img: std::rc::Rc<RgbaImage>) -> Self {
         self.original = Some(img);
+        self
+    }
+
+    /// A snapshot for Restore, whose top left pixel lies at `at` in the
+    /// picture as first opened.
+    pub fn with_original_at(mut self, img: std::rc::Rc<RgbaImage>, at: (i64, i64)) -> Self {
+        self.original = Some(img);
+        self.orig_at = at;
         self
     }
 
@@ -2188,6 +2206,7 @@ impl Stroke {
             base: &self.base,
             original: self.original.as_deref(),
             origin: self.origin,
+            orig_at: self.orig_at,
             target: self.target,
             surface: self.surface.as_deref(),
             xform: self.xform,
@@ -2437,8 +2456,8 @@ impl Shade<'_> {
             },
             PixelTool::RedEye => red_eye_px(base, t),
             PixelTool::Restore => {
-                let ox = x as i64 + self.origin.0;
-                let oy = y as i64 + self.origin.1;
+                let ox = x as i64 + self.origin.0 - self.orig_at.0;
+                let oy = y as i64 + self.origin.1 - self.orig_at.1;
                 let was = self
                     .original
                     .as_ref()
@@ -2751,71 +2770,7 @@ fn sel_outside(sel: &GrayImage, x: i64, y: i64) -> bool {
 // Undo steps
 // ---------------------------------------------------------------------
 
-/// The picture's undo and redo steps, kept within a memory budget.
-#[derive(Default)]
-pub struct History {
-    undo: Vec<PixelImage>,
-    redo: Vec<PixelImage>,
-}
-
-/// About this much memory for the steps: less on a phone or tablet and
-/// in the browser, where 600 MB of steps left too little for Finish and
-/// the program was closed (#4427).
-const HISTORY_BYTES: usize = if cfg!(any(target_os = "android", target_os = "ios", target_arch = "wasm32")) {
-    160 * 1024 * 1024
-} else {
-    600 * 1024 * 1024
-};
-
-/// The fewest steps kept, however big the picture: one on a phone or
-/// tablet (a 12-megapixel photo with a few layers takes hundreds of MB a
-/// step there), three elsewhere.
-const MIN_STEPS: usize = if cfg!(any(target_os = "android", target_os = "ios", target_arch = "wasm32")) {
-    1
-} else {
-    3
-};
-
-impl History {
-    /// Remember `state` before it is changed.
-    pub fn push(&mut self, state: &PixelImage) {
-        self.undo.push(state.clone());
-        self.redo.clear();
-        let per = state.bytes().max(1);
-        let most = (HISTORY_BYTES / per).clamp(MIN_STEPS, 100);
-        while self.undo.len() > most {
-            self.undo.remove(0);
-        }
-    }
-
-    pub fn undo(&mut self, now: &mut PixelImage) -> bool {
-        match self.undo.pop() {
-            Some(prev) => {
-                self.redo.push(std::mem::replace(now, prev));
-                true
-            }
-            None => false,
-        }
-    }
-
-    pub fn redo(&mut self, now: &mut PixelImage) -> bool {
-        match self.redo.pop() {
-            Some(next) => {
-                self.undo.push(std::mem::replace(now, next));
-                true
-            }
-            None => false,
-        }
-    }
-
-    pub fn can_undo(&self) -> bool {
-        !self.undo.is_empty()
-    }
-
-    pub fn can_redo(&self) -> bool {
-        !self.redo.is_empty()
-    }
-}
+pub use crate::pixel_history::History;
 
 /// The outline of a selection for the screen: the pixel edges where the
 /// mask crosses half way, joined into straight runs, each (from, to) in

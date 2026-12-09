@@ -357,6 +357,18 @@ impl PixelCmd {
         if !self.enabled(app) {
             return;
         }
+        // The change the command makes is named after it in the History
+        // panel.
+        if let Some(pe) = app.pixel_edit.as_mut() {
+            pe.panels.next_label = Some(crate::i18n::tr(self.key()));
+        }
+        self.run_body(app);
+        if let Some(pe) = app.pixel_edit.as_mut() {
+            pe.panels.next_label = None;
+        }
+    }
+
+    fn run_body(self, app: &mut App) {
         match self {
             PixelCmd::Finish => {
                 match app.pixel_edit.as_mut() {

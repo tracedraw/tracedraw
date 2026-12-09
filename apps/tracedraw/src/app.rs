@@ -3068,6 +3068,11 @@ pub enum DockerTab {
     PixelImage,
     PixelHistogram,
     PixelHints,
+    PixelNavigator,
+    PixelHistory,
+    PixelChannels,
+    PixelColor,
+    PixelInfo,
     /// A window of another program docked as a panel
     /// (external_panel.rs): kept out of [`DockerTab::ALL`] and the menus,
     /// opened only by that program.
@@ -3076,8 +3081,11 @@ pub enum DockerTab {
 
 impl DockerTab {
     /// The image editing mode's panels, in Window > Panels order there.
-    pub const PIXEL: [DockerTab; 8] = [
+    pub const PIXEL: [DockerTab; 13] = [
         DockerTab::PixelHints,
+        DockerTab::PixelNavigator,
+        DockerTab::PixelColor,
+        DockerTab::PixelInfo,
         DockerTab::PixelLayers,
         DockerTab::PixelEffects,
         DockerTab::PixelSelection,
@@ -3085,6 +3093,8 @@ impl DockerTab {
         DockerTab::PixelDistort,
         DockerTab::PixelImage,
         DockerTab::PixelHistogram,
+        DockerTab::PixelChannels,
+        DockerTab::PixelHistory,
     ];
 
     pub const ALL: [DockerTab; 56] = [
@@ -3288,6 +3298,11 @@ impl DockerTab {
             DockerTab::PixelImage => "pixel.section.picture",
             DockerTab::PixelHistogram => "pixel.section.histogram",
             DockerTab::PixelHints => "pixel.section.hints",
+            DockerTab::PixelNavigator => "pixel.section.navigator",
+            DockerTab::PixelHistory => "pixel.section.history",
+            DockerTab::PixelChannels => "pixel.section.channels",
+            DockerTab::PixelColor => "pixel.section.color",
+            DockerTab::PixelInfo => "pixel.section.info",
             DockerTab::External => "docker.external_panel",
         }
     }

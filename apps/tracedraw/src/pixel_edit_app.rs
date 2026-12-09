@@ -196,6 +196,9 @@ pub struct PixelEdit {
     /// The picture as it was when the editing began (Restore paints it
     /// back).
     pub original: std::rc::Rc<image::RgbaImage>,
+    /// The History, Navigator, Channels, Color and Info panels, the
+    /// snapshots, the rulers and the guides.
+    pub panels: crate::pixel_panels::PanelState,
     /// The Liquify stroke under way.
     pub liquify: Option<crate::pixel_liquify::Liquify>,
     /// The sprayer's drag under way.
@@ -318,15 +321,22 @@ impl PixelEdit {
             )
     }
 
-    fn mark(&self, b: Option<Dirty>) {
+    pub(crate) fn mark(&mut self, b: Option<Dirty>) {
         if let Some(b) = b {
+            // The channels protected in the Channels panel stay as they
+            // were before the change.
+            if self.panels.protects() {
+                if let Some(before) = self.history.top() {
+                    crate::pixel_panels::keep_channels(self.panels.protect, before, &mut self.pi, Some(b));
+                }
+            }
             let mut v = self.view.borrow_mut();
             v.dirty = Some(pixel_edit::union(v.dirty, b));
             self.bump();
         }
     }
 
-    fn mark_all(&self) {
+    pub(crate) fn mark_all(&self) {
         let mut v = self.view.borrow_mut();
         v.full = true;
         v.sel_changed = true;
@@ -607,7 +617,8 @@ impl PixelEdit {
     /// Remember the picture before a change.
     fn step(&mut self) {
         self.lights.bake();
-        self.history.push(&self.pi);
+        let label = self.step_label();
+        self.history.push_named(&self.pi, label);
         self.changed = true;
         self.preview = None;
         self.placed_for = None;
@@ -632,6 +643,17 @@ impl PixelEdit {
             self.placed_for = None;
             self.placement = Default::default();
         }
+    }
+
+    /// Put `pi` in place of the picture (a snapshot), after
+    /// [`Self::remember`].
+    pub fn set_picture(&mut self, pi: PixelImage) {
+        self.pi = pi;
+        self.changed = true;
+        self.mark_all();
+        self.preview = None;
+        self.placed_for = None;
+        self.placement = Default::default();
     }
 
     pub fn redo(&mut self) {
@@ -809,7 +831,11 @@ impl PixelEdit {
         let dims = self.pi.img.dimensions();
         match f(&mut self.pi) {
             Some(b) => {
-                self.history.push(&before);
+                if self.panels.protects() {
+                    crate::pixel_panels::keep_channels(self.panels.protect, &before, &mut self.pi, None);
+                }
+                let label = self.step_label();
+                self.history.push_named(&before, label);
                 self.changed = true;
                 self.preview = None;
                 self.placed_for = None;
@@ -1215,6 +1241,7 @@ impl App {
             rect: *rect,
             size_px,
             original: std::rc::Rc::new(img),
+            panels: Default::default(),
             liquify: None,
             spray: None,
             placement: Default::default(),
@@ -1900,7 +1927,12 @@ impl App {
                     s = s.with_clone(xform, sample);
                 }
                 if tool == PixelTool::Restore {
-                    s = s.with_original(pe.original.clone());
+                    // A snapshot chosen in the History panel, else the
+                    // picture as opened.
+                    s = match pe.panels.brush_image(&pe.pi) {
+                        Some((img, at)) => s.with_original_at(img, at),
+                        None => s.with_original(pe.original.clone()),
+                    };
                 }
                 if pe.opts.surface && matches!(tool, PixelTool::Brush | PixelTool::Clone) {
                     s = s.with_surface(std::rc::Rc::new(pe.surface_map()));
@@ -2077,8 +2109,13 @@ impl App {
                 });
             }
             PixelTool::Eyedropper if clicked && inside => {
+                // Alt picks the second colour.
                 if let Some(q) = pe.pi.seen_at(x as u32, y as u32) {
-                    pe.opts.color = [q[0], q[1], q[2], 255];
+                    if mods.alt {
+                        pe.opts.color2 = [q[0], q[1], q[2], 255];
+                    } else {
+                        pe.opts.color = [q[0], q[1], q[2], 255];
+                    }
                 }
             }
             _ => {}

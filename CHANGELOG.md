@@ -6,6 +6,7 @@ full, row-by-row status.
 
 ## Unreleased
 
+- Image editor: new History panel (every change by name, a click goes back or forward to it, snapshots, and the Restore brush can paint a snapshot back), Navigator, Channels (show one channel, protect it from painting and effects, turn it into a selection or a layer), Color and Info panels; the paint and second colours under the toolbox; rulers, guides that tools snap to, a grid and a pixel grid in the View menu; undo keeps only the squares a change touched, so far more steps fit on big photos.
 - Image editing mode: brushes follow the pen's pressure (size, opacity and flow, each on its own) and have a stabilizer that keeps lines smooth; brushes paint in symmetry (mirrored left and right, top and bottom, both, radial or kaleidoscope, with guide lines); new tip kinds Chalk, Charcoal, Watercolor and Airbrush, with ready brushes and brushes saved by name; Selection > Color Range picks colours from the picture with a live preview; Lens Correction gains Blue fringe, Vertical, Horizontal, Angle and Edge and opens from the Image menu; big brushes use every core of the computer.
 - Join Curves: joining thousands of open curves with a gap tolerance takes a moment instead of minutes; the pairs of ends within the gap are found once, not searched again after every joint (#5647).
 - Join Curves: a closed curve selected along with the open ones is left as the object it is; it became part of the joined curve, or the curve that took the others in (#5648).

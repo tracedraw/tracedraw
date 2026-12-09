@@ -1105,7 +1105,9 @@ pub(crate) fn apply_panel_effect(pe: &mut crate::pixel_edit_app::PixelEdit) {
     if pe.effect_applied {
         return;
     }
+    pe.panels.next_label = Some(crate::i18n::tr(&format!("fx.{}", e.id)));
     pe.apply(true, |pi| pixel_edit::apply_effect(pi, &e));
+    pe.panels.next_label = None;
     pe.effect = Some(crate::fx::new_effect(&e.id));
     pe.effect_applied = true;
     pe.refresh_preview();

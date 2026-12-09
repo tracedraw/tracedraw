@@ -255,7 +255,12 @@ pub fn docker_topic(t: DockerTab) -> &'static str {
         | DockerTab::PixelEffects
         | DockerTab::PixelImage
         | DockerTab::PixelHistogram
-        | DockerTab::PixelHints => "bitmaps/resample-and-straighten#other",
+        | DockerTab::PixelHints
+        | DockerTab::PixelNavigator
+        | DockerTab::PixelHistory
+        | DockerTab::PixelChannels
+        | DockerTab::PixelColor
+        | DockerTab::PixelInfo => "bitmaps/resample-and-straighten#other",
         DockerTab::Palettes => "color/palettes",
         DockerTab::FillGallery => "color/palettes#palettes-docker",
         DockerTab::Lens => "effects/lens",

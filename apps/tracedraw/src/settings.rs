@@ -1427,6 +1427,15 @@ pub struct Settings {
     /// from before it came (once; closed after, it stays closed).
     #[serde(default)]
     pub pixel_hints_added: bool,
+    /// The image editing mode's Navigator, Color, Info, Channels and
+    /// History panels were put with the panels left from before they
+    /// came (once).
+    #[serde(default)]
+    pub pixel_panels_added: bool,
+    /// The image editing mode's rulers, grids, guides and colours as
+    /// they were left.
+    #[serde(default)]
+    pub pixel_view: crate::pixel_panels::ViewPrefs,
     /// The image editing mode's layers stay after Finish while the
     /// drawing is open: Edit Inside on the picture again opens them
     /// (#4112). Turned off, they go and their memory is freed.
@@ -3650,6 +3659,8 @@ impl Default for Settings {
             dockers: None,
             pixel_dockers: None,
             pixel_hints_added: false,
+            pixel_panels_added: false,
+            pixel_view: Default::default(),
             pixel_keep_layers: true,
             pixel_save_layers: false,
             pixel_brushes: Vec::new(),
