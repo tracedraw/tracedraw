@@ -250,7 +250,7 @@ management converts. A CMYK drawing keeps them CMYK (#483, #620,
 | While dragging a swatch | A chip of the colour follows the pointer: filled over a fill, a ring over an outline; the pointer shows whether letting go changes anything; Esc drops nothing |
 | Scroll arrows, wheel | One swatch at a time (every row moves by one); holding an arrow keeps scrolling |
 | Ctrl+wheel | Larger (up) or smaller (down) swatches, 2 px a notch, 8 to 48 px, kept in the preferences; nothing scrolls or zooms |
-| The show-all button | Every colour of the row in a grid above it (below it, clear of every row, when the palette is along the top; beside a column, clear of every column; #610, `ui::palette::tests::every_colour_opens_clear_of_all_the_rows`); click to apply, click elsewhere or Esc to close |
+| The show-all button | Every colour of the row in a grid above it (below it, clear of every row, when the palette is along the top; beside a column, clear of every column; #610, `ui::palette::tests::every_colour_opens_clear_of_all_the_rows`); click to apply, click elsewhere or Esc to close; a palette with more colours than the window has room for (a colour library of thousands) opens as tall as the room on the side with more of it and scrolls, only the rows in sight drawn (#5674, `ui::palette::tests::a_huge_palette_opened_out_stays_in_the_window_and_scrolls`) |
 | Tooltip | The colour's name in bold, then its values one per line (`C: 60`, `M: 0`, `Y: 40`, `K: 20`; `R: 255`, `G: 0`, `B: 0`) |
 | No drawing shown (Welcome Screen, or none open) | The swatches keep their colours and their tooltips; clicks and drags do nothing and the eyedropper is off (#1082) |
 
@@ -339,7 +339,10 @@ it) are not moved: the same window opens as **Create Color Styles**.
 ## Default palette menu
 
 Open Palette... (files of `.tdpal`, `.xml`, `.gpl`, `.ase`, `.aco` and
-`.json`, the filter naming each extension; an XML palette is read as
+`.json`, the filter naming each extension; a swatches file (`.aco`)
+gives its RGB, HSB, CMYK, Lab and grey colours, with their names when
+the file has its second, named list, #5674,
+`palette::tests::swatch_files_give_lab_colours_and_their_names`; an XML palette is read as
 the document palette of a `.cdr` file, its CMYK, RGB, grey, Lab and the
 other colour models with their names; a spot colour library (a Pantone
 palette: the inks named in `<colorspaces>`, the page's colours naming an

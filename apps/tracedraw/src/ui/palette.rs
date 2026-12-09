@@ -2057,6 +2057,9 @@ fn document_item(app: &mut App, ui: &mut Ui, key: &str) {
     }
 }
 
+/// Room beside a scrolling table of swatches for its scroll bar.
+const SCROLL_ROOM: f32 = 12.0;
+
 /// Pop-ups drawn over the window: a colour's shades and the expanded
 /// palette. Called once per frame after the rows.
 pub fn popups(app: &mut App, ctx: &egui::Context) {
@@ -2141,7 +2144,7 @@ pub fn popups(app: &mut App, ctx: &egui::Context) {
         let names = app.settings.palette.show_names;
         // A list of names: one line a colour, scrolling past 20 lines.
         let list = vec2(240.0, (colors.len().max(1) as f32 * NAME_LINE).min(20.0 * NAME_LINE) + 8.0);
-        let (cols, size, pos) = if vertical {
+        let (cols, size, pos, tall) = if vertical {
             // Beside a column: towards the middle of the window.
             let cols = 12usize;
             let rows = colors.len().div_ceil(cols).max(1);
@@ -2155,11 +2158,13 @@ pub fn popups(app: &mut App, ctx: &egui::Context) {
             } else {
                 strip.x + thick + 8.0
             };
+            // No taller than the window: the rest scrolls (#5674).
+            let tall = size.y.min((screen.height() - 32.0).max(3.0 * st));
             let y = strip
                 .y
-                .min(screen.bottom() - size.y - 24.0)
+                .min(screen.bottom() - tall - 24.0)
                 .max(screen.top());
-            (cols, size, pos2(x, y))
+            (cols, size, pos2(x, y), tall)
         } else {
             let cols = (((screen.right() - strip.x - 24.0) / st).floor() as usize).clamp(1, 33);
             let rows = colors.len().div_ceil(cols).max(1);
@@ -2168,14 +2173,21 @@ pub fn popups(app: &mut App, ctx: &egui::Context) {
             } else {
                 vec2(cols as f32 * st + 1.0, rows as f32 * st + 1.0)
             };
-            // Above the row, or below it when it is docked at the top.
+            // Above the row, or below it when it is docked at the top;
+            // on the side with more room, and no taller than that room,
+            // when neither holds every colour: the rest scrolls (#5674).
             let above = strip.y - size.y - 16.0;
-            let y = if above < screen.top() {
-                strip.y + thick + 8.0
+            let room_above = strip.y - 16.0 - screen.top();
+            let room_below = screen.bottom() - (strip.y + thick + 8.0) - 16.0;
+            let (y, tall) = if above >= screen.top() {
+                (above, size.y)
+            } else if size.y <= room_below || room_below >= room_above {
+                (strip.y + thick + 8.0, size.y.min(room_below.max(3.0 * st)))
             } else {
-                above
+                let tall = size.y.min(room_above.max(3.0 * st));
+                (strip.y - tall - 16.0, tall)
             };
-            (cols, size, pos2(strip.x - 7.0, y))
+            (cols, size, pos2(strip.x - 7.0, y), tall)
         };
         let mut picked = None;
         let area = egui::Area::new(id)
@@ -2187,15 +2199,10 @@ pub fn popups(app: &mut App, ctx: &egui::Context) {
                         picked = name_list(ui, id, &colors, size);
                         return;
                     }
-                    let (r, _) = ui.allocate_exact_size(size, Sense::hover());
-                    let painter = ui.painter();
-                    painter.rect_filled(r, 0.0, FRAME);
-                    for (i, (name, c)) in colors.iter().enumerate() {
-                        let (col, row) = ((i % cols) as f32, (i / cols) as f32);
-                        let cell = Rect::from_min_size(
-                            r.min + vec2(1.0 + col * st, 1.0 + row * st),
-                            vec2(sw, sw),
-                        );
+                    // One swatch of the table, at `cell`.
+                    let mut swatch_at = |ui: &mut Ui, i: usize, cell: Rect| {
+                        let (name, c) = &colors[i];
+                        let painter = ui.painter();
                         painter.rect_filled(cell, 0.0, crate::canvas::to_color32(*c));
                         let resp = ui
                             .interact(cell, id.with(i), Sense::click())
@@ -2214,6 +2221,50 @@ pub fn popups(app: &mut App, ctx: &egui::Context) {
                         if resp.secondary_clicked() {
                             picked = Some((*c, true));
                         }
+                    };
+                    if tall < size.y {
+                        // More colours than the window has room for (a
+                        // colour library of thousands): the table scrolls
+                        // and only the rows in sight are drawn (#5674).
+                        let rows = colors.len().div_ceil(cols).max(1);
+                        ui.spacing_mut().item_spacing = vec2(0.0, 0.0);
+                        egui::ScrollArea::vertical()
+                            .id_salt(id.with("table"))
+                            .max_height(tall)
+                            .min_scrolled_height(tall)
+                            .auto_shrink([true, true])
+                            .show_rows(ui, st, rows, |ui, range| {
+                                for row in range {
+                                    let (r, _) = ui.allocate_exact_size(
+                                        vec2(size.x + SCROLL_ROOM, st),
+                                        Sense::hover(),
+                                    );
+                                    let band = Rect::from_min_size(r.min, vec2(size.x, st + 1.0));
+                                    ui.painter().rect_filled(band, 0.0, FRAME);
+                                    for col in 0..cols {
+                                        let i = row * cols + col;
+                                        if i >= colors.len() {
+                                            break;
+                                        }
+                                        let cell = Rect::from_min_size(
+                                            r.min + vec2(1.0 + col as f32 * st, 1.0),
+                                            vec2(sw, sw),
+                                        );
+                                        swatch_at(ui, i, cell);
+                                    }
+                                }
+                            });
+                        return;
+                    }
+                    let (r, _) = ui.allocate_exact_size(size, Sense::hover());
+                    ui.painter().rect_filled(r, 0.0, FRAME);
+                    for i in 0..colors.len() {
+                        let (col, row) = ((i % cols) as f32, (i / cols) as f32);
+                        let cell = Rect::from_min_size(
+                            r.min + vec2(1.0 + col * st, 1.0 + row * st),
+                            vec2(sw, sw),
+                        );
+                        swatch_at(ui, i, cell);
                     }
                 });
             });
@@ -3096,6 +3147,77 @@ mod tests {
             area.top() >= thickness(&app, Row::Main),
             "{area:?} over the rows"
         );
+    }
+
+    /// A palette of thousands of colours opened out stays inside the
+    /// window and scrolls, drawing only the rows in sight; it reached far
+    /// past the window's bottom, most of its colours out of reach, with
+    /// every swatch drawn on every frame (#5674).
+    #[test]
+    fn a_huge_palette_opened_out_stays_in_the_window_and_scrolls() {
+        let ctx = crate::theme::ui_context();
+        let mut app = App::headless();
+        app.palette = (0..2600)
+            .map(|i| {
+                let v = (i % 100) as f32 / 100.0;
+                (format!("Ink {i}"), Color::Rgb { r: v, g: 1.0 - v, b: 0.5 })
+            })
+            .collect();
+        app.palette_rgb = as_rgb(&app.palette);
+        app.settings.palette.show_names = false;
+        let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1366.0, 764.0));
+        let run = |app: &mut App, events: Vec<egui::Event>| {
+            let input = egui::RawInput {
+                screen_rect: Some(screen),
+                events,
+                ..Default::default()
+            };
+            let mut out = ctx.run_ui(input, |ui| {
+                palette_row(app, ui);
+                popups(app, ui.ctx());
+            });
+            out.textures_delta.clear();
+            out.shapes.len()
+        };
+        run(&mut app, Vec::new());
+        app.palette_expanded = Some(Row::Main);
+        run(&mut app, Vec::new());
+        run(&mut app, Vec::new());
+        let drawn = run(&mut app, Vec::new());
+        let area = ctx
+            .memory(|m| m.area_rect(egui::Id::new("palette_expanded")))
+            .expect("the table");
+        assert!(
+            area.top() >= screen.top() && area.bottom() <= screen.bottom(),
+            "{area:?} inside {screen:?}"
+        );
+        assert!(area.height() > 500.0, "{area:?} uses the room there is");
+        assert!(drawn < 2000, "{drawn} shapes: only the rows in sight");
+        // The wheel brings the later colours: the last one can be picked.
+        let inside = area.center();
+        run(&mut app, vec![egui::Event::PointerMoved(inside)]);
+        for _ in 0..40 {
+            run(
+                &mut app,
+                vec![egui::Event::MouseWheel {
+                    unit: egui::MouseWheelUnit::Point,
+                    delta: egui::vec2(0.0, -400.0),
+                    modifiers: egui::Modifiers::NONE,
+                    phase: egui::TouchPhase::Move,
+                }],
+            );
+        }
+        crate::ui::tips::start_recording();
+        run(&mut app, Vec::new());
+        let tips = crate::ui::tips::recorded();
+        assert!(tips.iter().any(|t| t.starts_with("Ink 2599")), "the last colour is drawn");
+        assert!(!tips.iter().any(|t| t.starts_with("Ink 0\n")), "the first rows are not");
+        // A palette that fits is drawn whole, as before.
+        app.palette.truncate(200);
+        app.palette_rgb = as_rgb(&app.palette);
+        run(&mut app, Vec::new());
+        let whole = run(&mut app, Vec::new());
+        assert!(whole > 200, "{whole} shapes: every swatch");
     }
 
     /// Turning Show Color Names on from a row's menu shows the names at

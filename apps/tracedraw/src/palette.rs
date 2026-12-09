@@ -823,17 +823,35 @@ pub fn parse_ase(d: &[u8]) -> Vec<(String, Color)> {
     out
 }
 
-/// Adobe Color (.aco) version 1 and 2.
+/// A colour swatches file (.aco): the list without names, the list with
+/// names, or one after the other; RGB, HSB, CMYK, Lab, grey and CMYK
+/// in hundredths of a percent.
 pub fn parse_aco(d: &[u8]) -> Vec<(String, Color)> {
-    let mut out = Vec::new();
-    let Some(version) = be_u16(d, 0) else {
-        return out;
+    let Some(mut version) = be_u16(d, 0) else {
+        return Vec::new();
     };
-    let count = be_u16(d, 2).unwrap_or(0) as usize;
+    let mut count = be_u16(d, 2).unwrap_or(0) as usize;
     let mut pos = 4;
+    // A file usually holds the colours twice: a first list without
+    // names, then a second one (version 2) with them. The named list is
+    // the one read when it is there.
+    if version == 1 {
+        let second = 4 + count * 10;
+        if be_u16(d, second) == Some(2) {
+            version = 2;
+            count = be_u16(d, second + 2).unwrap_or(0) as usize;
+            pos = second + 4;
+        }
+    }
+    let mut out = Vec::new();
     for i in 0..count {
         let Some(space) = be_u16(d, pos) else { break };
+        if pos + 10 > d.len() {
+            break;
+        }
         let w = |k: usize| be_u16(d, pos + 2 + 2 * k).unwrap_or(0) as f32;
+        // Lab's a and b are signed.
+        let signed = |k: usize| be_u16(d, pos + 2 + 2 * k).unwrap_or(0) as i16 as f32;
         let color = match space {
             0 => Color::Rgb {
                 r: w(0) / 65535.0,
@@ -854,26 +872,46 @@ pub fn parse_aco(d: &[u8]) -> Vec<(String, Color)> {
                 y: 1.0 - w(2) / 65535.0,
                 k: 1.0 - w(3) / 65535.0,
             },
+            // Lightness 0 to 10000 for 0 to 100; a and b in hundredths.
+            7 => Color::Lab {
+                l: (w(0) / 100.0).clamp(0.0, 100.0),
+                a: (signed(1) / 100.0).clamp(-128.0, 127.0),
+                b: (signed(2) / 100.0).clamp(-128.0, 127.0),
+            },
             8 => Color::Gray {
-                v: 1.0 - w(0) / 10000.0,
+                v: (1.0 - w(0) / 10000.0).clamp(0.0, 1.0),
+            },
+            // Inks from 0 to 10000 for 0 to 100%.
+            9 => Color::Cmyk {
+                c: (w(0) / 10000.0).clamp(0.0, 1.0),
+                m: (w(1) / 10000.0).clamp(0.0, 1.0),
+                y: (w(2) / 10000.0).clamp(0.0, 1.0),
+                k: (w(3) / 10000.0).clamp(0.0, 1.0),
             },
             _ => Color::BLACK,
         };
         pos += 10;
         let mut name = format!("Color {}", i + 1);
         if version == 2 {
-            // u16 zero? then u32 length (chars incl. null) and UTF-16BE.
-            let _ = be_u16(d, pos);
-            let len = be_u32(d, pos + 2).unwrap_or(0) as usize;
-            let start = pos + 6;
-            let mut units = Vec::new();
-            for k in 0..len.saturating_sub(1) {
-                if let Some(u) = be_u16(d, start + 2 * k) {
-                    units.push(u);
-                }
+            // The name: how many UTF-16 units it has, its closing null
+            // counted, in four bytes; then the units.
+            let len = be_u32(d, pos).unwrap_or(0) as usize;
+            let start = pos + 4;
+            let Some(end) = len.checked_mul(2).and_then(|n| start.checked_add(n)) else {
+                break;
+            };
+            if end > d.len() {
+                break;
             }
-            name = String::from_utf16_lossy(&units);
-            pos = start + len * 2;
+            let units: Vec<u16> = (0..len)
+                .filter_map(|k| be_u16(d, start + 2 * k))
+                .filter(|u| *u != 0)
+                .collect();
+            let read = String::from_utf16_lossy(&units);
+            if !read.trim().is_empty() {
+                name = read;
+            }
+            pos = end;
         }
         out.push((name, color));
     }
@@ -1268,6 +1306,62 @@ mod tests {
         let values: std::collections::HashSet<[u8; 3]> =
             rgb.iter().map(|(_, c)| c.to_rgb8()).collect();
         assert_eq!(values.len(), 94, "RGB values are unique");
+    }
+
+    /// A swatches file (.aco) holding its colours twice, first without
+    /// names and then with them, gives the named list; Lab colours, which
+    /// colour libraries are made of, come as Lab (they came as black, each
+    /// named "Color n", #5674), and so do inks in hundredths of a percent.
+    #[test]
+    fn swatch_files_give_lab_colours_and_their_names() {
+        let spec = |space: u16, w: [i32; 4]| {
+            let mut v = space.to_be_bytes().to_vec();
+            for x in w {
+                v.extend((x as i16 as u16).to_be_bytes());
+            }
+            v
+        };
+        let colors = [
+            (7u16, [6000, -2500, 4000, 0], "Ink 101 C"),
+            (9, [10000, 0, 5000, 2500], "Wide"),
+            (0, [65535 - 65536, 0, 0, 0], "Red"),
+        ];
+        let mut first = vec![0u8, 1, 0, 3];
+        let mut second = vec![0u8, 2, 0, 3];
+        for (space, w, name) in colors {
+            first.extend(spec(space, w));
+            second.extend(spec(space, w));
+            let units: Vec<u16> = name.encode_utf16().chain(std::iter::once(0)).collect();
+            second.extend((units.len() as u32).to_be_bytes());
+            for u in units {
+                second.extend(u.to_be_bytes());
+            }
+        }
+        let both: Vec<u8> = first.iter().chain(second.iter()).copied().collect();
+        for (data, named) in [(&both, true), (&second, true), (&first, false)] {
+            let got = parse_aco(data);
+            assert_eq!(got.len(), 3);
+            match got[0].1 {
+                Color::Lab { l, a, b } => {
+                    assert!((l - 60.0).abs() < 1e-3 && (a + 25.0).abs() < 1e-3 && (b - 40.0).abs() < 1e-3)
+                }
+                other => panic!("{other:?}"),
+            }
+            assert_ne!(got[0].1.to_rgb8(), [0, 0, 0]);
+            assert_eq!(got[1].1, Color::Cmyk { c: 1.0, m: 0.0, y: 0.5, k: 0.25 });
+            assert_eq!(got[2].1, Color::Rgb { r: 1.0, g: 0.0, b: 0.0 });
+            let names: Vec<&str> = got.iter().map(|(n, _)| n.as_str()).collect();
+            if named {
+                assert_eq!(names, ["Ink 101 C", "Wide", "Red"]);
+            } else {
+                assert_eq!(names, ["Color 1", "Color 2", "Color 3"]);
+            }
+        }
+        // A file cut short anywhere gives what was whole, never a panic.
+        for cut in 0..both.len() {
+            let got = parse_aco(&both[..cut]);
+            assert!(got.len() <= 3);
+        }
     }
 
     /// Open Palette lists the extensions it accepts, XML among them,
