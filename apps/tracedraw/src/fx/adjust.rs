@@ -572,12 +572,16 @@ pub fn local_equalization(img: &RgbaImage, p: &P) -> RgbaImage {
                     *v = limit;
                 }
             }
-            let add = excess / 256;
-            let mut acc = 0u32;
+            // What was clipped off is shared out evenly over the levels,
+            // fractions and all: dropped (as it was while it was counted
+            // in whole pixels a level), a small tile of even colour lost
+            // most of its pixels and came out near black.
+            let add = excess as f32 / 256.0;
+            let mut acc = 0.0f32;
             let lut = &mut luts[(ty * nx + tx) as usize];
             for i in 0..256 {
-                acc += hist[i] + add;
-                lut[i] = clamp8(acc as f32 / n.max(1) as f32 * 255.0);
+                acc += hist[i] as f32 + add;
+                lut[i] = clamp8(acc / n.max(1) as f32 * 255.0);
             }
         }
     }
