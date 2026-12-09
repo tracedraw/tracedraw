@@ -164,6 +164,13 @@ made by effects, bitmap decoders, or the graphics driver (#5272).
 
 - Drag moves the view; the middle button pans with any tool. Pan never
   changes the document.
+- Alt with an arrow key scrolls the view 50 interface points that way
+  with any tool, one step a press (the key held repeats): Alt+Left shows
+  more on the left, Alt+Up more above. It never changes the document or
+  the selection, the plain arrows still nudge, and while a text is typed
+  in the keys stay the typing's (#5607,
+  `pick_drag_tests::alt_with_an_arrow_key_scrolls_the_view`,
+  `pick_drag_tests::alt_with_an_arrow_key_leaves_the_view_while_text_is_typed`).
 - The middle button also pans while a shape (rectangle, ellipse,
   polygon, star, and the other drag-to-draw shapes) is being drawn with
   the left button held: the shape's far corner stays under the pointer
