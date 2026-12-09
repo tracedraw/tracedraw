@@ -35,6 +35,11 @@ pub struct Calendar {
     /// The text size of the days, points.
     pub size_pt: f64,
     pub font: String,
+    /// The style picked with the font (#5557): bold makes every number
+    /// and name bold (the months' and days' names are bold anyway),
+    /// italic makes all the text italic.
+    pub bold: bool,
+    pub italic: bool,
     /// Sundays in `holiday`; Saturdays too with `saturdays`.
     pub holiday: Color,
     pub saturdays: bool,
@@ -131,6 +136,8 @@ impl Default for Calendar {
             cell_mm: 8.0,
             size_pt: 9.0,
             font: "Arial".into(),
+            bold: false,
+            italic: false,
             holiday: Color::rgb8(200, 30, 30),
             saturdays: false,
             lines: false,
@@ -257,7 +264,8 @@ pub fn month_table(c: &Calendar, m: u32, top_left: Point, with_year: bool) -> Ta
     let special = c.holiday_days();
     let span = |text: &str, size: f64, bold: bool, color: Option<Color>| {
         let mut s = TextSpan::new(text, font, size);
-        s.bold = bold;
+        s.bold = bold || c.bold;
+        s.italic = c.italic;
         if let Some(color) = color {
             s.fill = Some(Fill::Solid(color));
         }
@@ -390,6 +398,7 @@ impl App {
         if let Some((text, at)) = title {
             let mut span = TextSpan::new(&text, c.title_font(), c.text_size() * 2.2);
             span.bold = true;
+            span.italic = c.italic;
             let mut s = Shape::new(
                 self.engine.new_shape_id(),
                 ShapeKind::Text {
@@ -539,6 +548,11 @@ pub fn dialog(app: &mut App, ctx: &Context, st: &mut Calendar, close: &mut bool)
             });
             if let Some(p) = pick {
                 st.font = p.family;
+                // A style row of the list (Bold, Italic) is kept with it.
+                if let Some((bold, italic)) = p.style {
+                    st.bold = bold;
+                    st.italic = italic;
+                }
             }
             ui.end_row();
             ui.label(tr("calendar.title_font"));
