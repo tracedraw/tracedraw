@@ -5089,10 +5089,17 @@ impl<'a> Importer<'a> {
             }
         } else if let (Some(r), Some((new_end, len))) = (run.as_mut(), along) {
             // Continuing on the same line: a gap means a space, unless the
-            // string continues the syllable.
+            // string continues the syllable or brings the space itself (a
+            // justified line's wider word gap before the space glyph:
+            // the words came in two spaces apart, #5679).
             let gap = (new_end - r.reach) * len;
             let em = r.size_pt * PT_MM;
-            if (gap > em * 0.18 || r.space_pending) && !joins && !r.text.ends_with(' ') {
+            let brings_space = piece.starts_with([' ', '\t', '\u{a0}']);
+            if (gap > em * 0.18 || r.space_pending)
+                && !joins
+                && !brings_space
+                && !r.text.ends_with(' ')
+            {
                 r.text.push(' ');
                 if let Some(xs) = r.xs.as_mut() {
                     xs.push(r.reach);
@@ -8649,6 +8656,39 @@ mod tests {
         // The space is 278 thousandths of an em wide, so the letters
         // start 30 points on, as the reference does.
         assert!((x("Pro") - refx).abs() < 1e-3, "{texts:?}");
+    }
+
+    /// #5679: a justified line whose producer widens each word gap with
+    /// a `TJ` step (or by placing the next string further on) and then draws the space itself came
+    /// in with two spaces between its words, most visibly after commas
+    /// and round brackets and before numbers. The space the string
+    /// brings is the gap's space; a gap with no space drawn still makes
+    /// one.
+    #[test]
+    fn a_wide_gap_before_a_drawn_space_is_one_space() {
+        let font =
+            "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>";
+        let bytes = one_page(
+            "BT /F1 10 Tf 1 0 0 1 20 80 Tm \
+             [(Ram,) -600 ( Shyam) -600 ( \\(25/07\\)) -600 (- 3)] TJ ET \
+             BT /F1 10 Tf 1 0 0 1 20 50 Tm (Ram,) Tj 1 0 0 1 48 50 Tm ( Shyam) Tj \
+             1 0 0 1 86 50 Tm (/ 10) Tj ET",
+            "<< /Font << /F1 5 0 R >> >>",
+            &[font.to_string()],
+        );
+        let mut ids = IdSource::default();
+        let imp = parse(&bytes, &mut ids).expect("parse");
+        let texts: Vec<String> = imp.pages[0]
+            .shapes
+            .iter()
+            .filter_map(|s| match &s.kind {
+                ShapeKind::Text { spans, .. } => {
+                    Some(spans.iter().map(|p| p.text.as_str()).collect())
+                }
+                _ => None,
+            })
+            .collect();
+        assert_eq!(texts, ["Ram, Shyam (25/07) - 3", "Ram, Shyam / 10"]);
     }
 
     /// An embedded font's own weight goes before a wide stem width in its
