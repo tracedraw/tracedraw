@@ -6810,10 +6810,16 @@ impl App {
             }
         }
         if pressed(Key::Enter, Modifiers::NONE) {
-            if self.tool == Tool::Crop && self.crop_area.is_some() {
+            let crop = self.tool == Tool::Crop && self.crop_area.is_some();
+            let drawing = self.curve.is_some();
+            if crop {
                 self.apply_crop();
             }
             self.finish_curve();
+            // Nothing for Enter to finish: the tool's options (#5667).
+            if !crop && !drawing {
+                self.enter_opens_tool_options();
+            }
         }
         // Space while a B-spline is drawn: a control point where the
         // pointer is, and the curve goes on (#4087); it neither ends the

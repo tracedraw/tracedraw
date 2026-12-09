@@ -1288,7 +1288,35 @@ const SMUDGE_MAX_STEPS: usize = 2048;
 /// behind the centre and a slow one, smoothed at every event, hardly
 /// moved the outline (#2228).
 pub fn smudge(path: &BezPath, from: Point, to: Point, radius: f64, pressure: f64) -> BezPath {
-    smudge_way(path, from, to, radius, pressure, false)
+    smudge_way(path, from, to, radius, pressure, false, SmudgeTip::Round)
+}
+
+/// The tip Smudge works with (#5659).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum SmudgeTip {
+    /// The nib's middle half carries the outline whole: a stroke draws
+    /// out a tongue with a round end as wide as that half.
+    #[default]
+    Round,
+    /// The part of the nib that carries the outline whole narrows to a
+    /// point at the nib's front: a stroke draws out a tongue as wide as
+    /// the round tip's that ends in a point, as for the serifs and
+    /// terminals of letters.
+    Pointed,
+}
+
+/// [`smudge`], or [`smudge_back`] with `back`, with the tip `tip`.
+pub fn smudge_with_tip(
+    path: &BezPath,
+    from: Point,
+    to: Point,
+    radius: f64,
+    pressure: f64,
+    back: bool,
+    tip: SmudgeTip,
+) -> BezPath {
+    smudge_way(path, from, to, radius, pressure, back, tip)
 }
 
 /// Smudge on the way back: a move of a stroke that turns back against
@@ -1300,7 +1328,7 @@ pub fn smudge(path: &BezPath, from: Point, to: Point, radius: f64, pressure: f64
 /// nib at the start of a stroke still stays (#2546): only the way back
 /// carries it.
 pub fn smudge_back(path: &BezPath, from: Point, to: Point, radius: f64, pressure: f64) -> BezPath {
-    smudge_way(path, from, to, radius, pressure, true)
+    smudge_way(path, from, to, radius, pressure, true, SmudgeTip::Round)
 }
 
 fn smudge_way(
@@ -1310,6 +1338,7 @@ fn smudge_way(
     radius: f64,
     pressure: f64,
     back: bool,
+    tip: SmudgeTip,
 ) -> BezPath {
     let delta = to - from;
     let len = delta.hypot();
@@ -1324,7 +1353,11 @@ fn smudge_way(
         return path.clone();
     }
     let pressure = pressure.min(1.0);
-    let steps = ((len / (radius * SMUDGE_STEP)).ceil() as usize).clamp(1, SMUDGE_MAX_STEPS);
+    let small = match tip {
+        SmudgeTip::Round => SMUDGE_STEP,
+        SmudgeTip::Pointed => SMUDGE_STEP / 4.0,
+    };
+    let steps = ((len / (radius * small)).ceil() as usize).clamp(1, SMUDGE_MAX_STEPS);
     let step = delta / steps as f64;
     let max_len = radius / 8.0;
     // How far the curves drawn again may lie from the moved points: a
@@ -1338,6 +1371,29 @@ fn smudge_way(
             0.0
         } else {
             let u = (radius - d) / (radius - core);
+            u * u * (3.0 - 2.0 * u)
+        }
+    };
+    // The pointed tip (#5659): the part carried whole narrows from the
+    // core's width at the nib's centre to a point at its front edge, so
+    // the outline it draws out ends in a point; beside that part the
+    // share eases to nothing as for the round tip, over a width that
+    // narrows with it (to a quarter at the point, so that the outline
+    // never folds: the moves are four times smaller for this tip).
+    let pointed = |along: f64, across: f64| -> f64 {
+        if along >= radius {
+            return 0.0;
+        }
+        let taper = 1.0 - along.max(0.0) / radius;
+        let whole = core * taper;
+        let ease = (radius - core) * taper.max(0.25);
+        let x = across.abs();
+        if x <= whole {
+            1.0
+        } else if x >= whole + ease {
+            0.0
+        } else {
+            let u = (whole + ease - x) / ease;
             u * u * (3.0 - 2.0 * u)
         }
     };
@@ -1375,7 +1431,11 @@ fn smudge_way(
             let reach = kurbo::Rect::from_points(c, c).inflate(radius, radius);
             for q in &mut pts {
                 if reach.contains(q.at) {
-                    let w = carried((q.at - c).hypot()) * ahead((q.at - front).dot(dir));
+                    let own = match tip {
+                        SmudgeTip::Round => carried((q.at - c).hypot()),
+                        SmudgeTip::Pointed => pointed((q.at - c).dot(dir), (q.at - c).cross(dir)),
+                    };
+                    let w = own * ahead((q.at - front).dot(dir));
                     if w > 0.0 {
                         q.at += step * (w * pressure);
                         q.moved = true;
@@ -1383,7 +1443,10 @@ fn smudge_way(
                 }
             }
         }
-        rebuild_moved(run, &pts, closed, accuracy)
+        // The pointed tip's point: where the nib's front is now.
+        let corner = (tip == SmudgeTip::Pointed && !back)
+            .then(|| (from + step * (steps as f64 - 1.0) + dir * radius, max_len * 2.0));
+        rebuild_moved_cornered(run, &pts, closed, accuracy, corner)
     })
 }
 
@@ -1434,7 +1497,19 @@ fn sampled(run: &BezPath, max_len: f64) -> Vec<Carried> {
 /// the last stays exactly as it was. Smoothing and refitting the whole
 /// stretch at every pointer event let the outline beside the nib creep
 /// and wobble, the more the slower the stroke (#2546).
-fn rebuild_moved(run: &BezPath, pts: &[Carried], closed: bool, accuracy: f64) -> BezPath {
+///
+/// A corner is kept at the moved point nearest
+/// `corner`, when one lies within `reach` of it: the point of the
+/// tongue the pointed Smudge tip draws out (#5659), which the smooth
+/// curves through the moved points would round off a little more at
+/// every move.
+fn rebuild_moved_cornered(
+    run: &BezPath,
+    pts: &[Carried],
+    closed: bool,
+    accuracy: f64,
+    corner: Option<(Point, f64)>,
+) -> BezPath {
     use kurbo::ParamCurve as _;
     let all = |pts: &[Carried]| pts.iter().map(|q| q.at).collect::<Vec<_>>();
     let (Some(first), Some(last)) = (
@@ -1478,10 +1553,30 @@ fn rebuild_moved(run: &BezPath, pts: &[Carried], closed: bool, accuracy: f64) ->
     }
     let from = a.unwrap_or(0);
     let to = b.unwrap_or(pts.len() - 1);
-    let middle = fit_within(
-        &crate::geometry::smooth_path(&all(&pts[from..=to]), false),
-        accuracy,
-    );
+    let stretch = all(&pts[from..=to]);
+    // Where the corner is kept: not at either end of the stretch.
+    let at_corner = corner.and_then(|(at, reach)| {
+        let (k, d) = stretch
+            .iter()
+            .enumerate()
+            .map(|(k, q)| (k, (*q - at).hypot()))
+            .min_by(|x, y| x.1.total_cmp(&y.1))?;
+        (d <= reach && k > 0 && k + 1 < stretch.len()).then_some(k)
+    });
+    let middle = match at_corner {
+        Some(k) => {
+            let mut m = fit_within(&crate::geometry::smooth_path(&stretch[..=k], false), accuracy);
+            let rest = fit_within(&crate::geometry::smooth_path(&stretch[k..], false), accuracy);
+            m.extend(
+                rest.elements()
+                    .iter()
+                    .filter(|e| !matches!(e, PathEl::MoveTo(_)))
+                    .copied(),
+            );
+            m
+        }
+        None => fit_within(&crate::geometry::smooth_path(&stretch, false), accuracy),
+    };
     if a.is_none() {
         // The stretch begins where its moved end is now.
         out = BezPath::new();
@@ -3507,6 +3602,60 @@ mod tests {
         let lo = pts.iter().map(|p| p.x).fold(f64::INFINITY, f64::min);
         let hi = pts.iter().map(|p| p.x).fold(f64::NEG_INFINITY, f64::max);
         (lo, hi)
+    }
+
+    /// #5659: the pointed tip draws the outline out into a tongue that
+    /// narrows to a point; the round tip's tongue keeps the width of the
+    /// nib's middle to its round end. Both leave the outline beside the
+    /// nib where it was.
+    #[test]
+    fn the_pointed_smudge_tip_draws_a_point() {
+        let mut line = BezPath::new();
+        line.move_to(Point::new(0.0, 0.0));
+        line.line_to(Point::new(80.0, 0.0));
+        let radius = 8.0;
+        let pull = |tip: SmudgeTip| {
+            let mut out = line.clone();
+            // From clear of the line, so the nib's front meets it.
+            let mut at = Point::new(40.0, -10.0);
+            for _ in 0..80 {
+                let to = at + Vec2::new(0.0, 0.5);
+                out = smudge_with_tip(&out, at, to, radius, 1.0, false, tip);
+                at = to;
+            }
+            out
+        };
+        // How wide the tongue is at the height `y`.
+        let width_at = |out: &BezPath, y: f64| {
+            let xs: Vec<f64> = densify(out, 0.05)
+                .into_iter()
+                .filter(|p| p.y >= y)
+                .map(|p| p.x)
+                .collect();
+            let lo = xs.iter().copied().fold(f64::MAX, f64::min);
+            let hi = xs.iter().copied().fold(f64::MIN, f64::max);
+            (hi - lo).max(0.0)
+        };
+        let (round, pointed) = (pull(SmudgeTip::Round), pull(SmudgeTip::Pointed));
+        let (top_r, top_p) = (round.bounding_box().y1, pointed.bounding_box().y1);
+        assert!(top_r > 20.0 && top_p > 20.0, "both drawn out: {top_r} {top_p}");
+        let (wr, wp) = (width_at(&round, top_r - 2.0), width_at(&pointed, top_p - 2.0));
+        assert!(wr > radius * 0.6, "the round end is wide: {wr}");
+        assert!(wp < wr * 0.5, "the pointed end is narrow: {wp} against {wr}");
+        // Wider further down: it narrows towards its end.
+        assert!(width_at(&pointed, top_p * 0.3) > wp * 2.0, "{} against {wp}", width_at(&pointed, top_p * 0.3));
+        for out in [&round, &pointed] {
+            for p in densify(out, 0.2) {
+                if (p.x - 40.0).abs() > radius * 1.01 {
+                    assert!(p.y.abs() < 0.06, "{p:?} moved");
+                }
+            }
+        }
+        let (a, b) = (Point::new(40.0, -1.0), Point::new(40.0, 3.0));
+        assert_eq!(
+            smudge(&line, a, b, radius, 1.0),
+            smudge_with_tip(&line, a, b, radius, 1.0, false, SmudgeTip::Round)
+        );
     }
 
     /// #2546: a Smudge stroke from inside a rounded rectangle out across

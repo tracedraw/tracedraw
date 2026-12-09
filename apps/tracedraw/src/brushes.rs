@@ -350,11 +350,15 @@ impl App {
                         .find(|(id, _)| *id == s.id)
                         .map_or(&page_path, |(_, raw)| raw);
                     let pressure = BrushSettings::pressure(b.smudge_pressure);
-                    let raw = if smudge_back {
-                        effects::smudge_back(from, last, p, radius, pressure)
-                    } else {
-                        effects::smudge(from, last, p, radius, pressure)
-                    };
+                    let raw = effects::smudge_with_tip(
+                        from,
+                        last,
+                        p,
+                        radius,
+                        pressure,
+                        smudge_back,
+                        b.smudge_tip,
+                    );
                     let shown = match base {
                         Some(began) => {
                             effects::tidy_stroke(began, &raw, smudge_accuracy(radius))
@@ -733,6 +737,54 @@ mod tests {
                 (g.start() - q).hypot() < 1e-9
             }));
         }
+    }
+
+    /// #5659: with the Pointed tip on the bar, the same stroke out of the
+    /// square's top edge ends in a point; the Round tip, the one new
+    /// settings start with, ends round.
+    #[test]
+    fn the_smudge_tip_on_the_bar_draws_a_point() {
+        use tracedraw_core::effects::SmudgeTip;
+        assert_eq!(BrushSettings::default().smudge_tip, SmudgeTip::Round);
+        let old: BrushSettings =
+            serde_json::from_str(r#"{"smudge_pressure": 40}"#).expect("prefs");
+        assert_eq!(old.smudge_tip, SmudgeTip::Round);
+        let width_near_top = |tip: SmudgeTip| {
+            let mut app = App::headless();
+            let id = square(&mut app);
+            app.tool = Tool::Smudge;
+            app.brush.smudge_pressure = 100;
+            app.brush.smudge_tip = tip;
+            app.brush_radius = 8.0;
+            app.brush_begin(Point::new(20.0, 28.0));
+            for k in 1..=50 {
+                app.brush_step(Point::new(20.0, 28.0 + k as f64 * 0.75), false, 0.0);
+            }
+            let s = app.doc().shape(id).expect("the square").1.clone();
+            let ShapeKind::Path { path, .. } = &s.kind else {
+                panic!("a curve");
+            };
+            use tracedraw_core::geometry::Shape as _;
+            let shown = s.transform * path.clone();
+            let top = shown.bounding_box().y1;
+            assert!(top > 60.0, "{tip:?}: drawn out to {top}");
+            let mut xs = Vec::new();
+            for seg in shown.segments() {
+                use tracedraw_core::geometry::ParamCurve as _;
+                for k in 0..=64 {
+                    let q = seg.eval(k as f64 / 64.0);
+                    if q.y >= top - 2.0 {
+                        xs.push(q.x);
+                    }
+                }
+            }
+            let lo = xs.iter().copied().fold(f64::MAX, f64::min);
+            let hi = xs.iter().copied().fold(f64::MIN, f64::max);
+            hi - lo
+        };
+        let (round, pointed) = (width_near_top(SmudgeTip::Round), width_near_top(SmudgeTip::Pointed));
+        assert!(round > 4.5, "the round end: {round}");
+        assert!(pointed < round * 0.6, "the pointed end: {pointed} against {round}");
     }
 
     /// Roughen's Edge on the bar: Thorns stick out of the square only,

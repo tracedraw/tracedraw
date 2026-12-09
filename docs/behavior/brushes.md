@@ -151,3 +151,14 @@ left 19 elements, having smoothed the stroke away.
 - `brushes::page_space_tests::smooth_leaves_the_outline_outside_the_nib_alone`
 - `ui::brush_bars::tests::brush_settings_scale_and_stay_in_range`
 - `ui::brush_bars::tests::every_brush_bar_draws`
+
+## Smudge tip (#5659)
+
+The Smudge bar has two tips after Pressure, Round (the start) and
+Pointed (`BrushSettings::smudge_tip`, `effects::SmudgeTip`). Round is
+the nib described above. Pointed carries a part that narrows from the
+nib's centre to nothing at its front, in moves a quarter as long, and
+keeps a corner where the stroke ends, so the outline is drawn out to a
+point instead of a round tongue
+(`effects::tests::the_pointed_smudge_tip_draws_a_point`,
+`brushes::tests::the_smudge_tip_on_the_bar_draws_a_point`).

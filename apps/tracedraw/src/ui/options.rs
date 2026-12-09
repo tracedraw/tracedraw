@@ -2126,6 +2126,30 @@ fn edit_page(app: &mut App, ui: &mut Ui) {
         "options.eyedropper_outline_click",
         "options.eyedropper_outline_click_tip",
     ));
+    ui.checkbox(
+        &mut app.settings.eyedropper_through_transparency,
+        tr("options.eyedropper_through_transparency"),
+    )
+    .rich_tip(crate::ui::tips::pair(
+        "options.eyedropper_through_transparency",
+        "options.eyedropper_through_transparency_tip",
+    ));
+    ui.checkbox(
+        &mut app.settings.new_objects_take_last_style,
+        tr("options.new_objects_take_last_style"),
+    )
+    .rich_tip(crate::ui::tips::pair(
+        "options.new_objects_take_last_style",
+        "options.new_objects_take_last_style_tip",
+    ));
+    ui.checkbox(
+        &mut app.settings.enter_opens_tool_options,
+        tr("options.enter_opens_tool_options"),
+    )
+    .rich_tip(crate::ui::tips::pair(
+        "options.enter_opens_tool_options",
+        "options.enter_opens_tool_options_tip",
+    ));
 }
 
 fn shape_label(s: NodeShape) -> String {

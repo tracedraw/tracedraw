@@ -67,6 +67,24 @@ fn shows_other_than_its_fill(s: &tracedraw_core::Shape) -> bool {
     (several && !matches!(s.kind, ShapeKind::Bitmap { .. })) || s.opacity < 1.0 || effects
 }
 
+/// Whether a transparency is all that makes `s` show other than its own
+/// colour: one plain fill (or a picture) seen through, no gradient and
+/// no other effect. Its own colour is then known, and is what the
+/// eyedropper reads with "Pick the real colour of see-through objects"
+/// on (#5661).
+fn only_see_through(s: &tracedraw_core::Shape) -> bool {
+    use tracedraw_core::live::Effect;
+    let plain = matches!(s.fill, Fill::Solid(_) | Fill::None)
+        || matches!(s.kind, ShapeKind::Bitmap { .. });
+    let veiled = s.opacity < 1.0
+        || s.effects.iter().any(|e| matches!(e, Effect::Transparency { .. }));
+    plain
+        && veiled
+        && s.effects
+            .iter()
+            .all(|e| matches!(e, Effect::Transparency { .. } | Effect::Lens(_)))
+}
+
 /// Whether the outline of `s` lets what lies beneath show through: the
 /// object's opacity below 1, or a transparency on its outline (or on
 /// fill and outline) that is not wholly opaque. A merge mode alone at
@@ -898,6 +916,11 @@ impl App {
             }
         };
         let s = &s;
+        // With the option on, an object that is only see-through gives
+        // its own colour, not the mix shown with what lies beneath: the
+        // picture traced from at half transparency gives its pixel, a
+        // veiled shape its fill (#5661).
+        let own = self.settings.eyedropper_through_transparency && only_see_through(s);
         if outline {
             if let Some(st) = &s.stroke {
                 return Some(st.color);
@@ -919,7 +942,7 @@ impl App {
         // own model. What shows there was read and given back in the
         // fill's inks, so a black outline round a yellow CMYK fill gave a
         // colour of yellow ink, or one no object had (#5185).
-        if !outline && !beneath && shows_other_than_its_fill(s) {
+        if !outline && !beneath && !own && shows_other_than_its_fill(s) {
             if let Some(st) = s.stroke.as_ref().filter(|_| !matches!(s.fill, Fill::None)) {
                 // Within the outline as drawn: a hairline does not take
                 // the gradient's edge from it.
@@ -937,7 +960,7 @@ impl App {
                 }
             }
         }
-        if !outline && !beneath && shows_other_than_its_fill(s) {
+        if !outline && !beneath && !own && shows_other_than_its_fill(s) {
             // A gradient, a transparency, a merge mode or an effect: the
             // colour is read as the drawing shows it there, with what
             // shows through, not as the object's first colour (#4051).
@@ -1606,6 +1629,75 @@ mod tests {
             Some(Color::Cmyk { c, y, .. }) => assert!(c > 0.6 && y < 0.4, "{c} {y}"),
             other => panic!("not CMYK: {other:?}"),
         }
+    }
+
+    /// #5661: with the option on, a see-through shape or picture gives
+    /// its own colour, not the mix with what shows through; off (the
+    /// default) it reads as shown, and a gradient always does.
+    #[test]
+    fn see_through_objects_give_their_own_colour_when_asked() {
+        let mut app = App::headless();
+        assert!(!app.settings.eyedropper_through_transparency);
+        let red = rect(&mut app, Rect::new(0.0, 0.0, 40.0, 30.0));
+        app.run(Command::SetFill {
+            shapes: vec![red],
+            fill: Fill::Solid(Color::rgb8(255, 0, 0)),
+        });
+        let blue = rect(&mut app, Rect::new(20.0, 0.0, 60.0, 30.0));
+        app.run(Command::SetFill {
+            shapes: vec![blue],
+            fill: Fill::Solid(Color::rgb8(0, 0, 255)),
+        });
+        app.run(Command::SetOpacity {
+            shapes: vec![blue],
+            opacity: 0.5,
+        });
+        // A picture of one orange, half see-through, beside them.
+        let mut img = image::RgbaImage::new(8, 8);
+        for px in img.pixels_mut() {
+            *px = image::Rgba([240, 120, 40, 255]);
+        }
+        let mut png = Vec::new();
+        image::DynamicImage::ImageRgba8(img)
+            .write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)
+            .expect("png");
+        let pic = app.engine.new_shape_id();
+        let mut shape = tracedraw_core::Shape::new(
+            pic,
+            ShapeKind::Bitmap {
+                rect: Rect::new(70.0, 0.0, 100.0, 30.0),
+                width_px: 8,
+                height_px: 8,
+                png: png.into(),
+                fx: None,
+            },
+        );
+        shape.fill = Fill::None;
+        shape.stroke = None;
+        let layer = app.active_layer().expect("a layer");
+        app.run(Command::AddShape { layer, shape });
+        app.run(Command::SetOpacity {
+            shapes: vec![pic],
+            opacity: 0.5,
+        });
+        app.select(Vec::new());
+        let over_red = Point::new(30.0, 15.0);
+        let on_picture = Point::new(85.0, 15.0);
+        let [r, _, b] = app.sample_color_at(over_red, false).expect("mix").to_rgb8();
+        assert!(r > 90 && b < 170, "off: read as shown, {r} {b}");
+        let [r, g, _] = app.sample_color_at(on_picture, false).expect("pale").to_rgb8();
+        assert!(r > 240 && g > 170, "off: the picture's pale mix with the paper, {r} {g}");
+        app.settings.eyedropper_through_transparency = true;
+        assert_eq!(
+            app.sample_color_at(over_red, false),
+            Some(Color::rgb8(0, 0, 255)),
+            "the see-through shape's own fill"
+        );
+        assert_eq!(
+            app.sample_color_at(on_picture, false),
+            Some(Color::rgb8(240, 120, 40)),
+            "the see-through picture's own pixel"
+        );
     }
 
     /// #4672: a colour shown on screen reads back as the inks of the

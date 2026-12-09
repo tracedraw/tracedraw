@@ -1636,6 +1636,21 @@ pub struct Settings {
     /// colours the outline.
     #[serde(default)]
     pub eyedropper_outline_click: bool,
+    /// Options > Edit: the Color Eyedropper reads an object's own
+    /// colour through the see-through objects and pictures lying over
+    /// it, instead of the mix the drawing shows there (#5661). Off at
+    /// first.
+    #[serde(default)]
+    pub eyedropper_through_transparency: bool,
+    /// Options > Edit: a new object takes the fill and outline of the
+    /// object selected last instead of the default ones (#5665). Off at
+    /// first.
+    #[serde(default)]
+    pub new_objects_take_last_style: bool,
+    /// Options > Edit: Enter, with nothing for it to finish, opens the
+    /// Options page of the tool in use (#5667). Off at first.
+    #[serde(default)]
+    pub enter_opens_tool_options: bool,
     /// The Color Eyedropper hands over to the Pick tool once a colour it
     /// sampled went onto the selected objects ("Pick tool after applying
     /// to the selection" on its bar, #3995).
@@ -3713,6 +3728,9 @@ impl Default for Settings {
             show_text_frames: true,
             eyedropper_sample_after_apply: false,
             eyedropper_outline_click: false,
+            eyedropper_through_transparency: false,
+            new_objects_take_last_style: false,
+            enter_opens_tool_options: false,
             eyedropper_pick_after_apply: false,
             path_tick_snap: false,
             path_text_centre_snap: false,

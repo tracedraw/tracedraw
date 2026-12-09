@@ -5231,6 +5231,93 @@ pub fn set_arrows_drawn(on: bool) {
     ARROWS_DRAWN.store(on, std::sync::atomic::Ordering::Relaxed);
 }
 
+/// The outline of a head of its own kind (a user-made one, or one of
+/// "More arrowheads") fitted in `rect`, the tip to the right at the end
+/// of a line from the left: the closed pieces, and where the line ends
+/// (#5625). `None` for a preset or an empty head.
+pub(crate) fn drawn_head(
+    head: &Arrowhead,
+    rect: egui::Rect,
+) -> Option<(Vec<Vec<egui::Pos2>>, egui::Pos2)> {
+    use tracedraw_core::geometry::{PathEl, Shape as _};
+    let Arrowhead::Custom { path, .. } = head else {
+        return None;
+    };
+    let b = path.bounding_box();
+    if !(b.width().is_finite() && b.height().is_finite()) || path.elements().is_empty() {
+        return None;
+    }
+    let room_w = f64::from(rect.width()) * 0.55;
+    let room_h = f64::from(rect.height()) - 6.0;
+    let scale = (room_w / b.width().max(0.25)).min(room_h / b.height().max(0.25));
+    if !(scale.is_finite() && scale > 0.0) {
+        return None;
+    }
+    // The head's far side 5 px from the right; the line's end (the
+    // head's origin) where that puts it.
+    let ox = f64::from(rect.right()) - 5.0 - b.x1 * scale;
+    let oy = f64::from(rect.center().y) + (b.y0 + b.y1) / 2.0 * scale;
+    let at = |q: tracedraw_core::geometry::Point| {
+        egui::pos2((ox + q.x * scale) as f32, (oy - q.y * scale) as f32)
+    };
+    let mut pieces: Vec<Vec<egui::Pos2>> = Vec::new();
+    tracedraw_core::geometry::flatten(path, 0.02, &mut |el| match el {
+        PathEl::MoveTo(q) => pieces.push(vec![at(q)]),
+        PathEl::LineTo(q) => {
+            if let Some(piece) = pieces.last_mut() {
+                piece.push(at(q));
+            }
+        }
+        _ => {}
+    });
+    pieces.retain(|piece| piece.len() >= 3);
+    if pieces.is_empty() {
+        return None;
+    }
+    let end = egui::pos2((ox as f32).clamp(rect.left() + 8.0, rect.right()), rect.center().y);
+    Some((pieces, end))
+}
+
+/// A row of an arrowhead list with the head drawn on a line, as wide as
+/// the list; its name is the tip (#5625).
+fn drawn_head_row(ui: &mut Ui, selected: bool, head: &Arrowhead, name: &str) -> egui::Response {
+    let size = egui::vec2(ui.available_width().max(72.0), ui.spacing().interact_size.y);
+    let (rect, r) = ui.allocate_exact_size(size, egui::Sense::click());
+    if ui.is_rect_visible(rect) {
+        let visuals = ui.style().interact_selectable(&r, selected);
+        if selected || r.hovered() {
+            ui.painter().rect_filled(rect, visuals.corner_radius, visuals.weak_bg_fill);
+        }
+        let ink = visuals.text_color();
+        if let Some((pieces, end)) = drawn_head(head, rect) {
+            ui.painter().line_segment(
+                [egui::pos2(rect.left() + 5.0, rect.center().y), end],
+                egui::Stroke::new(1.5, ink),
+            );
+            for piece in pieces {
+                let mut mesh = egui::Mesh::default();
+                for q in &piece {
+                    mesh.colored_vertex(*q, ink);
+                }
+                for [i, j, k] in crate::ui::icon_paint::triangulate(&piece) {
+                    mesh.add_triangle(i as u32, j as u32, k as u32);
+                }
+                ui.painter().add(egui::Shape::mesh(mesh));
+            }
+        } else {
+            ui.painter().text(
+                rect.left_center() + egui::vec2(5.0, 0.0),
+                egui::Align2::LEFT_CENTER,
+                name,
+                egui::TextStyle::Button.resolve(ui.style()),
+                ink,
+            );
+        }
+    }
+    r.widget_info(|| egui::WidgetInfo::selected(egui::WidgetType::SelectableLabel, true, selected, name));
+    r.on_hover_text(name)
+}
+
 pub(crate) fn arrow_combo(
     ui: &mut Ui,
     id: &str,
@@ -5287,13 +5374,22 @@ pub(crate) fn arrow_combo(
                 } else {
                     k.name().to_string()
                 };
-                let r = ui.selectable_label(!mixed && a == k, name);
+                // Drawn, a head of its own shows its real outline, not
+                // its name (#5625).
+                let r = if drawn {
+                    drawn_head_row(ui, !mixed && a == k, k, &name)
+                } else {
+                    ui.selectable_label(!mixed && a == k, name)
+                };
                 if r.hovered() {
                     hovered = Some(k.clone());
                 }
                 if r.clicked() {
                     *a = k.clone();
                     changed = true;
+                    if drawn {
+                        ui.close();
+                    }
                 }
             }
             pointed = Some(hovered);

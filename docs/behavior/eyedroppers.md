@@ -236,3 +236,16 @@ The Color Eyedropper also picks colours that no object gives (#3040):
   back gives nothing and says so on the status line
   (`screen_sample::tests::a_click_off_the_objects_samples_the_window`,
   `screen_sample::tests::the_pixel_under_the_point_is_read_at_the_screens_scale`).
+
+## The real colour of see-through objects (#5661)
+
+Options > Edit > "Color Eyedropper: pick the real color of see-through
+objects" (`eyedropper_through_transparency`, off at first). On, an
+object whose only reason to show another colour than its own is a
+transparency (one plain fill, or a picture; no gradient, no other
+effect) gives its own colour: the picture traced from at half
+transparency gives the colour of its pixel, a see-through shape its
+fill, in the fill's own model. Off, both read as shown, mixed with what
+lies beneath, as before. Gradients, merge modes with effects, drop
+shadows and the see-through parts inside a picture still read as shown
+(`eyedropper::tests::see_through_objects_give_their_own_colour_when_asked`).
