@@ -906,6 +906,21 @@ fn plotter(ui: &mut Ui, units: Units, st: &mut TraceCutState) -> Option<Action> 
             )
         });
     }
+    // Stop past the job (#5577), off at first.
+    row(ui, "", |ui| {
+        check(ui, &mut p.advance_after, "tracecut.advance_after")
+    });
+    if p.advance_after {
+        row(ui, &tr("tracecut.advance_gap"), |ui| {
+            length(
+                ui,
+                units,
+                &mut p.advance_gap,
+                (0.0, 1000.0),
+                "tracecut.advance_gap",
+            )
+        });
+    }
     row(ui, "", |ui| {
         check(ui, &mut s.optimize, "tracecut.optimize");
         if s.optimize {

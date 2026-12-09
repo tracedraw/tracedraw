@@ -34630,3 +34630,147 @@ fn ctrl_click_chooses_a_month_table_inside_a_calendar() {
     assert!(app.pick_table_cell(inside, crate::table_tool::CellPick::One));
     assert_eq!(app.table_edit.as_ref().map(|e| e.shape), Some(month));
 }
+
+/// A text of its own on an empty part of the page, not being edited.
+fn text_for_keys(app: &mut App, words: &str) -> ShapeId {
+    app.new_shape(ShapeKind::Text {
+        spans: vec![tracedraw_core::TextSpan::new(words, "sans-serif", 36.0)],
+        origin: Point::new(30.0, 150.0),
+        frame: None,
+        align: tracedraw_core::TextAlign::Left,
+        para: Default::default(),
+        on_path: None,
+    })
+    .expect("text")
+}
+
+/// #5581: with Options > Edit > "The Text tool's key edits the selected
+/// text" the tool's key, pressed with one text selected, goes into that
+/// text with the caret after its last character; off, it only picks the
+/// tool, as before.
+#[test]
+fn the_text_tools_key_goes_into_the_selected_text_when_asked() {
+    let n = Modifiers::NONE;
+    for on in [false, true] {
+        let (ctx, mut app, _) = setup();
+        app.settings.text_key_edits_selected_text = on;
+        let id = text_for_keys(&mut app, "Words");
+        app.select(vec![id]);
+        frame(&ctx, &mut app, Vec::new(), n);
+        frame(&ctx, &mut app, vec![key(egui::Key::F8, n)], n);
+        frame(&ctx, &mut app, Vec::new(), n);
+        assert_eq!(app.tool, Tool::Text, "on {on}");
+        let te = app.text_edit.as_ref().map(|t| (t.shape, t.caret, t.anchor));
+        if on {
+            assert_eq!(te, Some((id, 5, 5)));
+            // Typing goes on after the last character.
+            app.text_insert("!");
+            assert_eq!(app.edit_text(), "Words!");
+        } else {
+            assert_eq!(te, None);
+        }
+    }
+    // Two objects selected, or a shape that is no text: only the tool.
+    let (ctx, mut app, rect) = setup();
+    app.settings.text_key_edits_selected_text = true;
+    let id = text_for_keys(&mut app, "Words");
+    app.select(vec![id, rect]);
+    frame(&ctx, &mut app, vec![key(egui::Key::F8, n)], n);
+    frame(&ctx, &mut app, Vec::new(), n);
+    assert_eq!(app.tool, Tool::Text);
+    assert!(app.text_edit.is_none());
+}
+
+/// Where the caret stands on the screen before the character `idx` of
+/// the text being edited (the middle of the caret's line).
+fn caret_on_screen(app: &mut App, idx: usize) -> Pos2 {
+    app.text_set_caret_at(idx, false);
+    let (a, b, _) = app.text_caret_geometry().expect("a caret");
+    app.view.to_screen(a.midpoint(b))
+}
+
+/// #5609: with Options > Edit > "Drag selected characters to move them"
+/// a press on the selected characters of the text being edited and a
+/// drag to another place in it moves them there, with their own style,
+/// as one undo step; off, the drag selects from the press as before.
+#[test]
+fn selected_characters_are_dragged_to_another_place_when_asked() {
+    let n = Modifiers::NONE;
+    for on in [false, true] {
+        let (ctx, mut app, _) = setup();
+        app.settings.drag_selected_text = on;
+        let id = text_for_keys(&mut app, "one two three");
+        app.set_tool(Tool::Text);
+        app.begin_text_edit(id);
+        // "two " in bold, so that its style is seen to travel.
+        app.text_set_caret_at(4, false);
+        app.text_set_caret_at(8, true);
+        app.text_apply_style(|s| s.bold = true);
+        for _ in 0..2 {
+            frame(&ctx, &mut app, Vec::new(), n);
+        }
+        let from = caret_on_screen(&mut app, 6);
+        let to = caret_on_screen(&mut app, 13);
+        app.text_set_caret_at(4, false);
+        app.text_set_caret_at(8, true);
+        let steps = app.engine.undo_len();
+        frame(&ctx, &mut app, vec![Event::PointerMoved(from)], n);
+        frame(&ctx, &mut app, vec![button(from, true, PointerButton::Primary, n)], n);
+        let mid = from + (to - from) * 0.5;
+        frame(&ctx, &mut app, vec![Event::PointerMoved(mid)], n);
+        frame(&ctx, &mut app, vec![Event::PointerMoved(to)], n);
+        frame(&ctx, &mut app, vec![button(to, false, PointerButton::Primary, n)], n);
+        frame(&ctx, &mut app, Vec::new(), n);
+        if on {
+            assert_eq!(app.edit_text(), "one threetwo ");
+            let te = app.text_edit.as_ref().expect("still edited");
+            assert_eq!(te.selection(), (9, 13), "the moved characters stay selected");
+            let spans = app.edit_spans().expect("spans");
+            let bold: String = spans.iter().filter(|s| s.bold).map(|s| s.text.as_str()).collect();
+            assert_eq!(bold, "two ");
+            assert_eq!(app.engine.undo_len(), steps + 1, "one undo step");
+            app.undo();
+            let back = match app.doc().find_shape(id).map(|s| &s.kind) {
+                Some(ShapeKind::Text { spans, .. }) => tracedraw_core::spans_text(spans),
+                _ => String::new(),
+            };
+            assert_eq!(back, "one two three");
+        } else {
+            assert_eq!(app.edit_text(), "one two three");
+            let te = app.text_edit.as_ref().expect("still edited");
+            assert_eq!(te.selection(), (6, 13), "a selection from the press");
+        }
+    }
+}
+
+/// #5609: a press on the selected characters let go where it was puts
+/// the caret there, and a drop on the characters themselves changes
+/// nothing.
+#[test]
+fn a_press_on_selected_characters_without_a_drag_places_the_caret() {
+    let n = Modifiers::NONE;
+    let (ctx, mut app, _) = setup();
+    app.settings.drag_selected_text = true;
+    let id = text_for_keys(&mut app, "one two three");
+    app.set_tool(Tool::Text);
+    app.begin_text_edit(id);
+    for _ in 0..2 {
+        frame(&ctx, &mut app, Vec::new(), n);
+    }
+    let at = caret_on_screen(&mut app, 6);
+    app.text_set_caret_at(4, false);
+    app.text_set_caret_at(8, true);
+    frame(&ctx, &mut app, vec![Event::PointerMoved(at)], n);
+    frame(&ctx, &mut app, vec![button(at, true, PointerButton::Primary, n)], n);
+    frame(&ctx, &mut app, vec![button(at, false, PointerButton::Primary, n)], n);
+    frame(&ctx, &mut app, Vec::new(), n);
+    assert_eq!(app.edit_text(), "one two three");
+    let te = app.text_edit.as_ref().expect("still edited");
+    assert_eq!(te.selection(), (6, 6));
+    // Dropped on themselves: nothing moves.
+    app.text_move_chars((4, 8), 6);
+    assert_eq!(app.edit_text(), "one two three");
+    // Before their start: they go there.
+    app.text_move_chars((4, 8), 0);
+    assert_eq!(app.edit_text(), "two one three");
+}

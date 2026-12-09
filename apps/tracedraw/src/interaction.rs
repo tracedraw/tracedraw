@@ -3898,10 +3898,22 @@ impl App {
                 .is_some();
         if response.drag_started_by(PointerButton::Primary) {
             if on_edited {
-                if let Some(idx) = self.text_hit_char(p) {
-                    self.text_set_caret_at(idx, mods.shift);
+                let hit = self.text_hit_char(p);
+                // A press on the selected characters takes them along
+                // (#5609, Options > Edit, off at first).
+                let taken = hit.filter(|_| !mods.shift).and_then(|idx| self.text_drag_range(idx));
+                if let (Some(range), Some(to)) = (taken, hit) {
+                    self.drag = Drag::TextMove {
+                        range,
+                        to,
+                        moved: false,
+                    };
+                } else {
+                    if let Some(idx) = hit {
+                        self.text_set_caret_at(idx, mods.shift);
+                    }
+                    self.drag = Drag::TextSelect;
                 }
-                self.drag = Drag::TextSelect;
             } else if self.begin_text_edit_at(p) {
                 // A drag that starts on a text not being edited goes into
                 // it and selects from the press (#4240): it started a new
@@ -3923,6 +3935,13 @@ impl App {
                 Drag::TextSelect => {
                     if let Some(idx) = self.text_hit_char(p) {
                         self.text_set_caret_at(idx, true);
+                    }
+                }
+                Drag::TextMove { .. } => {
+                    let hit = self.text_hit_char(p);
+                    if let (Some(idx), Drag::TextMove { to, moved, .. }) = (hit, &mut self.drag) {
+                        *moved |= *to != idx;
+                        *to = idx;
                     }
                 }
                 _ => {}
@@ -5095,6 +5114,14 @@ impl App {
                 }
             }
             Drag::TextSelect => {}
+            Drag::TextMove { range, to, moved } => {
+                if moved {
+                    self.text_move_chars(range, to);
+                } else {
+                    // A press let go where it was: the caret goes there.
+                    self.text_set_caret_at(to, false);
+                }
+            }
             Drag::TextFrame { start, current } => {
                 let r = Rect::from_points(start, current);
                 if r.width() > 2.0 && r.height() > 2.0 {
@@ -5606,8 +5633,33 @@ impl App {
             }
             return true;
         }
+        // The Text tool's key with one text selected goes straight into
+        // it, the caret after its last character (#5581, Options > Edit,
+        // off at first).
+        let text = (t == Tool::Text && self.settings.text_key_edits_selected_text)
+            .then(|| self.one_selected_text())
+            .flatten();
         self.choose_tool(t);
+        if let Some(id) = text {
+            self.begin_text_edit(id);
+        }
         false
+    }
+
+    /// The selection when it is one text object and no text is being
+    /// edited.
+    fn one_selected_text(&self) -> Option<ShapeId> {
+        if self.text_edit.is_some() {
+            return None;
+        }
+        let &[id] = self.selection.as_slice() else {
+            return None;
+        };
+        matches!(
+            self.doc().find_shape(id).map(|s| &s.kind),
+            Some(ShapeKind::Text { .. })
+        )
+        .then_some(id)
     }
 
     /// The zoom keys while a text is being edited, which type nothing

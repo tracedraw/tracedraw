@@ -1506,10 +1506,59 @@ impl App {
         self.edit_text().chars().skip(a).take(b - a).collect()
     }
 
+    /// The selected characters of the text being edited when a press at
+    /// the character place `idx` falls on them and Options > Edit >
+    /// "Drag selected characters to move them" is on (#5609).
+    pub(crate) fn text_drag_range(&self, idx: usize) -> Option<(usize, usize)> {
+        if !self.settings.drag_selected_text {
+            return None;
+        }
+        let te = self.text_edit.as_ref()?;
+        let (a, b) = te.selection();
+        (a < b && a <= idx && idx <= b).then_some((a, b))
+    }
+
+    /// Move the characters `range` of the text being edited, each with
+    /// its own font, size and colours, to the place `to` (counted before
+    /// the move), as one undo step; they stay selected. Nothing when
+    /// `to` lies on them (#5609).
+    pub(crate) fn text_move_chars(&mut self, range: (usize, usize), to: usize) {
+        let Some(spans) = self.edit_spans() else {
+            return;
+        };
+        let (a, b) = range;
+        let len = spans_char_count(&spans);
+        let to = to.min(len);
+        if a >= b || b > len || (a..=b).contains(&to) {
+            return;
+        }
+        let (left, rest) = split_spans_at(&spans, a);
+        let (picked, right) = split_spans_at(&rest, b - a);
+        let mut kept = left;
+        kept.extend(right);
+        let at = if to > b { to - (b - a) } else { to };
+        let (mut out, after) = split_spans_at(&kept, at);
+        out.extend(picked);
+        out.extend(after);
+        let out: Vec<TextSpan> = tracedraw_core::merge_equal_spans(
+            out.into_iter().filter(|s| !s.text.is_empty()).collect(),
+        );
+        self.set_edit_spans_as(out, "Move Text", false);
+        self.set_caret(at, false);
+        self.set_caret(at + (b - a), true);
+    }
+
     /// Screen-independent caret and selection geometry on the page: the
     /// caret segment and one rectangle per selected line.
     pub fn text_caret_geometry(&self) -> Option<(Point, Point, Vec<[Point; 4]>)> {
         let te = self.text_edit.as_ref()?;
+        // While the selected characters are dragged the caret shows
+        // where they would land (#5609).
+        if let crate::app::Drag::TextMove { to, .. } = self.drag {
+            let (layout, to_page) = self.text_layout_of(te.shape)?;
+            let size_pt = self.edit_spans()?.first().map(|s| s.size_pt).unwrap_or(12.0);
+            return caret_geometry_sized(&layout, &to_page, to, te.selection(), size_pt);
+        }
         let (layout, to_page) = self.text_layout_of(te.shape)?;
         let size_pt = self
             .edit_spans()?

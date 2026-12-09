@@ -1657,6 +1657,15 @@ pub struct Settings {
     /// Options page of the tool in use (#5667). Off at first.
     #[serde(default)]
     pub enter_opens_tool_options: bool,
+    /// Options > Edit: the Text tool's key, with one text selected, goes
+    /// into that text with the caret after its last character (#5581).
+    /// Off at first.
+    #[serde(default)]
+    pub text_key_edits_selected_text: bool,
+    /// Options > Edit: while a text is edited, its selected characters
+    /// are dragged to another place in it (#5609). Off at first.
+    #[serde(default)]
+    pub drag_selected_text: bool,
     /// The Color Eyedropper hands over to the Pick tool once a colour it
     /// sampled went onto the selected objects ("Pick tool after applying
     /// to the selection" on its bar, #3995).
@@ -3739,6 +3748,8 @@ impl Default for Settings {
             eyedropper_through_transparency: false,
             new_objects_take_last_style: false,
             enter_opens_tool_options: false,
+            text_key_edits_selected_text: false,
+            drag_selected_text: false,
             eyedropper_pick_after_apply: false,
             path_tick_snap: false,
             path_text_centre_snap: false,

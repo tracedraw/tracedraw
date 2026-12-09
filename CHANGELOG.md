@@ -36,6 +36,9 @@ full, row-by-row status.
 - Color Eyedropper: new option to pick the real colour of see-through objects (Options > Edit, off at first). A picture or shape that is only see-through gives its own colour, not the mix shown with what lies beneath, so a reference picture at half transparency gives the colours it has (#5661).
 - New option "New objects take the outline and fill of the object selected last" (Options > Edit, off at first) (#5665).
 - New option "Enter opens the options of the tool in use" (Options > Edit, off at first) (#5667).
+- New option "The Text tool's key edits the selected text" (Options > Edit, off at first): with one text selected, the key goes into it with the caret after its last character (#5581).
+- New option "Drag selected characters to move them" (Options > Edit, off at first): while a text is edited, its selected characters are dragged to another place in it (#5609).
+- TraceCut > Plotter Output: "Stop past the job" (off at first) leaves the knife past the job by a set space instead of sending it back to the start, so the next job or copy starts on fresh media (#5577).
 - Smudge: a Pointed tip beside the Round one on the property bar; it draws the outline out to a point (#5659).
 - Arrowhead lists: with "Arrowheads drawn in the lists" on, your own heads and the ones of "More arrowheads" are drawn with their real outline; they showed only their names.
 - Calendar: a font for the months' names, holidays typed as day/month that take the Sunday colour, and "Text size follows the day cell", so a calendar with larger cells has larger text.

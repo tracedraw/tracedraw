@@ -2150,6 +2150,22 @@ fn edit_page(app: &mut App, ui: &mut Ui) {
         "options.enter_opens_tool_options",
         "options.enter_opens_tool_options_tip",
     ));
+    ui.checkbox(
+        &mut app.settings.text_key_edits_selected_text,
+        tr("options.text_key_edits_selected_text"),
+    )
+    .rich_tip(crate::ui::tips::pair(
+        "options.text_key_edits_selected_text",
+        "options.text_key_edits_selected_text_tip",
+    ));
+    ui.checkbox(
+        &mut app.settings.drag_selected_text,
+        tr("options.drag_selected_text"),
+    )
+    .rich_tip(crate::ui::tips::pair(
+        "options.drag_selected_text",
+        "options.drag_selected_text_tip",
+    ));
 }
 
 fn shape_label(s: NodeShape) -> String {

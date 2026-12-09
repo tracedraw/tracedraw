@@ -536,3 +536,19 @@ Two options on the Edit page, off at first:
   #5667): with no curve being drawn and no crop waiting, Enter on the
   drawing opens the Options page of the tool in use, for the tools that
   have one (`last_style::tests::enter_opens_the_options_of_the_tool_in_use`).
+- **The Text tool's key edits the selected text** (off,
+  `text_key_edits_selected_text`, #5581): with one text selected and no
+  text being edited, the key of the Text tool (F8 at first) picks the
+  tool and goes into that text, the caret after its last character. With
+  several objects selected, or an object that is no text, it only picks
+  the tool
+  (`the_text_tools_key_goes_into_the_selected_text_when_asked`).
+- **Drag selected characters to move them** (off, `drag_selected_text`,
+  #5609): while a text is edited with the Text tool, a press on its
+  selected characters (without Shift) and a drag moves them to the place
+  under the pointer when the button is let go, each with its own font,
+  size and colours, as one undo step "Move Text"; they stay selected.
+  The caret shows the place while the drag goes on. Let go on the
+  selected characters themselves, nothing moves; a press let go without
+  a drag puts the caret there
+  (`selected_characters_are_dragged_to_another_place_when_asked`).
