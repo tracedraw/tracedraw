@@ -9,7 +9,14 @@ tables (#4662):
 - Week starts on: Monday or Sunday.
 - Language of the month and day names: the program's own language at
   first, or any of the languages the program is translated into.
-- Day cell (8 mm, square), text size (9 pt) and font (Arial).
+- Day cell (8 mm, square), text size (9 pt) and font (Arial). The font
+  is picked from the program's font list, with a preview of each font and
+  a search, not typed (#5557,
+  `ui::calendar::tests::the_dialog_has_font_lists_and_a_way_back_for_the_months_font`).
+  A style row of the list (Bold, Italic) is kept with the font: bold
+  makes every number and name bold (the months' and days' names are bold
+  anyway), italic makes all the text, the year's title too, italic
+  (`ui::calendar::tests::the_style_picked_with_the_font_applies_to_the_text`).
 - Sunday colour (red), and "Saturdays in the same colour".
 - Lines round the days: cell borders on or off.
 
@@ -23,8 +30,10 @@ table. The dialog keeps its settings for the next calendar
 
 More settings, all empty or off at first (D#5623):
 
-- Font of the months: the font of the months' names and the year, by
-  name; empty, they take the days' font.
+- Font of the months: the font of the months' names and the year, from
+  the same font list; empty, they take the days' font, which the list
+  shows then. Once one is picked a cross beside the list empties it
+  again.
 - Holidays: days that take the Sunday colour every year, typed as
   day/month ("1/1, 25/12"; a dot or a dash works as the slash, commas,
   semicolons or spaces go between them). What is not a day of a month is
