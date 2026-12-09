@@ -4185,6 +4185,7 @@ pub fn fountain_kind_key(k: FountainKind) -> &'static str {
         FountainKind::Radial => "fill.radial",
         FountainKind::Conical => "fill.conical",
         FountainKind::Square => "fill.square",
+        FountainKind::Diamond => "fill.diamond",
         FountainKind::Shaped => "fill.shaped",
         FountainKind::Points => "fill.points",
     }
@@ -4384,7 +4385,7 @@ fn fountain_editor(ui: &mut Ui, f: &mut Fountain) -> bool {
     }
     if matches!(
         f.kind,
-        FountainKind::Linear | FountainKind::Conical | FountainKind::Square
+        FountainKind::Linear | FountainKind::Conical | FountainKind::Square | FountainKind::Diamond
     ) {
         changed |= ui
             .add(

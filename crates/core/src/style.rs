@@ -20,15 +20,18 @@ pub enum FountainKind {
     /// [`Fountain::points`]): each spot takes the colours of the points
     /// near it, the nearest the most.
     Points,
+    /// A diamond round the centre: `t = |u| + |v|` (#5584).
+    Diamond,
 }
 
 impl FountainKind {
     /// Every kind, in the order the fill editor lists them.
-    pub const ALL: [FountainKind; 6] = [
+    pub const ALL: [FountainKind; 7] = [
         FountainKind::Linear,
         FountainKind::Radial,
         FountainKind::Conical,
         FountainKind::Square,
+        FountainKind::Diamond,
         FountainKind::Shaped,
         FountainKind::Points,
     ];
@@ -232,7 +235,8 @@ pub struct Fountain {
 /// (the end and the skew handle on the ellipse's two half axes). Conical:
 /// the angle of `(u, v)` from the end, mirrored as the conical fill is.
 /// Square: `t = max(|u|, |v|)` (the end and the skew handle on the
-/// parallelogram's half axes).
+/// parallelogram's half axes). Diamond: `t = |u| + |v|`, the same
+/// handles at its corners.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct FountainHandles {
     pub start: Point,
@@ -524,6 +528,7 @@ impl Fountain {
                 }
             }
             FountainKind::Square => u.abs().max(v.abs()),
+            FountainKind::Diamond => u.abs() + v.abs(),
             FountainKind::Shaped | FountainKind::Points => return None,
         })
     }
@@ -571,7 +576,7 @@ impl Fountain {
                     skew: Point::new(o.x - sa, o.y + ca),
                 }
             }
-            FountainKind::Square => {
+            FountainKind::Square | FountainKind::Diamond => {
                 let o = self.offset;
                 FountainHandles {
                     start: o,
@@ -937,6 +942,7 @@ impl Fountain {
     pub fn to_plain(&self, max_stops: usize) -> Fountain {
         if self.runs_once()
             && self.kind != FountainKind::Shaped
+            && self.kind != FountainKind::Diamond
             && !self.has_midpoints()
             && !self.has_blend_options()
         {
@@ -965,7 +971,7 @@ impl Fountain {
         }
         Fountain {
             kind: match self.kind {
-                FountainKind::Shaped => FountainKind::Square,
+                FountainKind::Shaped | FountainKind::Diamond => FountainKind::Square,
                 FountainKind::Points => FountainKind::Radial,
                 k => k,
             },
@@ -5636,5 +5642,22 @@ mod arrowhead_tests {
         assert!(old.start_head.is_default() && old.end_head.is_default());
         assert!(!old.share_arrowheads);
         assert_eq!(ArrowheadPlacement::default().scale(), 1.0);
+    }
+
+    /// #5584: a diamond fill is 0 at its centre and 1 on the diamond
+    /// through its handles, and is written as a square one where a format
+    /// knows only the four plain kinds.
+    #[test]
+    fn a_diamond_fill_runs_out_in_diamonds() {
+        let b = Rect::new(0.0, 0.0, 100.0, 100.0);
+        let f = Fountain::two(FountainKind::Diamond, Color::BLACK, Color::WHITE, 0.0);
+        let mut f = f;
+        f.handles = Some(f.default_handles(b));
+        let at = |x: f64, y: f64| f.param_at(b, Point::new(x, y)).unwrap();
+        assert!(at(50.0, 50.0).abs() < 1e-9);
+        assert!((at(100.0, 50.0) - 1.0).abs() < 1e-9);
+        assert!((at(75.0, 75.0) - 1.0).abs() < 1e-9, "the diamond's side");
+        assert!(at(75.0, 50.0) < at(75.0, 75.0));
+        assert_eq!(f.to_plain(64).kind, FountainKind::Square);
     }
 }

@@ -18,6 +18,16 @@ fn heading(ui: &mut Ui, key: &str) {
     ui.add_space(4.0);
 }
 
+/// A labelled 0 to 100 % slider of the colour frame (#5583).
+fn part_slider(ui: &mut egui::Ui, key: &str, v: &mut f64, w: f32) {
+    ui.label(RichText::new(tr(key)).small().color(Tokens::text_dim()));
+    ui.horizontal(|ui| {
+        ui.spacing_mut().slider_width = (w - 70.0).max(60.0);
+        ui.add(egui::Slider::new(v, 0.0..=100.0).suffix(" %").fixed_decimals(0))
+            .rich_tip(crate::ui::tips::pair(key, &format!("{key}_desc")));
+    });
+}
+
 fn check(ui: &mut Ui, checked: &mut bool, key: &'static str, width: f32) {
     let response = ui
         .allocate_ui_with_layout(
@@ -258,6 +268,10 @@ pub fn select_same(app: &mut App, ui: &mut Ui) {
                     ColorMeasure::Saturation => "same.measure_saturation",
                     ColorMeasure::Lightness => "same.measure_lightness",
                     ColorMeasure::Rgb => "same.measure_rgb",
+                    ColorMeasure::DeltaE76 => "same.measure_de76",
+                    ColorMeasure::OkLab => "same.measure_oklab",
+                    ColorMeasure::Hsb => "same.measure_hsb",
+                    ColorMeasure::Separate => "same.measure_separate",
                 };
                 egui::ComboBox::from_id_salt("same_color_measure")
                     .selected_text(tr(key(options.color_measure)))
@@ -269,7 +283,22 @@ pub fn select_same(app: &mut App, ui: &mut Ui) {
                     })
                     .response
                     .rich_tip(crate::ui::tips::pair("same.color_measure", "same.color_measure_desc"));
+                // Hue, saturation and lightness each with its own
+                // tolerance (#5583).
+                if options.color_measure == ColorMeasure::Separate {
+                    for (key, v) in [
+                        ("same.hue_tolerance", &mut options.hue_tolerance),
+                        ("same.saturation_tolerance", &mut options.saturation_tolerance),
+                        ("same.lightness_tolerance", &mut options.lightness_tolerance),
+                    ] {
+                        part_slider(ui, key, v, w);
+                    }
+                }
+                if options.opacity {
+                    part_slider(ui, "same.opacity_tolerance", &mut options.opacity_tolerance, w);
+                }
                 check(ui, &mut options.gradient_colors, "same.gradient_colors", w);
+                check(ui, &mut options.spot_ink, "same.spot_ink", w);
             });
     }
     heading(ui, "same.scope");

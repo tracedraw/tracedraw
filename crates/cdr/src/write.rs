@@ -1921,7 +1921,7 @@ fn fountain_type(kind: FountainKind) -> u8 {
         FountainKind::Radial | FountainKind::Points => 2,
         FountainKind::Conical => 3,
         // A shaped gradient is written as a square one (`Fountain::to_plain`).
-        FountainKind::Square | FountainKind::Shaped => 4,
+        FountainKind::Square | FountainKind::Shaped | FountainKind::Diamond => 4,
     }
 }
 
@@ -3851,7 +3851,7 @@ fn fountain_geometry_json(f: &tracedraw_core::Fountain) -> String {
     let kind = match f.kind {
         FountainKind::Radial => 2,
         FountainKind::Conical => 3,
-        FountainKind::Square => 4,
+        FountainKind::Square | FountainKind::Diamond => 4,
         _ => 1,
     };
     let scale = 1.0 - 2.0 * f.edge_pad.clamp(0.0, 0.49);
@@ -6510,7 +6510,7 @@ impl<'a> Writer<'a> {
                 let kind: u16 = match mask.kind {
                     FountainKind::Radial => 2,
                     FountainKind::Conical => 3,
-                    FountainKind::Square => 4,
+                    FountainKind::Square | FountainKind::Diamond => 4,
                     _ => 1,
                 };
                 // The run's ends on the page, then in the object's space.

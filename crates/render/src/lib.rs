@@ -760,6 +760,7 @@ pub fn page_has_draft_fills(doc: &Document, page: PageId) -> bool {
                 g.kind,
                 tracedraw_core::FountainKind::Conical
                     | tracedraw_core::FountainKind::Square
+                    | tracedraw_core::FountainKind::Diamond
                     | tracedraw_core::FountainKind::Points
             ),
             _ => false,
@@ -5328,6 +5329,7 @@ impl Renderer<'_> {
                         f.kind,
                         tracedraw_core::FountainKind::Conical
                             | tracedraw_core::FountainKind::Square
+                            | tracedraw_core::FountainKind::Diamond
                     ) {
                         let f2 = f.clone();
                         // The blends once; per pixel only the parameter,
@@ -5396,7 +5398,8 @@ impl Renderer<'_> {
                         }
                     }
                     tracedraw_core::FountainKind::Conical
-                    | tracedraw_core::FountainKind::Square => {
+                    | tracedraw_core::FountainKind::Square
+                    | tracedraw_core::FountainKind::Diamond => {
                         let f2 = f.clone();
                         let base = f.blended_stops();
                         let key = format!("{f:?}");
@@ -5413,6 +5416,9 @@ impl Renderer<'_> {
                                     } else {
                                         2.0 - a * 2.0
                                     }
+                                }
+                                tracedraw_core::FountainKind::Diamond => {
+                                    ((dx.abs() + dy.abs()) * 2.0).min(1.0)
                                 }
                                 _ => (dx.abs().max(dy.abs()) * 2.0).min(1.0),
                             };

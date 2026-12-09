@@ -14507,6 +14507,7 @@ pub fn fill_description(fill: &Fill) -> String {
             tracedraw_core::FountainKind::Radial => tr("fill.radial_fountain"),
             tracedraw_core::FountainKind::Conical => tr("fill.conical_fountain"),
             tracedraw_core::FountainKind::Square => tr("fill.square_fountain"),
+            tracedraw_core::FountainKind::Diamond => tr("fill.diamond_fountain"),
             tracedraw_core::FountainKind::Shaped => tr("fill.shaped_fountain"),
             tracedraw_core::FountainKind::Points => tr("fill.points_fountain"),
         },

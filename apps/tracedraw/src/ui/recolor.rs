@@ -43,6 +43,18 @@ pub struct RecolorState {
     pub harmony: crate::palette_gen::Rule,
     /// How many colours Reduce Colors leaves.
     pub reduce_to: usize,
+    /// How much of the drawing each colour covers, 0 to 1 of the whole
+    /// (#5582, prominent colours); the same order as `colors`.
+    pub weights: Vec<f64>,
+    /// Colours left out of the recolouring: they keep their colour
+    /// whatever the wheel, the harmony or the sliders do (#5582).
+    pub excluded: Vec<bool>,
+    /// The wheel's radius is brightness instead of saturation.
+    pub wheel_brightness: bool,
+    /// The wheel drawn in steps (12 hues, 4 rings) instead of smooth.
+    pub wheel_segmented: bool,
+    /// The colour a double-click on its marker opened for exact editing.
+    pub editing: Option<usize>,
     /// The marker being dragged on the wheel and its last place (hue,
     /// saturation).
     drag: Option<(usize, f64, f64)>,
@@ -64,6 +76,11 @@ impl RecolorState {
             linked: true,
             harmony: crate::palette_gen::Rule::Complementary,
             reduce_to: 3,
+            weights: Vec::new(),
+            excluded: Vec::new(),
+            wheel_brightness: false,
+            wheel_segmented: false,
+            editing: None,
             drag: None,
             shown: None,
         }
@@ -76,8 +93,15 @@ impl RecolorState {
             swaps: self
                 .colors
                 .iter()
-                .filter(|(from, to)| from != to)
-                .copied()
+                .enumerate()
+                .filter_map(|(i, (from, to))| {
+                    if self.is_excluded(i) {
+                        // Left out: kept as it is, whatever the sliders do.
+                        Some((*from, *from))
+                    } else {
+                        (from != to).then_some((*from, *to))
+                    }
+                })
                 .collect(),
             ..self.recolor.clone()
         }
@@ -85,10 +109,47 @@ impl RecolorState {
 }
 
 impl RecolorState {
+    /// Whether colour `i` is left out of the recolouring.
+    pub fn is_excluded(&self, i: usize) -> bool {
+        self.excluded.get(i).copied().unwrap_or(false)
+    }
+
+    /// Leave colour `i` out (it goes back to its own colour) or take it in
+    /// again (#5582).
+    pub fn toggle_excluded(&mut self, i: usize) {
+        if i >= self.colors.len() {
+            return;
+        }
+        self.excluded.resize(self.colors.len(), false);
+        self.excluded[i] = !self.excluded[i];
+        if self.excluded[i] {
+            self.colors[i].1 = self.colors[i].0;
+        }
+    }
+
+    /// The colours in order of how much of the drawing they cover, the
+    /// most first (#5582, prominent colours); picks, weights and left-out
+    /// marks move with them.
+    pub fn order_by_use(&mut self) {
+        let n = self.colors.len();
+        self.weights.resize(n, 0.0);
+        self.picked.resize(n, false);
+        self.excluded.resize(n, false);
+        let mut order: Vec<usize> = (0..n).collect();
+        order.sort_by(|a, b| self.weights[*b].total_cmp(&self.weights[*a]));
+        self.colors = order.iter().map(|&i| self.colors[i]).collect();
+        self.weights = order.iter().map(|&i| self.weights[i]).collect();
+        self.picked = order.iter().map(|&i| self.picked[i]).collect();
+        self.excluded = order.iter().map(|&i| self.excluded[i]).collect();
+        self.editing = None;
+    }
+
     /// Every picked colour becomes `to` (D#4203).
     pub fn replace_picked(&mut self, to: Color) {
         for (i, (_, t)) in self.colors.iter_mut().enumerate() {
-            if self.picked.get(i).copied().unwrap_or(false) {
+            if self.picked.get(i).copied().unwrap_or(false)
+                && !self.excluded.get(i).copied().unwrap_or(false)
+            {
                 *t = to;
             }
         }
@@ -132,6 +193,13 @@ impl RecolorState {
     /// alike, so the colours keep their harmony.
     pub fn move_marker(&mut self, i: usize, h: f64, s: f64) {
         use crate::palette_gen::{from_hsl, to_hsl};
+        if self.is_excluded(i) {
+            return;
+        }
+        if self.wheel_brightness {
+            self.move_marker_brightness(i, h, s);
+            return;
+        }
         let Some(&(_, to)) = self.colors.get(i) else { return };
         let (h0, s0, _) = to_hsl(to);
         let s = s.clamp(0.0, 1.0);
@@ -142,10 +210,38 @@ impl RecolorState {
         }
         let dh = h - h0;
         let ratio = if s0 > 1e-3 { s / s0 } else { 1.0 };
+        let excluded = self.excluded.clone();
         for (k, (_, t)) in self.colors.iter_mut().enumerate() {
+            if excluded.get(k).copied().unwrap_or(false) {
+                continue;
+            }
             let (hk, sk, lk) = to_hsl(*t);
             let sk2 = if k == i { s } else { (sk * ratio).clamp(0.0, 1.0) };
             *t = from_hsl(hk + dh, sk2, lk);
+        }
+    }
+
+    /// Marker `i` dragged to hue `h` and brightness `v` on the
+    /// brightness wheel (#5582): its colour takes them, keeping its
+    /// saturation; linked, every colour turns by the same hue and its
+    /// brightness scales alike.
+    fn move_marker_brightness(&mut self, i: usize, h: f64, v: f64) {
+        let Some(&(_, to)) = self.colors.get(i) else { return };
+        let (h0, s0, v0) = to.to_hsb();
+        let v = v.clamp(0.0, 1.0);
+        if !self.linked {
+            self.colors[i].1 = Color::from_hsb(h, s0, v);
+            return;
+        }
+        let dh = h - h0;
+        let ratio = if v0 > 1e-3 { v / v0 } else { 1.0 };
+        for k in 0..self.colors.len() {
+            if self.is_excluded(k) {
+                continue;
+            }
+            let (hk, sk, vk) = self.colors[k].1.to_hsb();
+            let vk2 = if k == i { v } else { (vk * ratio).clamp(0.0, 1.0) };
+            self.colors[k].1 = Color::from_hsb((hk + dh).rem_euclid(360.0), sk, vk2);
         }
     }
 
@@ -170,7 +266,7 @@ impl RecolorState {
         let n = order.len();
         for (rank, k) in order.into_iter().enumerate() {
             let (_, sk, lk) = to_hsl(self.colors[k].1);
-            if sk < 0.02 {
+            if sk < 0.02 || self.is_excluded(k) {
                 continue;
             }
             let slot = (rank * hues.len() / n.max(1)).min(hues.len() - 1);
@@ -186,8 +282,8 @@ impl RecolorState {
         let n = n.max(1);
         loop {
             let mut distinct: Vec<Color> = Vec::new();
-            for (_, t) in &self.colors {
-                if !distinct.contains(t) {
+            for (k, (_, t)) in self.colors.iter().enumerate() {
+                if !self.is_excluded(k) && !distinct.contains(t) {
                     distinct.push(*t);
                 }
             }
@@ -203,9 +299,22 @@ impl RecolorState {
                     }
                 }
             }
-            let (keep, gone) = (distinct[best.0], distinct[best.1]);
-            for (_, t) in self.colors.iter_mut() {
-                if *t == gone {
+            // The colour covering more of the drawing stays.
+            let used = |c: Color| -> f64 {
+                self.colors
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, (_, t))| *t == c)
+                    .map(|(k, _)| self.weights.get(k).copied().unwrap_or(0.0))
+                    .sum()
+            };
+            let (mut keep, mut gone) = (distinct[best.0], distinct[best.1]);
+            if used(gone) > used(keep) {
+                std::mem::swap(&mut keep, &mut gone);
+            }
+            let excluded = self.excluded.clone();
+            for (k, (_, t)) in self.colors.iter_mut().enumerate() {
+                if *t == gone && !excluded.get(k).copied().unwrap_or(false) {
                     *t = keep;
                 }
             }
@@ -226,22 +335,34 @@ fn color_wheel(ui: &mut egui::Ui, st: &mut RecolorState, size: f32) -> bool {
     // The wheel: rings of segments, each its hue and saturation, at the
     // middle lightness.
     let mut mesh = egui::Mesh::default();
-    let (rings, segs) = (8, 48);
+    // Smooth: many thin rings; in steps: 12 hues, 4 rings, with gaps.
+    let (rings, segs) = if st.wheel_segmented { (4, 12) } else { (8, 48) };
+    let bright = st.wheel_brightness;
     let col = |h: f64, s: f64| {
-        let [cr, cg, cb] = crate::palette_gen::from_hsl(h, s, 0.5).to_rgb8();
+        let c = if bright {
+            Color::from_hsb(h, 1.0, s)
+        } else {
+            crate::palette_gen::from_hsl(h, s, 0.5)
+        };
+        let [cr, cg, cb] = c.to_rgb8();
         egui::Color32::from_rgb(cr, cg, cb)
     };
     let at = |h: f64, s: f64| {
         let a = (h as f32).to_radians();
         egui::pos2(c.x + a.cos() * r * s as f32, c.y - a.sin() * r * s as f32)
     };
+    let gap = if st.wheel_segmented { 0.02 } else { 0.0 };
     for ring in 0..rings {
         let (s0, s1) = (ring as f64 / rings as f64, (ring + 1) as f64 / rings as f64);
         for seg in 0..segs {
             let (h0, h1) = (seg as f64 * 360.0 / segs as f64, (seg + 1) as f64 * 360.0 / segs as f64);
+            // In steps each cell is one flat colour, its middle's.
+            let mid = ((h0 + h1) / 2.0, (s0 + s1) / 2.0);
             let base = mesh.vertices.len() as u32;
-            for (h, s) in [(h0, s0), (h1, s0), (h1, s1), (h0, s1)] {
-                mesh.colored_vertex(at(h, s), col(h, s));
+            let (hg, sg) = (gap * 360.0 / segs as f64 * 4.0, gap);
+            for (h, s) in [(h0 + hg, s0 + sg), (h1 - hg, s0 + sg), (h1 - hg, s1 - sg), (h0 + hg, s1 - sg)] {
+                let shade = if st.wheel_segmented { col(mid.0, mid.1) } else { col(h, s) };
+                mesh.colored_vertex(at(h, s.max(0.0)), shade);
             }
             mesh.add_triangle(base, base + 1, base + 2);
             mesh.add_triangle(base, base + 2, base + 3);
@@ -254,13 +375,22 @@ fn color_wheel(ui: &mut egui::Ui, st: &mut RecolorState, size: f32) -> bool {
         .colors
         .iter()
         .map(|(_, t)| {
-            let (h, s, _) = to_hsl(*t);
+            let (h, s) = if bright {
+                let (h, _, v) = t.to_hsb();
+                (h, v)
+            } else {
+                let (h, s, _) = to_hsl(*t);
+                (h, s)
+            };
             (at(h, s), h, s)
         })
         .collect();
     // Linked colours: a line from the middle to each.
     if st.linked {
-        for (p, _, _) in &marks {
+        for (k, (p, _, _)) in marks.iter().enumerate() {
+            if st.is_excluded(k) {
+                continue;
+            }
             painter.line_segment([c, *p], egui::Stroke::new(1.0, egui::Color32::from_white_alpha(170)));
         }
     }
@@ -293,7 +423,32 @@ fn color_wheel(ui: &mut egui::Ui, st: &mut RecolorState, size: f32) -> bool {
     if resp.drag_stopped() {
         st.drag = None;
     }
+    // A click on a marker makes its colour the base (the one harmony and
+    // linked moves go from); a double-click opens it for exact values.
+    let near = |p: egui::Pos2| {
+        marks
+            .iter()
+            .enumerate()
+            .map(|(i, (m, _, _))| (i, m.distance(p)))
+            .filter(|(_, d)| *d <= 10.0)
+            .min_by(|a, b| a.1.total_cmp(&b.1))
+            .map(|(i, _)| i)
+    };
+    if resp.double_clicked() {
+        if let Some(i) = resp.interact_pointer_pos().and_then(near) {
+            st.editing = Some(i);
+        }
+    } else if resp.clicked() {
+        if let Some(i) = resp.interact_pointer_pos().and_then(near) {
+            st.picked = (0..st.colors.len()).map(|k| k == i).collect();
+        }
+    }
     for (i, ((p, _, _), (_, t))) in marks.iter().zip(&st.colors).enumerate() {
+        if st.is_excluded(i) {
+            // Left out: a hollow grey ring.
+            painter.circle_stroke(*p, 4.5, egui::Stroke::new(1.5, egui::Color32::GRAY));
+            continue;
+        }
         let [cr, cg, cb] = t.to_rgb8();
         let rad = if i == base { 7.5 } else { 5.5 };
         painter.circle(
@@ -327,6 +482,60 @@ pub fn colors_of(doc: &tracedraw_core::Document, shapes: &[ShapeId]) -> Vec<Colo
     seen.into_inner()
 }
 
+/// How much of the drawing each colour of `colors` covers, 0 to 1 of
+/// the whole (#5582): a fill counts its object's area (a gradient shares
+/// it among its colours), an outline its length times its width.
+pub fn color_use(
+    doc: &tracedraw_core::Document,
+    shapes: &[ShapeId],
+    colors: &[Color],
+) -> Vec<f64> {
+    use tracedraw_core::{Shape, ShapeKind};
+    fn walk(s: &Shape, colors: &[Color], out: &mut [f64]) {
+        match &s.kind {
+            ShapeKind::Group { children } => {
+                children.iter().for_each(|c| walk(c, colors, out));
+                return;
+            }
+            ShapeKind::ClipFrame { frame, contents } => {
+                walk(frame, colors, out);
+                contents.iter().for_each(|c| walk(c, colors, out));
+                return;
+            }
+            _ => {}
+        }
+        let b = s.own_visual_bounds();
+        let (w, h) = (b.width().abs(), b.height().abs());
+        if !(w.is_finite() && h.is_finite()) {
+            return;
+        }
+        let fill = tracedraw_core::select_same::fill_colors(&s.fill, true);
+        let share = w * h / fill.len().max(1) as f64;
+        let mut add = |c: Color, v: f64| {
+            if let Some(k) = colors.iter().position(|x| *x == c) {
+                out[k] += v;
+            }
+        };
+        for c in fill {
+            add(c, share);
+        }
+        if let Some(st) = &s.stroke {
+            add(st.color, 2.0 * (w + h) * st.width.max(0.0));
+        }
+    }
+    let mut out = vec![0.0; colors.len()];
+    for id in shapes {
+        if let Some(s) = doc.find_shape(*id) {
+            walk(s, colors, &mut out);
+        }
+    }
+    let total: f64 = out.iter().sum();
+    if total > 0.0 {
+        out.iter_mut().for_each(|v| *v /= total);
+    }
+    out
+}
+
 impl App {
     /// Tools > Recolor: its dialog, for the selected objects.
     pub fn recolor_dialog(&mut self) {
@@ -335,10 +544,11 @@ impl App {
             return;
         }
         let mut st = RecolorState::new(self.selection.clone());
-        st.colors = colors_of(self.doc(), &st.shapes)
-            .into_iter()
-            .map(|c| (c, c))
-            .collect();
+        let colors = colors_of(self.doc(), &st.shapes);
+        st.weights = color_use(self.doc(), &st.shapes, &colors);
+        st.colors = colors.into_iter().map(|c| (c, c)).collect();
+        // The most used colours first (#5582, prominent colours).
+        st.order_by_use();
         self.dialog = crate::ui::dialogs::Dialog::Recolor(st);
     }
 
@@ -452,6 +662,14 @@ pub fn dialog(app: &mut App, ctx: &Context, st: &mut RecolorState, close: &mut b
                 ui.vertical(|ui| {
                     ui.toggle_value(&mut st.linked, tr("recolor.link"))
                         .rich_tip(crate::ui::tips::pair("recolor.link", "recolor.link_desc"));
+                    // What the wheel shows (#5582): saturation or
+                    // brightness out from the middle, smooth or in steps.
+                    ui.horizontal(|ui| {
+                        ui.toggle_value(&mut st.wheel_brightness, tr("recolor.wheel_brightness"))
+                            .rich_tip(crate::ui::tips::pair("recolor.wheel_brightness", "recolor.wheel_brightness_desc"));
+                        ui.toggle_value(&mut st.wheel_segmented, tr("recolor.wheel_segmented"))
+                            .rich_tip(crate::ui::tips::pair("recolor.wheel_segmented", "recolor.wheel_segmented_desc"));
+                    });
                     ui.add_space(4.0);
                     egui::ComboBox::from_id_salt("recolor_harmony")
                         .selected_text(tr(st.harmony.key()))
@@ -490,12 +708,26 @@ pub fn dialog(app: &mut App, ctx: &Context, st: &mut RecolorState, close: &mut b
                     });
                 });
             });
+            // The colour a double-click on its marker opened.
+            if let Some(i) = st.editing.filter(|i| *i < st.colors.len()) {
+                ui.horizontal(|ui| {
+                    ui.label(tr("recolor.editing"));
+                    color_chip(ui, st.colors[i].0);
+                    ui.label(">");
+                    crate::ui::color_picker::color_button(ui, &mut st.colors[i].1);
+                    if ui.small_button("×").on_hover_text(tr("recolor.editing_done")).clicked() {
+                        st.editing = None;
+                    }
+                });
+            }
         }
         // Each colour of the selection and the one it becomes (#3609).
         if !st.colors.is_empty() {
             ui.add_space(6.0);
             ui.strong(tr("recolor.colors"));
             st.picked.resize(st.colors.len(), false);
+            st.excluded.resize(st.colors.len(), false);
+            let mut toggle_out: Vec<usize> = Vec::new();
             egui::ScrollArea::vertical()
                 .max_height(150.0)
                 .show(ui, |ui| {
@@ -507,9 +739,26 @@ pub fn dialog(app: &mut App, ctx: &Context, st: &mut RecolorState, close: &mut b
                                     // A click on the colour picks it to
                                     // change with others (D#4203).
                                     let picked = &mut st.picked[i];
-                                    let r = color_chip(ui, *from);
+                                    let used = st.weights.get(i).copied().unwrap_or(0.0);
+                                    let left_out = st.excluded.get(i).copied().unwrap_or(false);
+                                    let r = color_chip(ui, *from).on_hover_text(trf(
+                                        "recolor.use_share",
+                                        &[("n", &format!("{:.0}", used * 100.0))],
+                                    ));
                                     if r.clicked() {
                                         *picked = !*picked;
+                                    }
+                                    // A right click leaves the colour out
+                                    // of the recolouring, or takes it in
+                                    // again (#5582).
+                                    if r.secondary_clicked() {
+                                        toggle_out.push(i);
+                                    }
+                                    if left_out {
+                                        ui.painter().line_segment(
+                                            [r.rect.left_bottom(), r.rect.right_top()],
+                                            egui::Stroke::new(2.0, egui::Color32::RED),
+                                        );
                                     }
                                     if *picked {
                                         ui.painter().rect_stroke(
@@ -526,6 +775,9 @@ pub fn dialog(app: &mut App, ctx: &Context, st: &mut RecolorState, close: &mut b
                         }
                     });
                 });
+            for i in toggle_out {
+                st.toggle_excluded(i);
+            }
             ui.label(RichText::new(tr("recolor.colors_note")).weak());
             // Several colours at once (D#4203): pick them (a click on
             // each, all, or those close to the first), then give them all
@@ -536,6 +788,13 @@ pub fn dialog(app: &mut App, ctx: &Context, st: &mut RecolorState, close: &mut b
                 }
                 if ui.ibutton("recolor.pick_none").clicked() {
                     st.picked.iter_mut().for_each(|p| *p = false);
+                }
+                if ui
+                    .ibutton("recolor.by_use")
+                    .rich_tip(crate::ui::tips::pair("recolor.by_use", "recolor.by_use_desc"))
+                    .clicked()
+                {
+                    st.order_by_use();
                 }
                 if ui
                     .ibutton("recolor.pick_similar")
@@ -581,6 +840,7 @@ pub fn dialog(app: &mut App, ctx: &Context, st: &mut RecolorState, close: &mut b
         for (from, to) in st.colors.iter_mut() {
             *to = *from;
         }
+        st.excluded.iter_mut().for_each(|e| *e = false);
     }
     if help {
         app.open_dialog_help();
@@ -791,5 +1051,68 @@ mod tests {
         assert_eq!(st.colors[1].1, cs[0], "the two near reds merge");
         st.reduce_colors(1);
         assert!(st.colors.iter().all(|(_, t)| *t == st.colors[0].1));
+    }
+
+    /// #5582: the colours come most used first, each with its share; a
+    /// colour left out keeps its colour whatever the sliders, the wheel,
+    /// the harmony and the reduction do.
+    #[test]
+    fn prominent_colours_first_and_left_out_colours_stay() {
+        let mut app = App::headless();
+        app.show_welcome = false;
+        let red = Color::rgb8(200, 40, 40);
+        let blue = Color::rgb8(40, 40, 200);
+        let small = rect(&mut app, red);
+        let big = app
+            .new_shape(ShapeKind::Rect {
+                rect: tracedraw_core::geometry::Rect::new(0.0, 0.0, 40.0, 40.0),
+                radius: 0.0,
+                corners: None,
+            })
+            .expect("rect");
+        app.run(Command::SetFill { shapes: vec![big], fill: Fill::Solid(blue) });
+        app.select(vec![small, big]);
+        app.recolor_dialog();
+        let Dialog::Recolor(st) = &app.dialog else { panic!("open") };
+        let mut st = st.clone();
+        assert_eq!(st.colors[0].0, blue, "the big one first");
+        assert!(st.weights[0] > 0.9 && st.weights[1] < 0.1, "{:?}", st.weights);
+        // Blue left out: the hue slider turns red only.
+        st.toggle_excluded(0);
+        st.recolor.hue = 120.0;
+        st.move_marker(0, 10.0, 0.5);
+        st.apply_harmony();
+        st.reduce_colors(1);
+        app.end_recolor_preview();
+        let shapes = st.shapes.clone();
+        assert!(app.recolor_shapes(shapes, st.asked()));
+        assert_eq!(fill_of(&app, big), Some(Fill::Solid(blue)), "left out");
+        assert_ne!(fill_of(&app, small), Some(Fill::Solid(red)), "turned");
+        // Taken in again, it may change.
+        st.toggle_excluded(0);
+        assert!(!st.is_excluded(0));
+    }
+
+    /// #5582: on the brightness wheel a drag changes hue and brightness
+    /// and keeps the saturation; linked, the others turn alike.
+    #[test]
+    fn the_brightness_wheel_moves_hue_and_brightness() {
+        let mut st = RecolorState::new(Vec::new());
+        let red = Color::rgb8(200, 40, 40);
+        let blue = Color::rgb8(40, 40, 200);
+        st.colors = vec![(red, red), (blue, blue)];
+        st.wheel_brightness = true;
+        st.linked = false;
+        st.move_marker(0, 120.0, 0.4);
+        let (h, s, v) = st.colors[0].1.to_hsb();
+        assert!((h - 120.0).abs() < 1.5 && (v - 0.4).abs() < 0.02, "{h} {v}");
+        assert!((s - red.to_hsb().1).abs() < 0.02, "saturation kept");
+        assert_eq!(st.colors[1].1, blue);
+        st.colors = vec![(red, red), (blue, blue)];
+        st.linked = true;
+        st.move_marker(0, red.to_hsb().0 + 40.0, red.to_hsb().2);
+        let turned = st.colors[1].1.to_hsb().0;
+        let d = (turned - (blue.to_hsb().0 + 40.0)).rem_euclid(360.0);
+        assert!(d.min(360.0 - d) < 1.5, "{turned}");
     }
 }

@@ -2118,7 +2118,9 @@ fn draw_fountain_handles(app: &App, painter: &Painter) {
     // The outline of an elliptical or square fill, dashed.
     if matches!(
         f.kind,
-        tracedraw_core::FountainKind::Radial | tracedraw_core::FountainKind::Square
+        tracedraw_core::FountainKind::Radial
+            | tracedraw_core::FountainKind::Square
+            | tracedraw_core::FountainKind::Diamond
     ) {
         let (ev, kv) = (*e - *s, *k - *s);
         let at = |u: f64, v: f64| view.to_screen(*s + ev * u + kv * v);
@@ -2129,6 +2131,8 @@ fn draw_fountain_handles(app: &App, painter: &Painter) {
                     at(a.cos(), a.sin())
                 })
                 .collect()
+        } else if f.kind == tracedraw_core::FountainKind::Diamond {
+            vec![at(1.0, 0.0), at(0.0, 1.0), at(-1.0, 0.0), at(0.0, -1.0), at(1.0, 0.0)]
         } else {
             vec![
                 at(1.0, 1.0),

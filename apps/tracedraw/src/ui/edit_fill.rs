@@ -748,7 +748,7 @@ pub fn drag_preview_node(f: &mut Fountain, b: GRect, h: FountainHandle, p: GPoin
     }
     let centred = matches!(
         f.kind,
-        FountainKind::Radial | FountainKind::Conical | FountainKind::Square
+        FountainKind::Radial | FountainKind::Conical | FountainKind::Square | FountainKind::Diamond
     );
     if h == FountainHandle::Start && centred && f.handles.is_none() {
         let r = Fountain::page_to_rel(b, p);
@@ -1049,6 +1049,23 @@ fn band(ui: &mut Ui, f: &mut Fountain, node: &mut usize) {
             .clicked()
         {
             distribute(f);
+        }
+        // A copy of the picked node beside it (#5584; Alt and a drag does
+        // the same on the band).
+        if ui
+            .ibutton("edit_fill.duplicate")
+            .rich_tip(crate::ui::tips::pair("edit_fill.duplicate", "edit_fill.duplicate_tip"))
+            .clicked()
+        {
+            if let Some(j) = duplicate_node(f, *node) {
+                // Pulled a little apart, so both can be seen and dragged.
+                let lo = if j > 0 { f.stops[j - 1].pos } else { 0.0 };
+                let hi = f.stops.get(j + 1).map(|s| s.pos).unwrap_or(1.0);
+                if j > 0 && j + 1 < f.stops.len() {
+                    f.stops[j].pos = (lo + (hi - lo) / 2.0).clamp(lo, hi);
+                }
+                *node = j;
+            }
         }
         // Wrapped: a long translation must not widen the page.
         ui.add(

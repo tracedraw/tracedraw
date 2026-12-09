@@ -29,15 +29,28 @@ pub enum ColorMeasure {
     Lightness,
     /// Their red, green and blue values.
     Rgb,
+    /// Their distance in L*a*b* (Delta E 1976).
+    DeltaE76,
+    /// Their distance in OKLab.
+    OkLab,
+    /// Their hue, saturation and brightness together (HSB).
+    Hsb,
+    /// Hue, saturation and lightness each within its own tolerance
+    /// (`SelectSameOptions::hue_tolerance` and the next two).
+    Separate,
 }
 
 impl ColorMeasure {
-    pub const ALL: [ColorMeasure; 5] = [
+    pub const ALL: [ColorMeasure; 9] = [
         ColorMeasure::Perceptual,
         ColorMeasure::Hue,
         ColorMeasure::Saturation,
         ColorMeasure::Lightness,
         ColorMeasure::Rgb,
+        ColorMeasure::DeltaE76,
+        ColorMeasure::OkLab,
+        ColorMeasure::Hsb,
+        ColorMeasure::Separate,
     ];
 
     /// Whether `a` and `b` are within `tolerance` (0 to 100: 0 the same
@@ -75,8 +88,45 @@ impl ColorMeasure {
                 let d: f32 = p.iter().zip(q).map(|(x, y)| (x - y).powi(2)).sum::<f32>().sqrt();
                 f64::from(d) <= t * 3f64.sqrt() + 1e-6
             }
+            // The same scale as the perceptual measure: 100 black from
+            // white.
+            ColorMeasure::DeltaE76 => f64::from(a.delta_e(b)) <= 100.0 * t.powf(1.6) + 1e-6,
+            ColorMeasure::OkLab => {
+                let (p, q) = (a.to_oklab(), b.to_oklab());
+                let d: f32 = p.iter().zip(q).map(|(x, y)| (x - y).powi(2)).sum::<f32>().sqrt();
+                f64::from(d) <= t.powf(1.6) + 1e-6
+            }
+            ColorMeasure::Hsb => {
+                // Points in the HSB cone: hue round, saturation out,
+                // brightness up; 1 is black from white.
+                let cone = |c: crate::Color| {
+                    let (h, s, v) = c.to_hsb();
+                    let a = h.to_radians();
+                    [a.cos() * s * v, a.sin() * s * v, v]
+                };
+                let (p, q) = (cone(a), cone(b));
+                let d: f64 = p.iter().zip(q).map(|(x, y)| (x - y).powi(2)).sum::<f64>().sqrt();
+                d <= t.powf(1.3) + 1e-6
+            }
+            // Without the three tolerances: all three alike within `t`.
+            ColorMeasure::Separate => separate_close(a, b, [tolerance; 3]),
         }
     }
+}
+
+/// Whether `a` and `b` are within the hue, saturation and lightness
+/// tolerances (each 0 to 100) (#5583). Greys have no hue: their hue
+/// counts as matching when either is grey.
+pub fn separate_close(a: crate::Color, b: crate::Color, tolerances: [f64; 3]) -> bool {
+    let hsl = |c: crate::Color| match c.convert_to("HSL") {
+        crate::Color::Hsl { h, s, l } => (f64::from(h), f64::from(s), f64::from(l)),
+        _ => (0.0, 0.0, 0.0),
+    };
+    let [th, ts, tl] = tolerances.map(|t| (t / 100.0).clamp(0.0, 1.0));
+    let ((ha, sa, la), (hb, sb, lb)) = (hsl(a), hsl(b));
+    let d = (ha - hb).rem_euclid(360.0);
+    let hue_ok = sa < 0.02 || sb < 0.02 || d.min(360.0 - d) <= 180.0 * th + 1e-6;
+    hue_ok && (sa - sb).abs() <= ts + 1e-6 && (la - lb).abs() <= tl + 1e-6
 }
 
 /// The colours a fill shows: its colour, or with `stops` the colours of
@@ -117,6 +167,17 @@ pub struct SelectSameOptions {
     pub gradient_colors: bool,
     /// Objects as opaque as the reference, within the colour tolerance.
     pub opacity: bool,
+    /// With the Separate measure: how far the hue, saturation and
+    /// lightness may each be from the reference's (0 to 100, #5583).
+    pub hue_tolerance: f64,
+    pub saturation_tolerance: f64,
+    pub lightness_tolerance: f64,
+    /// How far the opacity may be from the reference's (0 to 100); 0
+    /// follows the colour tolerance as before.
+    pub opacity_tolerance: f64,
+    /// Objects whose fill or outline uses one of the spot inks the
+    /// reference uses, at any tint (#5583).
+    pub spot_ink: bool,
 }
 
 impl Default for SelectSameOptions {
@@ -137,6 +198,11 @@ impl Default for SelectSameOptions {
             color_measure: ColorMeasure::Perceptual,
             gradient_colors: false,
             opacity: false,
+            hue_tolerance: 10.0,
+            saturation_tolerance: 20.0,
+            lightness_tolerance: 20.0,
+            opacity_tolerance: 0.0,
+            spot_ink: false,
         }
     }
 }
@@ -151,6 +217,21 @@ impl SelectSameOptions {
             || self.font
             || self.font_size
             || self.opacity
+            || self.spot_ink
+    }
+
+    /// Whether two colours match within the tolerance, by the measure
+    /// chosen.
+    pub fn colors_close(&self, a: crate::Color, b: crate::Color) -> bool {
+        if self.color_measure == ColorMeasure::Separate {
+            return a == b
+                || separate_close(
+                    a,
+                    b,
+                    [self.hue_tolerance, self.saturation_tolerance, self.lightness_tolerance],
+                );
+        }
+        self.color_measure.close(a, b, self.color_tolerance)
     }
 
     /// Whether colours match by closeness rather than equality.
@@ -166,7 +247,7 @@ impl SelectSameOptions {
         }
         let (ca, cb) = (fill_colors(a, self.gradient_colors), fill_colors(b, self.gradient_colors));
         ca.iter()
-            .any(|x| cb.iter().any(|y| self.color_measure.close(*x, *y, self.color_tolerance)))
+            .any(|x| cb.iter().any(|y| self.colors_close(*x, *y)))
     }
 }
 
@@ -299,6 +380,19 @@ fn size(object: &Object<'_>, symbols: &[Symbol]) -> Option<(f64, f64)> {
     (w.is_finite() && h.is_finite()).then_some((w, h))
 }
 
+/// The spot inks a shape's fill and outline use.
+fn spot_inks(shape: &Shape) -> Vec<u32> {
+    let mut colors = fill_colors(&shape.fill, true);
+    colors.extend(shape.stroke.as_ref().map(|s| s.color));
+    colors
+        .into_iter()
+        .filter_map(|c| match c {
+            crate::Color::Spot { ink, .. } => Some(ink),
+            _ => None,
+        })
+        .collect()
+}
+
 fn text_matches(reference: &Shape, candidate: &Shape, options: &SelectSameOptions) -> bool {
     let (ShapeKind::Text { spans: a, .. }, ShapeKind::Text { spans: b, .. }) =
         (&reference.kind, &candidate.kind)
@@ -322,8 +416,19 @@ fn matches(reference: &Object<'_>, candidate: &Object<'_>, options: &SelectSameO
     if options.fill && !options.fills_match(&a.fill, &b.fill) {
         return false;
     }
+    if options.spot_ink {
+        let (ia, ib) = (spot_inks(a), spot_inks(b));
+        if ia.is_empty() || !ia.iter().any(|i| ib.contains(i)) {
+            return false;
+        }
+    }
     if options.opacity {
-        let t = (options.color_tolerance / 100.0).clamp(0.0, 1.0).max(0.005);
+        let tol = if options.opacity_tolerance > 0.0 {
+            options.opacity_tolerance
+        } else {
+            options.color_tolerance
+        };
+        let t = (tol / 100.0).clamp(0.0, 1.0).max(0.005);
         if (a.opacity - b.opacity).abs() > t {
             return false;
         }
@@ -334,9 +439,7 @@ fn matches(reference: &Object<'_>, candidate: &Object<'_>, options: &SelectSameO
     }
     if options.stroke_color {
         let same = match (a.stroke.as_ref().map(|s| s.color), b.stroke.as_ref().map(|s| s.color)) {
-            (Some(x), Some(y)) if options.color_tolerance > 0.0 => {
-                options.color_measure.close(x, y, options.color_tolerance)
-            }
+            (Some(x), Some(y)) if options.by_closeness() => options.colors_close(x, y),
             (x, y) => x == y,
         };
         if !same {
@@ -1227,5 +1330,53 @@ mod tests {
         assert_eq!(query(&doc, &[1], &o), vec![ShapeId(1), ShapeId(2), ShapeId(3)]);
         o.opacity = true;
         assert_eq!(query(&doc, &[1], &o), vec![ShapeId(1), ShapeId(2)]);
+    }
+
+    /// #5583: hue, saturation and lightness each within its own
+    /// tolerance; the other measures; the same spot ink at any tint.
+    #[test]
+    fn separate_tolerances_other_measures_and_spot_inks() {
+        let tinted = |id: u64, c: Color| {
+            let mut s = rect(id, 5.0, 5.0, true);
+            s.fill = Fill::Solid(c);
+            s
+        };
+        let doc = document(vec![
+            tinted(1, Color::rgb8(220, 20, 20)),
+            // Same hue and saturation, much darker.
+            tinted(2, Color::rgb8(110, 10, 10)),
+            // Same lightness, orange.
+            tinted(3, Color::rgb8(220, 120, 20)),
+        ]);
+        let mut o = SelectSameOptions {
+            kind: false,
+            color_tolerance: 10.0,
+            color_measure: ColorMeasure::Separate,
+            hue_tolerance: 5.0,
+            saturation_tolerance: 5.0,
+            lightness_tolerance: 40.0,
+            ..Default::default()
+        };
+        assert_eq!(query(&doc, &[1], &o), vec![ShapeId(1), ShapeId(2)], "darker red only");
+        o.hue_tolerance = 30.0;
+        o.lightness_tolerance = 5.0;
+        assert_eq!(query(&doc, &[1], &o), vec![ShapeId(1), ShapeId(3)], "orange only");
+        for m in [ColorMeasure::DeltaE76, ColorMeasure::OkLab, ColorMeasure::Hsb] {
+            o.color_measure = m;
+            o.color_tolerance = 1.0;
+            assert_eq!(query(&doc, &[1], &o), vec![ShapeId(1)], "{m:?} tight");
+            o.color_tolerance = 100.0;
+            assert_eq!(query(&doc, &[1], &o).len(), 3, "{m:?} wide");
+        }
+        let spot = |ink: u32, tint: f32| Color::Spot { ink, tint, c: 0.0, m: 1.0, y: 1.0, k: 0.0 };
+        let doc = document(vec![
+            tinted(1, spot(7, 1.0)),
+            tinted(2, spot(7, 0.3)),
+            tinted(3, spot(8, 1.0)),
+            tinted(4, Color::rgb8(237, 28, 36)),
+        ]);
+        let o = SelectSameOptions { kind: false, fill: false, spot_ink: true, ..Default::default() };
+        assert_eq!(query(&doc, &[1], &o), vec![ShapeId(1), ShapeId(2)]);
+        assert!(query(&doc, &[4], &o).is_empty(), "a process colour has no ink");
     }
 }

@@ -85,3 +85,16 @@ there replaces that palette. **Find** shows the palettes whose name, tags
 or collection hold the letters typed, in any case. Each saved palette
 shows as a strip: a click on it or **Load** shows it in the generator,
 **Apply** fills the selection with it, **Delete** takes it out.
+
+## Base code and values table
+
+- The field next to the base takes `#rrggbb`, `rrggbb`, `#rgb` or
+  `rgb(r, g, b)`; on leaving it the base changes and the palette is made
+  again. A code it cannot read shows a message and changes nothing.
+- **From Selection** takes the first selected object's fill colour (or its
+  outline colour when it has no fill).
+- **Values** shows each colour in the models picked (hex, RGB, RGB 0-1,
+  CMYK, HSL, HSB, Lab, LCh, OKLab, OKLCh, grey, print gamut "ok" or "!")
+  and **Copy Values** copies them as tab-separated rows with a title row.
+
+Test: `palette_gen::tests::details_table_and_base_from_code`.

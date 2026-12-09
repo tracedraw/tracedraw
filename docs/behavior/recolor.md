@@ -67,3 +67,25 @@ grey stays grey unless it took a hue (a tint), and then becomes RGB.
 Code: `tracedraw_core::recolor` (`Recolor::apply`, `recolor_document`),
 `Command::Recolor`, `apps/tracedraw/src/ui/recolor.rs`. Tests:
 `recolor::tests`, `ui::recolor::tests`.
+
+## Colour use, left-out colours and wheel modes
+
+- Each colour gets a weight (`color_use`): a fill counts its object's box
+  area, shared among the fill's colours; an outline counts its length
+  (2 x (width + height)) times its width. Weights are normalised; the
+  chip tip shows the share in percent. The dialog opens with the colours
+  sorted by weight, highest first; **By Use** sorts again (stable, picks
+  and left-out marks follow their colours).
+- A right click on a chip leaves the colour out: it is drawn with a red
+  diagonal line, its marker becomes a hollow grey ring, and every change
+  (global sliders, harmony, Reduce Colors, marker drags) keeps it as it
+  was. Reset brings all colours back in.
+- **Brightness** shows HSB brightness on the wheel radius instead of
+  saturation; a drag keeps saturation and changes hue and brightness
+  (with Link, all hues turn and brightness scales).
+- **Segmented** draws the wheel as 4 rings x 12 hues of flat cells.
+- A click on a marker makes that colour the base (picked alone); a double
+  click opens a row to edit the colour exactly.
+
+Tests: `ui::recolor::tests::prominent_colours_first_and_left_out_colours_stay`,
+`ui::recolor::tests::the_brightness_wheel_moves_hue_and_brightness`.

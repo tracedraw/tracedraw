@@ -128,6 +128,57 @@ fn chart_settings(ui: &mut Ui, c: &mut crate::palette_gen::SwatchChart) {
     });
 }
 
+/// The expanded list of codes (#5585): a toggle per value, then each
+/// colour with the values chosen.
+fn details(ui: &mut Ui, g: &mut crate::palette_gen::Generator) {
+    use crate::palette_gen::Detail;
+    let title = |d: Detail| if d.name().contains('.') { tr(d.name()) } else { d.name().to_string() };
+    ui.horizontal_wrapped(|ui| {
+        for d in Detail::ALL {
+            let on = g.details.contains(&d);
+            if ui.selectable_label(on, title(d)).rich_tip(keyed("palgen.detail_pick")).clicked() {
+                if on {
+                    g.details.retain(|x| *x != d);
+                } else {
+                    // Kept in the list's own order.
+                    g.details.push(d);
+                    g.details.sort_by_key(|x| Detail::ALL.iter().position(|y| y == x));
+                }
+            }
+        }
+    });
+    if g.details.is_empty() {
+        return;
+    }
+    egui::ScrollArea::horizontal().id_salt("palgen_details_rows").show(ui, |ui| {
+        egui::Grid::new("palgen_details_grid").striped(true).spacing([10.0, 3.0]).show(ui, |ui| {
+            ui.label("");
+            for d in &g.details {
+                ui.label(egui::RichText::new(title(*d)).small().strong());
+            }
+            ui.end_row();
+            for c in &g.colors {
+                let (rect, _) = ui.allocate_exact_size(Vec2::new(16.0, 16.0), Sense::hover());
+                ui.painter().rect_filled(rect, 2.0, c32(*c));
+                for d in &g.details {
+                    let v = d.value(*c);
+                    let text = egui::RichText::new(&v).small().monospace();
+                    let _r = if *d == Detail::Gamut && v == "!" {
+                        ui.label(text.color(ui.visuals().error_fg_color))
+                            .on_hover_text(tr("palgen.out_of_gamut"))
+                    } else {
+                        ui.label(text)
+                    };
+                }
+                ui.end_row();
+            }
+        });
+    });
+    if ui.add(Ib::new("palgen.copy_details")).rich_tip(keyed("palgen.copy_details")).clicked() {
+        ui.ctx().copy_text(g.details_table(&|k| if k.contains('.') { tr(k) } else { k.to_string() }));
+    }
+}
+
 pub fn palette_generator(app: &mut App, ui: &mut Ui) {
     crate::ui::docker_form::begin_page(ui);
     crate::ui::docker_form::fit_sliders(ui);
@@ -138,6 +189,37 @@ pub fn palette_generator(app: &mut App, ui: &mut Ui) {
     row(ui, &tr("palgen.base"), |ui| {
         if crate::ui::color_picker::color_button(ui, &mut g.base) {
             g.regenerate();
+            g.base_text.clear();
+        }
+        // The base by its code, typed or pasted (#5585).
+        let shown = if g.base_text.is_empty() { g.base.to_hex().to_uppercase() } else { g.base_text.clone() };
+        let mut text = shown.clone();
+        let r = ui
+            .add(egui::TextEdit::singleline(&mut text).desired_width(crate::ui::docker_form::fit_w(ui, 72.0)))
+            .rich_tip(keyed("palgen.base_code"));
+        if text != shown {
+            g.base_text = text.clone();
+        }
+        if r.lost_focus() && !g.base_text.is_empty() {
+            let typed = g.base_text.clone();
+            if !g.set_base_from_text(&typed) {
+                app.status = tr("palgen.base_code_bad");
+            }
+            g.base_text.clear();
+        }
+        // The base from the selected object's colour (#5585).
+        let picked = app.selected_fill_color();
+        if ui
+            .add_enabled(picked.is_some(), Ib::new("palgen.base_from_selection"))
+            .rich_tip(keyed("palgen.base_from_selection"))
+            .rich_disabled_tip(keyed("palgen.base_from_selection"))
+            .clicked()
+        {
+            if let Some(c) = picked {
+                g.base = c;
+                g.regenerate();
+                g.base_text.clear();
+            }
         }
     });
     row(ui, &tr("palgen.rule"), |ui| {
@@ -221,6 +303,13 @@ pub fn palette_generator(app: &mut App, ui: &mut Ui) {
             ui.ctx().copy_text(g.code_list());
         }
     });
+    // Every code of every colour at once (#5585): the values chosen, a
+    // row per colour, and a copy for spreadsheets.
+    egui::CollapsingHeader::new(tr("palgen.details"))
+        .id_salt("palgen_details")
+        .show(ui, |ui| details(ui, &mut g))
+        .header_response
+        .rich_tip(crate::ui::tips::pair("palgen.details", "palgen.details_desc"));
     let hovered = ui.ui_contains_pointer();
     let space = hovered
         && !ui.ctx().egui_wants_keyboard_input()

@@ -299,6 +299,113 @@ impl CodeFormat {
     }
 }
 
+/// A value the expanded list of codes can show for each colour (#5585).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Detail {
+    Hex,
+    Rgb,
+    /// Red, green and blue as 0 to 1.
+    RgbUnit,
+    Cmyk,
+    Hsl,
+    Hsb,
+    Lab,
+    Lch,
+    OkLab,
+    OkLch,
+    /// The grey of the same lightness, 0 (black) to 100 %.
+    Gray,
+    /// Whether CMYK printing can give the colour.
+    Gamut,
+}
+
+impl Detail {
+    pub const ALL: [Detail; 12] = [
+        Detail::Hex,
+        Detail::Rgb,
+        Detail::RgbUnit,
+        Detail::Cmyk,
+        Detail::Hsl,
+        Detail::Hsb,
+        Detail::Lab,
+        Detail::Lch,
+        Detail::OkLab,
+        Detail::OkLch,
+        Detail::Gray,
+        Detail::Gamut,
+    ];
+
+    /// Its column title; Gray and Gamut by language key.
+    pub fn name(self) -> &'static str {
+        match self {
+            Detail::Hex => "HEX",
+            Detail::Rgb => "RGB",
+            Detail::RgbUnit => "RGB 0-1",
+            Detail::Cmyk => "CMYK",
+            Detail::Hsl => "HSL",
+            Detail::Hsb => "HSB",
+            Detail::Lab => "Lab",
+            Detail::Lch => "LCH",
+            Detail::OkLab => "OKLab",
+            Detail::OkLch => "OKLCH",
+            Detail::Gray => "palgen.detail_gray",
+            Detail::Gamut => "palgen.detail_gamut",
+        }
+    }
+
+    /// `c` as this value, numbers only ("255, 0, 0"); Gamut gives "ok"
+    /// or "!" (outside what CMYK printing gives).
+    pub fn value(self, c: Color) -> String {
+        let [r, g, b] = c.to_rgb_f32();
+        let lch = |l: f32, a: f32, b: f32, scale: f32| {
+            let h = b.atan2(a).to_degrees().rem_euclid(360.0);
+            (l, a.hypot(b) * scale, h)
+        };
+        match self {
+            Detail::Hex => c.to_hex().to_uppercase(),
+            Detail::Rgb => {
+                let [r, g, b] = c.to_rgb8();
+                format!("{r}, {g}, {b}")
+            }
+            Detail::RgbUnit => format!("{r:.3}, {g:.3}, {b:.3}"),
+            Detail::Cmyk => CodeFormat::Cmyk.code(c),
+            Detail::Hsl => {
+                let (h, s, l) = to_hsl(c);
+                format!("{:.0}°, {:.0}%, {:.0}%", h, s * 100.0, l * 100.0)
+            }
+            Detail::Hsb => {
+                let (h, s, v) = c.to_hsb();
+                format!("{:.0}°, {:.0}%, {:.0}%", h, s * 100.0, v * 100.0)
+            }
+            Detail::Lab => {
+                let (l, a, bb) = tracedraw_core::color::rgb_to_lab(r, g, b);
+                format!("{l:.1}, {a:.1}, {bb:.1}")
+            }
+            Detail::Lch => {
+                let (l, a, bb) = tracedraw_core::color::rgb_to_lab(r, g, b);
+                let (l, c, h) = lch(l, a, bb, 1.0);
+                format!("{l:.1}, {c:.1}, {h:.0}°")
+            }
+            Detail::OkLab => {
+                let [l, a, bb] = c.to_oklab();
+                format!("{l:.3}, {a:.3}, {bb:.3}")
+            }
+            Detail::OkLch => {
+                let [l, a, bb] = c.to_oklab();
+                let (l, c, h) = lch(l, a, bb, 1.0);
+                format!("{l:.3}, {c:.3}, {h:.0}°")
+            }
+            Detail::Gray => {
+                let (l, _, _) = tracedraw_core::color::rgb_to_lab(r, g, b);
+                format!("{:.0}%", l.clamp(0.0, 100.0))
+            }
+            Detail::Gamut => {
+                if c.in_cmyk_gamut(3.0) { "ok".into() } else { "!".into() }
+            }
+        }
+    }
+}
+
 /// A random number source for Generate (splitmix64).
 fn next(seed: &mut u64) -> f64 {
     *seed = seed.wrapping_add(0x9E37_79B9_7F4A_7C15);
@@ -433,6 +540,10 @@ pub struct Generator {
     pub chart: SwatchChart,
     /// The form each colour's code is shown and copied in (#5585).
     pub code: CodeFormat,
+    /// The values the expanded list shows for each colour (#5585).
+    pub details: Vec<Detail>,
+    /// The base colour's code as typed (#5585).
+    pub base_text: String,
 }
 
 impl Default for Generator {
@@ -456,11 +567,59 @@ impl Default for Generator {
             hex_text: String::new(),
             chart: SwatchChart::default(),
             code: CodeFormat::Hex,
+            details: vec![Detail::Hex, Detail::Rgb, Detail::Cmyk, Detail::Lab],
+            base_text: String::new(),
         }
     }
 }
 
 impl Generator {
+    /// The expanded list as text to paste in a spreadsheet: a title row,
+    /// then a row per colour, the values chosen split by tabs (#5585).
+    /// `title` turns a language key (Gray, Gamut) into its words.
+    pub fn details_table(&self, title: &dyn Fn(&str) -> String) -> String {
+        let mut out = self
+            .details
+            .iter()
+            .map(|d| title(d.name()))
+            .collect::<Vec<_>>()
+            .join("\t");
+        for c in &self.colors {
+            out.push('\n');
+            out.push_str(
+                &self.details.iter().map(|d| d.value(*c)).collect::<Vec<_>>().join("\t"),
+            );
+        }
+        out
+    }
+
+    /// The base colour set from a code typed: "#2a9d8f", "2A9D8F" or
+    /// "rgb(42, 157, 143)" (#5585). False when the text is no colour.
+    pub fn set_base_from_text(&mut self, text: &str) -> bool {
+        let t = text.trim();
+        let parsed = Color::from_hex(t).or_else(|| {
+            let inner = t
+                .trim_start_matches(|ch: char| ch.is_ascii_alphabetic() || ch == ' ')
+                .trim_start_matches('(')
+                .trim_end_matches(')');
+            let v: Vec<u8> = inner
+                .split(|ch: char| ch == ',' || ch.is_whitespace())
+                .filter(|x| !x.is_empty())
+                .map(|x| x.parse::<u8>())
+                .collect::<Result<_, _>>()
+                .ok()?;
+            (v.len() == 3).then(|| Color::rgb8(v[0], v[1], v[2]))
+        });
+        match parsed {
+            Some(c) => {
+                self.base = c;
+                self.regenerate();
+                true
+            }
+            None => false,
+        }
+    }
+
     /// The palette worked out again from the base and rule; locked
     /// colours stay.
     pub fn regenerate(&mut self) {
@@ -713,6 +872,17 @@ impl App {
         Some(id)
     }
 
+    /// The first selected object's colour: its fill's, or its outline's
+    /// when it has no fill (#5585, the palette's base from an object).
+    pub fn selected_fill_color(&self) -> Option<Color> {
+        let id = *self.selection.first()?;
+        let s = self.doc().find_shape(id)?;
+        tracedraw_core::select_same::fill_colors(&s.fill, true)
+            .into_iter()
+            .next()
+            .or_else(|| s.stroke.as_ref().map(|st| st.color))
+    }
+
     /// Apply to Selection: the palette's colours as fills of the selected
     /// objects (see [`assign`]), one undo step. False with nothing
     /// selected.
@@ -871,6 +1041,20 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn details_table_and_base_from_code() {
+        let mut g = Generator::default();
+        assert!(g.set_base_from_text("#FF0000"));
+        assert_eq!(g.base, Color::rgb8(255, 0, 0));
+        assert!(g.set_base_from_text("rgb(0, 128, 255)"));
+        assert_eq!(g.base, Color::rgb8(0, 128, 255));
+        assert!(!g.set_base_from_text("nope"));
+        g.details = vec![Detail::Hex, Detail::Rgb];
+        let t = g.details_table(&|k| k.to_string());
+        assert_eq!(t.lines().count(), g.colors.len() + 1);
+        assert!(t.lines().nth(1).unwrap().split('\t').count() >= 2);
+    }
 
     fn hue_of(c: Color) -> f64 {
         to_hsl(c).0

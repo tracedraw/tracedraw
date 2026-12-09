@@ -1079,7 +1079,8 @@ fn paint_value(
             match f.kind {
                 tracedraw_core::FountainKind::Linear
                 | tracedraw_core::FountainKind::Conical
-                | tracedraw_core::FountainKind::Square => {
+                | tracedraw_core::FountainKind::Square
+                | tracedraw_core::FountainKind::Diamond => {
                     // SVG has no conical/square gradients; they become linear.
                     // The line as it is drawn on screen: through the
                     // centre at the fill's angle, as long as the box is
