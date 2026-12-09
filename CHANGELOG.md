@@ -275,6 +275,8 @@ full, row-by-row status.
 - B-spline: a click with the B-spline tool on an end of an open B-spline takes that curve up again: its control points show as the ones being placed, the clicks after it add points to the same curve, and a click on its other end closes it. Before, the new points became a separate stretch joined to the old one, with no sign it went on and no way to close it at its first point (#5332).
 - Text: Ctrl+6 and Ctrl+4 (the keypad's right and left with Num Lock on) step the size of the selected characters while a text is being edited; they did nothing there, only with the whole text selected (#5738).
 - Image editor: an effect or adjustment shown on the picture by the Effects panel stays in the picture when the editing is finished without Apply; the picture went back to how it was before the effect, with no notice (#5736).
+- Knife: a straight cut splits only the objects the drawn line reaches, right across each of them; with nothing selected it also cut every object that lay farther along the same line, anywhere on the page. With Ctrl (the constrain key) or Shift held, the line keeps to steps of the constrain angle, for level and upright cuts (#5748).
+- Tables: with the caret in a cell, the font, size, bold, italic and alignment fields show those of the text at the caret, as they do for other text; they kept what the last text object showed, and the next change made in the bar put that font and size in the cell as well (#5744).
 
 ## 0.59.0 (2026-12-06)
 

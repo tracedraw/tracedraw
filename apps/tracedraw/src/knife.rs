@@ -70,6 +70,29 @@ fn cut_line(points: &[Point], reach: Rect) -> Vec<Point> {
     }
 }
 
+/// Whether the stretch from `a` to `b` comes into `r`.
+fn reaches(a: Point, b: Point, r: Rect) -> bool {
+    let d = b - a;
+    let (mut t0, mut t1) = (0.0_f64, 1.0_f64);
+    for (p, q) in [
+        (-d.x, a.x - r.x0),
+        (d.x, r.x1 - a.x),
+        (-d.y, a.y - r.y0),
+        (d.y, r.y1 - a.y),
+    ] {
+        if p.abs() < 1e-12 {
+            if q < 0.0 {
+                return false;
+            }
+        } else if p < 0.0 {
+            t0 = t0.max(q / p);
+        } else {
+            t1 = t1.min(q / p);
+        }
+    }
+    t0 <= t1
+}
+
 /// Where the open path `path` crosses the polyline `cut`: (segment, t).
 pub(crate) fn crossings(path: &BezPath, cut: &[Point]) -> Vec<(usize, f64)> {
     let mut out = Vec::new();
@@ -416,6 +439,14 @@ impl App {
                 continue;
             }
             let b = s.bounds();
+            // A straight cut runs on across the objects the drawn line
+            // reaches; one it never came to stays whole, however far the
+            // line would run to meet it (#5748).
+            if let [from, to] = points {
+                if !reaches(*from, *to, b.inflate(HAIR, HAIR)) {
+                    continue;
+                }
+            }
             let cut = cut_line(points, b.inflate(1.0, 1.0));
             let reach = cut
                 .iter()
@@ -672,6 +703,35 @@ mod tests {
         app.undo();
         app.knife(Point::new(60.0, 0.0), Point::new(60.0, 10.0));
         assert_eq!(count(&app), 1);
+    }
+
+    /// #5748: a straight cut splits the objects the drawn line reaches,
+    /// right across each of them; an object farther along the same line,
+    /// which the drag never came to, stays whole.
+    #[test]
+    fn a_straight_cut_leaves_the_objects_it_never_reached() {
+        let mut app = App::headless();
+        square(&mut app);
+        let near = Rect::new(0.0, 0.0, 40.0, 40.0);
+        // A second square far along the line of the cut.
+        let far_id = app
+            .new_shape(ShapeKind::Rect {
+                rect: Rect::new(0.0, 200.0, 40.0, 240.0),
+                radius: 0.0,
+                corners: None,
+            })
+            .expect("shape");
+        app.select(Vec::new());
+        let x = near.center().x;
+        app.knife(Point::new(x, near.y0 + 5.0), Point::new(x, near.y1 - 5.0));
+        assert_eq!(count(&app), 3, "the near square in two, the far one whole");
+        let far = app.doc().find_shape(far_id).map(|s| s.bounds());
+        assert!(far.is_some_and(|b| (b.width() - 40.0).abs() < 0.05), "{far:?}");
+        // A cut drawn across both cuts both.
+        app.undo();
+        app.select(Vec::new());
+        app.knife(Point::new(x, near.y0 - 5.0), Point::new(x, near.y1 + 205.0));
+        assert_eq!(count(&app), 4);
     }
 
     /// A freehand cut across a square: the pieces on either side of the

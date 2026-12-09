@@ -64,8 +64,13 @@
 ## Knife
 
 - Two-point line (first choice): drag a straight cut; it runs on past
-  both ends across the objects. Freehand: drag a line of any shape; the
-  cut follows it as drawn.
+  both ends across each object the drawn line reaches, and an object the
+  line never came to stays whole (#5748,
+  `knife::tests::a_straight_cut_leaves_the_objects_it_never_reached`).
+  With the constrain key (Ctrl at first) or Shift held the line keeps to
+  steps of the constrain angle, so level and upright cuts are exact
+  (`tools2::tests::a_held_key_keeps_the_knife_line_level_or_upright`).
+  Freehand: drag a line of any shape; the cut follows it as drawn.
 - The objects cut are the selection, or with nothing selected every
   visible object on the page's unlocked layers; groups and text are not
   cut (`knife.rs`).

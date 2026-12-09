@@ -2799,6 +2799,10 @@ pub struct App {
     /// changes made outside [`App::run`] (the property bar's outline
     /// width, the Shape tool's nodes) refit them once a frame (#5435).
     pub live_areas_checked: u64,
+    /// The cell, caret and state of the drawing the text fields were
+    /// last read from while a table cell is edited (see
+    /// [`App::sync_text_bar_from_cell`]).
+    pub cell_bar_read: Option<(ShapeId, (u32, u32), usize, usize, u64)>,
     /// The live fill a Ctrl+click chose (#4300): its group and its index
     /// among the group's fills ([`crate::live_fill_pick`]).
     pub live_fill_pick: Option<(ShapeId, usize)>,
@@ -4445,6 +4449,7 @@ impl App {
             area_fill_live: false,
             live_area_sig: None,
             live_areas_checked: 0,
+            cell_bar_read: None,
             live_fill_pick: None,
             area_fill_guides: false,
             mesh_rows: 2,
