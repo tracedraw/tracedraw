@@ -1020,6 +1020,12 @@ pub fn pick_folder_with(
 fn native_folder_dialog(token: FolderToken, start: Option<&Path>) -> rfd::AsyncFileDialog {
     let _ = token;
     let mut dialog = rfd::AsyncFileDialog::new();
+    // The main window owns it, as it owns the Open and Save dialogs
+    // (#5539, #5715): a click on the window does not send it behind.
+    #[cfg(windows)]
+    if let Some(parent) = DIALOG_PARENT.with(|p| p.get()) {
+        dialog = dialog.set_parent(&parent);
+    }
     if let Some(start) = start.filter(|s| s.is_dir()) {
         dialog = dialog.set_directory(start);
     }

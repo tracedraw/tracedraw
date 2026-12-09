@@ -46,7 +46,11 @@ lightness sliders and its colour button change it alone. The **Whole
 palette** sliders turn every colour's hue and move every saturation and
 lightness by the same amount, the base too, so the harmony stays; each
 drag counts from where it started and the sliders go back to 0 when the
-pointer is let go.
+pointer is let go. The change is worked out from the colours the drag
+began with, so a slider taken away and back within the drag gives exactly
+those colours again, and the current colour's sliders keep what they set,
+so its saturation or lightness taken to an end and back gives the same
+colour (#5710, `palette_gen::tests::adjustments_taken_back_give_the_colours_again`).
 
 ## Into the drawing
 

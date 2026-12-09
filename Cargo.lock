@@ -4678,6 +4678,7 @@ dependencies = [
 name = "tracedraw-thumbnailer"
 version = "0.59.0"
 dependencies = [
+ "tiny-skia",
  "tracedraw-cdr",
  "tracedraw-core",
  "tracedraw-render",

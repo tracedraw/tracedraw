@@ -127,7 +127,12 @@ pub fn palette_generator(app: &mut App, ui: &mut Ui) {
     // One colour alone.
     if let Some(c) = g.colors.get(g.current).copied() {
         section(ui, Some(&tr("palgen.this_color")));
-        let (mut h, mut s, mut l) = to_hsl(c);
+        // What the sliders last set here, while it still gives this
+        // colour (#5710).
+        let kept_id = ui.id().with("palgen_this_hsl");
+        let kept: Option<(usize, (f64, f64, f64))> = ui.data(|d| d.get_temp(kept_id));
+        let kept = kept.filter(|k| k.0 == g.current).map(|k| k.1);
+        let (mut h, mut s, mut l) = crate::palette_gen::hsl_for_sliders(c, kept);
         s *= 100.0;
         l *= 100.0;
         let mut changed = false;
@@ -157,6 +162,8 @@ pub fn palette_generator(app: &mut App, ui: &mut Ui) {
         });
         if changed {
             g.colors[g.current] = from_hsl(h, s / 100.0, l / 100.0);
+            let now = (g.current, (h, s / 100.0, l / 100.0));
+            ui.data_mut(|d| d.insert_temp(kept_id, now));
         }
     }
 
@@ -179,11 +186,19 @@ pub fn palette_generator(app: &mut App, ui: &mut Ui) {
                 .rich_tip(keyed(key));
         });
     }
+    // Counted from the colours the drag began with, so the slider back
+    // at zero gives them again (#5710).
+    let base_id = id.with("from");
     if shift != old {
-        g.adjust_all(shift[0] - old[0], (shift[1] - old[1]) / 100.0, (shift[2] - old[2]) / 100.0);
+        let from: crate::palette_gen::Baseline = ui
+            .data(|d| d.get_temp(base_id))
+            .unwrap_or_else(|| g.baseline());
+        g.adjust_all_from(&from, shift[0], shift[1] / 100.0, shift[2] / 100.0);
+        ui.data_mut(|d| d.insert_temp(base_id, from));
     }
     if !ui.input(|i| i.pointer.any_down()) {
         shift = [0.0; 3];
+        ui.data_mut(|d| d.remove::<crate::palette_gen::Baseline>(base_id));
     }
     ui.data_mut(|d| d.insert_temp(id, shift));
 

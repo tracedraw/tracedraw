@@ -13898,7 +13898,16 @@ impl App {
             self.fit_pending = true;
             return;
         };
-        self.view.fit_tight(b, self.canvas_rect);
+        let margin = self.fit_margin();
+        self.view.fit_with_margin(b, self.canvas_rect, margin);
+    }
+
+    /// The edge Zoom to Fit and Zoom to Selection leave round what they
+    /// show: thin, but wide enough for the selection handles, which
+    /// stand outside the selection box (#5717: with everything selected,
+    /// the window's edge cut the corner handles in half).
+    pub fn fit_margin(&self) -> f32 {
+        crate::view::TIGHT_FIT_MARGIN.max(self.handle_offset() + self.handle_size() / 2.0 + 2.0)
     }
 
     /// The bounds of what the current page draws: its objects with their
@@ -13926,7 +13935,8 @@ impl App {
     pub fn zoom_to_selection(&mut self) {
         self.note_view_step(crate::view_steps::ViewStep::FitSelection);
         if let Some(b) = self.selection_bounds() {
-            self.view.fit_tight(b, self.canvas_rect);
+            let margin = self.fit_margin();
+            self.view.fit_with_margin(b, self.canvas_rect, margin);
         }
     }
 

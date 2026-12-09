@@ -32559,6 +32559,34 @@ fn zoom_to_fit_leaves_room_round_a_shadow() {
     }
 }
 
+/// Zoom to Fit and Zoom to Selection leave room for the selection
+/// handles, which stand outside the selection box: with everything
+/// selected, the window's edge cut the corner handles in half (#5717).
+#[test]
+fn zoom_to_fit_keeps_the_selection_handles_whole() {
+    let (_ctx, mut app, id) = setup();
+    app.select(vec![id]);
+    let reach = app.handle_offset() + app.handle_size() / 2.0;
+    assert!(reach > crate::view::TIGHT_FIT_MARGIN, "{reach}");
+    for all in [true, false] {
+        app.view.zoom *= 0.3;
+        if all {
+            app.zoom_to_fit();
+        } else {
+            app.zoom_to_selection();
+        }
+        let b = app.selection_bounds().expect("selection");
+        let r = app.view.rect_to_screen(b).expand(reach);
+        let canvas = app.canvas_rect;
+        assert!(
+            canvas.contains_rect(r),
+            "handles reach {r:?}, outside {canvas:?} (all: {all})"
+        );
+        // Still a thin edge (#4093).
+        assert!(r.left() - canvas.left() < 6.0 || r.top() - canvas.top() < 6.0);
+    }
+}
+
 /// The Trace dialog's "Enlarge small pictures first" box is remembered in
 /// the preferences and traces the picture again, enlarged, with the
 /// curves at the picture's own size; the AI model's Download button shows

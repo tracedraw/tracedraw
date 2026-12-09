@@ -81,6 +81,26 @@ impl Rule {
     }
 }
 
+/// The colours a drag of the Whole Palette sliders began with
+/// ([`Generator::baseline`]).
+#[derive(Debug, Clone, PartialEq)]
+pub struct Baseline {
+    colors: Vec<Color>,
+    base: Color,
+}
+
+/// The hue, saturation and lightness the This Color sliders show for
+/// `c`: those last set there (`kept`) while they still give this colour,
+/// else the colour's own (#5710). A colour taken to grey, white or black
+/// has no hue or saturation of its own, so the sliders jumped to zero
+/// and the way back gave another colour.
+pub fn hsl_for_sliders(c: Color, kept: Option<(f64, f64, f64)>) -> (f64, f64, f64) {
+    match kept {
+        Some((h, s, l)) if from_hsl(h, s, l) == c => (h, s, l),
+        _ => to_hsl(c),
+    }
+}
+
 /// HSL of a colour: hue 0..360, saturation and lightness 0..1.
 pub fn to_hsl(c: Color) -> (f64, f64, f64) {
     let [r, g, b] = c.to_rgb_f32();
@@ -308,6 +328,29 @@ impl Generator {
         }
         let (h, s, l) = to_hsl(self.base);
         self.base = from_hsl(h + dh, s + ds, l + dl);
+    }
+
+    /// The colours as they are, for [`Generator::adjust_all_from`].
+    pub fn baseline(&self) -> Baseline {
+        Baseline {
+            colors: self.colors.clone(),
+            base: self.base,
+        }
+    }
+
+    /// [`Generator::adjust_all`] counted from the colours `from` holds
+    /// (those a drag of the Whole Palette sliders began with), not from
+    /// the colours as they are now (#5710): each step of a drag was put
+    /// on top of the last one's result, so a colour that reached white,
+    /// black or grey on the way lost its hue or its saturation, and the
+    /// slider back at zero gave other colours than it started from. No
+    /// change at all gives the colours of `from` exactly.
+    pub fn adjust_all_from(&mut self, from: &Baseline, dh: f64, ds: f64, dl: f64) {
+        self.colors = from.colors.clone();
+        self.base = from.base;
+        if dh != 0.0 || ds != 0.0 || dl != 0.0 {
+            self.adjust_all(dh, ds, dl);
+        }
     }
 
     /// The colours in the chosen model.
@@ -611,6 +654,46 @@ mod tests {
                 assert_eq!(generate(base, rule, n).len(), n);
             }
         }
+    }
+
+    /// #5710: the Whole Palette sliders count from the colours a drag
+    /// began with, and the This Color sliders keep what they set, so
+    /// going away and back gives the colours again.
+    #[test]
+    fn adjustments_taken_back_give_the_colours_again() {
+        let mut g = Generator::default();
+        g.shuffle();
+        let start = g.colors.clone();
+        let from = g.baseline();
+        // Out to white, then to grey, then back: step on step this lost
+        // the hues and the saturations.
+        let mut stepped = Generator::default();
+        stepped.colors = start.clone();
+        for (dh, ds, dl) in [(0.0, 0.0, 1.0), (0.0, -1.0, 0.0), (0.0, 1.0, -1.0)] {
+            stepped.adjust_all(dh, ds, dl);
+        }
+        assert_ne!(stepped.colors, start, "the steps alone do not come back");
+        for (dh, ds, dl) in [(0.0, 0.0, 1.0), (90.0, -1.0, 0.5), (0.0, 0.0, 0.0)] {
+            g.adjust_all_from(&from, dh, ds, dl);
+        }
+        assert_eq!(g.colors, start);
+        // In between, the change is the whole one from the start.
+        g.adjust_all_from(&from, 40.0, 0.0, 0.0);
+        let mut once = Generator::default();
+        once.colors = start.clone();
+        once.adjust_all(40.0, 0.0, 0.0);
+        assert_eq!(g.colors, once.colors);
+
+        // One colour: saturation to zero and back keeps the hue.
+        let c = from_hsl(210.0, 0.6, 0.4);
+        let grey = from_hsl(210.0, 0.0, 0.4);
+        assert_eq!(to_hsl(grey).0, 0.0, "grey has no hue of its own");
+        let shown = hsl_for_sliders(grey, Some((210.0, 0.0, 0.4)));
+        assert_eq!(shown, (210.0, 0.0, 0.4));
+        assert_eq!(from_hsl(shown.0, 0.6, shown.2), c);
+        // What was kept for another colour is not used.
+        assert_eq!(hsl_for_sliders(c, Some((10.0, 0.2, 0.9))), to_hsl(c));
+        assert_eq!(hsl_for_sliders(c, None), to_hsl(c));
     }
 
     /// Locked colours stay through Generate; the rest change, and the
