@@ -1673,22 +1673,24 @@ pub fn property_bar(app: &mut App, ui: &mut Ui) {
                     .iter()
                     .all(|s| matches!(s.kind, ShapeKind::Text { .. })) =>
             {
-                // Text selected with the Pick tool: the object fields, then
-                // the text fields. A text fitted to a path also gets how it
-                // follows the path (placement, distance, mirrors) first; a
-                // separate arm for it came after this one and was never
-                // reached (#193).
-                object_properties(app, ui);
-                vsep(ui);
-                if app.fitted_text().is_some() {
-                    crate::ui::text_path_bar::text_path_bar(app, ui);
-                    vsep(ui);
-                }
+                // Text selected with the Pick tool: the text fields first,
+                // where the Text tool's bar has them, so the font, size and
+                // style controls stay put when a double click starts
+                // editing the text (#5536); then the object fields. A text
+                // fitted to a path also gets how it follows the path
+                // (placement, distance, mirrors); a separate arm for it
+                // came after this one and was never reached (#193).
                 if let Some(first) = shapes.first() {
                     let id = first.id;
                     app.sync_text_defaults_from(id);
                 }
                 text_properties(app, ui);
+                vsep(ui);
+                object_properties(app, ui);
+                if app.fitted_text().is_some() {
+                    vsep(ui);
+                    crate::ui::text_path_bar::text_path_bar(app, ui);
+                }
                 crate::ui::propbar::sep(ui);
                 crate::ui::propbar::wrap_part(app, ui);
                 crate::ui::propbar::arrange_part(app, ui);
