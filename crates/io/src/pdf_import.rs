@@ -190,6 +190,8 @@ pub fn parse_with_options(
             curves: options.text_as_curves,
             actual: None,
             second_strike: false,
+            last_shown: None,
+            type3_depth: 0,
             inks: std::mem::take(&mut out.inks),
             max_pixels: options.max_picture_pixels.max(1),
             shrunk: Vec::new(),
@@ -936,6 +938,14 @@ impl ColorSpace {
     }
 }
 
+/// The glyph procedures of a Type 3 font.
+struct Type3Glyphs {
+    procs: HashMap<u32, Vec<u8>>,
+    resources: Dictionary,
+    /// Glyph space to text space.
+    matrix: Affine,
+}
+
 struct FontInfo {
     family: String,
     bold: bool,
@@ -949,7 +959,10 @@ struct FontInfo {
     one_byte: Option<[Option<char>; 256]>,
     widths: HashMap<u32, f64>,
     default_width: f64,
-    type3_matrix: Option<Affine>,
+    /// A Type 3 font's glyph procedures, by code, with the resources they
+    /// name: run where the glyphs are drawn as they are (text as curves,
+    /// or an outline laid under a text, #5685).
+    type3: Option<Type3Glyphs>,
     /// The embedded font program's outlines, read when text is imported
     /// as curves or when the file does not say what its glyphs stand for.
     glyphs: Option<crate::pdf_glyphs::GlyphSource>,
@@ -1028,6 +1041,12 @@ struct Importer<'a> {
     actual: Option<ActualText>,
     /// Inside marked content whose `ActualText` is empty.
     second_strike: bool,
+    /// Where the last string of a font with a program of its own was
+    /// shown, its text and its size on the page: a Type 3 string that
+    /// repeats it there is its outline (#5685).
+    last_shown: Option<(Point, String, f64)>,
+    /// Type 3 glyph procedures being run, one inside another.
+    type3_depth: usize,
     /// The spot inks met so far (all pages).
     inks: Vec<tracedraw_core::document::Ink>,
     /// [`ImportOptions::max_picture_pixels`].
@@ -4178,8 +4197,12 @@ impl<'a> Importer<'a> {
         } else {
             None
         };
+        let type3 = match type3_matrix {
+            Some(matrix) => self.type3_glyphs(fd, matrix),
+            None => None,
+        };
         if subtype == b"Type3" {
-            // Glyph procedures are not run; the widths are in glyph space.
+            // The widths are in glyph space.
             if let Some(m) = type3_matrix {
                 let s = m.as_coeffs()[0] * 1000.0;
                 for w in widths.values_mut() {
@@ -4216,10 +4239,45 @@ impl<'a> Importer<'a> {
             one_byte,
             widths,
             default_width,
-            type3_matrix,
+            type3,
             glyphs,
             unmapped,
         }
+    }
+
+    /// The glyph procedures of the Type 3 font `fd`, by the codes its
+    /// encoding gives their names.
+    fn type3_glyphs(&self, fd: &Dictionary, matrix: Affine) -> Option<Type3Glyphs> {
+        let names = self.encoding_glyph_names(fd)?;
+        let procs_dict = self.get(fd, b"CharProcs").and_then(|o| self.dict_of(o))?;
+        let mut procs = HashMap::new();
+        for (code, name) in names.iter().enumerate() {
+            let Some(name) = name else {
+                continue;
+            };
+            let Ok(o) = procs_dict.get(name.as_bytes()) else {
+                continue;
+            };
+            if let Object::Stream(st) = self.deref(o) {
+                let data = st
+                    .decompressed_content()
+                    .unwrap_or_else(|_| st.content.clone());
+                procs.insert(code as u32, data);
+            }
+        }
+        if procs.is_empty() {
+            return None;
+        }
+        let resources = self
+            .get(fd, b"Resources")
+            .and_then(|o| self.dict_of(o))
+            .cloned()
+            .unwrap_or_default();
+        Some(Type3Glyphs {
+            procs,
+            resources,
+            matrix,
+        })
     }
 
     /// The outlines of the font program `descriptor` embeds, with the
@@ -4853,6 +4911,57 @@ impl<'a> Importer<'a> {
         }
         let items = font.decode(bytes);
         let invisible = gs.render_mode == 3 || gs.render_mode == 7;
+        // A Type 3 font draws its glyphs itself and no installed font
+        // has them. With text as curves they are drawn as they are. As
+        // text they stay text, but for a string that repeats, in the same
+        // place, the text another font has just shown there: that is an
+        // outline or a shadow laid under the letters, which came in as a
+        // second copy of the text in a stand-in font (#5685).
+        let here = (gs.ctm * *text_matrix * Affine::translate((0.0, gs.rise))) * Point::ZERO;
+        let shown: String = items.iter().map(|i| i.1.as_str()).collect();
+        let under_a_text = font.type3.is_some()
+            && self.last_shown.as_ref().is_some_and(|(at, text, size)| {
+                *text == shown && !shown.trim().is_empty() && (*at - here).hypot() <= 0.05 * size
+            });
+        if font.type3.is_none() {
+            let size = (gs.font_size
+                * Self::scale_of(gs.ctm * *text_matrix))
+                .abs();
+            self.last_shown = Some((here, shown.clone(), size));
+        }
+        if let Some(t3) = font
+            .type3
+            .as_ref()
+            .filter(|_| (self.curves || under_a_text) && self.type3_depth < 2)
+        {
+            if let Some(r) = run.take() {
+                self.flush_run(r);
+            }
+            let trm = gs.ctm * *text_matrix * Affine::translate((0.0, gs.rise));
+            let mut advance = 0.0;
+            for (code, _, is_space) in &items {
+                if !invisible {
+                    if let Some(proc) = t3.procs.get(code) {
+                        let mut inner = gs.clone();
+                        inner.ctm = trm
+                            * Affine::translate((advance, 0.0))
+                            * Affine::scale_non_uniform(gs.font_size * gs.hscale, gs.font_size)
+                            * t3.matrix;
+                        self.type3_depth += 1;
+                        self.run_content(proc, &t3.resources, &mut inner, 0);
+                        self.type3_depth -= 1;
+                    }
+                }
+                let mut tx =
+                    (font.width(*code) / 1000.0 * gs.font_size + gs.char_spacing) * gs.hscale;
+                if *is_space {
+                    tx += gs.word_spacing * gs.hscale;
+                }
+                advance += tx;
+            }
+            *text_matrix *= Affine::translate((advance, 0.0));
+            return;
+        }
         // Text as curves: each glyph's outline from the embedded font, in
         // place, as one filled object per string.
         if let Some(glyphs) = font.glyphs.as_ref().filter(|_| self.curves || font.unmapped) {
@@ -5293,7 +5402,6 @@ impl<'a> Importer<'a> {
         shape.stroke = r.outline;
         shape.opacity = r.alpha;
         masked(&mut shape, &r.mask);
-        let _ = r.font.type3_matrix;
         self.line_widths.insert(shape.id, (r.reach - shift) * scale);
         if let Some(xs) = xs.filter(|xs| xs.len() == text_chars) {
             self.char_xs
@@ -6763,6 +6871,64 @@ mod tests {
         ];
         objs.extend(extra.iter().cloned());
         pdf(&objs)
+    }
+
+    /// #5685: a Type 3 font draws its glyphs with procedures of its own.
+    /// A string of one that repeats, in the same place, the text another
+    /// font has just shown is that text's outline: it comes in as the
+    /// curves its procedures draw, under the text, not as a second copy
+    /// of the text in a stand-in font. A Type 3 string on its own stays
+    /// text; with text as curves every Type 3 glyph is drawn.
+    #[test]
+    fn a_type3_outline_under_a_text_comes_in_as_curves() {
+        let type3 = "<< /Type /Font /Subtype /Type3 /FontMatrix [0.001 0 0 -0.001 0 0] \
+                     /FontBBox [0 0 1000 -1000] /FirstChar 65 /LastChar 65 /Widths [600] \
+                     /Encoding << /Type /Encoding /Differences [65 /gA] >> \
+                     /CharProcs << /gA 7 0 R >> >>";
+        let extra = [
+            "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>"
+                .to_string(),
+            type3.to_string(),
+            stream("", "600 0 0 -700 600 0 d1 0 0 m 600 0 l 600 -700 l 0 -700 l h f"),
+        ];
+        let bytes = one_page(
+            "BT /F1 10 Tf 1 0 0 1 20 50 Tm (A) Tj ET \
+             0.5 g BT /F2 10 Tf 1 0 0 1 20 50 Tm (A) Tj ET \
+             BT /F2 10 Tf 1 0 0 1 100 50 Tm (A) Tj ET",
+            "<< /Font << /F1 5 0 R /F2 6 0 R >> >>",
+            &extra,
+        );
+        let mut ids = IdSource::default();
+        let imp = parse(&bytes, &mut ids).expect("parse");
+        let shapes = &imp.pages[0].shapes;
+        let kinds: Vec<&str> = shapes
+            .iter()
+            .map(|s| match &s.kind {
+                ShapeKind::Text { .. } => "text",
+                ShapeKind::Path { .. } => "curve",
+                _ => "other",
+            })
+            .collect();
+        assert_eq!(kinds, ["text", "curve", "text"], "{:?}", imp.warnings);
+        // The glyph's box: 6 by 7 pt, standing on the baseline at 20, 50.
+        let b = shapes[1].bounds();
+        let mm = |pt: f64| pt * PT_MM;
+        assert!((b.x0 - mm(20.0)).abs() < 1e-5 && (b.x1 - mm(26.0)).abs() < 1e-5, "{b:?}");
+        assert!((b.y0 - mm(50.0)).abs() < 1e-5 && (b.y1 - mm(57.0)).abs() < 1e-5, "{b:?}");
+        assert!(matches!(shapes[1].fill, Fill::Solid(_)));
+
+        let mut ids = IdSource::default();
+        let options = ImportOptions {
+            text_as_curves: true,
+            ..Default::default()
+        };
+        let imp = parse_with_options(&bytes, &mut ids, "", options).expect("parse");
+        let curves = imp.pages[0]
+            .shapes
+            .iter()
+            .filter(|s| matches!(s.kind, ShapeKind::Path { .. }))
+            .count();
+        assert_eq!(curves, 2, "both Type 3 glyphs are drawn");
     }
 
     /// `f` fills by the nonzero rule, `f*` by even-odd: two overlapping
