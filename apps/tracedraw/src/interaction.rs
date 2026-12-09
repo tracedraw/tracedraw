@@ -5964,7 +5964,9 @@ impl App {
         if !dialog_open
             && !ctx.egui_wants_keyboard_input()
             && self.table_edit.is_some()
-            && matches!(self.tool, Tool::Table | Tool::Text)
+            // The Shape tool picks cells too and shows the caret in
+            // the one it picked: what is typed goes there (#5697).
+            && matches!(self.tool, Tool::Table | Tool::Text | Tool::Shape)
             && self.table_keyboard(ctx)
         {
             return;

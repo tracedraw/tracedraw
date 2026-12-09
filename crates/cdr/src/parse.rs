@@ -6364,7 +6364,22 @@ impl<'a> Ctx<'a> {
                 let mask = self.group_pattern_transparency(c);
                 match children.len() {
                     0 => {}
-                    1 if mask.is_none() && !hidden => out.extend(children),
+                    1 if mask.is_none() && !hidden => {
+                        // The link table may name the group (the object
+                        // of a drop shadow, #5698): its one object then.
+                        // The object keeps its own identity.
+                        if !self.links.is_empty() {
+                            if let Some(n) = c
+                                .children
+                                .iter()
+                                .find(|k| k.is(b"spnd"))
+                                .and_then(|k| self.reader(self.data(k)).u32())
+                            {
+                                self.spnd_shapes.entry(n).or_insert(children[0].id);
+                            }
+                        }
+                        out.extend(children)
+                    }
                     _ => {
                         if let Some(t) = group_transform {
                             let back = t.inverse();
@@ -6384,6 +6399,10 @@ impl<'a> Ctx<'a> {
                         // `loda`), as objects carry theirs.
                         g.name = self.group_name(c);
                         self.note_static_id(c, g.id);
+                        // A drop shadow of the group names it in the link
+                        // table (#5698): the shadow found no object and
+                        // was left out.
+                        self.note_link_number(c, g.id);
                         out.push(g);
                     }
                 }
@@ -14447,6 +14466,86 @@ pub(crate) mod tests {
         let s = shapes[0].shadow.expect("the shadow of the scaled ellipse");
         assert!((s.offset.x - 0.69478).abs() < 1e-9, "{:?}", s.offset);
         assert!((s.offset.y + 0.31429).abs() < 1e-9, "{:?}", s.offset);
+    }
+
+    /// A drop shadow of a group (#5698, the reporter's version 15 file):
+    /// the link table names the group as the shadow's object. Groups were
+    /// not looked up there, so the shadow found no object and was left
+    /// out with a warning.
+    #[test]
+    fn a_drop_shadow_linked_to_a_group_goes_to_the_group() {
+        let v = 15u16;
+        let identity = [1.0, 0.0, 0.0, 0.0, 1.0, 0.0];
+        let ellipse = |x: i32, number: u32| {
+            let mut c = i32s(&[x, -100_000, x + 200_000, 100_000]);
+            c.extend_from_slice(&u32s(&[0]));
+            list(
+                b"obj ",
+                &[
+                    chunk(b"spnd", &u32s(&[number])),
+                    chunk(b"loda", &loda(OBJ_ELLIPSE, &[(ARG_COORDS, c)])),
+                    chunk(b"trfd", &trfd(v, identity)),
+                ]
+                .concat(),
+            )
+        };
+        let mut record = u32s(&[0x514, 111]);
+        record.extend_from_slice(&i32s(&[69_478, -31_429]));
+        record.extend_from_slice(&u32s(&[200, 15, 3]));
+        record.extend_from_slice(&[0; 12]);
+        record.extend_from_slice(&1.0f64.to_le_bytes());
+        record.extend_from_slice(&u32s(&[0]));
+        record.extend_from_slice(&[1, 12, 0, 0, 0]);
+        record.extend_from_slice(&[2, 0, 5, 0, 0, 0, 0, 0, 0, 0, 0, 100]);
+        record.extend_from_slice(&[0; 30]);
+        record.extend_from_slice(&u32s(&[1, 9]));
+        record.extend_from_slice(&[0; 12]);
+        let shadow = list(
+            b"lnkg",
+            &[
+                chunk(b"spnd", &u32s(&[9])),
+                list(
+                    b"lgob",
+                    &chunk(b"loda", &loda(23, &[(3000, record), (100, u32s(&[0x23c5e88]))])),
+                ),
+            ]
+            .concat(),
+        );
+        let group = list(
+            b"grp ",
+            &[
+                chunk(b"spnd", &u32s(&[7])),
+                ellipse(0, 3),
+                ellipse(300_000, 4),
+            ]
+            .concat(),
+        );
+        // The link table: one entry, group 9 linked to object 7.
+        let mut lnkt = u32s(&[52, 1, 12, 20, 52, 0x100, 9, 7]);
+        lnkt.resize(52, 0);
+        // An object of its own stands between the two, so the shadow is
+        // not simply the one of the object before it.
+        let objects = [group, ellipse(900_000, 5), shadow].concat();
+        let body = [
+            chunk(b"mcfg", &mcfg(v, 2_540_000, 2_540_000)),
+            chunk(b"lnkt", &lnkt),
+            list(b"page", &list(b"layr", &objects)),
+        ]
+        .concat();
+        let (doc, rep) = parse(&riff(b"CDRD", &body), v);
+        assert!(rep.warnings.is_empty(), "{:?}", rep.warnings);
+        let shapes = &doc.pages[0].layers[0].shapes;
+        assert_eq!(shapes.len(), 2, "{shapes:?}");
+        let g = shapes
+            .iter()
+            .find(|s| matches!(s.kind, ShapeKind::Group { .. }))
+            .expect("the group");
+        let s = g.shadow.expect("the group's shadow");
+        assert!((s.offset.x - 6.9478).abs() < 1e-9, "{:?}", s.offset);
+        assert!(shapes
+            .iter()
+            .filter(|s| !matches!(s.kind, ShapeKind::Group { .. }))
+            .all(|s| s.shadow.is_none()));
     }
 
     /// Versions 23 and 24 keep a drop shadow as an empty linked group too,
