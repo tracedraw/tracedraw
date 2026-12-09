@@ -238,6 +238,7 @@ full, row-by-row status.
 - Drawing: an outline with no arrowheads is drawn from the path already prepared for the screen instead of a copy of it (#5340).
 - B-spline: a click with the B-spline tool on an end of an open B-spline takes that curve up again: its control points show as the ones being placed, the clicks after it add points to the same curve, and a click on its other end closes it. Before, the new points became a separate stretch joined to the old one, with no sign it went on and no way to close it at its first point (#5332).
 - Text: Ctrl+6 and Ctrl+4 (the keypad's right and left with Num Lock on) step the size of the selected characters while a text is being edited; they did nothing there, only with the whole text selected (#5738).
+- Image editor: an effect or adjustment shown on the picture by the Effects panel stays in the picture when the editing is finished without Apply; the picture went back to how it was before the effect, with no notice (#5736).
 
 ## 0.59.0 (2026-12-06)
 

@@ -1119,6 +1119,16 @@ impl PixelEdit {
         h
     }
 
+    /// Whether the picture is shown with the Effects panel's effect that
+    /// Apply has not put in it yet.
+    pub fn shows_effect(&self) -> bool {
+        self.effect.is_some()
+            && self.preview_on
+            && !self.effect_applied
+            && self.warp.is_none()
+            && (self.preview.is_some() || self.fx_due)
+    }
+
     fn make_preview(&mut self) {
         self.preview = None;
         self.preview_rev = self.rev.get();
@@ -1339,6 +1349,11 @@ impl App {
         // A text layer being typed into is done (an empty one goes).
         if let Some(pe) = self.pixel_edit.as_mut() {
             pe.end_text();
+            // An effect shown on the picture and not yet applied is
+            // applied: what was seen goes back in the picture (#5736).
+            if pe.shows_effect() {
+                crate::ui::pixel_bar::apply_panel_effect(pe);
+            }
         }
         let Some(pe) = self.pixel_edit.as_ref() else {
             return;
@@ -3298,6 +3313,35 @@ mod tests {
         pe.effect_applied = false;
         crate::ui::pixel_bar::apply_panel_effect(pe);
         assert_eq!(pe.pi.img, before, "inverted back");
+    }
+
+    /// #5736: an effect shown on the picture and not applied when the
+    /// editing is finished stays in the picture; with the preview off the
+    /// picture is left as it was seen.
+    #[test]
+    fn finish_keeps_the_effect_the_picture_shows() {
+        let (mut app, id) = app_with_picture();
+        let before = pixels(&app, id);
+        app.edit_bitmap_inside(id);
+        let pe = app.pixel_edit.as_mut().unwrap();
+        pe.effect = Some(crate::fx::new_effect("invert_colors"));
+        pe.refresh_preview();
+        let shown = pe.preview.clone().expect("the effect is shown");
+        app.finish_pixel_edit();
+        assert!(app.pixel_edit.is_none());
+        assert_eq!(pixels(&app, id), shown, "what was seen is kept");
+        assert_ne!(pixels(&app, id), before);
+        app.undo();
+        assert_eq!(pixels(&app, id), before, "one undo step");
+
+        app.edit_bitmap_inside(id);
+        let pe = app.pixel_edit.as_mut().unwrap();
+        pe.effect = Some(crate::fx::new_effect("invert_colors"));
+        pe.preview_on = false;
+        pe.refresh_preview();
+        assert!(pe.preview.is_none());
+        app.finish_pixel_edit();
+        assert_eq!(pixels(&app, id), before, "nothing was shown");
     }
 
     /// #4374: a layer moved partly past the picture's edge and moved back
