@@ -205,9 +205,16 @@ made by effects, bitmap decoders, or the graphics driver (#5272).
   the next point can be put on a part of the drawing out of view; the
   point lands where the pointer is in the scrolled view
   (`pick_drag_tests::a_dimension_scrolls_the_view_at_the_window_edge`).
-- The cost a frame is a few comparisons; nothing scrolls without a drag
-  or a dimension being placed, or in a drawing window smaller than four
-  bands.
+- A curve drawn click by click (Bezier, Pen, Polyline, B-Spline and the
+  others) scrolls the same way between its clicks once its first point
+  is placed: with the pointer resting in the band inside the window, so
+  the next point can be put on a part of the drawing out of view. It is
+  one more case of the same option (Options > Display, "Scroll the view
+  when dragging near the edge"), so turned off nothing scrolls (#5493,
+  `pick_drag_tests::a_curve_waiting_for_its_next_click_scrolls_the_view_at_the_window_edge`).
+- The cost a frame is a few comparisons; nothing scrolls without a drag,
+  a dimension or a curve being placed, or in a drawing window smaller
+  than four bands.
 
 ## Navigator and scrollbars
 
