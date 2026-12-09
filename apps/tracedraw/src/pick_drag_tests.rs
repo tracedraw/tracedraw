@@ -5268,6 +5268,56 @@ fn a_drag_at_the_window_edge_scrolls_the_view() {
     assert_eq!(app.view.origin, still);
 }
 
+/// A curve drawn click by click scrolls the view at the window's edge
+/// between its clicks (#5493): with its first point placed and the pointer
+/// resting near the edge inside the window; away from the edge, before the
+/// first point, or with the option off, nothing scrolls. The next point
+/// lands where the pointer is in the scrolled view.
+#[test]
+fn a_curve_waiting_for_its_next_click_scrolls_the_view_at_the_window_edge() {
+    let n = Modifiers::NONE;
+    for tool in [Tool::Polyline, Tool::Bezier, Tool::Pen, Tool::BSpline] {
+        let (ctx, mut app, _) = setup();
+        app.select(Vec::new());
+        app.set_tool(tool);
+        frame(&ctx, &mut app, Vec::new(), n);
+        let canvas = app.canvas_rect;
+        let edge = Pos2::new(canvas.right() - 4.0, canvas.center().y);
+        // No point placed: resting at the edge scrolls nothing.
+        let still = app.view.origin;
+        frame(&ctx, &mut app, vec![Event::PointerMoved(edge)], n);
+        for _ in 0..3 {
+            frame(&ctx, &mut app, Vec::new(), n);
+        }
+        assert_eq!(app.view.origin, still, "{tool:?}: no point yet");
+        // The first click, then the pointer rests at the edge.
+        let first = app.view.to_screen(Point::new(20.0, 100.0));
+        click_at(&ctx, &mut app, first, n);
+        assert!(app.placing_curve_point(), "{tool:?}: a curve begun");
+        frame(&ctx, &mut app, vec![Event::PointerMoved(edge)], n);
+        let origin = app.view.origin.x;
+        for _ in 0..5 {
+            frame(&ctx, &mut app, Vec::new(), n);
+        }
+        assert!(app.view.origin.x < origin - 1.0, "{tool:?}: the view scrolls");
+        // Back in the middle it stops.
+        let middle = canvas.center();
+        frame(&ctx, &mut app, vec![Event::PointerMoved(middle)], n);
+        let held = app.view.origin;
+        for _ in 0..3 {
+            frame(&ctx, &mut app, Vec::new(), n);
+        }
+        assert_eq!(app.view.origin, held, "{tool:?}: stops in the middle");
+        // With the option off, resting at the edge scrolls nothing.
+        app.settings.auto_pan = false;
+        frame(&ctx, &mut app, vec![Event::PointerMoved(edge)], n);
+        for _ in 0..3 {
+            frame(&ctx, &mut app, Vec::new(), n);
+        }
+        assert_eq!(app.view.origin, held, "{tool:?}: option off");
+    }
+}
+
 /// A dimension scrolls the view at the window's edge too (#2051):
 /// between its clicks, with the pointer resting near the edge inside the
 /// window, and dragged from its first point; the next point lands where
