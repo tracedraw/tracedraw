@@ -2415,6 +2415,9 @@ impl App {
     pub fn toggle_object_hinting(&mut self) {
         let ids = self.selection.clone();
         let all_on = ids.iter().all(|id| self.object_hinted(*id));
+        // One step for the whole selection, the move onto the pixel grid
+        // with it: it was a step an object and another for the move.
+        let mark = self.engine.begin_group();
         for id in &ids {
             let Some(s) = self.doc().find_shape(*id).cloned() else {
                 continue;
@@ -2429,6 +2432,7 @@ impl App {
         if !all_on {
             self.align_shapes_to_pixel_grid(&ids);
         }
+        self.engine.end_group(mark, "Object Hinting");
     }
 
     /// Re-align hinted objects among `ids` (after a transform).

@@ -1142,10 +1142,14 @@ impl App {
             return;
         }
         // Make everything a curve first so Combine has paths to merge.
+        // One step with the Combine: a rectangle combined with an
+        // ellipse took two Undos, the first leaving them as curves.
+        let mark = self.engine.begin_group();
         self.convert_to_curves();
         self.run(Command::Combine {
             shapes: shapes.clone(),
         });
+        self.engine.end_group(mark, "Combine");
         // The result keeps the id of the part on top, which is not the
         // last one picked when they were picked from the top down: select
         // the one that is left. The selection named a part combined away,

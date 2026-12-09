@@ -5641,6 +5641,49 @@ fn node_tracking_leaves_a_selection_of_several_objects_whole() {
     assert!(app.tracks_node_at(Point::new(60.0, 40.0)));
 }
 
+/// A command is one step to undo, whatever it does on the way: Combine
+/// (which makes curves of the objects first), Merge Shapes (which groups
+/// them first), Add Perspective and Object Hinting (an object at a time)
+/// took two to four Undos to have the drawing back.
+#[test]
+fn commands_made_of_several_steps_undo_in_one() {
+    type Run = fn(&mut App);
+    let commands: [(&str, Run); 4] = [
+        ("combine", |app| app.combine()),
+        ("merge shapes", |app| app.merge_shapes()),
+        ("add perspective", |app| app.add_perspective()),
+        ("object hinting", |app| app.toggle_object_hinting()),
+    ];
+    for (name, run) in commands {
+        let (ctx, mut app, id) = setup();
+        let other = app
+            .new_shape(ShapeKind::Ellipse {
+                rect: Rect::new(40.0, 30.0, 120.5, 90.5),
+                arc: None,
+            })
+            .expect("ellipse");
+        app.select(vec![id, other]);
+        frame(&ctx, &mut app, Vec::new(), Modifiers::NONE);
+        let shapes = |app: &App| {
+            serde_json::to_string(&app.doc().pages[0].layers[0].shapes).expect("json")
+        };
+        let before = shapes(&app);
+        let steps = app.engine.history_labels().0.len();
+        run(&mut app);
+        frame(&ctx, &mut app, Vec::new(), Modifiers::NONE);
+        assert_ne!(shapes(&app), before, "{name} does something");
+        assert_eq!(
+            app.engine.history_labels().0.len(),
+            steps + 1,
+            "{name} is one step"
+        );
+        app.undo();
+        assert_eq!(shapes(&app), before, "{name} undone in one");
+        app.redo();
+        assert_ne!(shapes(&app), before, "{name} done again in one");
+    }
+}
+
 #[test]
 fn bspline_clicks_place_control_points_of_a_smooth_curve() {
     let (ctx, mut app, _) = setup();
