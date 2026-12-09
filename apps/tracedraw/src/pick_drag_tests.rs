@@ -15960,6 +15960,56 @@ fn arrow_keys_nudge_the_selected_guidelines() {
     assert!(close(y(&app), 150.0 + step - sup), "{}", y(&app));
 }
 
+/// Alt with an arrow key scrolls the view one step that way and leaves the
+/// drawing and the selection alone; the plain arrows still nudge (#5607).
+#[test]
+fn alt_with_an_arrow_key_scrolls_the_view() {
+    let (ctx, mut app, id) = setup();
+    app.select(vec![id]);
+    let step = crate::interaction::ALT_ARROW_PAN_PX;
+    let press = |app: &mut App, k: egui::Key, mods: Modifiers| {
+        frame(&ctx, app, vec![key(k, mods)], mods);
+        frame(&ctx, app, Vec::new(), Modifiers::NONE);
+    };
+    let origin = app.view.origin;
+    let bounds = app.selection_bounds();
+    let revision = app.engine.revision();
+    // Alt+Left shows more of what is on the left: the drawing moves right.
+    press(&mut app, egui::Key::ArrowLeft, Modifiers::ALT);
+    assert_eq!(app.view.origin, origin + egui::vec2(step, 0.0));
+    press(&mut app, egui::Key::ArrowRight, Modifiers::ALT);
+    assert_eq!(app.view.origin, origin);
+    press(&mut app, egui::Key::ArrowUp, Modifiers::ALT);
+    assert_eq!(app.view.origin, origin + egui::vec2(0.0, step));
+    press(&mut app, egui::Key::ArrowDown, Modifiers::ALT);
+    press(&mut app, egui::Key::ArrowDown, Modifiers::ALT);
+    assert_eq!(app.view.origin, origin + egui::vec2(0.0, -step));
+    // The selected object did not move and nothing was added to Undo.
+    assert_eq!(app.selection_bounds(), bounds);
+    assert_eq!(app.engine.revision(), revision);
+    // The plain arrow nudges the object and leaves the view where it is.
+    let at = app.view.origin;
+    press(&mut app, egui::Key::ArrowRight, Modifiers::NONE);
+    assert_eq!(app.view.origin, at);
+    assert_ne!(app.selection_bounds(), bounds);
+}
+
+/// While a text is typed in, Alt with an arrow key is the typing's and
+/// the view stays where it is (#5607).
+#[test]
+fn alt_with_an_arrow_key_leaves_the_view_while_text_is_typed() {
+    tracedraw_text::install();
+    let (ctx, mut app, _id) = setup();
+    app.start_text(Point::new(10.0, 20.0), None);
+    app.text_insert("Hello");
+    let origin = app.view.origin;
+    for k in [egui::Key::ArrowLeft, egui::Key::ArrowUp] {
+        frame(&ctx, &mut app, vec![key(k, Modifiers::ALT)], Modifiers::ALT);
+        frame(&ctx, &mut app, Vec::new(), Modifiers::NONE);
+    }
+    assert_eq!(app.view.origin, origin);
+}
+
 /// Ctrl+A with a guideline selected selects every guideline of the page,
 /// not the objects; with no guideline selected it selects the objects as
 /// before (#1753).
