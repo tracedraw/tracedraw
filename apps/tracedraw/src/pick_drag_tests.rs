@@ -9928,6 +9928,88 @@ fn symmetry_lines_snap_like_guidelines() {
     assert!((p.x - near.x).abs() < 1e-6, "no line to snap to: {p:?}");
 }
 
+/// #5681: a node of a curve inside a symmetry of several objects,
+/// dragged with the Shape tool, snaps to what it reaches (the edge of
+/// another object, a guideline, another object's node) and the mark
+/// names it. The curve's own node, which the drag carries along, was
+/// taken as the nearest point every time, so the mark always said
+/// "node" and the node stopped short of the edge or the guideline.
+#[test]
+fn a_node_dragged_inside_a_symmetry_snaps_to_what_it_reaches() {
+    use crate::snap_points::SnapMode;
+    let (ctx, mut app, a) = setup();
+    let mut path = tracedraw_core::geometry::BezPath::new();
+    path.move_to((20.0, 60.0));
+    path.line_to((50.0, 80.0));
+    let c = app
+        .new_shape(ShapeKind::Path { path, closed: false })
+        .expect("curve");
+    app.new_shape(ShapeKind::Rect {
+        rect: Rect::new(20.0, 100.0, 160.0, 130.0),
+        radius: 0.0,
+        corners: None,
+    })
+    .expect("rect");
+    app.select(vec![a, c]);
+    app.create_symmetry();
+    assert!(app.symmetry_edit.is_some_and(|g| g != c), "a group holds the two");
+    app.add_guide_from_form(tracedraw_core::document::GuideLine::Horizontal { y: 90.0 });
+    app.snap.off = false;
+    app.snap.objects = true;
+    app.snap.guides = true;
+    app.snap.grid = false;
+    app.snap.page = false;
+    app.select(vec![c]);
+    app.set_tool(Tool::Shape);
+    frame(&ctx, &mut app, Vec::new(), Modifiers::NONE);
+    let end = match app.doc().find_shape(c).map(|s| &s.kind) {
+        Some(ShapeKind::Path { path, .. }) => tracedraw_core::nodes::nodes(path)
+            .into_iter()
+            .find(|n| (n.pos - Point::new(50.0, 80.0)).hypot() < 1e-6)
+            .map(|n| (c, n.index))
+            .expect("the end node"),
+        _ => panic!("a curve"),
+    };
+    app.node_selection = vec![end];
+    let node = |app: &App| {
+        app.selected_node_points()
+            .into_iter()
+            .find(|(id, i, _)| (*id, *i) == (end.0, end.1))
+            .map(|(_, _, q)| q)
+            .expect("node")
+    };
+    let from = app.view.to_screen(Point::new(50.0, 80.0));
+    frame(&ctx, &mut app, vec![Event::PointerMoved(from)], Modifiers::NONE);
+    frame(
+        &ctx,
+        &mut app,
+        vec![button(from, true, PointerButton::Primary, Modifiers::NONE)],
+        Modifiers::NONE,
+    );
+    let mut go = |app: &mut App, to: Point| {
+        // Several moves towards the place, as a hand makes them.
+        let start = node(app);
+        for i in 1..=4 {
+            let p = start + (to - start) * (i as f64 / 4.0);
+            let at = app.view.to_screen(p);
+            frame(&ctx, app, vec![Event::PointerMoved(at)], Modifiers::NONE);
+        }
+        frame(&ctx, app, vec![Event::PointerMoved(app.view.to_screen(to))], Modifiers::NONE);
+    };
+    // Onto the guideline.
+    go(&mut app, Point::new(45.0, 90.2));
+    assert_eq!(app.snap_mark.get().map(|m| m.mode), Some(SnapMode::Guideline));
+    assert!((node(&app).y - 90.0).abs() < 1e-6, "{:?}", node(&app));
+    // Onto the top edge of the other object.
+    go(&mut app, Point::new(45.3, 99.8));
+    assert_eq!(app.snap_mark.get().map(|m| m.mode), Some(SnapMode::Edge));
+    assert!((node(&app).y - 100.0).abs() < 1e-6, "{:?}", node(&app));
+    // Onto its corner.
+    go(&mut app, Point::new(20.2, 100.2));
+    assert_eq!(app.snap_mark.get().map(|m| m.mode), Some(SnapMode::Node));
+    assert!((node(&app) - Point::new(20.0, 100.0)).hypot() < 1e-6, "{:?}", node(&app));
+}
+
 #[test]
 fn symmetry_editing_picks_members_and_drags_lines() {
     use tracedraw_core::live::Effect;

@@ -820,6 +820,22 @@ impl App {
                 None => exclude.contains(id),
             };
             let clean_sheet = self.symbol_edit_index().is_some();
+            // The groups, symmetries and clip frames that hold an excluded
+            // object: they give what else they hold. Left whole, the node
+            // dragged of a curve inside one was its own nearest point at
+            // every step, so it took no edge and no guideline and the mark
+            // always said "node" (#5681).
+            let holders: Vec<ShapeId> = if exclude.len() <= 64 {
+                let doc = self.doc();
+                let mut tops: Vec<ShapeId> = exclude
+                    .iter()
+                    .filter_map(|id| doc.top_level_of(*id).filter(|top| top != id))
+                    .collect();
+                tops.dedup();
+                tops
+            } else {
+                Vec::new()
+            };
             for sh in self
                 .page_layers()
                 .into_iter()
@@ -831,6 +847,15 @@ impl App {
                     continue;
                 }
                 if !self.snap_bounds(sh).inflate(tol, tol).contains(p) {
+                    continue;
+                }
+                if holders.contains(&sh.id) {
+                    snap_points::object_geometry_but(
+                        &self.snap_shape(sh),
+                        &|id| excluded(&id),
+                        &text_baselines,
+                        &mut g,
+                    );
                     continue;
                 }
                 // A long curve: only its pieces near the pointer (#4905).
