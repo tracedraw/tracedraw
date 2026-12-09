@@ -5843,7 +5843,14 @@ impl<'a> Ctx<'a> {
         if let Some((start, end)) = fill_axis {
             use tracedraw_core::geometry::Shape as _;
             let d = end - start;
-            let turn = (d.y.atan2(d.x).to_degrees() - fill_angle.unwrap_or(f64::NAN))
+            // A mirrored object keeps its points as they were before
+            // the mirror and its fill's angle with the sign turned
+            // (#5723: a bar mirrored left to right, angle -90 with the
+            // points running up; its copy that is not mirrored holds
+            // the same points and the angle as it is).
+            let mirrored = shape.transform.determinant() < 0.0;
+            let own_angle = fill_angle.map(|a| if mirrored { -a } else { a });
+            let turn = (d.y.atan2(d.x).to_degrees() - own_angle.unwrap_or(f64::NAN))
                 .rem_euclid(360.0);
             let pb = (shape.transform * shape.local_path()).bounding_box();
             let (s, e) = (shape.transform * start, shape.transform * end);
@@ -11597,6 +11604,41 @@ pub(crate) mod tests {
         assert!(h.start.y.abs() < 1e-6 && h.end.y.abs() < 1e-6, "{h:?}");
         assert!((h.start.x.abs() - 0.8).abs() < 1e-6, "{h:?}");
         assert!((h.end.x.abs() - 0.4).abs() < 1e-6, "{h:?}");
+        // #5723: a mirrored object holds the points as they were before
+        // the mirror and the angle with its sign turned (-90 for a run
+        // going up). The run is placed all the same; read centred, a
+        // bar's thin dark edge covered its lower half.
+        let mirrored = [-1.0, 0.0, 0.0, 0.0, 1.0, 0.0];
+        let turned_sign = fountain_fild_v13(
+            1,
+            1,
+            40,
+            -90_000_000,
+            50,
+            &[((254, 183, 0), 0), ((255, 255, 255), 100)],
+        );
+        let (doc, _) = fountain_square_v13_with(
+            turned_sign,
+            mirrored,
+            Some([127_000, 25_400, 127_000, 76_200]),
+        );
+        let Fill::Fountain(f) = &first_shape(&doc).fill else {
+            panic!("a fountain");
+        };
+        let h = f.handles.expect("the run of a mirrored object is placed");
+        assert!(h.start.x.abs() < 1e-6 && (h.start.y + 0.8).abs() < 1e-6, "{h:?}");
+        assert!(h.end.x.abs() < 1e-6 && (h.end.y + 0.4).abs() < 1e-6, "{h:?}");
+        // The angle as it is on a mirrored object does not agree with
+        // points running up: left to the angle and the edge pad.
+        let (doc, _) = fountain_square_v13_with(
+            fild(),
+            mirrored,
+            Some([127_000, 25_400, 127_000, 76_200]),
+        );
+        let Fill::Fountain(f) = &first_shape(&doc).fill else {
+            panic!("a fountain");
+        };
+        assert!(f.handles.is_none());
     }
 
     /// A fountain fill's angle is measured from its object's own x axis:
