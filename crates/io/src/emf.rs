@@ -121,6 +121,22 @@ fn u16_at(b: &[u8], o: usize) -> u16 {
 fn i16_at(b: &[u8], o: usize) -> i16 {
     u16_at(b, o) as i16
 }
+/// The end cap and the join a pen style's bits ask for (PS_ENDCAP_*,
+/// PS_JOIN_*), round when none.
+fn pen_ends(style: u32) -> (LineCap, LineJoin) {
+    let cap = match style & 0xf00 {
+        0x100 => LineCap::Square,
+        0x200 => LineCap::Butt,
+        _ => LineCap::Round,
+    };
+    let join = match style & 0xf000 {
+        0x1000 => LineJoin::Bevel,
+        0x2000 => LineJoin::Miter,
+        _ => LineJoin::Round,
+    };
+    (cap, join)
+}
+
 fn u32_at(b: &[u8], o: usize) -> u32 {
     match b.get(o..o + 4) {
         Some(s) => u32::from_le_bytes([s[0], s[1], s[2], s[3]]),
@@ -155,6 +171,9 @@ struct Pen {
     /// Geometric pens (EXTCREATEPEN) carry caps and joins.
     cap: LineCap,
     join: LineJoin,
+    /// The dash and gap lengths of a user-styled pen (PS_USERSTYLE), in
+    /// logical units.
+    dashes: Vec<f64>,
 }
 
 impl Default for Pen {
@@ -166,6 +185,7 @@ impl Default for Pen {
             color: Color::BLACK,
             cap: LineCap::Round,
             join: LineJoin::Round,
+            dashes: Vec::new(),
         }
     }
 }
@@ -472,6 +492,12 @@ impl<'a> Player<'a> {
             2 => vec![1.0, 1.0],
             3 => vec![4.0, 2.0, 1.0, 2.0],
             4 => vec![4.0, 2.0, 1.0, 2.0, 1.0, 2.0],
+            // User-styled dashes are logical lengths; the stroke keeps them
+            // in widths of its line.
+            7 if w > 0.0 && pen.dashes.iter().any(|d| *d > 0.0) => {
+                let k = self.scale() / s.width;
+                pen.dashes.iter().map(|d| d * k).collect()
+            }
             _ => Vec::new(),
         };
         // Dashes on a hairline make no sense in device terms; keep solid.
@@ -1428,15 +1454,14 @@ impl Player<'_> {
                 let width = u32_at(r, 32) as f64;
                 let brush_style = u32_at(r, 36);
                 let color = colorref(u32_at(r, 40));
-                let cap = match style & 0xf00 {
-                    0x100 => LineCap::Square,
-                    0x200 => LineCap::Butt,
-                    _ => LineCap::Round,
-                };
-                let join = match style & 0xf000 {
-                    0x1000 => LineJoin::Bevel,
-                    0x2000 => LineJoin::Miter,
-                    _ => LineJoin::Round,
+                let (cap, join) = pen_ends(style);
+                // A user-styled pen lists its dashes and gaps after the
+                // hatch (at most a few dozen; a wild count reads none).
+                let count = u32_at(r, 48) as usize;
+                let dashes = if style & 0xf == 7 && count <= 64 && r.len() >= 52 + count * 4 {
+                    (0..count).map(|i| u32_at(r, 52 + i * 4) as f64).collect()
+                } else {
+                    Vec::new()
                 };
                 let pen = Pen {
                     null: style & 0xf == 5 || brush_style == 1,
@@ -1445,6 +1470,7 @@ impl Player<'_> {
                     color,
                     cap,
                     join,
+                    dashes,
                 };
                 self.objects.insert(h, Obj::Pen(pen));
             }
@@ -1988,11 +2014,16 @@ impl Player<'_> {
             0x02FA => {
                 // CREATEPENINDIRECT: style, width (x, y), colour.
                 let style = u16_at(r, p) as u32;
+                // The style's end cap and join bits hold as in an EMF pen;
+                // every line came back with round ends and corners.
+                let (cap, join) = pen_ends(style);
                 let pen = Pen {
                     null: style & 0xf == 5,
                     style,
                     width: w(1),
                     color: colorref(u32_at(r, p + 6)),
+                    cap,
+                    join,
                     ..Pen::default()
                 };
                 self.wmf_add_object(objs, Obj::Pen(pen));
@@ -3136,7 +3167,7 @@ impl EmfWriter<'_> {
                 self.record(62, &r);
                 self.delete(b);
             }
-            Fill::Fountain(f) => self.fountain(path, f),
+            Fill::Fountain(f) => self.fountain(path, f, even_odd),
             other => {
                 let c = other.preview_color().unwrap_or(Color::Gray { v: 0.5 });
                 let b = self.brush(c);
@@ -3157,90 +3188,17 @@ impl EmfWriter<'_> {
         }
     }
 
-    /// Linear and radial fountains as 64 clipped bands; the others as
-    /// their average colour.
-    fn fountain(&mut self, path: &BezPath, f: &tracedraw_core::Fountain) {
-        // A shaped gradient as the closest square one (from the centre out).
-        let f = &f.to_plain(256);
-        let b = path.bounding_box();
-        if b.width() <= 0.0 || b.height() <= 0.0 {
-            return;
-        }
-        // Each band is cut to the path as its shape, not drawn through a
-        // clip path, which some programs read as device pixels and draw
-        // as steps (#4309).
-        let area = path.clone();
-        let band_fill = |wr: &mut Self, band: &BezPath, color: Color| {
-            let Some(piece) =
-                intersect_shapes(band, &area, tracedraw_core::shaping::FillRule::EvenOdd)
-            else {
-                return;
-            };
-            if piece.elements().is_empty() {
-                return;
-            }
-            wr.record(19, &[1]);
-            let br = wr.brush(color);
-            wr.select(br);
-            wr.path(&piece);
-            let r = wr.bounds(&piece);
-            wr.record(62, &r);
-            wr.delete(br);
-        };
-        let n = 64;
-        match f.kind {
-            tracedraw_core::style::FountainKind::Linear => {
-                let a = f.angle.to_radians();
-                let (ca, sa) = (a.cos(), a.sin());
-                let c = b.center();
-                let half = (b.width() * ca.abs() + b.height() * sa.abs()) / 2.0;
-                let along = Vec2::new(ca, sa);
-                let across = Vec2::new(-sa, ca);
-                let diag = b.width().hypot(b.height());
-                for i in 0..n {
-                    let t0 = i as f64 / n as f64;
-                    let t1 = (i + 1) as f64 / n as f64;
-                    let color = f.color_at((t0 + t1) / 2.0);
-                    let s0 = -half + 2.0 * half * t0;
-                    let s1 = -half + 2.0 * half * t1;
-                    let (s0, s1) = if i == 0 {
-                        (s0 - diag, s1)
-                    } else if i == n - 1 {
-                        (s0, s1 + diag)
-                    } else {
-                        (s0, s1)
-                    };
-                    let quad: Vec<Point> = [
-                        c + along * s0 - across * diag,
-                        c + along * s1 - across * diag,
-                        c + along * s1 + across * diag,
-                        c + along * s0 + across * diag,
-                    ]
-                    .to_vec();
-                    let mut band = BezPath::new();
-                    band.move_to(quad[0]);
-                    for p in &quad[1..] {
-                        band.line_to(*p);
-                    }
-                    band.close_path();
-                    band_fill(self, &band, color);
-                }
-            }
-            _ => {
-                // Radial, conical, square: concentric ellipses from the outside in.
-                let c = Point::new(
-                    b.center().x + f.offset.x * b.width() / 2.0,
-                    b.center().y + f.offset.y * b.height() / 2.0,
-                );
-                let r = (b.width().max(b.height()) / 2.0) * std::f64::consts::SQRT_2;
-                for i in (0..n).rev() {
-                    let t = (i as f64 + 0.5) / n as f64;
-                    let rr = r * (i + 1) as f64 / n as f64;
-                    let color = f.color_at(t);
-                    let disc = kurbo::Shape::to_path(&kurbo::Circle::new(c, rr), 1e-3);
-                    band_fill(self, &disc, color);
-                }
-            }
+    /// Linear and radial fountains as 64 clipped bands (see
+    /// [`fountain_bands`]).
+    fn fountain(&mut self, path: &BezPath, f: &tracedraw_core::Fountain, even_odd: bool) {
+        for (piece, color) in fountain_bands(path, f, even_odd) {
+            self.record(19, &[1]);
+            let br = self.brush(color);
+            self.select(br);
+            self.path(&piece);
+            let r = self.bounds(&piece);
+            self.record(62, &r);
+            self.delete(br);
         }
     }
 
@@ -3872,6 +3830,82 @@ mod export_tests {
         assert!((imp.size.height - 190.5).abs() < 1e-9, "{}", imp.size.height);
     }
 
+    /// A fountain whose nodes were placed freely (a gradient read from a
+    /// file that stretches with its object) is laid out in its own frame:
+    /// the bands went out square to the fill's angle, so on a wide box
+    /// the colours ran the wrong way.
+    #[test]
+    fn free_fountain_nodes_lay_out_the_bands() {
+        use tracedraw_core::style::{FountainHandles, FountainKind};
+        let b = Rect::new(0.0, 0.0, 100.0, 40.0);
+        let path = kurbo::Shape::to_path(&b, 1e-3);
+        for kind in [FountainKind::Linear, FountainKind::Radial] {
+            let mut f = tracedraw_core::Fountain::two(kind, Color::BLACK, Color::WHITE, 0.0);
+            f.handles = Some(FountainHandles {
+                start: Point::new(-1.0, -1.0),
+                end: Point::new(1.0, 1.0),
+                skew: Point::new(-1.0, 1.0),
+            });
+            let bands = fountain_bands(&path, &f, true);
+            assert!(bands.len() >= 32, "{kind:?}: {}", bands.len());
+            // The colour drawn last over each point is the fill's own there.
+            let mut checked = 0;
+            for i in 1..20 {
+                for j in 1..8 {
+                    let c = Point::new(i as f64 * 5.0, j as f64 * 5.0);
+                    let Some((_, color)) = bands
+                        .iter()
+                        .rev()
+                        .find(|(piece, _)| kurbo::Shape::winding(piece, c) != 0)
+                    else {
+                        panic!("{kind:?}: nothing over {c:?}");
+                    };
+                    let t = f.param_at(b, c).expect("free nodes").clamp(0.0, 1.0);
+                    let want = f.color_at(t).to_rgb8()[0] as i32;
+                    let got = color.to_rgb8()[0] as i32;
+                    assert!(
+                        (want - got).abs() <= 12,
+                        "{kind:?} at {c:?}: {want} vs {got}"
+                    );
+                    checked += 1;
+                }
+            }
+            assert_eq!(checked, 19 * 7);
+        }
+    }
+
+    /// A dashed outline goes out as a user-styled pen; the reader took
+    /// only the stock pen styles, so it came back as a solid line.
+    #[test]
+    fn a_dashed_outline_comes_back_dashed() {
+        let mut doc = Document::new("t", Size::new(120.0, 50.0));
+        let mut ids = doc.ids().clone();
+        let mut path = tracedraw_core::geometry::BezPath::new();
+        path.move_to((10.0, 25.0));
+        path.line_to((110.0, 25.0));
+        let mut line = Shape::new(
+            ids.shape(),
+            ShapeKind::Path {
+                path,
+                closed: false,
+            },
+        );
+        let mut st = Stroke::new(Color::BLACK, 2.0);
+        st.dash = vec![4.0, 2.0];
+        line.stroke = Some(st);
+        line.fill = Fill::None;
+        doc.pages[0].layers[0].shapes.push(line);
+        doc.set_ids(ids);
+        let mut ids = IdSource::default();
+        let imp = parse(&page_to_emf(&doc, 0), &mut ids).expect("emf");
+        assert_eq!(imp.shapes.len(), 1);
+        let st = imp.shapes[0].stroke.as_ref().expect("outline");
+        assert!((st.width - 2.0).abs() < 0.02, "{}", st.width);
+        assert_eq!(st.dash.len(), 2, "{:?}", st.dash);
+        assert!((st.dash[0] - 4.0).abs() < 0.02, "{:?}", st.dash);
+        assert!((st.dash[1] - 2.0).abs() < 0.02, "{:?}", st.dash);
+    }
+
     #[test]
     fn export_round_trips_through_the_reader() {
         let mut doc = Document::new("t", Size::new(100.0, 50.0));
@@ -3965,6 +3999,166 @@ mod export_tests {
             .collect();
         assert!(bands.len() >= 32, "{}", bands.len());
     }
+}
+
+/// A linear or radial fountain over `path` as 64 bands of one colour each,
+/// cut to the path (the others as the closest square one), in the order to
+/// draw them: for metafiles, which know no gradients.
+fn fountain_bands(
+    path: &BezPath,
+    f: &tracedraw_core::Fountain,
+    even_odd: bool,
+) -> Vec<(BezPath, Color)> {
+    let rule = if even_odd {
+        tracedraw_core::shaping::FillRule::EvenOdd
+    } else {
+        tracedraw_core::shaping::FillRule::NonZero
+    };
+    // A shaped gradient as the closest square one (from the centre out).
+    let f = &f.to_plain(256);
+    let b = path.bounding_box();
+    let mut out = Vec::new();
+    if b.width() <= 0.0 || b.height() <= 0.0 {
+        return out;
+    }
+    // Each band is cut to the path as its shape, not drawn through a
+    // clip path, which some programs read as device pixels and draw
+    // as steps (#4309).
+    let area = path.clone();
+    let band_fill = |out: &mut Vec<(BezPath, Color)>, band: &BezPath, color: Color| {
+        let Some(piece) = intersect_shapes(band, &area, rule) else {
+            return;
+        };
+        if piece.elements().is_empty() {
+            return;
+        }
+        out.push((piece, color));
+    };
+    let n = 64;
+    // Nodes placed freely (Interactive Fill, or a gradient read from a
+    // file that stretches with its object): the bands and rings are
+    // laid in the fill's own frame, as the screen draws them. They went
+    // out by the angle alone, square to the box.
+    if let Some(frame) = f.frame(b) {
+        let inv = frame.inverse();
+        let corners = [
+            Point::new(b.x0, b.y0),
+            Point::new(b.x1, b.y0),
+            Point::new(b.x1, b.y1),
+            Point::new(b.x0, b.y1),
+        ]
+        .map(|p| inv * p);
+        let lo = |k: fn(&Point) -> f64| corners.iter().map(k).fold(f64::INFINITY, f64::min);
+        let hi = |k: fn(&Point) -> f64| corners.iter().map(k).fold(f64::NEG_INFINITY, f64::max);
+        let poly = |pts: [Point; 4]| {
+            let mut band = BezPath::new();
+            band.move_to(frame * pts[0]);
+            for p in &pts[1..] {
+                band.line_to(frame * *p);
+            }
+            band.close_path();
+            band
+        };
+        match f.kind {
+            tracedraw_core::style::FountainKind::Linear => {
+                let (u0, u1) = (lo(|p| p.x).min(0.0) - 1.0, hi(|p| p.x).max(1.0) + 1.0);
+                let (v0, v1) = (lo(|p| p.y) - 1.0, hi(|p| p.y) + 1.0);
+                let over = 0.5 / n as f64;
+                for i in 0..n {
+                    let t0 = i as f64 / n as f64;
+                    let t1 = (i + 1) as f64 / n as f64;
+                    let color = f.color_at((t0 + t1) / 2.0);
+                    let a = if i == 0 { u0 } else { t0 };
+                    let z = if i == n - 1 { u1 } else { t1 + over };
+                    let band = poly([
+                        Point::new(a, v0),
+                        Point::new(z, v0),
+                        Point::new(z, v1),
+                        Point::new(a, v1),
+                    ]);
+                    band_fill(&mut out, &band, color);
+                }
+                return out;
+            }
+            tracedraw_core::style::FountainKind::Radial => {
+                let reach = corners
+                    .iter()
+                    .map(|p| p.to_vec2().hypot())
+                    .fold(1.0, f64::max);
+                let ring = |r: f64| {
+                    frame * kurbo::Shape::to_path(&kurbo::Circle::new(Point::ZERO, r), 1e-4)
+                };
+                if reach > 1.0 {
+                    band_fill(&mut out, &ring(reach * 1.01), f.color_at(1.0));
+                }
+                for i in (0..n).rev() {
+                    let t = (i as f64 + 0.5) / n as f64;
+                    band_fill(&mut out, &ring((i + 1) as f64 / n as f64), f.color_at(t));
+                }
+                return out;
+            }
+            _ => {}
+        }
+    }
+    match f.kind {
+        tracedraw_core::style::FountainKind::Linear => {
+            let a = f.angle.to_radians();
+            let (ca, sa) = (a.cos(), a.sin());
+            let c = b.center();
+            let half = (b.width() * ca.abs() + b.height() * sa.abs()) / 2.0;
+            let along = Vec2::new(ca, sa);
+            let across = Vec2::new(-sa, ca);
+            let diag = b.width().hypot(b.height());
+            for i in 0..n {
+                let t0 = i as f64 / n as f64;
+                let t1 = (i + 1) as f64 / n as f64;
+                let color = f.color_at((t0 + t1) / 2.0);
+                let s0 = -half + 2.0 * half * t0;
+                let s1 = -half + 2.0 * half * t1;
+                // Each band reaches half a band under the next, drawn
+                // after it: bands that only touched left a light
+                // seam between them once smoothed.
+                let over = half / n as f64;
+                let (s0, s1) = if i == 0 {
+                    (s0 - diag, s1 + over)
+                } else if i == n - 1 {
+                    (s0, s1 + diag)
+                } else {
+                    (s0, s1 + over)
+                };
+                let quad: Vec<Point> = [
+                    c + along * s0 - across * diag,
+                    c + along * s1 - across * diag,
+                    c + along * s1 + across * diag,
+                    c + along * s0 + across * diag,
+                ]
+                .to_vec();
+                let mut band = BezPath::new();
+                band.move_to(quad[0]);
+                for p in &quad[1..] {
+                    band.line_to(*p);
+                }
+                band.close_path();
+                band_fill(&mut out, &band, color);
+            }
+        }
+        _ => {
+            // Radial, conical, square: concentric ellipses from the outside in.
+            let c = Point::new(
+                b.center().x + f.offset.x * b.width() / 2.0,
+                b.center().y + f.offset.y * b.height() / 2.0,
+            );
+            let r = (b.width().max(b.height()) / 2.0) * std::f64::consts::SQRT_2;
+            for i in (0..n).rev() {
+                let t = (i as f64 + 0.5) / n as f64;
+                let rr = r * (i + 1) as f64 / n as f64;
+                let color = f.color_at(t);
+                let disc = kurbo::Shape::to_path(&kurbo::Circle::new(c, rr), 1e-3);
+                band_fill(&mut out, &disc, color);
+            }
+        }
+    }
+    out
 }
 
 // ---------------------------------------------------------------- WMF export
@@ -4195,16 +4389,20 @@ impl WmfWriter<'_> {
                 // of its own with a solid pen (see `wmf_dashes`): a dashed
                 // pen style is drawn solid once the pen is wider than a
                 // pixel, and has no lengths of its own (#3741). The pen
-                // takes the outline's caps so each dash ends as drawn.
-                let style: i16 = if s.dash.is_empty() {
-                    0
-                } else {
-                    match s.cap {
-                        LineCap::Butt => 0x200,
-                        LineCap::Square => 0x100,
-                        LineCap::Round => 0,
-                    }
+                // takes the outline's caps so each dash ends as drawn, and
+                // every pen its caps and corners (solid lines all came out
+                // with round ends and corners).
+                let cap: i16 = match s.cap {
+                    LineCap::Butt => 0x200,
+                    LineCap::Square => 0x100,
+                    LineCap::Round => 0,
                 };
+                let join: i16 = match s.join {
+                    LineJoin::Bevel => 0x1000,
+                    LineJoin::Miter => 0x2000,
+                    LineJoin::Round => 0,
+                };
+                let style = cap | join;
                 let [c0, c1] = Self::color_words(s.color);
                 self.rec(0x02FA, &[style, wt, wt, c0, c1]);
             }
@@ -4549,7 +4747,16 @@ impl WmfWriter<'_> {
                     .and_then(|s| tracedraw_core::arrowhead_stroke_path(&shape.page_path(), s))
                     .map(|cut| parent * cut)
                     .unwrap_or(path);
-                self.fill_and_stroke(&path, fill, shape.stroke.as_ref(), scale, even_odd);
+                if let Fill::Fountain(f) = &shape.fill {
+                    // A fountain as bands of its colours, as in the EMF;
+                    // it went out as one flat colour.
+                    for (piece, color) in fountain_bands(&path, f, even_odd) {
+                        self.fill_and_stroke(&piece, Some(color), None, 1.0, true);
+                    }
+                    self.fill_and_stroke(&path, None, shape.stroke.as_ref(), scale, even_odd);
+                } else {
+                    self.fill_and_stroke(&path, fill, shape.stroke.as_ref(), scale, even_odd);
+                }
                 if let Some(st) = &shape.stroke {
                     for head in tracedraw_core::style::arrowhead_paths(&shape.page_path(), st) {
                         self.fill_and_stroke(&(parent * head), Some(st.color), None, 1.0, false);
@@ -4617,8 +4824,8 @@ mod wmf_export_tests {
             .map(|(_, p)| p)
             .collect();
         assert_eq!(pens.len(), 1, "{pens:?}");
-        // Solid, flat ends, 1 mm wide (57 twips).
-        assert_eq!(pens[0][0], 0x200);
+        // Solid, flat ends, mitred corners, 1 mm wide (57 twips).
+        assert_eq!(pens[0][0], 0x2200);
         assert_eq!(pens[0][1], 57);
         let mut lines: Vec<&Vec<i16>> = recs
             .iter()
@@ -4663,7 +4870,45 @@ mod wmf_export_tests {
         let lines = recs.iter().filter(|(f, _)| *f == 0x0325).count();
         assert_eq!(lines, 1);
         let pen = recs.iter().find(|(f, _)| *f == 0x02FA).map(|(_, p)| p[0]);
-        assert_eq!(pen, Some(0), "a solid pen");
+        // A solid pen (with the line's flat ends and mitred corners).
+        assert_eq!(pen, Some(0x2200), "a solid pen");
+    }
+
+    /// Solid lines keep their ends and corners through a WMF: the pen
+    /// style carried them only for dashes and the reader took none.
+    #[test]
+    fn line_ends_and_corners_come_back() {
+        for (cap, join) in [
+            (LineCap::Butt, LineJoin::Miter),
+            (LineCap::Square, LineJoin::Bevel),
+            (LineCap::Round, LineJoin::Round),
+        ] {
+            let mut doc = Document::new("t", Size::new(120.0, 50.0));
+            let mut ids = doc.ids().clone();
+            let mut path = tracedraw_core::geometry::BezPath::new();
+            path.move_to((10.0, 10.0));
+            path.line_to((60.0, 40.0));
+            path.line_to((110.0, 10.0));
+            let mut line = Shape::new(
+                ids.shape(),
+                ShapeKind::Path {
+                    path,
+                    closed: false,
+                },
+            );
+            let mut st = Stroke::new(Color::BLACK, 3.0);
+            st.cap = cap;
+            st.join = join;
+            line.stroke = Some(st);
+            line.fill = Fill::None;
+            doc.pages[0].layers[0].shapes.push(line);
+            doc.set_ids(ids);
+            let mut ids = IdSource::default();
+            let imp = parse(&page_to_wmf(&doc, 0), &mut ids).expect("wmf");
+            assert_eq!(imp.shapes.len(), 1);
+            let st = imp.shapes[0].stroke.as_ref().expect("outline");
+            assert_eq!((st.cap, st.join), (cap, join));
+        }
     }
 
     /// A solid outline stays one line with a solid pen.
@@ -4688,7 +4933,8 @@ mod wmf_export_tests {
         let recs = wmf_records(&page_to_wmf(&doc, 0));
         assert_eq!(recs.iter().filter(|(f, _)| *f == 0x0325).count(), 1);
         let pen = recs.iter().find(|(f, _)| *f == 0x02FA).map(|(_, p)| p[0]);
-        assert_eq!(pen, Some(0));
+        // Solid (style 0), with the line's flat ends and mitred corners.
+        assert_eq!(pen, Some(0x2200));
     }
 
     /// The export maps its twips onto the frame (MM_ANISOTROPIC), so
