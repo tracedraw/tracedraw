@@ -4227,7 +4227,8 @@ fn fountain_bands(
 /// Curves are flattened (0.05 mm); fills and outlines become POLYPOLYGON
 /// and POLYLINE records with pens and brushes; text is EXTTEXTOUT with a
 /// LOGFONT; bitmaps are 32-bit DIBs through STRETCHDIB. Live effects are
-/// expanded, clip frames are drawn unclipped (contents then frame).
+/// expanded; the contents of a clip frame are cut to it as shapes (a
+/// picture inside one goes out whole, the format having no clip path).
 pub fn page_to_wmf(doc: &tracedraw_core::Document, page_index: usize) -> Vec<u8> {
     page_to_wmf_with(doc, page_index, &WmfOptions::default())
 }
@@ -4257,6 +4258,7 @@ pub fn page_to_wmf_with(
         page_h: h,
         symbols: &doc.symbols,
         solid_dashes: opts.solid_dashes,
+        clip: None,
     };
     // MM_ANISOTROPIC: the window below maps onto the frame of the
     // placeable header. In MM_TEXT programs such as Word took the twips
@@ -4361,6 +4363,9 @@ struct WmfWriter<'a> {
     symbols: &'a [tracedraw_core::document::Symbol],
     /// Dashed outlines go out as solid lines (#3819).
     solid_dashes: bool,
+    /// The area clip frames leave visible (page space), cut out of each
+    /// path as its shape, as the EMF export does.
+    clip: Option<BezPath>,
 }
 
 /// Choices of the WMF export.
@@ -4525,6 +4530,31 @@ impl WmfWriter<'_> {
         scale: f64,
         even_odd: bool,
     ) {
+        // Inside a clip frame: the part of the path inside it, its
+        // outline cut where it leaves it.
+        if let Some(clip) = self.clip.clone() {
+            let rule = if even_odd {
+                tracedraw_core::shaping::FillRule::EvenOdd
+            } else {
+                tracedraw_core::shaping::FillRule::NonZero
+            };
+            let saved = self.clip.take();
+            if fill.is_some() {
+                if let Some(inside) = intersect_shapes(path, &clip, rule) {
+                    self.fill_and_stroke(&inside, fill, None, scale, true);
+                }
+            }
+            if stroke.is_some() && measurable(path) && measurable(&clip) {
+                let cut = tracedraw_core::shaping::cut_open(
+                    path,
+                    std::slice::from_ref(&clip),
+                    tracedraw_core::shaping::Keep::Inside,
+                );
+                self.fill_and_stroke(&cut, None, stroke, scale, even_odd);
+            }
+            self.clip = saved;
+            return;
+        }
         let polys = Self::polylines(path);
         if polys.is_empty() {
             return;
@@ -4754,9 +4784,20 @@ impl WmfWriter<'_> {
                     fill_only.stroke = None;
                     self.shape(&fill_only, transform);
                 }
+                // The contents cut to the frame as shapes, inside any frame
+                // around it too: they went out whole, spilling past it.
+                let frame_path = transform * frame.local_path();
+                let even_odd = tracedraw_core::shaping::FillRule::EvenOdd;
+                let clip = match &self.clip {
+                    Some(outer) => intersect_shapes(&frame_path, outer, even_odd),
+                    None => intersect_shapes(&frame_path, &frame_path, even_odd),
+                }
+                .unwrap_or_default();
+                let outer = self.clip.replace(clip);
                 for ch in contents {
                     self.shape(ch, transform);
                 }
+                self.clip = outer;
                 let mut f = (**frame).clone();
                 f.fill = Fill::None;
                 self.shape(&f, transform);
@@ -4766,7 +4807,10 @@ impl WmfWriter<'_> {
                 origin,
                 align,
                 ..
-            } if text_as_records(shape, transform) && pick_wmf_charset(spans).is_some() => {
+            } if self.clip.is_none()
+                && text_as_records(shape, transform)
+                && pick_wmf_charset(spans).is_some() =>
+            {
                 self.text(shape, transform, spans, *origin, *align)
             }
             ShapeKind::Bitmap { rect, png, .. } => {
@@ -4931,6 +4975,52 @@ mod wmf_export_tests {
         let pen = recs.iter().find(|(f, _)| *f == 0x02FA).map(|(_, p)| p[0]);
         // A solid pen (with the line's flat ends and mitred corners).
         assert_eq!(pen, Some(0x2200), "a solid pen");
+    }
+
+    /// The contents of a clip frame are cut to it: they went out whole,
+    /// spilling past the frame.
+    #[test]
+    fn clip_frame_contents_are_cut_to_the_frame() {
+        let mut doc = Document::new("t", Size::new(120.0, 80.0));
+        let mut ids = doc.ids().clone();
+        let mut frame = Shape::new(
+            ids.shape(),
+            ShapeKind::Ellipse {
+                rect: Rect::new(40.0, 20.0, 80.0, 60.0),
+                arc: None,
+            },
+        );
+        frame.fill = Fill::None;
+        frame.stroke = None;
+        let mut big = Shape::new(
+            ids.shape(),
+            ShapeKind::Rect {
+                rect: Rect::new(0.0, 0.0, 120.0, 80.0),
+                radius: 0.0,
+                corners: None,
+            },
+        );
+        big.fill = Fill::Solid(Color::rgb8(200, 0, 0));
+        big.stroke = None;
+        let clip = Shape::new(
+            ids.shape(),
+            ShapeKind::ClipFrame {
+                frame: Box::new(frame),
+                contents: vec![big],
+            },
+        );
+        doc.pages[0].layers[0].shapes.push(clip);
+        doc.set_ids(ids);
+        let mut ids = IdSource::default();
+        let imp = parse(&page_to_wmf(&doc, 0), &mut ids).expect("wmf");
+        assert!(!imp.shapes.is_empty());
+        for s in &imp.shapes {
+            let b = s.bounds();
+            assert!(
+                b.x0 > 39.0 && b.y0 > 19.0 && b.x1 < 81.0 && b.y1 < 61.0,
+                "{b:?}"
+            );
+        }
     }
 
     /// Solid lines keep their ends and corners through a WMF: the pen
