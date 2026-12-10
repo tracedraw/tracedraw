@@ -5854,11 +5854,21 @@ impl<'a> Ctx<'a> {
                 .rem_euclid(360.0);
             let pb = (shape.transform * shape.local_path()).bounding_box();
             let (s, e) = (shape.transform * start, shape.transform * end);
+            // An object turned, slanted or stretched keeps its fill's angle
+            // as the run lies on the page less the object's own turn
+            // (#5807: rays slanted and stretched, their points 4.7
+            // degrees off the angle in the object's own space and 4.8
+            // off it on the page, the object being turned by -4.8).
+            let [a, b, ..] = shape.transform.as_coeffs();
+            let page_turn = ((e - s).y.atan2((e - s).x).to_degrees()
+                - b.atan2(a).to_degrees()
+                - fill_angle.unwrap_or(f64::NAN))
+            .rem_euclid(360.0);
             let plain = shape.effects.is_empty()
                 && pb.width() > 1e-9
                 && pb.height() > 1e-9
                 && (e - s).hypot() > 1e-9
-                && !(0.5..=359.5).contains(&turn);
+                && (!(0.5..=359.5).contains(&turn) || !(0.5..=359.5).contains(&page_turn));
             if let Fill::Fountain(f) = &mut shape.fill {
                 if f.kind == FountainKind::Linear && f.handles.is_none() && plain {
                     let place = |p: Point| Fountain::page_to_rel(pb, p);
@@ -11648,6 +11658,32 @@ pub(crate) mod tests {
             panic!("a fountain");
         };
         assert!(f.handles.is_none());
+        // #5807: a stretched and turned object keeps the angle of its run
+        // as it lies on the page less the object's turn. A square twice
+        // as tall, turned 30 degrees: the diagonal run (45 degrees in the
+        // object's own space) lies at 93.43 on the page, and its fill's
+        // angle is 63.43. The run is placed; the rays of the reporter's
+        // logo, slanted and stretched, were left to the angle and the
+        // edge pad, their colours far off.
+        let stretched_turned = [0.866_025_4, -1.0, 0.0, 0.5, 1.732_050_8, 0.0];
+        let along = fountain_fild_v13(
+            1,
+            1,
+            40,
+            63_434_949,
+            50,
+            &[((254, 183, 0), 0), ((255, 255, 255), 100)],
+        );
+        let (doc, _) = fountain_square_v13_with(
+            along,
+            stretched_turned,
+            Some([25_400, 25_400, 76_200, 76_200]),
+        );
+        let shape = first_shape(&doc);
+        let Fill::Fountain(f) = &shape.fill else {
+            panic!("a fountain");
+        };
+        assert!(f.handles.is_some(), "the run of a stretched, turned object is placed");
     }
 
     /// A fountain fill's angle is measured from its object's own x axis:
