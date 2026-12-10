@@ -444,7 +444,51 @@ impl Writer<'_> {
             }
             let mut main = ev.main.clone();
             main.effects.clear();
-            self.shape(&main, parent);
+            // A transparency goes out as the object's opacity (its mask's
+            // average), the colour it shows on white, on the part it
+            // targets; an Invert merge turns its colours round, as the
+            // drawing window lays it over white. The object went out
+            // solid.
+            let mut fade: Option<(f64, u8)> = None;
+            for e in &shape.effects {
+                match e {
+                    tracedraw_core::live::Effect::Transparency {
+                        mask,
+                        merge,
+                        target,
+                    } => {
+                        fade = Some((crate::svg::average_luminance(mask) as f64, *target));
+                        if *merge == tracedraw_core::live::MergeMode::Invert {
+                            tracedraw_core::color_convert::map_shape_colors(
+                                &mut main,
+                                &|c: Color| {
+                                    let [r, g, b] = c.to_rgb8();
+                                    Color::rgb8(255 - r, 255 - g, 255 - b)
+                                },
+                            );
+                        }
+                    }
+                    tracedraw_core::live::Effect::Lens(
+                        tracedraw_core::live::Lens::Transparency { rate, color },
+                    ) => {
+                        main.fill = Fill::Solid(*color);
+                        main.opacity *= rate / 100.0;
+                    }
+                    _ => {}
+                }
+            }
+            match fade {
+                Some((opacity, target)) => {
+                    let parts = tracedraw_core::live::transparency_parts(&main, target);
+                    for (mut part, faded) in parts {
+                        if faded {
+                            part.opacity *= opacity;
+                        }
+                        self.shape(&part, parent);
+                    }
+                }
+                None => self.shape(&main, parent),
+            }
             for a in &ev.above {
                 let mut a = a.clone();
                 a.effects.clear();
@@ -804,6 +848,48 @@ mod tests {
                 "{head}"
             );
         }
+    }
+
+    /// A transparency goes out as the colour the object shows on white,
+    /// on the part it targets; Invert turns the colours round. The
+    /// object went out solid.
+    #[test]
+    fn a_transparency_goes_out_as_the_colour_shown_on_white() {
+        use tracedraw_core::live::{Effect, MergeMode};
+        let eps_with = |merge: MergeMode, target: u8| {
+            let mut doc = Document::default();
+            let layer = doc.pages[0].layers[0].id;
+            let id = doc.ids_mut().shape();
+            let mut s = Shape::new(
+                id,
+                ShapeKind::Rect {
+                    rect: Rect::new(10.0, 10.0, 30.0, 30.0),
+                    radius: 0.0,
+                    corners: None,
+                },
+            );
+            s.fill = Fill::Solid(Color::rgb8(255, 0, 0));
+            s.stroke = Some(tracedraw_core::Stroke::new(Color::rgb8(0, 0, 255), 1.0));
+            s.effects.push(Effect::Transparency {
+                mask: Fill::Solid(Color::rgb8(128, 128, 128)),
+                merge,
+                target,
+            });
+            doc.layer_mut(layer).unwrap().shapes.push(s);
+            page_to_eps(&doc, 0)
+        };
+        let eps = eps_with(MergeMode::Normal, 2);
+        assert!(eps.contains("1 0.498 0.498 setrgbcolor"), "{eps}");
+        assert!(eps.contains("0.498 0.498 1 setrgbcolor"), "{eps}");
+        assert!(!eps.contains("1 0 0 setrgbcolor"), "{eps}");
+        // The fill alone: the outline stays solid.
+        let eps = eps_with(MergeMode::Normal, 0);
+        assert!(eps.contains("1 0.498 0.498 setrgbcolor"), "{eps}");
+        assert!(eps.contains("0 0 1 setrgbcolor"), "{eps}");
+        // Invert: red turned cyan, blue yellow, then faded on white.
+        let eps = eps_with(MergeMode::Invert, 2);
+        assert!(eps.contains("0.498 1 1 setrgbcolor"), "{eps}");
+        assert!(eps.contains("1 1 0.498 setrgbcolor"), "{eps}");
     }
 
     #[test]
