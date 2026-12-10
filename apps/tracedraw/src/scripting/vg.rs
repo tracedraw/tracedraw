@@ -577,6 +577,7 @@ impl HostInner {
                 let keep = list[0];
                 self.run(Command::Combine {
                     shapes: list.clone(),
+                    style: None,
                 })?;
                 let id = if self.doc.find_shape(keep).is_some() {
                     keep

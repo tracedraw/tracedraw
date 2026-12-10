@@ -545,6 +545,11 @@ pub enum Command {
     /// Merge several shapes into one curve (even-odd fill), like Ctrl+L.
     Combine {
         shapes: Vec<ShapeId>,
+        /// The part whose fill, outline and transparency the curve takes
+        /// (the one picked last, as Weld does, #5826); `None` for the
+        /// part on top.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        style: Option<ShapeId>,
     },
     /// Split a curve into one object per subpath, like Ctrl+K.
     BreakApart {
@@ -2011,7 +2016,7 @@ impl Command {
                     }
                 }
             }
-            Command::Combine { shapes } => {
+            Command::Combine { shapes, style } => {
                 if shapes.len() < 2 {
                     return Ok(());
                 }
@@ -2020,12 +2025,17 @@ impl Command {
                     .map(|id| doc.locate(*id).map(|(l, i)| (*id, l, i)))
                     .collect::<Result<_>>()?;
                 located.sort_by_key(|(_, _, i)| *i);
-                // Result takes the attributes of the topmost shape.
+                // The result keeps the id of the topmost shape and takes the
+                // attributes of `style` when it is one of the parts (the
+                // last picked, #5826), else of the topmost.
                 let top_id = located
                     .last()
                     .map(|(id, _, _)| *id)
                     .ok_or(Error::ShapeNotFound(shapes[0]))?;
-                let top = doc.shape(top_id)?.1.clone();
+                let look_id = style
+                    .filter(|id| located.iter().any(|(l, _, _)| l == id))
+                    .unwrap_or(top_id);
+                let top = doc.shape(look_id)?.1.clone();
                 let layer_id = located[0].1;
                 let insert_at = located[0].2;
                 // Open curves stay open (#1934): the result is an open
@@ -4538,7 +4548,12 @@ mod tests {
         // Combine of the loose ones, named back to front.
         let mut loose = want_rest.clone();
         loose.reverse();
-        Command::Combine { shapes: loose }.apply(&mut doc).unwrap();
+        Command::Combine {
+            shapes: loose,
+            style: None,
+        }
+        .apply(&mut doc)
+        .unwrap();
         let shapes = &doc.pages[0].layers[0].shapes;
         assert_eq!(shapes.len(), 3, "front, group and the combined curve");
         assert_eq!(shapes[0].id, fid);
@@ -5252,6 +5267,7 @@ mod tests {
             .unwrap();
         Command::Combine {
             shapes: vec![ia, ib],
+            style: None,
         }
         .apply(&mut doc)
         .unwrap();
@@ -5294,7 +5310,12 @@ mod tests {
             for shape in [under, top] {
                 Command::AddShape { layer, shape }.apply(&mut doc).unwrap();
             }
-            Command::Combine { shapes: ids }.apply(&mut doc).unwrap();
+            Command::Combine {
+                shapes: ids,
+                style: None,
+            }
+            .apply(&mut doc)
+            .unwrap();
             doc.layer(layer).unwrap().shapes[0].fill.clone()
         };
         // A part inside the mesh's square: the mesh, on the page.
@@ -5461,6 +5482,7 @@ mod tests {
         }
         Command::Combine {
             shapes: vec![ia, ib],
+            style: None,
         }
         .apply(&mut doc)
         .unwrap();
@@ -5478,6 +5500,7 @@ mod tests {
         assert!(!path.elements().contains(&PathEl::ClosePath));
         Command::Combine {
             shapes: vec![ib, ic],
+            style: None,
         }
         .apply(&mut doc)
         .unwrap();
@@ -5957,6 +5980,7 @@ mod tests {
         }
         Command::Combine {
             shapes: vec![ia, ib],
+            style: None,
         }
         .apply(&mut doc)
         .unwrap();

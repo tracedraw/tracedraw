@@ -15219,9 +15219,12 @@ mod tests {
                     .apply(&mut doc)
                     .unwrap();
             }
-            tracedraw_core::Command::Combine { shapes: ids }
-                .apply(&mut doc)
-                .unwrap();
+            tracedraw_core::Command::Combine {
+                shapes: ids,
+                style: None,
+            }
+            .apply(&mut doc)
+            .unwrap();
             doc.layer(layer).unwrap().shapes[0].clone()
         } else {
             let mut path = circle(20.0);

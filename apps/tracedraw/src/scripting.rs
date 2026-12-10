@@ -2399,6 +2399,7 @@ impl HostInner {
                 }
                 self.run(Command::Combine {
                     shapes: ids.clone(),
+                    style: None,
                 })?;
                 // The objects became one: the result keeps the id of the
                 // topmost, and the others name nothing now.
