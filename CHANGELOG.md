@@ -6,6 +6,7 @@ full, row-by-row status.
 
 ## Unreleased
 
+- Print, tiled as a poster: the sketch under the layout fields shows the tiles over the sheet with their names, and its sheet count is the number of tiles that print, where it showed one sheet whatever the tiles (#5746).
 - Saved as .cdr version 13, 14 or 15, objects keep their transparency: uniform and graded transparencies (and a multiply merge) go into the transparency record those versions hold, where every object opened opaque in other programs before; a version 14 file opens with its graded transparencies running where they were saved (#5725).
 - Pasting cells copied from a spreadsheet keeps their look: fills, text colour, bold, italic, underline, font and size, alignment, merged cells and column widths come in with the table (#5600).
 - Edit > Select Same: Similar colors picks objects whose fill or outline colour is close to the selected object's, with a tolerance and a choice of measure (as seen, hue, saturation, lightness or RGB); fountain fills compare their colours, and Opacity picks objects as see-through as the selected one (#5583).

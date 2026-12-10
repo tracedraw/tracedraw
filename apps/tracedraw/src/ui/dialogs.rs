@@ -7734,6 +7734,19 @@ pub(crate) fn print_layout_fields(app: &App, ui: &mut Ui, st: &mut PrintState) {
         let doc_pages = printed_page_sizes(app, st);
         let options = crate::export::print_layout(app, st, app.doc());
         let plan = crate::imposition::plan(&doc_pages, &options);
+        // Tiled, each sheet prints as tiles of the paper (#5746: the
+        // sketch showed one sheet and "Sheets: 1" whatever the tiles).
+        let tiling = st.tile.then(|| st.tiling());
+        let sheet_count: usize = match &tiling {
+            Some(t) => plan
+                .iter()
+                .map(|s| {
+                    let (nx, ny) = t.count(s.size);
+                    nx * ny
+                })
+                .sum(),
+            None => plan.len(),
+        };
         ui.vertical_centered(|ui| {
             let (r, _) = ui.allocate_exact_size(egui::vec2(220.0, 180.0), egui::Sense::hover());
             if let Some(sheet) = plan.first() {
@@ -7782,9 +7795,41 @@ pub(crate) fn print_layout_fields(app: &App, ui: &mut Ui, st: &mut PrintState) {
                         );
                     }
                 }
+                // The tiles over the sheet, each with its name, as they
+                // print (overlapping by the overlap).
+                if let Some(t) = &tiling {
+                    let parts = crate::imposition::tile_parts(t, sheet.size);
+                    if parts.len() > 1 {
+                        for (part, name) in parts {
+                            let tile = egui::Rect::from_min_max(
+                                egui::pos2(
+                                    o.x + part.x0 as f32 * k,
+                                    o.y + h - part.y1 as f32 * k,
+                                ),
+                                egui::pos2(
+                                    o.x + part.x1 as f32 * k,
+                                    o.y + h - part.y0 as f32 * k,
+                                ),
+                            );
+                            p.rect_stroke(
+                                tile,
+                                0.0,
+                                egui::Stroke::new(1.0, Tokens::text_dim()),
+                                egui::StrokeKind::Inside,
+                            );
+                            p.text(
+                                tile.left_top() + egui::vec2(3.0, 2.0),
+                                egui::Align2::LEFT_TOP,
+                                name,
+                                egui::FontId::proportional(9.0),
+                                Tokens::text_dim(),
+                            );
+                        }
+                    }
+                }
             }
             ui.label(
-                egui::RichText::new(trf("print.sheets", &[("n", &plan.len().to_string())]))
+                egui::RichText::new(trf("print.sheets", &[("n", &sheet_count.to_string())]))
                     .color(Tokens::text_dim()),
             );
             if st.layout_kind == 2 {
@@ -12475,6 +12520,43 @@ mod booklet_fields_tests {
             let o = crate::export::print_layout(&app, &st, app.doc());
             assert_eq!(o.booklet.up, up);
         }
+    }
+
+    /// #5746: tiled, the sketch counts the tiles that print, as many as
+    /// the print makes (it said "Sheets: 1" whatever the tiles), and
+    /// draws them with their names.
+    #[test]
+    fn the_sketch_counts_the_tiles_of_a_poster() {
+        let ctx = crate::theme::ui_context();
+        let app = App::headless();
+        let mut st = PrintState::default();
+        st.tile = true;
+        st.fit_to_page = false;
+        st.scale = 300.0;
+        let input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(420.0, 1400.0),
+            )),
+            ..Default::default()
+        };
+        let mut out = ctx.run_ui(input, |ui| print_layout_fields(&app, ui, &mut st));
+        out.textures_delta.clear();
+        let shown: Vec<String> = out
+            .shapes
+            .iter()
+            .filter_map(|s| match &s.shape {
+                egui::Shape::Text(t) => Some(t.galley.text().to_string()),
+                _ => None,
+            })
+            .collect();
+        let printed = crate::export::print_sheets(&app, &st).pages.len();
+        assert!(printed > 1, "{printed}");
+        assert!(
+            shown.contains(&trf("print.sheets", &[("n", &printed.to_string())])),
+            "{printed}: {shown:?}"
+        );
+        assert!(shown.iter().any(|t| t == "A1") && shown.iter().any(|t| t == "B2"), "{shown:?}");
     }
 
     /// The summary under the sketch counts the pages that print, not the
