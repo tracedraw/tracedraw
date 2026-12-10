@@ -7004,14 +7004,17 @@ impl<'a> Ctx<'a> {
     /// record names such a fill; other records (not seen in version 15)
     /// keep the reading of the opacity argument. Version 13 files hold the
     /// same record (#1257, pages 1 and 2 of the reporter's version 13
-    /// file, a fountain of greys in colour model 9).
+    /// file, a fountain of greys in colour model 9), and version 14 is
+    /// read the same.
     fn read_graded_transparency_v15(
         &mut self,
         d: &'a [u8],
         arg: Arg,
     ) -> Option<(Mask, Option<(Point, Point)>)> {
-        // Seen in versions 13 and 15 alike; no version 14 file seen.
-        if !matches!(self.v, 13 | 15) || arg.end.checked_sub(arg.off)? < 8 + 117 {
+        // Seen in versions 13 and 15 alike; version 14, between them,
+        // is read the same (no version 14 file seen; TraceDraw writes
+        // the record in 13 to 15, #5725).
+        if !(13..=15).contains(&self.v) || arg.end.checked_sub(arg.off)? < 8 + 117 {
             return None;
         }
         let data = d.get(..arg.end)?;

@@ -6,7 +6,7 @@ full, row-by-row status.
 
 ## Unreleased
 
-- Saved as .cdr version 13, 14 or 15, objects keep their transparency: uniform and graded transparencies (and a multiply merge) go into the transparency record those versions hold, where every object opened opaque in other programs before (#5725).
+- Saved as .cdr version 13, 14 or 15, objects keep their transparency: uniform and graded transparencies (and a multiply merge) go into the transparency record those versions hold, where every object opened opaque in other programs before; a version 14 file opens with its graded transparencies running where they were saved (#5725).
 - Pasting cells copied from a spreadsheet keeps their look: fills, text colour, bold, italic, underline, font and size, alignment, merged cells and column widths come in with the table (#5600).
 - Edit > Select Same: Similar colors picks objects whose fill or outline colour is close to the selected object's, with a tolerance and a choice of measure (as seen, hue, saturation, lightness or RGB); fountain fills compare their colours, and Opacity picks objects as see-through as the selected one (#5583).
 - Palette Generator: a Shades rule (one hue from nearly white to nearly black), each swatch's code under it in the form chosen (hex, RGB, CMYK, HSL or Lab), and Copy Codes puts the whole list on the clipboard (#5585).

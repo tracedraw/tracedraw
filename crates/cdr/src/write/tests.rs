@@ -11388,7 +11388,13 @@ fn transparencies_are_written_in_versions_13_to_15() {
         merge: MergeMode::Normal,
         target: 2,
     });
-    doc.pages[0].layers[0].shapes = vec![half, graded];
+    // Mirrored, so that a mask placed by the angle alone runs the
+    // wrong way: version 14 read no run before (#5725).
+    let mut mirrored = graded.clone();
+    mirrored.id = ids.shape();
+    mirrored.transform = Affine::new([-1.0, 0.0, 0.0, 1.0, 200.0, 0.0]);
+    doc.pages[0].layers[0].shapes = vec![half, graded, mirrored];
+    let mut masks = Vec::new();
     doc.set_ids(ids);
     for v in [13u16, 14, 15] {
         let written = document_to_cdr_version(&doc, v);
@@ -11400,7 +11406,15 @@ fn transparencies_are_written_in_versions_13_to_15() {
         };
         let (back, _) = crate::open_bytes(&bytes, "back").expect("reads back");
         let shapes = &back.pages[0].layers[0].shapes;
-        assert_eq!(shapes.len(), 2, "{v}");
+        assert_eq!(shapes.len(), 3, "{v}");
+        let run = shapes[2].effects.iter().find_map(|e| match e {
+            Effect::Transparency {
+                mask: Fill::Fountain(f),
+                ..
+            } => f.handles.map(|h| (h.start, h.end)),
+            _ => None,
+        });
+        masks.push(run.expect("the mirrored mask has its run"));
         assert!(
             (shapes[0].opacity - 0.5).abs() < 0.01,
             "{v}: uniform opens at {}",
@@ -11415,6 +11429,14 @@ fn transparencies_are_written_in_versions_13_to_15() {
             shapes[1].opacity
         );
         assert!(crate::check::check_bytes(&bytes).expect("checks").is_empty(), "{v}");
+    }
+    // The mirrored object's mask runs the same in the three versions.
+    for (v, (start, end)) in [14, 15].into_iter().zip(&masks[1..]) {
+        let (s13, e13) = masks[0];
+        assert!(
+            (*start - s13).hypot() < 1e-6 && (*end - e13).hypot() < 1e-6,
+            "{v}: {start:?} {end:?} against version 13's {s13:?} {e13:?}"
+        );
     }
 }
 
