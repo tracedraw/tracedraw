@@ -135,9 +135,8 @@ fn shapes_round_trip(doc: &Document, v: u16) {
     assert_eq!(s0.dash, vec![3.0, 1.0]);
     assert!(s0.scale_with_object, "{v}");
     assert_eq!(shapes[0].name.as_deref(), Some("box"), "{v}");
-    // Versions 13 to 15 do not keep the transparency yet.
-    let want = if (13..=15).contains(&v) { 1.0 } else { 0.5 };
-    assert!((shapes[0].opacity - want).abs() < 0.01, "{v}");
+    // Every version keeps the transparency (13 to 15 since #5725).
+    assert!((shapes[0].opacity - 0.5).abs() < 0.01, "{v}");
     let eb = shapes[1].bounds();
     assert!(
         (eb.x0 - 100.0).abs() < 0.01 && (eb.y0 - 10.0).abs() < 0.01,
@@ -4060,9 +4059,9 @@ fn version_15_objects_carry_the_arguments_its_files_have() {
             }
         });
         let has = |kind: u32, arg: u32| seen.iter().any(|(k, a)| *k == kind && a.contains(&arg));
-        // No bare transparency value where versions 13 to 15 keep a
-        // record; from 16 the record the files hold (#5125).
-        assert_eq!(has(3, 8000) || has(1, 8000), !(13..16).contains(&v), "{v}");
+        // The bare value before 13; from 13 the record the files hold
+        // (#5125, and #5725 for 13 to 15).
+        assert!(has(3, 8000) || has(1, 8000), "{v}");
         // Text: 16015 in every version but 14 (its files, which open, were
         // written without it and stay so).
         assert_eq!(has(4, 16015), v != 14, "{v}");
@@ -11361,6 +11360,64 @@ fn without_own_members(bytes: &[u8]) -> Vec<u8> {
 /// #5399: a graded or uniform transparency on a group reaches each
 /// object of the group in the file, as the program that reads it shows
 /// it; a group carries no transparency of its own there.
+/// Saved as version 13 to 15, every transparency went out opaque (#5725):
+/// those versions keep it in argument 8000 as the 117-byte record of their
+/// files, uniform (0 at byte 29) or graded (a fountain of greys).
+#[test]
+fn transparencies_are_written_in_versions_13_to_15() {
+    use tracedraw_core::live::{Effect, MergeMode};
+    let mut doc = doc_with(Vec::new());
+    let mut ids = doc.ids().clone();
+    let rect = |ids: &mut tracedraw_core::id::IdSource, x: f64| {
+        let mut r = Shape::new(
+            ids.shape(),
+            ShapeKind::Rect {
+                rect: Rect::new(x, 10.0, x + 30.0, 40.0),
+                radius: 0.0,
+                corners: None,
+            },
+        );
+        r.fill = Fill::Solid(Color::rgb8(0, 120, 200));
+        r
+    };
+    let mut half = rect(&mut ids, 10.0);
+    half.opacity = 0.5;
+    let mut graded = rect(&mut ids, 50.0);
+    graded.effects.push(Effect::Transparency {
+        mask: Fill::linear(Color::WHITE, Color::BLACK, 0.0),
+        merge: MergeMode::Normal,
+        target: 2,
+    });
+    doc.pages[0].layers[0].shapes = vec![half, graded];
+    doc.set_ids(ids);
+    for v in [13u16, 14, 15] {
+        let written = document_to_cdr_version(&doc, v);
+        // Version 13 is a bare RIFF file, without TraceDraw's members.
+        let bytes = if written.starts_with(b"RIFF") {
+            written
+        } else {
+            without_own_members(&written)
+        };
+        let (back, _) = crate::open_bytes(&bytes, "back").expect("reads back");
+        let shapes = &back.pages[0].layers[0].shapes;
+        assert_eq!(shapes.len(), 2, "{v}");
+        assert!(
+            (shapes[0].opacity - 0.5).abs() < 0.01,
+            "{v}: uniform opens at {}",
+            shapes[0].opacity
+        );
+        assert!(
+            shapes[1]
+                .effects
+                .iter()
+                .any(|e| matches!(e, Effect::Transparency { mask: Fill::Fountain(_), .. })),
+            "{v}: graded opens without its mask (opacity {})",
+            shapes[1].opacity
+        );
+        assert!(crate::check::check_bytes(&bytes).expect("checks").is_empty(), "{v}");
+    }
+}
+
 #[test]
 fn a_group_s_transparency_reaches_its_objects() {
     use tracedraw_core::live::{Effect, MergeMode};
