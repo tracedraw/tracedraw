@@ -152,6 +152,8 @@ fn parse_here(svg: &str, ids: &mut IdSource) -> std::result::Result<Imported, St
     let split = split_style_sheets(svg);
     let svg: &str = &split;
     let opt = usvg::Options::default();
+    let named = mark_names(svg);
+    let svg: &str = &named.svg;
     // Text elements become marker paths that usvg places; should the
     // changed source not read, the file is read as it is, without text.
     let (prepared, mut texts) = crate::svg_text::prepare(svg);
@@ -173,13 +175,14 @@ fn parse_here(svg: &str, ids: &mut IdSource) -> std::result::Result<Imported, St
         to_page,
         texts: &texts,
         links: &links,
+        names: &named.names,
     };
     let mut shapes = Vec::new();
-    for node in tree.root().children() {
+    top_level(tree.root(), &named.layers, &mut |node| {
         if let Some(s) = convert_node(node, &cx, ids) {
             shapes.push(s);
         }
-    }
+    });
     Ok(Imported {
         shapes,
         size: Size::new(size.width() as f64 * PX_TO_MM, height_px * PX_TO_MM),
@@ -311,6 +314,151 @@ struct Cx<'a> {
     texts: &'a [crate::svg_text::SvgText],
     /// The links, by the id of the group their `<a>` element became.
     links: &'a std::collections::HashMap<String, Link>,
+    /// The names (`data-name`) of elements, by the id [`mark_names`]
+    /// gave them.
+    names: &'a std::collections::HashMap<String, String>,
+}
+
+impl Cx<'_> {
+    /// The name an element with `id` comes in with: its `data-name`, or
+    /// the id itself.
+    fn name_of<'b>(&'b self, id: &'b str) -> &'b str {
+        self.names.get(id).map_or(id, String::as_str)
+    }
+}
+
+/// The top-level nodes of `root`, handed to `each` in order. A layer of
+/// a drawing this program wrote hands over its objects, each on its own,
+/// as the other objects of the file come in (it came in as one group
+/// round them all, named with a number); so does a plain group the
+/// reader wraps round the drawing (no name, clip, mask, opacity or
+/// blend; its transform is already in its members').
+fn top_level(
+    root: &usvg::Group,
+    layers: &std::collections::HashSet<String>,
+    each: &mut dyn FnMut(&usvg::Node),
+) {
+    for node in root.children() {
+        if let usvg::Node::Group(g) = node {
+            let plain = g.clip_path().is_none()
+                && g.mask().is_none()
+                && g.opacity().get() >= 1.0
+                && g.blend_mode() == usvg::BlendMode::Normal
+                && g.filters().is_empty();
+            let wrapper = g.id().is_empty() && !layers.is_empty();
+            if plain && (wrapper || layers.contains(g.id())) {
+                top_level(g, layers, each);
+                continue;
+            }
+        }
+        each(node);
+    }
+}
+
+/// The source with names and ids sorted out by [`mark_names`].
+struct Named {
+    svg: String,
+    /// `data-name` by the element's id.
+    names: std::collections::HashMap<String, String>,
+    /// The ids of the layers of a drawing this program wrote.
+    layers: std::collections::HashSet<String>,
+}
+
+/// Names and ids as a drawing writes them, this program's own above all:
+/// an element's name in `data-name` (the id is the object's number there,
+/// and the same number can stand on a layer and an object) comes in as
+/// its name, and a bare number for an id that nothing refers to is no
+/// name. Every object of a drawing exported and opened again came in
+/// named with its number, and the wrapper round an object with effects
+/// and each layer came in as groups of their own. A group straight under
+/// the root with a number for its id and a name is such a layer.
+fn mark_names(svg: &str) -> Named {
+    let mut named = Named {
+        svg: svg.to_string(),
+        names: Default::default(),
+        layers: Default::default(),
+    };
+    if !svg.contains("data-name") && !svg.contains(" id=\"") {
+        return named;
+    }
+    let opt = roxmltree::ParsingOptions {
+        allow_dtd: true,
+        ..Default::default()
+    };
+    let Ok(doc) = roxmltree::Document::parse_with_options(svg, opt) else {
+        return named;
+    };
+    // The ids something refers to (`url(#id)`, `href="#id"`): every
+    // word after a `#`, gathered once (colours are words too, which only
+    // keeps a few ids more).
+    let referred: std::collections::HashSet<&str> = svg
+        .match_indices('#')
+        .map(|(at, _)| {
+            let rest = &svg[at + 1..];
+            let end = rest
+                .find(|c: char| !(c.is_alphanumeric() || "-_.:".contains(c)))
+                .unwrap_or(rest.len());
+            &rest[..end]
+        })
+        .collect();
+    let refers = |id: &str| referred.contains(id);
+    let taken: std::collections::HashSet<&str> = doc
+        .descendants()
+        .filter_map(|n| n.attribute("id"))
+        .collect();
+    let mut edits: Vec<(std::ops::Range<usize>, String)> = Vec::new();
+    let mut made = 0usize;
+    let root = doc.root_element();
+    for node in doc.descendants().filter(|n| n.is_element()) {
+        let Some(attr) = node.attributes().find(|a| a.name() == "id" && a.namespace().is_none()) else {
+            continue;
+        };
+        let id = attr.value();
+        let number = !id.is_empty() && id.bytes().all(|b| b.is_ascii_digit());
+        let name = node
+            .attribute("data-name")
+            .map(str::trim)
+            .filter(|n| !n.is_empty());
+        let referred = refers(id);
+        match name {
+            Some(name) => {
+                let new_id = if referred {
+                    id.to_string()
+                } else {
+                    loop {
+                        made += 1;
+                        let id = format!("tracedraw-name-{made}");
+                        if !taken.contains(id.as_str()) {
+                            break id;
+                        }
+                    }
+                };
+                if new_id != id {
+                    edits.push((attr.range_value(), new_id.clone()));
+                }
+                if number && node.tag_name().name() == "g" && node.parent_element() == Some(root) {
+                    named.layers.insert(new_id.clone());
+                }
+                named.names.insert(new_id, name.to_string());
+            }
+            None if number && !referred => edits.push((attr.range(), String::new())),
+            None => {}
+        }
+    }
+    if edits.is_empty() {
+        return named;
+    }
+    edits.sort_by_key(|(r, _)| r.start);
+    let mut out = String::with_capacity(svg.len());
+    let mut at = 0;
+    for (range, rep) in &edits {
+        out.push_str(&svg[at..range.start]);
+        out.push_str(rep);
+        at = range.end;
+    }
+    out.push_str(&svg[at..]);
+    named.svg = out;
+    named
 }
 
 /// A link of the file: an `<a>` element around objects.
@@ -444,13 +592,22 @@ fn convert_leaf(node: &usvg::Node, cx: &Cx, ids: &mut IdSource) -> Option<Shape>
                 let text = cx.texts.get(n)?;
                 crate::svg_text::to_shape(text, to_page * to_affine(p.abs_transform()), ids)
             }
-            None => convert_path(p, to_page, ids),
+            None => convert_path(p, to_page, ids).map(|s| named_by(s, cx)),
         },
-        usvg::Node::Image(img) => convert_image(img, to_page, ids),
+        usvg::Node::Image(img) => convert_image(img, to_page, ids).map(|s| named_by(s, cx)),
         // usvg is built without its text engine: text elements reach
         // the tree as marker paths (above), never as text nodes.
         usvg::Node::Text(_) => None,
     }
+}
+
+/// `shape` named by its element's `data-name` when it has one (it took
+/// the id).
+fn named_by(mut shape: Shape, cx: &Cx) -> Shape {
+    if let Some(name) = shape.name.as_deref().and_then(|id| cx.names.get(id)) {
+        shape.name = Some(name.clone());
+    }
+    shape
 }
 
 fn convert_group(g: &usvg::Group, cx: &Cx, ids: &mut IdSource) -> Option<Shape> {
@@ -481,7 +638,7 @@ fn finish_group(
     let link = cx.links.get(g.id());
     let name = match link {
         Some(l) if l.made_id => "",
-        _ => g.id(),
+        _ => cx.name_of(g.id()),
     };
     let opacity = g.opacity().get() as f64;
     let mut shape = if let Some(clip) = g.clip_path() {
@@ -1983,6 +2140,36 @@ mod paint_tests {
             r#"<svg xmlns="http://www.w3.org/2000/svg" width="100" height="80" viewBox="0 0 100 80">{body}</svg>"#
         );
         parse(&svg, &mut IdSource::default()).expect("parses").shapes
+    }
+
+    /// A drawing this program wrote, opened again: objects take their
+    /// `data-name`, a bare number is no name, the wrapper round an object
+    /// with effects and the layer bring no groups of their own, and a
+    /// number something refers to keeps working. A group with a name
+    /// from another program stays a named group.
+    #[test]
+    fn names_and_layers_of_an_exported_drawing_come_back() {
+        let svg = r##"<svg xmlns="http://www.w3.org/2000/svg" width="100mm" height="50mm" viewBox="0 0 100 50">
+  <defs><linearGradient id="5" x1="0" x2="1"><stop offset="0" stop-color="red"/><stop offset="1" stop-color="blue"/></linearGradient></defs>
+  <g id="2" data-name="Layer 1">
+    <path id="2" data-name="Logo" d="M0 0H10V10H0Z" fill="url(#5)"/>
+    <g id="6" data-effects="1"><g style="opacity:0.5"><path id="6" d="M20 0H30V10H20Z" fill="red"/></g></g>
+    <path id="7" d="M40 0H50V10H40Z" fill="blue"/>
+    <g id="Group_1" data-name="Group 1"><path d="M60 0H70V10H60Z"/><path d="M80 0H90V10H80Z"/></g>
+  </g>
+</svg>"##;
+        let mut ids = IdSource::default();
+        let out = parse(svg, &mut ids).expect("parses");
+        let s = &out.shapes;
+        assert_eq!(s.len(), 4, "{s:#?}");
+        assert_eq!(s[0].name.as_deref(), Some("Logo"));
+        assert!(matches!(s[0].fill, Fill::Fountain(_)), "{:?}", s[0].fill);
+        assert!(matches!(s[1].kind, ShapeKind::Path { .. }), "{:?}", s[1].kind);
+        assert_eq!(s[1].name, None);
+        assert!((s[1].opacity - 0.5).abs() < 1e-6);
+        assert_eq!(s[2].name, None);
+        assert!(matches!(s[3].kind, ShapeKind::Group { .. }));
+        assert_eq!(s[3].name.as_deref(), Some("Group 1"));
     }
 
     /// The page point of an SVG point of these drawings (px, Y down).
