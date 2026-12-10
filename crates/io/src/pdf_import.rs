@@ -552,6 +552,10 @@ struct GState {
     /// Where the shading of `fill_pattern` lies on the page (see
     /// `Importer::shading_frame`).
     fill_frame: Option<[Point; 3]>,
+    /// A shading chosen as the outline's colour (`/Pattern CS ... SCN`),
+    /// with where it lies on the page, as `fill_pattern`.
+    stroke_pattern: Option<Fill>,
+    stroke_frame: Option<[Point; 3]>,
     fill_cs: ColorSpace,
     stroke_cs: ColorSpace,
     line_width: f64,
@@ -592,6 +596,8 @@ impl Default for GState {
             stroke: Some(Color::BLACK),
             fill_pattern: None,
             fill_frame: None,
+            stroke_pattern: None,
+            stroke_frame: None,
             fill_cs: ColorSpace::Gray,
             stroke_cs: ColorSpace::Gray,
             line_width: 1.0,
@@ -2294,6 +2300,7 @@ impl<'a> Importer<'a> {
                     } else {
                         gs.stroke_cs = cs;
                         gs.stroke = initial;
+                        gs.stroke_pattern = None;
                     }
                 }
                 "sc" | "scn" | "SC" | "SCN" => {
@@ -2313,6 +2320,8 @@ impl<'a> Importer<'a> {
                                     None => None,
                                 };
                             } else {
+                                gs.stroke_pattern = pat.clone();
+                                gs.stroke_frame = self.shading_frame.take();
                                 gs.stroke = match pat {
                                     Some(Fill::Solid(c)) => Some(c),
                                     Some(Fill::Fountain(f)) => f.stops.first().map(|s| s.color),
@@ -2326,6 +2335,7 @@ impl<'a> Importer<'a> {
                             gs.fill_pattern = None;
                         } else {
                             gs.stroke = None;
+                            gs.stroke_pattern = None;
                         }
                     } else {
                         let c = color_from_components(&vals, cs);
@@ -2335,6 +2345,7 @@ impl<'a> Importer<'a> {
                                 gs.fill_pattern = None;
                             } else {
                                 gs.stroke = Some(c);
+                                gs.stroke_pattern = None;
                             }
                         }
                     }
@@ -2538,6 +2549,7 @@ impl<'a> Importer<'a> {
         } else {
             gs.stroke = c;
             gs.stroke_cs = cs;
+            gs.stroke_pattern = None;
         }
     }
 
@@ -3035,6 +3047,11 @@ impl<'a> Importer<'a> {
                 s.join = gs.join;
                 if !gs.dash.is_empty() && s.width > 0.0 {
                     s.dash = outline_dash(gs, scale, s.width);
+                }
+                // A gradient outline keeps its gradient as the outline's
+                // own fill (it came in as its first colour alone).
+                if let Some(p @ Fill::Fountain(_)) = &gs.stroke_pattern {
+                    s.fill = Some(Box::new(crate::place_fountain(p.clone(), gs.stroke_frame, b)));
                 }
                 s
             })
@@ -5970,6 +5987,10 @@ fn text_outline(gs: &GState) -> Option<Stroke> {
     if !gs.dash.is_empty() && st.width > 0.0 {
         st.dash = outline_dash(gs, scale, st.width);
     }
+    // A gradient outline keeps its gradient, as a gradient fill does.
+    if let Some(p @ Fill::Fountain(_)) = &gs.stroke_pattern {
+        st.fill = Some(Box::new(p.clone()));
+    }
     Some(st)
 }
 
@@ -8675,6 +8696,38 @@ mod tests {
         };
         assert_eq!(f.stops.len(), 2);
         assert_eq!(texts[1].fill, Fill::Solid(Color::Gray { v: 0.0 }));
+    }
+
+    /// An outline drawn with a gradient pattern keeps the gradient as the
+    /// outline's own fill, on a path and on a text alike: it came in as
+    /// the gradient's first colour (a red outline running to blue came
+    /// in all red). A plain outline after it stays plain.
+    #[test]
+    fn a_gradient_outline_keeps_its_gradient() {
+        let res = "<< /Font << /F1 << /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >> >> \
+             /Pattern << /P1 << /PatternType 2 /Shading << /ShadingType 2 /ColorSpace /DeviceRGB /Coords [10 0 110 0] /Function << /FunctionType 2 /Domain [0 1] /C0 [1 0 0] /C1 [0 0 1] /N 1 >> >> >> >> >>";
+        let bytes = one_page(
+            "/Pattern CS /P1 SCN 8 w 10 10 100 60 re S 1 Tr BT /F1 20 Tf 20 80 Td (Line) Tj ET 0 G 0 Tr 10 120 m 110 120 l S",
+            res,
+            &[],
+        );
+        let mut ids = IdSource::default();
+        let imp = parse(&bytes, &mut ids).expect("parse");
+        let shapes = &imp.pages[0].shapes;
+        let outlined: Vec<&Stroke> = shapes.iter().filter_map(|s| s.stroke.as_ref()).collect();
+        assert_eq!(outlined.len(), 3, "{shapes:?}");
+        for st in &outlined[..2] {
+            let Some(f) = st.fill.as_deref() else {
+                panic!("{st:?}");
+            };
+            let Fill::Fountain(f) = f else {
+                panic!("{f:?}");
+            };
+            assert_eq!(f.stops.first().unwrap().color.to_rgb8(), [255, 0, 0]);
+            assert_eq!(f.stops.last().unwrap().color.to_rgb8(), [0, 0, 255]);
+        }
+        assert!(outlined[2].fill.is_none(), "{:?}", outlined[2]);
+        assert!(matches!(shapes[0].fill, Fill::None), "{:?}", shapes[0].fill);
     }
 
     /// A damaged file opens without taking the program down: a gradient
