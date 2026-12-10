@@ -1203,8 +1203,18 @@ fn parse_emf(b: &[u8], ids: &mut IdSource) -> Result<Imported, String> {
     let span = |lo: i32, hi: i32| (i64::from(hi) - i64::from(lo)).max(0) as f64;
     let bw = (span(bounds[0], bounds[2]) + 1.0).max(1.0);
     let bh = (span(bounds[1], bounds[3]) + 1.0).max(1.0);
-    let fw = span(frame[0], frame[2]).max(1.0) / 100.0;
-    let fh = span(frame[1], frame[3]).max(1.0) / 100.0;
+    let mut fw = span(frame[0], frame[2]).max(1.0) / 100.0;
+    let mut fh = span(frame[1], frame[3]).max(1.0) / 100.0;
+    // The frame is in hundredths of a millimetre: a page 1280 px wide
+    // (338.667 mm) came back 338.67 mm, a pixel wider once exported.
+    // A header that also gives the size in micrometres (the second
+    // extension) gives it closer, taken when it agrees with the frame.
+    if hsize >= 108 {
+        let (uw, uh) = (i32_at(b, 100) as f64 / 1000.0, i32_at(b, 104) as f64 / 1000.0);
+        if uw > 0.0 && uh > 0.0 && (uw - fw).abs() <= 0.02 && (uh - fh).abs() <= 0.02 {
+            (fw, fh) = (uw, uh);
+        }
+    }
     let (page_w, page_h) = if fw > 0.0 && fh > 0.0 {
         (fw, fh)
     } else {
@@ -3841,6 +3851,20 @@ mod export_tests {
                 assert!((*w - *g).hypot() < 0.02, "{place:?}: {want:?} vs {got:?}");
             }
         }
+    }
+
+    /// A page of whole pixels (1280 px at 96 dpi is 338.666... mm) comes
+    /// back to the micrometre the header keeps, not rounded to the
+    /// frame's hundredth of a millimetre, which made it a pixel wider
+    /// once exported.
+    #[test]
+    fn the_page_size_comes_back_to_the_micrometre() {
+        let w = 1280.0 * 25.4 / 96.0;
+        let doc = Document::new("t", Size::new(w, 190.5));
+        let mut ids = IdSource::default();
+        let imp = parse(&page_to_emf(&doc, 0), &mut ids).expect("emf");
+        assert!((imp.size.width - w).abs() < 6e-4, "{}", imp.size.width);
+        assert!((imp.size.height - 190.5).abs() < 1e-9, "{}", imp.size.height);
     }
 
     #[test]

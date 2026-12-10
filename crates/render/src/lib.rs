@@ -51,16 +51,23 @@ pub struct ViewTransform {
 
 /// Whole pixels for a side of `v` pixels: rounded up, but a size a
 /// rounding error over a whole number (1280 px of a page measured in
-/// pixels, through millimetres and back) is that number, not one more
-/// (#5766: a 1280 by 720 px page came out 1281 by 721).
+/// pixels, through millimetres and back, or kept by a file to the
+/// micrometre) is that number, not one more (#5766: a 1280 by 720 px
+/// page came out 1281 by 721). Up to [`PIXEL_HAIR`] of a pixel is such
+/// an error.
 pub fn whole_pixels(v: f64) -> f64 {
     let snapped = v.round();
-    if (v - snapped).abs() <= 1e-6 * v.abs().max(1.0) {
+    if (v - snapped).abs() <= PIXEL_HAIR.max(1e-6 * v.abs()) {
         snapped
     } else {
         v.ceil()
     }
 }
+
+/// The share of a pixel a size may lie over a whole number and still
+/// count as that number in [`whole_pixels`]: far less than anything a
+/// pixel shows.
+pub const PIXEL_HAIR: f64 = 0.005;
 
 impl ViewTransform {
     /// A page of `width` by `height` mm at `zoom` pixels per mm as a
@@ -17236,6 +17243,19 @@ mod band_tests {
         assert!(seen, "the middle comes among the first");
         cancel.store(true, std::sync::atomic::Ordering::Relaxed);
         assert!(render_page_progressive(&doc, page, &opts, &cancel, 0, &|_, _| ()).is_none());
+    }
+
+    /// #5766: a size a hair over a whole number of pixels is that
+    /// number; more than a hair over still takes the next pixel.
+    #[test]
+    fn a_hair_over_a_whole_pixel_is_that_pixel() {
+        assert_eq!(whole_pixels(1280.0000000001), 1280.0);
+        assert_eq!(whole_pixels(1280.0013), 1280.0);
+        assert_eq!(whole_pixels(1279.9999), 1280.0);
+        assert_eq!(whole_pixels(1280.01), 1281.0);
+        assert_eq!(whole_pixels(1280.4), 1281.0);
+        assert_eq!(whole_pixels(0.3), 1.0);
+        assert!(whole_pixels(f64::NAN).is_nan());
     }
 
     /// A page drawn on one thread is the page drawn whole (large enough
