@@ -1093,6 +1093,20 @@ impl PageWriter<'_> {
             return;
         }
         if !shape.effects.is_empty() {
+            // A blur, an inner glow, a halftone or grain on the object's
+            // own pixels has no PDF form: the object goes in as a picture
+            // of it with its effects, as the drawing window draws it
+            // (they were left out, the object sharp and plain). Without
+            // transparency in the file the page flattening draws it.
+            if self.pdf.allow_alpha && drawn_on_its_pixels(shape) {
+                let reach = crate::drawn_effects_reach(shape);
+                if let Some(raster) =
+                    raster_within(shape, parent, self.symbols, SHADOW_DPI, reach)
+                {
+                    self.shape(&raster, Affine::IDENTITY);
+                }
+                return;
+            }
             let ev = tracedraw_core::live::evaluate_with(shape, self.symbols);
             // An object whose effects draw objects of their own (the body
             // of an extrusion, a contour's steps) casts the shadow of all
@@ -1103,6 +1117,15 @@ impl PageWriter<'_> {
                 && !matches!(ev.main.kind, ShapeKind::Bitmap { .. });
             if whole {
                 self.drop_shadow(shape, parent);
+            }
+            // Outer shadows and glows beneath the object, as pictures
+            // like its drop shadow (they were left out of the file).
+            for sh in effect_shadows(&shape.effects) {
+                let mut caster = ev.main.clone();
+                caster.effects.clear();
+                caster.shadow = Some(sh);
+                caster.opacity = shape.opacity;
+                self.drop_shadow(&caster, parent);
             }
             for b in &ev.below {
                 let mut b = b.clone();
@@ -2853,6 +2876,64 @@ const MASK_DPI: f64 = 300.0;
 /// The resolution drop shadows are drawn at in PDF output.
 const SHADOW_DPI: f64 = 300.0;
 
+/// The outer shadows and glows among `effects`, as the drop shadows the
+/// drawing window draws them with beneath the object.
+pub(crate) fn effect_shadows(
+    effects: &[tracedraw_core::live::Effect],
+) -> Vec<tracedraw_core::Shadow> {
+    use tracedraw_core::live::Effect;
+    effects
+        .iter()
+        .filter_map(|e| match e {
+            Effect::OuterShadow {
+                offset,
+                color,
+                opacity,
+                blur,
+                merge,
+            } => Some(tracedraw_core::Shadow {
+                offset: *offset,
+                opacity: *opacity,
+                blur: *blur,
+                color: *color,
+                merge: *merge,
+                ..Default::default()
+            }),
+            Effect::Glow {
+                inner: false,
+                color,
+                opacity,
+                blur,
+                merge,
+            } => Some(tracedraw_core::Shadow {
+                offset: tracedraw_core::geometry::Vec2::ZERO,
+                opacity: *opacity,
+                blur: *blur,
+                color: *color,
+                merge: *merge,
+                feather_direction: tracedraw_core::shadow::FeatherDirection::Outside,
+                ..Default::default()
+            }),
+            _ => None,
+        })
+        .filter(|sh| sh.opacity.is_finite() && sh.opacity > 0.0)
+        .collect()
+}
+
+/// Effects drawn on the object's own pixels that a PDF has no form for:
+/// a blur, an inner glow, a halftone, grain.
+fn drawn_on_its_pixels(s: &Shape) -> bool {
+    use tracedraw_core::live::Effect;
+    crate::needs_picture(s)
+        || s.effects.iter().any(|e| match e {
+            Effect::GaussianBlur { radius, pins } => {
+                tracedraw_core::live::blur_reach(*radius, pins) > 0.0
+            }
+            Effect::Glow { inner: true, opacity, .. } => *opacity > 0.0,
+            _ => false,
+        })
+}
+
 /// Whether `s` is or holds a picture (at any depth).
 fn holds_picture(s: &Shape) -> bool {
     match &s.kind {
@@ -2902,7 +2983,21 @@ pub(crate) fn raster_of(
     symbols: &[tracedraw_core::Symbol],
     dpi: f64,
 ) -> Option<Shape> {
-    let b = parent.transform_rect_bbox(shape.bounds());
+    raster_within(shape, parent, symbols, dpi, 0.0)
+}
+
+/// [`raster_of`] covering `reach` mm more each way, for what the object's
+/// effects draw past its outline (a shadow, a glow, a blur).
+pub(crate) fn raster_within(
+    shape: &Shape,
+    parent: Affine,
+    symbols: &[tracedraw_core::Symbol],
+    dpi: f64,
+    reach: f64,
+) -> Option<Shape> {
+    let b = parent
+        .transform_rect_bbox(shape.bounds())
+        .inflate(reach.max(0.0), reach.max(0.0));
     if !(b.width() > 0.0 && b.height() > 0.0 && b.width().is_finite() && b.height().is_finite()) {
         return None;
     }
@@ -5087,6 +5182,39 @@ mod pdfx_tests {
         };
         let bytes = document_to_pdf_with(&doc_with(MergeMode::Screen), &opts);
         assert!(!String::from_utf8_lossy(&bytes).contains("/BM"));
+    }
+
+    /// An outer shadow or glow goes in as a picture beneath the object, as
+    /// a drop shadow does, the object drawn over it as it is; a blur
+    /// makes the object a picture of it. Both were left out of the file.
+    #[test]
+    fn outer_shadows_and_blurs_go_in_as_pictures() {
+        use tracedraw_core::live::Effect;
+        let doc_with = |e: Effect| {
+            let mut doc = doc_with_transparent_rect();
+            let top = &mut doc.pages[0].layers[0].shapes[1];
+            top.opacity = 1.0;
+            top.effects.push(e);
+            doc
+        };
+        let images = |bytes: &[u8]| String::from_utf8_lossy(bytes).matches("/Subtype /Image").count();
+        let plain = document_to_pdf(&doc_with_transparent_rect());
+        assert_eq!(images(&plain), 0);
+        let bytes = document_to_pdf(&doc_with(Effect::OuterShadow {
+            offset: tracedraw_core::geometry::Vec2::new(2.0, -2.0),
+            color: Color::BLACK,
+            opacity: 0.6,
+            blur: 3.0,
+            merge: Default::default(),
+        }));
+        assert!(images(&bytes) >= 1);
+        let content = page_content(&bytes);
+        let pic = content.find(" Do").expect("the shadow");
+        let fill = content.find("0 0 1 rg").expect("the blue object, still drawn");
+        assert!(pic < fill, "the shadow beneath: {content}");
+        let bytes = document_to_pdf(&doc_with(Effect::GaussianBlur { radius: 2.0, pins: Vec::new() }));
+        assert!(images(&bytes) >= 1);
+        assert!(!page_content(&bytes).contains("0 0 1 rg"), "the object as a picture");
     }
 
     /// #5540: a picture's pixels go to CMYK as the drawing's colours do,

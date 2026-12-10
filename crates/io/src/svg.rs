@@ -283,6 +283,19 @@ fn write_unlinked(
         return write_unlinked(&rest, symbols, parent, out, defs, ctx, indent);
     }
     let pad = "  ".repeat(indent);
+    // A halftone, grain or a blur set by pins has no SVG form: the object
+    // goes in as a picture of it with its effects, as the drawing window
+    // draws it (they were left out).
+    if crate::needs_picture(shape) {
+        // Page space: the flip undone (it is its own inverse).
+        let reach = crate::drawn_effects_reach(shape);
+        if let Some(raster) =
+            crate::pdf::raster_within(shape, ctx.flip * parent, symbols, 300.0, reach)
+        {
+            write_shape(&raster, symbols, ctx.flip, out, defs, ctx, indent);
+        }
+        return;
+    }
     if !shape.effects.is_empty() {
         let ev = tracedraw_core::live::evaluate_with(shape, symbols);
         let _ = writeln!(
@@ -346,6 +359,12 @@ fn write_unlinked(
                 _ => {}
             }
         }
+        // Shadows, glows and a blur as an SVG filter on the object (they
+        // were left out).
+        let fx = effect_filter(shape, parent.transform_rect_bbox(main.bounds()), parent, defs, ctx);
+        if let Some(id) = &fx {
+            let _ = writeln!(out, "{pad}  <g filter=\"url(#{id})\">");
+        }
         let parts = match fade {
             Some((_, target)) => tracedraw_core::live::transparency_parts(&main, target),
             None => vec![(main, false)],
@@ -385,6 +404,9 @@ fn write_unlinked(
                 write_shape(&part, symbols, parent, out, defs, ctx, indent + 2);
                 let _ = writeln!(out, "{pad}  </g>");
             }
+        }
+        if fx.is_some() {
+            let _ = writeln!(out, "{pad}  </g>");
         }
         for a in &ev.above {
             let mut a = a.clone();
@@ -1231,6 +1253,141 @@ fn fmt(v: f64) -> String {
     } else {
         s.to_string()
     }
+}
+
+/// The SVG filter that draws the shadows, glows and blur of `shape`
+/// (its object's box `bounds` in SVG space, placed by `parent`) as the
+/// drawing window does, written into `defs`; its id, or `None` when the
+/// object has none of them. Outer shadows and glows go beneath the
+/// object, inner shadows and glows over it cut to its shape. An outer
+/// shadow's softness is about twice its standard deviation, as its three
+/// blur passes of half the softness spread it; an inner one's passes are
+/// as wide as its softness.
+fn effect_filter(
+    shape: &Shape,
+    bounds: kurbo::Rect,
+    parent: Affine,
+    defs: &mut String,
+    ctx: &mut SvgCtx,
+) -> Option<String> {
+    use tracedraw_core::live::Effect;
+    if !(bounds.area().is_finite() && bounds.width() >= 0.0 && bounds.height() >= 0.0) {
+        return None;
+    }
+    let c = parent.as_coeffs();
+    let scale = (c[0] * c[3] - c[1] * c[2]).abs().sqrt();
+    let vec = |v: tracedraw_core::geometry::Vec2| {
+        let d = parent * kurbo::Point::new(v.x, v.y) - parent * kurbo::Point::ORIGIN;
+        (d.x, d.y)
+    };
+    let mut under = Vec::new();
+    let mut over = Vec::new();
+    let mut blur = 0.0;
+    let mut body = String::new();
+    let mut n = 0;
+    let mut shade = |body: &mut String,
+                     inner: bool,
+                     offset: (f64, f64),
+                     sigma: f64,
+                     outside: bool,
+                     color: tracedraw_core::Color,
+                     opacity: f64|
+     -> String {
+        n += 1;
+        let r = format!("s{n}");
+        let source = if inner {
+            let _ = write!(
+                body,
+                "<feComponentTransfer in=\"SourceAlpha\" result=\"{r}a\"><feFuncA type=\"table\" tableValues=\"1 0\"/></feComponentTransfer>"
+            );
+            format!("{r}a")
+        } else {
+            "SourceAlpha".to_string()
+        };
+        let _ = write!(
+            body,
+            "<feGaussianBlur in=\"{source}\" stdDeviation=\"{}\"/>{}<feOffset dx=\"{}\" dy=\"{}\" result=\"{r}o\"/><feFlood flood-color=\"{}\" flood-opacity=\"{}\"/><feComposite in2=\"{r}o\" operator=\"in\" result=\"{r}\"/>",
+            fmt(sigma),
+            if outside {
+                "<feComponentTransfer><feFuncA type=\"linear\" slope=\"2\"/></feComponentTransfer>"
+            } else {
+                ""
+            },
+            fmt(offset.0),
+            fmt(offset.1),
+            color.to_hex(),
+            fmt(opacity.clamp(0.0, 1.0)),
+        );
+        if inner {
+            let _ = write!(
+                body,
+                "<feComposite in=\"{r}\" in2=\"SourceAlpha\" operator=\"in\" result=\"{r}\"/>"
+            );
+        }
+        r
+    };
+    let mut reach: f64 = 0.0;
+    for e in &shape.effects {
+        match e {
+            Effect::OuterShadow { offset, color, opacity, blur: soft, .. } if *opacity > 0.0 => {
+                let o = vec(*offset);
+                reach = reach.max(1.5 * soft.abs() * scale + o.0.hypot(o.1));
+                under.push(shade(&mut body, false, o, soft.abs() / 2.0 * scale, false, *color, *opacity));
+            }
+            Effect::Glow { inner, color, opacity, blur: soft, .. } if *opacity > 0.0 => {
+                reach = reach.max(1.5 * soft.abs() * scale);
+                // An outer glow fades from full strength at the edge
+                // outwards (its blurred edge doubled); an inner one is an
+                // inner shadow with no offset, blurred over its softness.
+                let sigma = if *inner { soft.abs() } else { soft.abs() / 2.0 } * scale;
+                let r = shade(&mut body, *inner, (0.0, 0.0), sigma, !*inner, *color, *opacity);
+                if *inner {
+                    over.push(r);
+                } else {
+                    under.push(r);
+                }
+            }
+            Effect::InnerShadow { offset, color, opacity, blur: soft, .. } if *opacity > 0.0 => {
+                over.push(shade(&mut body, true, vec(*offset), soft.abs() * scale, false, *color, *opacity));
+            }
+            Effect::GaussianBlur { radius, pins } if pins.is_empty() && *radius > 0.0 => {
+                blur = radius * scale;
+                reach = reach.max(3.0 * blur);
+            }
+            _ => {}
+        }
+    }
+    if under.is_empty() && over.is_empty() && blur <= 0.0 {
+        return None;
+    }
+    let object = if blur > 0.0 {
+        let _ = write!(
+            body,
+            "<feGaussianBlur in=\"SourceGraphic\" stdDeviation=\"{}\" result=\"obj\"/>",
+            fmt(blur)
+        );
+        "obj"
+    } else {
+        "SourceGraphic"
+    };
+    if !(under.is_empty() && over.is_empty()) {
+        body.push_str("<feMerge>");
+        for r in under.iter().map(String::as_str).chain([object]).chain(over.iter().map(String::as_str)) {
+            let _ = write!(body, "<feMergeNode in=\"{r}\"/>");
+        }
+        body.push_str("</feMerge>");
+    }
+    let area = bounds.inflate(reach + 1.0, reach + 1.0);
+    let id = ctx.next("fx");
+    let _ = writeln!(
+        defs,
+        "    <filter id=\"{id}\" filterUnits=\"userSpaceOnUse\" x=\"{}\" y=\"{}\" width=\"{}\" height=\"{}\" color-interpolation-filters=\"sRGB\">{body}</filter>",
+        fmt(area.x0),
+        fmt(area.y0),
+        fmt(area.width()),
+        fmt(area.height()),
+    );
+    Some(id)
 }
 
 /// The filter that turns an object's colours round (Invert, #5778).
@@ -2221,6 +2378,64 @@ pub(crate) mod tests {
         assert!(!svg.contains("mix-blend-mode"), "{svg}");
         assert!(svg.contains("filter=\"url(#td-invert)\""), "{svg}");
         assert_eq!(svg.matches("<filter id=\"td-invert\"").count(), 1, "{svg}");
+    }
+
+    /// Shadows, glows and a blur go out as an SVG filter on the object
+    /// (they were left out, the object sharp and plain): an outer shadow
+    /// as the object's alpha blurred, moved, coloured and merged beneath
+    /// it, a blur on the object itself. Grain has no SVG form: the object
+    /// goes out as a picture of it.
+    #[test]
+    fn shadows_glows_and_blur_go_out_as_a_filter() {
+        use tracedraw_core::live::Effect;
+        let svg_with = |effects: Vec<Effect>| {
+            let mut doc = Document::default();
+            let layer = doc.pages[0].layers[0].id;
+            let id = doc.ids_mut().shape();
+            let mut s = Shape::new(
+                id,
+                ShapeKind::Rect {
+                    rect: Rect::new(10.0, 10.0, 60.0, 40.0),
+                    radius: 0.0,
+                    corners: None,
+                },
+            );
+            s.fill = Fill::Solid(Color::rgb8(255, 0, 0));
+            s.effects = effects;
+            doc.layer_mut(layer).unwrap().shapes.push(s);
+            page_to_svg(&doc, 0)
+        };
+        let svg = svg_with(vec![Effect::OuterShadow {
+            offset: tracedraw_core::geometry::Vec2::new(2.0, -3.0),
+            color: Color::rgb8(0, 0, 255),
+            opacity: 0.5,
+            blur: 4.0,
+            merge: Default::default(),
+        }]);
+        assert!(svg.contains("filter=\"url(#fx"), "{svg}");
+        for part in [
+            "<feGaussianBlur in=\"SourceAlpha\" stdDeviation=\"2\"/>",
+            "<feOffset dx=\"2\" dy=\"3\"",
+            "flood-color=\"#0000ff\" flood-opacity=\"0.5\"",
+            "<feMergeNode in=\"s1\"/><feMergeNode in=\"SourceGraphic\"/>",
+        ] {
+            assert!(svg.contains(part), "{part}: {svg}");
+        }
+        let svg = svg_with(vec![Effect::GaussianBlur { radius: 1.5, pins: Vec::new() }]);
+        assert!(svg.contains("<feGaussianBlur in=\"SourceGraphic\" stdDeviation=\"1.5\""), "{svg}");
+        let svg = svg_with(vec![Effect::Glow {
+            inner: true,
+            color: Color::WHITE,
+            opacity: 1.0,
+            blur: 2.0,
+            merge: Default::default(),
+        }]);
+        assert!(svg.contains("in2=\"SourceAlpha\" operator=\"in\""), "{svg}");
+        assert!(svg.contains("<feMergeNode in=\"SourceGraphic\"/><feMergeNode in=\"s1\"/>"), "{svg}");
+        let svg = svg_with(vec![Effect::Grain { amount: 50.0, size: 1.0, mono: false, seed: 1 }]);
+        assert!(svg.contains("<image") && !svg.contains("<filter"), "{svg}");
+        // No such effect: no filter.
+        assert!(!svg_with(Vec::new()).contains("<filter"));
     }
 
     /// The placement goes out as `patternTransform`; mirrored tiles make

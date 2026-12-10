@@ -44,6 +44,42 @@ pub enum Error {
 
 pub type Result<T> = std::result::Result<T, Error>;
 
+/// How far past its outline the effects the drawing window draws on
+/// `shape` itself (shadows, glows, a blur, halftone dots) reach, mm: the
+/// part of the page a picture of it must cover. A shadow's three blur
+/// passes each spread half its softness, so it fades out over one and a
+/// half times it; a blur's three passes over three times its radius.
+pub(crate) fn drawn_effects_reach(shape: &tracedraw_core::Shape) -> f64 {
+    use tracedraw_core::live::Effect;
+    shape
+        .effects
+        .iter()
+        .map(|e| match e {
+            Effect::OuterShadow { offset, blur, .. } => 1.5 * blur.abs() + offset.hypot(),
+            Effect::Glow { blur, .. } => 1.5 * blur.abs(),
+            Effect::GaussianBlur { radius, pins } => {
+                3.0 * tracedraw_core::live::blur_reach(*radius, pins)
+            }
+            Effect::Halftone { size, .. } => size.abs(),
+            _ => 0.0,
+        })
+        .filter(|r| r.is_finite())
+        .fold(0.0, f64::max)
+        .min(1000.0)
+}
+
+/// Effects the drawing window draws on the object's own pixels that an
+/// export has no form for (a halftone, grain, a blur set by pins): the
+/// object goes out as a picture of it with them.
+pub(crate) fn needs_picture(shape: &tracedraw_core::Shape) -> bool {
+    use tracedraw_core::live::Effect;
+    shape.effects.iter().any(|e| match e {
+        Effect::Halftone { .. } | Effect::Grain { .. } => true,
+        Effect::GaussianBlur { pins, .. } => !pins.is_empty(),
+        _ => false,
+    })
+}
+
 /// `fill`, a fountain read from a file's gradient that lies at `frame` on
 /// the page (the start and the end of its line, or the centre and a point
 /// of the circle of a radial one, and a point square to them as far from
