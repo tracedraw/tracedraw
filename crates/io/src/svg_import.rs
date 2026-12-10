@@ -548,6 +548,25 @@ fn finish_group(
                 target: 2,
             });
     }
+    // `mix-blend-mode`: the group drawn over what lies beneath with that
+    // merge, as a transparency that keeps it whole. It came in drawn
+    // normally (a multiplied shadow came in as a flat dark shape).
+    if let Some(merge) = merge_of(g.blend_mode()) {
+        let set = shape.effects.iter_mut().find_map(|e| match e {
+            tracedraw_core::live::Effect::Transparency { merge, .. } => Some(merge),
+            _ => None,
+        });
+        match set {
+            Some(m) => *m = merge,
+            None => shape
+                .effects
+                .push(tracedraw_core::live::Effect::Transparency {
+                    mask: Fill::Solid(tracedraw_core::Color::WHITE),
+                    merge,
+                    target: 2,
+                }),
+        }
+    }
     if !name.is_empty() {
         shape.name = Some(name.to_string());
     }
@@ -555,6 +574,30 @@ fn finish_group(
         shape.link = Some(link.href.clone());
     }
     Some(shape)
+}
+
+/// The merge mode an SVG blend mode draws as; `None` for normal.
+fn merge_of(blend: usvg::BlendMode) -> Option<tracedraw_core::live::MergeMode> {
+    use tracedraw_core::live::MergeMode as M;
+    use usvg::BlendMode as B;
+    Some(match blend {
+        B::Normal => return None,
+        B::Multiply => M::Multiply,
+        B::Screen => M::Screen,
+        B::Overlay => M::Overlay,
+        B::Darken => M::IfDarker,
+        B::Lighten => M::IfLighter,
+        B::ColorDodge => M::ColorDodge,
+        B::ColorBurn => M::ColorBurn,
+        B::HardLight => M::HardLight,
+        B::SoftLight => M::SoftLight,
+        B::Difference => M::Difference,
+        B::Exclusion => M::Exclusion,
+        B::Hue => M::Hue,
+        B::Saturation => M::Saturation,
+        B::Color => M::Color,
+        B::Luminosity => M::Lightness,
+    })
 }
 
 /// A luminance mask that paints one fill, a gradient or a flat colour, over
@@ -2068,5 +2111,31 @@ mod paint_tests {
         let bar = bbox(&shapes[0].page_path());
         assert!(bar.x0.abs() < 1e-6 && (bar.x1 - 5.0 * PX_TO_MM).abs() < 1e-6, "{bar:?}");
         assert!(bar.y0.abs() < 1e-6 && (bar.y1 - 8.0 * PX_TO_MM).abs() < 1e-6, "{bar:?}");
+    }
+
+    /// `mix-blend-mode` goes in as the merge of a transparency that keeps
+    /// the object whole, on a group too; it was left out.
+    #[test]
+    fn a_blend_mode_comes_in_as_the_merge() {
+        use tracedraw_core::live::{Effect, MergeMode};
+        let svg = r#"<svg xmlns="http://www.w3.org/2000/svg" width="100" height="50"><rect width="100" height="50" fill="blue"/><circle cx="20" cy="25" r="10" fill="yellow" style="mix-blend-mode:multiply"/><g style="mix-blend-mode:luminosity"><rect x="50" width="10" height="10" fill="red"/><rect x="70" width="10" height="10" fill="lime"/></g></svg>"#;
+        let mut ids = IdSource::default();
+        let out = parse(svg, &mut ids).expect("parses");
+        let merge_of = |s: &Shape| {
+            s.effects.iter().find_map(|e| match e {
+                Effect::Transparency { merge, mask, target } => {
+                    assert_eq!(*mask, Fill::Solid(tracedraw_core::Color::WHITE));
+                    assert_eq!(*target, 2);
+                    Some(*merge)
+                }
+                _ => None,
+            })
+        };
+        let s = &out.shapes;
+        assert_eq!(s.len(), 3, "{s:?}");
+        assert_eq!(merge_of(&s[0]), None);
+        assert_eq!(merge_of(&s[1]), Some(MergeMode::Multiply));
+        assert!(matches!(s[2].kind, ShapeKind::Group { .. }));
+        assert_eq!(merge_of(&s[2]), Some(MergeMode::Lightness));
     }
 }

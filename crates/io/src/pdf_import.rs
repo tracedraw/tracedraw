@@ -575,6 +575,9 @@ struct GState {
     render_mode: i64,
     /// The luminosity soft mask objects are drawn under, as its fill.
     soft_mask: Option<Fill>,
+    /// The blend mode (`BM`) objects are drawn with, as a merge mode;
+    /// Normal when the state sets none.
+    blend: tracedraw_core::live::MergeMode,
     /// Text drawn with a clipping render mode (4 to 7): what a shading
     /// painted after it fills, as the letters themselves (#5580).
     text_clip: Option<std::rc::Rc<Vec<Shape>>>,
@@ -608,6 +611,7 @@ impl Default for GState {
             rise: 0.0,
             render_mode: 0,
             soft_mask: None,
+            blend: Default::default(),
             text_clip: None,
         }
     }
@@ -1100,16 +1104,45 @@ struct ActualText {
 
 /// An object drawn under a soft mask fades as the mask's fill shows: a
 /// transparency on the whole object, white keeping it, black clearing it.
-fn masked(shape: &mut Shape, mask: &Option<Fill>) {
-    if let Some(mask) = mask {
+fn masked(shape: &mut Shape, mask: &Option<Fill>, blend: tracedraw_core::live::MergeMode) {
+    // A blend mode other than Normal goes in as the merge of a
+    // transparency that keeps the object whole when there is no mask: it
+    // was left out, so a multiplied shadow came in as a flat dark shape.
+    let normal = blend == tracedraw_core::live::MergeMode::Normal;
+    if mask.is_some() || !normal {
         shape
             .effects
             .push(tracedraw_core::live::Effect::Transparency {
-                mask: mask.clone(),
-                merge: Default::default(),
+                mask: mask.clone().unwrap_or(Fill::Solid(Color::WHITE)),
+                merge: blend,
                 target: 2,
             });
     }
+}
+
+/// The merge mode a PDF blend mode name draws as (11.3.5); `None` for
+/// a name the format does not have.
+fn merge_of_blend(name: &[u8]) -> Option<tracedraw_core::live::MergeMode> {
+    use tracedraw_core::live::MergeMode as M;
+    Some(match name {
+        b"Normal" | b"Compatible" => M::Normal,
+        b"Multiply" => M::Multiply,
+        b"Screen" => M::Screen,
+        b"Overlay" => M::Overlay,
+        b"Darken" => M::IfDarker,
+        b"Lighten" => M::IfLighter,
+        b"ColorDodge" => M::ColorDodge,
+        b"ColorBurn" => M::ColorBurn,
+        b"HardLight" => M::HardLight,
+        b"SoftLight" => M::SoftLight,
+        b"Difference" => M::Difference,
+        b"Exclusion" => M::Exclusion,
+        b"Hue" => M::Hue,
+        b"Saturation" => M::Saturation,
+        b"Color" => M::Color,
+        b"Luminosity" => M::Lightness,
+        _ => return None,
+    })
 }
 
 /// A run of text being assembled while inside BT ... ET.
@@ -1169,6 +1202,8 @@ struct TextRun {
     outline: Option<Stroke>,
     /// The soft mask the run was drawn under.
     mask: Option<Fill>,
+    /// The blend mode the run was drawn with.
+    blend: tracedraw_core::live::MergeMode,
     /// Drawn with a clipping render mode (4 to 7): the text clips what
     /// is painted after its text object (#5580).
     clips: bool,
@@ -2799,6 +2834,19 @@ impl<'a> Importer<'a> {
                 gs.font_size = size;
             }
         }
+        // The blend mode: a name, or an array whose first known name
+        // counts (11.3.5).
+        let blend_names = match self.get(&eg, b"BM") {
+            Some(Object::Name(n)) => vec![n.clone()],
+            Some(Object::Array(a)) => a
+                .iter()
+                .filter_map(|o| o.as_name().ok().map(|n| n.to_vec()))
+                .collect(),
+            _ => Vec::new(),
+        };
+        if let Some(m) = blend_names.iter().find_map(|n| merge_of_blend(n)) {
+            gs.blend = m;
+        }
         match self.get(&eg, b"SMask").cloned() {
             Some(Object::Name(n)) if n == b"None" => gs.soft_mask = None,
             Some(Object::Dictionary(sm)) if sm.has(b"G") => {
@@ -3019,7 +3067,7 @@ impl<'a> Importer<'a> {
         } else {
             gs.stroke_alpha
         };
-        masked(&mut shape, &gs.soft_mask);
+        masked(&mut shape, &gs.soft_mask, gs.blend);
         self.push(shape, &gs.clip);
     }
 
@@ -3054,7 +3102,12 @@ impl<'a> Importer<'a> {
                     .and_then(|g| self.get(g, b"S"))
                     .and_then(|o| o.as_name().ok())
                     .is_some_and(|n| n == b"Transparency");
-                if group && gs.fill_alpha < 1.0 {
+                // Drawn with an alpha or a blend mode, a transparency
+                // group is put together first and then laid over as one
+                // (11.4.7); its content sets its own blend inside.
+                if group
+                    && (gs.fill_alpha < 1.0 || gs.blend != tracedraw_core::live::MergeMode::Normal)
+                {
                     self.draw_see_through_group(&stream, gs, depth);
                     return;
                 }
@@ -3083,6 +3136,7 @@ impl<'a> Importer<'a> {
         inner.fill_alpha = 1.0;
         inner.stroke_alpha = 1.0;
         inner.soft_mask = None;
+        inner.blend = Default::default();
         inner.clip = None;
         self.draw_form(stream, &mut inner, depth + 1);
         self.close_frame();
@@ -3101,7 +3155,7 @@ impl<'a> Importer<'a> {
             }
         };
         group.opacity *= gs.fill_alpha;
-        masked(&mut group, &gs.soft_mask);
+        masked(&mut group, &gs.soft_mask, gs.blend);
         self.push(group, &gs.clip);
     }
 
@@ -3148,7 +3202,7 @@ impl<'a> Importer<'a> {
         shape.stroke = None;
         shape.fill = Fill::None;
         shape.opacity = gs.fill_alpha;
-        masked(&mut shape, &gs.soft_mask);
+        masked(&mut shape, &gs.soft_mask, gs.blend);
         self.push(shape, &gs.clip);
     }
 
@@ -3780,7 +3834,7 @@ impl<'a> Importer<'a> {
                 shape.fill = Fill::Fountain(f.clone());
                 shape.stroke = None;
                 shape.opacity = gs.fill_alpha;
-                masked(&mut shape, &gs.soft_mask);
+                masked(&mut shape, &gs.soft_mask, gs.blend);
                 self.push(shape, &gs.clip);
             }
             return;
@@ -3792,7 +3846,7 @@ impl<'a> Importer<'a> {
         shape.fill = crate::place_fountain(Fill::Fountain(f), frame, shape.bounds());
         shape.stroke = None;
         shape.opacity = gs.fill_alpha;
-        masked(&mut shape, &gs.soft_mask);
+        masked(&mut shape, &gs.soft_mask, gs.blend);
         self.push_free(shape);
     }
 
@@ -5245,7 +5299,7 @@ impl<'a> Importer<'a> {
                     })
                     .or_else(|| text_outline(gs));
                 shape.opacity = gs.fill_alpha;
-                masked(&mut shape, &gs.soft_mask);
+                masked(&mut shape, &gs.soft_mask, gs.blend);
                 let clip = gs.clip.clone();
                 self.push(shape, &clip);
             }
@@ -5344,6 +5398,7 @@ impl<'a> Importer<'a> {
                     && r.filled == text_filled(gs)
                     && r.outline == text_outline(gs)
                     && r.mask == gs.soft_mask
+                    && r.blend == gs.blend
                     && (r.size_pt - size_pt).abs() < 1e-6
                     && r.fill == gs.fill
                     && r.pattern == gs.fill_pattern
@@ -5418,6 +5473,7 @@ impl<'a> Importer<'a> {
                     filled: text_filled(gs),
                     outline: text_outline(gs),
                     mask: gs.soft_mask.clone(),
+                    blend: gs.blend,
                     clips,
                     drawn: !invisible,
                     spots: Vec::new(),
@@ -5669,7 +5725,7 @@ impl<'a> Importer<'a> {
         };
         shape.stroke = r.outline;
         shape.opacity = r.alpha;
-        masked(&mut shape, &r.mask);
+        masked(&mut shape, &r.mask, r.blend);
         self.line_widths.insert(shape.id, (r.reach - shift) * scale);
         if let Some(xs) = xs.filter(|xs| xs.len() == text_chars) {
             self.char_xs
@@ -8085,6 +8141,42 @@ mod tests {
         assert!(g.group_look.is_some_and(|l| l.as_one), "{:?}", g.group_look);
         // After the group, the page's own alpha as set.
         assert!((p.shapes[1].opacity - 0.5).abs() < 1e-9);
+    }
+
+    /// A blend mode set by a graphics state goes in as the object's
+    /// merge, and a transparency group drawn under one comes in as one
+    /// group with it (its content's own Normal inside); both were left
+    /// out, so a multiplied shadow came in as a flat dark shape.
+    #[test]
+    fn a_blend_mode_comes_in_as_the_merge() {
+        use tracedraw_core::live::{Effect, MergeMode};
+        let merge_of = |s: &Shape| {
+            s.effects.iter().find_map(|e| match e {
+                Effect::Transparency { merge, .. } => Some(*merge),
+                _ => None,
+            })
+        };
+        let form = stream(
+            "/Type /XObject /Subtype /Form /BBox [0 0 200 100] /Group << /Type /Group /S /Transparency /I true >> /Resources << /ExtGState << /G3 << /BM /Normal >> >> >>",
+            "1 1 1 rg /G3 gs 10 10 40 40 re f 1 1 0 rg 30 30 40 40 re f",
+        );
+        let bytes = one_page(
+            "/GM gs 1 0 0 rg 0 0 50 50 re f /GD gs /X5 Do /GN gs 0 1 0 rg 150 10 20 20 re f",
+            "<< /XObject << /X5 5 0 R >> /ExtGState << /GM << /BM /Multiply >> /GD << /BM [/Bogus /Difference] >> /GN << /BM /Normal >> >> >>",
+            &[form],
+        );
+        let mut ids = IdSource::default();
+        let imp = parse(&bytes, &mut ids).expect("parse");
+        let p = &imp.pages[0];
+        assert_eq!(p.shapes.len(), 3, "{:?}", imp.warnings);
+        assert_eq!(merge_of(&p.shapes[0]), Some(MergeMode::Multiply));
+        let g = &p.shapes[1];
+        assert_eq!(merge_of(g), Some(MergeMode::Difference));
+        let ShapeKind::Group { children } = &g.kind else {
+            panic!("{:?}", g.kind);
+        };
+        assert!(children.iter().all(|c| merge_of(c).is_none()));
+        assert_eq!(merge_of(&p.shapes[2]), None, "Normal again");
     }
 
     #[test]
