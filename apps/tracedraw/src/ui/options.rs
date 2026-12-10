@@ -1980,6 +1980,17 @@ fn edit_page(app: &mut App, ui: &mut Ui) {
             "options.lean_property_bar_tip",
         ));
         ui.end_row();
+        // Text fields first on the bar with text picked (#5536).
+        ui.label("");
+        ui.checkbox(
+            &mut app.settings.text_fields_first,
+            tr("options.text_fields_first"),
+        )
+        .rich_tip(crate::ui::tips::pair(
+            "options.text_fields_first",
+            "options.text_fields_first_tip",
+        ));
+        ui.end_row();
         // Pattern Along Path works as the stretched, scattered and tiled
         // brushes too (#5233).
         ui.label("");

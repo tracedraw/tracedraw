@@ -31948,34 +31948,43 @@ fn the_text_bar_has_more_settings_and_a_plus_list() {
     assert!(!app.settings.bar_items.contains_key(text_bar::HIDDEN));
 }
 
-/// Paragraph text selected with the Pick tool: the text fields come
-/// first, so the Bullets button is still in view on the bar without
-/// sliding it, next to the alignment, and at the same place as with the
-/// Text tool (#3586, #3592, #5536).
+/// Paragraph text selected with the Pick tool: the object fields come
+/// first, and the Bullets button is still in view on the bar without
+/// sliding it, next to the alignment, as with the Text tool (#3586,
+/// #3592). With Options > Edit "Text fields first" the text fields come
+/// first, so the button sits at the same place as with the Text tool
+/// (#5536).
 #[test]
 fn bullets_stay_in_view_with_paragraph_text_picked() {
     use crate::ui::text_bar;
     let (ctx, mut app, _) = setup();
     let id = paragraph_frame(&ctx, &mut app, 12);
-    let mut at = Vec::new();
-    for tool in [Tool::Pick, Tool::Text] {
-        app.set_tool(tool);
-        app.select(vec![id]);
-        for _ in 0..3 {
-            frame(&ctx, &mut app, Vec::new(), Modifiers::NONE);
+    for first in [false, true] {
+        app.settings.text_fields_first = first;
+        let mut at = Vec::new();
+        for tool in [Tool::Pick, Tool::Text] {
+            app.set_tool(tool);
+            app.select(vec![id]);
+            for _ in 0..3 {
+                frame(&ctx, &mut app, Vec::new(), Modifiers::NONE);
+            }
+            let b = text_bar::bullets_rect(&ctx).expect("the Bullets button on the bar");
+            // The window is 1600 wide: in view, short of the bar's » button.
+            assert!(
+                b.left() > 0.0 && b.right() < 1600.0 - 2.0 * crate::ui::overflow::BUTTON,
+                "{tool:?}: {b:?}"
+            );
+            at.push(b);
         }
-        let b = text_bar::bullets_rect(&ctx).expect("the Bullets button on the bar");
-        // The window is 1600 wide: in view, short of the bar's » button.
-        assert!(
-            b.left() > 0.0 && b.right() < 1600.0 - 2.0 * crate::ui::overflow::BUTTON,
-            "{tool:?}: {b:?}"
-        );
-        at.push(b);
+        if first {
+            assert!(
+                (at[0].left() - at[1].left()).abs() < 1.0,
+                "the text fields keep their place: {at:?}"
+            );
+        } else {
+            assert!(at[0].left() > at[1].left(), "the object fields come first");
+        }
     }
-    assert!(
-        (at[0].left() - at[1].left()).abs() < 1.0,
-        "the text fields keep their place: {at:?}"
-    );
 }
 
 /// Ctrl+Shift+L turns bullets on and off (#3593): for the selected

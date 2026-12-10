@@ -1135,6 +1135,13 @@ pub struct Settings {
     /// Behind buttons. Off by default.
     #[serde(default)]
     pub lean_property_bar: bool,
+    /// Options > Edit: with text selected by the Pick tool the property
+    /// bar shows the text fields first and the object fields after them,
+    /// so the font, size and style controls keep their place when the
+    /// text goes into editing (#5536). Off by default: the object fields
+    /// come first, as before.
+    #[serde(default)]
+    pub text_fields_first: bool,
     /// Options > Edit: the Pattern Along Path panel also shows the brush
     /// settings (#5233): ends kept when stretched, scattered copies and
     /// sides fitted from corner to corner. Off by default.
@@ -3597,6 +3604,7 @@ impl Default for Settings {
             opentype_previews: false,
             copy_target_pointer: false,
             lean_property_bar: false,
+            text_fields_first: false,
             pattern_brush: false,
             curves_with_copies: false,
             crop_handle_arrows: false,
