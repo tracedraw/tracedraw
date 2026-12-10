@@ -319,6 +319,9 @@ struct Dc {
     bk_mode: u32,
     bk_color: Color,
     polyfill_even_odd: bool,
+    /// The mitre limit as a ratio of mitre length to width (10 unless
+    /// set).
+    miter: f64,
     /// Current position, logical.
     cur: (f64, f64),
     /// Clip path in page millimetres.
@@ -344,6 +347,7 @@ impl Default for Dc {
             bk_mode: 2,
             bk_color: Color::WHITE,
             polyfill_even_odd: true,
+            miter: 10.0,
             cur: (0.0, 0.0),
             clip: None,
         }
@@ -487,6 +491,7 @@ impl<'a> Player<'a> {
         };
         s.cap = pen.cap;
         s.join = pen.join;
+        s.miter_limit = Stroke::miter_angle_from_ratio(self.dc.miter);
         s.dash = match pen.style & 0xf {
             1 => vec![4.0, 2.0],
             2 => vec![1.0, 1.0],
@@ -1384,6 +1389,19 @@ impl Player<'_> {
             17 => self.dc.map_mode = u32_at(r, 8),
             18 => self.dc.bk_mode = u32_at(r, 8),
             19 => self.dc.polyfill_even_odd = u32_at(r, 8) != 2,
+            // SETMITERLIMIT: a float as the system writes it, or a whole
+            // number as the format's notes give it. It was passed over, so
+            // corners sharper than the program's own limit came in
+            // bevelled.
+            58 => {
+                let f = f32_at(r, 8) as f64;
+                let n = u32_at(r, 8) as f64;
+                if f.is_finite() && (1.0..=1e4).contains(&f) {
+                    self.dc.miter = f;
+                } else if (1.0..=1e4).contains(&n) {
+                    self.dc.miter = n;
+                }
+            }
             24 => self.dc.text_color = colorref(u32_at(r, 8)),
             25 => self.dc.bk_color = colorref(u32_at(r, 8)),
             22 => self.dc.text_align = u32_at(r, 8),
@@ -1706,9 +1724,9 @@ impl Player<'_> {
             }
             // Records with no effect on the geometry.
             1 | 13 | 15 | 16 | 20 | 21 | 23 | 26 | 28 | 29 | 31 | 32 | 41 | 48 | 49 | 50 | 51
-            | 52 | 53 | 57 | 58 | 65 | 66 | 69 | 70 | 71 | 72 | 73 | 74 | 78 | 79 | 80 | 93
-            | 94 | 96 | 97 | 98 | 99 | 100 | 101 | 102 | 103 | 104 | 105 | 106 | 107 | 108
-            | 109 | 110 | 111 | 112 | 113 | 115 | 116 | 117 | 119 | 120 | 121 | 122 => {}
+            | 52 | 53 | 57 | 65 | 66 | 69 | 70 | 71 | 72 | 73 | 74 | 78 | 79 | 80 | 93 | 94
+            | 96 | 97 | 98 | 99 | 100 | 101 | 102 | 103 | 104 | 105 | 106 | 107 | 108 | 109
+            | 110 | 111 | 112 | 113 | 115 | 116 | 117 | 119 | 120 | 121 | 122 => {}
             118 => self.gradient_fill(r),
             56 | 92 => self.warn("PolyDraw record not supported"),
             other => self.warn(format!("EMF record {other} skipped")),
@@ -3022,6 +3040,13 @@ impl EmfWriter<'_> {
             LineJoin::Bevel => 0x1000,
             LineJoin::Miter => 0x2000,
         };
+        if s.join == LineJoin::Miter {
+            // The outline's mitre limit (a float, as the system writes
+            // it): left out, a reader takes its own (10) and mitres
+            // corners the drawing window bevels.
+            let ratio = s.miter_ratio() as f32;
+            self.record(58, &[ratio.to_bits() as i32]);
+        }
         let dashed = !s.dash.is_empty();
         let style = 0x10000 | cap | join | if dashed { 7 } else { 0 };
         let wl = (w * 100.0).round().max(1.0) as i32;
@@ -3872,6 +3897,40 @@ mod export_tests {
             }
             assert_eq!(checked, 19 * 7);
         }
+    }
+
+    /// The outline's mitre limit goes out and comes back: the export
+    /// wrote none and the reader took none, so sharp corners the drawing
+    /// window mitres came back bevelled.
+    #[test]
+    fn the_mitre_limit_comes_back() {
+        let mut doc = Document::new("t", Size::new(120.0, 50.0));
+        let mut ids = doc.ids().clone();
+        let mut path = tracedraw_core::geometry::BezPath::new();
+        path.move_to((10.0, 10.0));
+        path.line_to((60.0, 40.0));
+        path.line_to((110.0, 10.0));
+        let mut line = Shape::new(
+            ids.shape(),
+            ShapeKind::Path {
+                path,
+                closed: false,
+            },
+        );
+        let mut st = Stroke::new(Color::BLACK, 2.0);
+        st.miter_limit = Stroke::miter_angle_from_ratio(7.0);
+        line.stroke = Some(st);
+        line.fill = Fill::None;
+        doc.pages[0].layers[0].shapes.push(line);
+        doc.set_ids(ids);
+        let mut ids = IdSource::default();
+        let imp = parse(&page_to_emf(&doc, 0), &mut ids).expect("emf");
+        let st = imp.shapes[0].stroke.as_ref().expect("outline");
+        assert!(
+            (st.miter_ratio() - 7.0).abs() < 1e-3,
+            "{}",
+            st.miter_ratio()
+        );
     }
 
     /// A dashed outline goes out as a user-styled pen; the reader took

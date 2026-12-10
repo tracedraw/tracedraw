@@ -561,6 +561,9 @@ struct GState {
     line_width: f64,
     cap: LineCap,
     join: LineJoin,
+    /// The mitre limit as a ratio of mitre length to width (`M`, 10 when
+    /// none is set).
+    miter: f64,
     dash: Vec<f64>,
     /// How far along the dash pattern each subpath starts (the phase
     /// of `d`), in user space units.
@@ -603,6 +606,7 @@ impl Default for GState {
             line_width: 1.0,
             cap: LineCap::Butt,
             join: LineJoin::Miter,
+            miter: 10.0,
             dash: Vec::new(),
             dash_phase: 0.0,
             fill_alpha: 1.0,
@@ -739,10 +743,32 @@ fn ink_bounds(shape: &Shape) -> Rect {
     if st.cap == LineCap::Square {
         reach = reach.max(std::f64::consts::SQRT_2);
     }
-    if st.join == LineJoin::Miter {
+    // A mitre reaches out only at a corner: a single straight or curved
+    // stroke has none (with PDF's limit of 10, every line counted as ten
+    // half widths wide).
+    if st.join == LineJoin::Miter && has_corner(&shape.page_path()) {
         reach = reach.max(st.miter_ratio());
     }
     b.inflate(0.5 * st.width * reach, 0.5 * st.width * reach)
+}
+
+/// Whether `path` turns a corner a join is drawn at: a subpath of two
+/// segments or more, or a closed one.
+fn has_corner(path: &BezPath) -> bool {
+    let mut segments = 0;
+    for el in path.elements() {
+        match el {
+            PathEl::MoveTo(_) => segments = 0,
+            PathEl::ClosePath => return true,
+            _ => {
+                segments += 1;
+                if segments >= 2 {
+                    return true;
+                }
+            }
+        }
+    }
+    false
 }
 
 fn rect_contains(r: Rect, b: Rect) -> bool {
@@ -2120,20 +2146,12 @@ impl<'a> Importer<'a> {
                     }
                 }
                 "w" => gs.line_width = n(0).max(0.0),
-                "J" => {
-                    gs.cap = match n(0) as i64 {
-                        1 => LineCap::Round,
-                        2 => LineCap::Square,
-                        _ => LineCap::Butt,
-                    }
-                }
-                "j" => {
-                    gs.join = match n(0) as i64 {
-                        1 => LineJoin::Round,
-                        2 => LineJoin::Bevel,
-                        _ => LineJoin::Miter,
-                    }
-                }
+                "J" => gs.cap = pdf_cap(n(0)),
+                "j" => gs.join = pdf_join(n(0)),
+                // The mitre limit was passed over, so every outline took
+                // the program's own (a ratio of 2.6) and corners sharper
+                // than that came in bevelled where the page mitres them.
+                "M" => gs.miter = n(0),
                 "d" => {
                     gs.dash = operands
                         .first()
@@ -2524,7 +2542,7 @@ impl<'a> Importer<'a> {
                     no_text.pop();
                     self.second_strike = no_text.contains(&true);
                 }
-                "d0" | "d1" | "MP" | "DP" | "ri" | "i" | "M" => {}
+                "d0" | "d1" | "MP" | "DP" | "ri" | "i" => {}
                 other => {
                     if compat == 0 {
                         self.warn(format!("operator {other} not supported"));
@@ -2835,6 +2853,16 @@ impl<'a> Importer<'a> {
         if let Some(v) = self.get(&eg, b"LW").and_then(Self::num) {
             gs.line_width = v.max(0.0);
         }
+        // Ends, corners and the mitre limit set by a graphics state.
+        if let Some(v) = self.get(&eg, b"LC").and_then(Self::num) {
+            gs.cap = pdf_cap(v);
+        }
+        if let Some(v) = self.get(&eg, b"LJ").and_then(Self::num) {
+            gs.join = pdf_join(v);
+        }
+        if let Some(v) = self.get(&eg, b"ML").and_then(Self::num) {
+            gs.miter = v;
+        }
         if let Some(Object::Array(font)) = self.get(&eg, b"Font") {
             if let (Some(fd), Some(size)) = (
                 font.first().and_then(|f| self.dict_of(f)).cloned(),
@@ -3045,6 +3073,7 @@ impl<'a> Importer<'a> {
                 }
                 s.cap = gs.cap;
                 s.join = gs.join;
+                s.miter_limit = Stroke::miter_angle_from_ratio(gs.miter);
                 if !gs.dash.is_empty() && s.width > 0.0 {
                     s.dash = outline_dash(gs, scale, s.width);
                 }
@@ -5969,6 +5998,24 @@ fn text_filled(gs: &GState) -> bool {
     matches!(gs.render_mode, 0 | 2 | 4 | 6)
 }
 
+/// The line end of a PDF line cap number (`J`, `/LC`).
+fn pdf_cap(v: f64) -> LineCap {
+    match v as i64 {
+        1 => LineCap::Round,
+        2 => LineCap::Square,
+        _ => LineCap::Butt,
+    }
+}
+
+/// The corner of a PDF line join number (`j`, `/LJ`).
+fn pdf_join(v: f64) -> LineJoin {
+    match v as i64 {
+        1 => LineJoin::Round,
+        2 => LineJoin::Bevel,
+        _ => LineJoin::Miter,
+    }
+}
+
 /// The outline text is drawn with: outlined only (render mode 1 or 5),
 /// or filled and outlined (2 or 6) in an outline colour other than the
 /// fill's, as TraceDraw writes text with an outline. Filled and outlined
@@ -5984,6 +6031,7 @@ fn text_outline(gs: &GState) -> Option<Stroke> {
     let mut st = Stroke::new(c, (gs.line_width * scale).max(Stroke::HAIRLINE));
     st.cap = gs.cap;
     st.join = gs.join;
+    st.miter_limit = Stroke::miter_angle_from_ratio(gs.miter);
     if !gs.dash.is_empty() && st.width > 0.0 {
         st.dash = outline_dash(gs, scale, st.width);
     }
@@ -7472,6 +7520,38 @@ mod tests {
             .iter()
             .any(|(k, v)| k == "fill.rule" && v == "evenodd"));
         assert_eq!(shapes[2].fill_rule, FillRule::EvenOdd);
+    }
+
+    /// The mitre limit comes in from `M` and a graphics state's `/ML`
+    /// (10 when none is set, as PDF has it), with the ends and corners
+    /// a graphics state sets: it was passed over, so sharp corners came
+    /// in bevelled at the program's own limit.
+    #[test]
+    fn the_mitre_limit_and_line_style_come_in() {
+        let bytes = one_page(
+            "4 w 10 10 m 60 40 l 110 10 l S \
+             3 M 10 50 m 60 80 l 110 50 l S \
+             /G1 gs 10 90 m 60 99 l 110 90 l S",
+            "<< /ExtGState << /G1 << /ML 1.5 /LJ 2 /LC 1 >> >> >>",
+            &[],
+        );
+        let mut ids = IdSource::default();
+        let imp = parse(&bytes, &mut ids).expect("parse");
+        let shapes = &imp.pages[0].shapes;
+        assert_eq!(shapes.len(), 3, "{:?}", imp.warnings);
+        let st: Vec<&Stroke> = shapes
+            .iter()
+            .map(|s| s.stroke.as_ref().expect("outline"))
+            .collect();
+        for (s, ratio) in st.iter().zip([10.0, 3.0, 1.5]) {
+            assert!(
+                (s.miter_ratio() - ratio).abs() < 1e-6,
+                "{} vs {ratio}",
+                s.miter_ratio()
+            );
+        }
+        assert_eq!((st[0].cap, st[0].join), (LineCap::Butt, LineJoin::Miter));
+        assert_eq!((st[2].cap, st[2].join), (LineCap::Round, LineJoin::Bevel));
     }
 
     #[test]
