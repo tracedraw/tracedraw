@@ -1176,22 +1176,24 @@ fn convert_stroke(s: &usvg::Stroke, t: Affine, bounds: Rect) -> Stroke {
     // Uniform scale of the transform, for the stroke width.
     let scale = (t.as_coeffs()[0].abs() * t.as_coeffs()[3].abs()).sqrt();
     let width = (s.width().get() as f64 * scale).max(Stroke::HAIRLINE);
+    let cap = match s.linecap() {
+        usvg::LineCap::Butt => LineCap::Butt,
+        usvg::LineCap::Round => LineCap::Round,
+        usvg::LineCap::Square => LineCap::Square,
+    };
+    // The dash offset (`stroke-dashoffset`) goes into the pattern.
     let dash = s
         .dasharray()
         .map(|d| {
-            d.iter()
-                .map(|v| *v as f64 / s.width().get() as f64)
-                .collect()
+            let w = s.width().get() as f64;
+            let dash: Vec<f64> = d.iter().map(|v| *v as f64 / w).collect();
+            crate::dash_from_offset(&dash, s.dashoffset() as f64 / w, cap == LineCap::Butt)
         })
         .unwrap_or_default();
     Stroke {
         color,
         width,
-        cap: match s.linecap() {
-            usvg::LineCap::Butt => LineCap::Butt,
-            usvg::LineCap::Round => LineCap::Round,
-            usvg::LineCap::Square => LineCap::Square,
-        },
+        cap,
         join: match s.linejoin() {
             usvg::LineJoin::Miter | usvg::LineJoin::MiterClip => LineJoin::Miter,
             usvg::LineJoin::Round => LineJoin::Round,
@@ -1288,6 +1290,17 @@ fn png_size(data: &[u8]) -> Option<(u32, u32)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// `stroke-dashoffset` starts the dashes that far along the pattern;
+    /// it was dropped, so they started at its start.
+    #[test]
+    fn a_dash_offset_goes_into_the_pattern() {
+        let svg = r#"<svg xmlns="http://www.w3.org/2000/svg" width="100" height="80" viewBox="0 0 100 80"><path d="M10 20 H90" stroke="black" stroke-width="2" stroke-dasharray="8 4" stroke-dashoffset="5"/></svg>"#;
+        let mut ids = IdSource::default();
+        let out = parse(svg, &mut ids).expect("parses");
+        let st = out.shapes[0].stroke.as_ref().expect("an outline");
+        assert_eq!(st.dash, vec![1.5, 2.0, 2.5, 0.0]);
+    }
 
     /// #5651: pictures stored as JPEG, GIF or WebP come in as bitmaps,
     /// in their place and at their size, like PNG ones.

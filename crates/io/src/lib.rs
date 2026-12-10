@@ -104,6 +104,63 @@ pub(crate) fn place_fountain(
     Fill::Fountain(f)
 }
 
+/// `dash` (alternating on and off lengths, an odd list repeated once
+/// to make it even) started `offset` along instead of at its start: a
+/// file's dash offset (the phase of a PDF or PostScript dash, an SVG
+/// `stroke-dashoffset`), which an outline does not hold, folded into the
+/// pattern. Starting partway through a dash, the pattern runs from what
+/// is left of it round to its first part, with a gap of nothing between
+/// the two. Starting in a gap needs a dash of nothing first, which round
+/// and square ends would draw as a dot: then only with flat ends
+/// (`flat_ends`), otherwise the pattern stays as it is.
+pub(crate) fn dash_from_offset(dash: &[f64], offset: f64, flat_ends: bool) -> Vec<f64> {
+    if dash.is_empty() || !offset.is_finite() || offset == 0.0 {
+        return dash.to_vec();
+    }
+    let even: Vec<f64> = if dash.len() % 2 == 1 {
+        [dash, dash].concat()
+    } else {
+        dash.to_vec()
+    };
+    let period: f64 = even.iter().sum();
+    if !(period.is_finite() && period > 0.0) {
+        return dash.to_vec();
+    }
+    let at = offset.rem_euclid(period);
+    let (mut i, mut start) = (0, 0.0);
+    while i + 1 < even.len() && start + even[i] <= at {
+        start += even[i];
+        i += 1;
+    }
+    let left = (start + even[i] - at).max(0.0);
+    let first = even[i] - left;
+    if first <= period * 1e-9 {
+        // Right at the start of a piece: the list turned round.
+        if i % 2 == 0 {
+            return [&even[i..], &even[..i]].concat();
+        }
+        if !flat_ends {
+            return dash.to_vec();
+        }
+        return [&[0.0][..], &even[i..], &even[..i], &[0.0][..]].concat();
+    }
+    let mut out = Vec::with_capacity(even.len() + 2);
+    if i % 2 == 1 {
+        if !flat_ends {
+            return dash.to_vec();
+        }
+        out.push(0.0);
+    }
+    out.push(left);
+    out.extend_from_slice(&even[i + 1..]);
+    out.extend_from_slice(&even[..i]);
+    out.push(first);
+    if i % 2 == 0 {
+        out.push(0.0);
+    }
+    out
+}
+
 /// Whether the nonzero fill rule can fill `path` differently from
 /// even-odd: when it has more than one subpath, or one subpath that
 /// crosses itself (a glyph drawn as one outline looping over itself, such
@@ -614,6 +671,48 @@ mod tests {
         geometry::{Rect, Size},
         Color, Fill, Pattern, Stroke,
     };
+
+    /// A dash offset folded into the pattern draws the same dashes as
+    /// the pattern started that far along, from any offset, in a dash or
+    /// in a gap, odd lists and negative offsets too.
+    #[test]
+    fn a_dash_offset_turns_the_pattern_round() {
+        fn on(dash: &[f64], x: f64) -> bool {
+            let even: Vec<f64> = if dash.len() % 2 == 1 {
+                [dash, dash].concat()
+            } else {
+                dash.to_vec()
+            };
+            let period: f64 = even.iter().sum();
+            let mut at = x.rem_euclid(period);
+            for (i, d) in even.iter().enumerate() {
+                if at < *d {
+                    return i % 2 == 0;
+                }
+                at -= d;
+            }
+            false
+        }
+        for dash in [vec![8.0, 4.0, 2.0, 4.0], vec![3.0, 1.0, 2.0], vec![5.0, 3.0]] {
+            for offset in [5.0, 9.0, 12.0, 14.5, 8.0, -3.0, 40.0, 0.5] {
+                let shifted = dash_from_offset(&dash, offset, true);
+                assert_eq!(shifted.len() % 2, 0, "{dash:?} {offset}: {shifted:?}");
+                for k in 0..400 {
+                    // Points between the ends of pieces.
+                    let x = k as f64 * 0.1 + 0.05;
+                    assert_eq!(
+                        on(&shifted, x),
+                        on(&dash, x + offset),
+                        "{dash:?} {offset} at {x}: {shifted:?}"
+                    );
+                }
+            }
+        }
+        // Starting in a gap with round ends: no dot of a dash of nothing,
+        // the pattern stays.
+        assert_eq!(dash_from_offset(&[8.0, 4.0], 9.0, false), vec![8.0, 4.0]);
+        assert_eq!(dash_from_offset(&[8.0, 4.0], 3.0, false), vec![5.0, 4.0, 3.0, 0.0]);
+    }
 
     /// One outline that loops over itself fills differently under the
     /// two rules (the 9 of a bold face, #3868); a plain one does not.

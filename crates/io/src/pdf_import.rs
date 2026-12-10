@@ -558,6 +558,9 @@ struct GState {
     cap: LineCap,
     join: LineJoin,
     dash: Vec<f64>,
+    /// How far along the dash pattern each subpath starts (the phase
+    /// of `d`), in user space units.
+    dash_phase: f64,
     fill_alpha: f64,
     stroke_alpha: f64,
     clip: Clip,
@@ -592,6 +595,7 @@ impl Default for GState {
             cap: LineCap::Butt,
             join: LineJoin::Miter,
             dash: Vec::new(),
+            dash_phase: 0.0,
             fill_alpha: 1.0,
             stroke_alpha: 1.0,
             clip: None,
@@ -2100,6 +2104,11 @@ impl<'a> Importer<'a> {
                     if gs.dash.iter().all(|v| *v == 0.0) {
                         gs.dash.clear();
                     }
+                    gs.dash_phase = operands
+                        .get(1)
+                        .and_then(Self::num)
+                        .filter(|v| v.is_finite())
+                        .unwrap_or(0.0);
                 }
                 "gs" => {
                     if let Some(name) = operands.first().and_then(|o| o.as_name().ok()) {
@@ -2977,7 +2986,7 @@ impl<'a> Importer<'a> {
                 s.cap = gs.cap;
                 s.join = gs.join;
                 if !gs.dash.is_empty() && s.width > 0.0 {
-                    s.dash = gs.dash.iter().map(|d| d * scale / s.width).collect();
+                    s.dash = outline_dash(gs, scale, s.width);
                 }
                 s
             })
@@ -5903,9 +5912,17 @@ fn text_outline(gs: &GState) -> Option<Stroke> {
     st.cap = gs.cap;
     st.join = gs.join;
     if !gs.dash.is_empty() && st.width > 0.0 {
-        st.dash = gs.dash.iter().map(|d| d * scale / st.width).collect();
+        st.dash = outline_dash(gs, scale, st.width);
     }
     Some(st)
+}
+
+/// The dash pattern of `gs` for an outline `width` wide, in widths, its
+/// phase folded in ([`crate::dash_from_offset`]): dashes started partway
+/// along came in starting at the start of the pattern.
+fn outline_dash(gs: &GState, scale: f64, width: f64) -> Vec<f64> {
+    let dash: Vec<f64> = gs.dash.iter().map(|d| d * scale / width).collect();
+    crate::dash_from_offset(&dash, gs.dash_phase * scale / width, gs.cap == LineCap::Butt)
 }
 
 /// Same baseline and direction, continuing after the previous advance.
@@ -9413,6 +9430,26 @@ mod tests {
         assert_eq!(texts.len(), 1, "{texts:?}");
         assert_eq!(texts[0].0, "Hi you");
         assert!((texts[0].1 - 30.0).abs() < 0.5, "{texts:?}");
+    }
+
+    /// A dash pattern with a phase starts that far along it: the phase
+    /// was dropped, so the dashes started at the start of the pattern.
+    #[test]
+    fn a_dash_phase_goes_into_the_pattern() {
+        let bytes = one_page("3 w [8 4] 5 d 10 50 m 90 50 l S", "<< >>", &[]);
+        let mut ids = IdSource::default();
+        let imp = parse(&bytes, &mut ids).expect("parse");
+        let dash: Vec<f64> = imp.pages[0]
+            .shapes
+            .iter()
+            .find_map(|s| s.stroke.as_ref().map(|st| st.dash.clone()))
+            .expect("a dashed line");
+        // 3 of the first dash left, the gap, the 5 drawn before, in widths.
+        let want = [3.0 / 3.0, 4.0 / 3.0, 5.0 / 3.0, 0.0];
+        assert_eq!(dash.len(), want.len(), "{dash:?}");
+        for (d, w) in dash.iter().zip(want) {
+            assert!((d - w).abs() < 1e-3, "{dash:?}");
+        }
     }
 
     /// A justified line, its word gaps stretched and each word placed by
