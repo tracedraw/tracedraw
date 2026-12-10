@@ -1187,6 +1187,62 @@ mod tests {
         assert!(app.live_frame(id, narrow(0.5)).is_some());
     }
 
+    /// #5828: a frame dragged while its text cannot flow live (too long
+    /// to lay out at each step) shows the frame following alone, not the
+    /// letters squashed or stretched with it, which the release does not
+    /// make.
+    #[test]
+    fn a_frame_dragged_without_live_reflow_shows_the_frame_not_squashed_letters() {
+        let mut app = App::headless();
+        let id = paragraph(&mut app);
+        app.live_reflow.borrow_mut().budget = -1.0;
+        let s = app.doc().find_shape(id).cloned().expect("text");
+        let b = s.text_frame_corners().expect("frame");
+        // The bottom edge dragged up to half the height.
+        let top = b[2].y;
+        let t = Affine::translate((0.0, top))
+            * Affine::scale_non_uniform(1.0, 0.5)
+            * Affine::translate((0.0, -top));
+        assert!(app.live_frame(id, t).is_none());
+        let paths = crate::canvas::transform_outline_paths(&app, &s, t);
+        assert_eq!(paths.len(), 1);
+        let r = tracedraw_core::geometry::Shape::bounding_box(&paths[0]);
+        let want = Rect::from_points(t * b[0], t * b[2]);
+        assert!(
+            (r.x0 - want.x0).abs() < 1e-6
+                && (r.y0 - want.y0).abs() < 1e-6
+                && (r.x1 - want.x1).abs() < 1e-6
+                && (r.y1 - want.y1).abs() < 1e-6,
+            "{r:?} {want:?}"
+        );
+        assert_eq!(paths[0].elements().len(), 5, "the frame's four sides");
+    }
+
+    /// #5828: a short text imported from a file comes in a frame as tall
+    /// as its lines, at the top of the page's text area, not one filling
+    /// the page.
+    #[test]
+    fn a_short_imported_text_comes_in_a_frame_as_tall_as_its_lines() {
+        tracedraw_text::install();
+        let dir = std::env::temp_dir().join(format!("td5828-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("dir");
+        let path = dir.join("short.txt");
+        std::fs::write(&path, "A few words.\nAnd a second line.").expect("file");
+        let mut app = App::headless();
+        app.import_text_file(&path);
+        let id = app.selection[0];
+        let s = app.doc().find_shape(id).cloned().expect("text");
+        let Some(c) = s.text_frame_corners() else {
+            panic!("a paragraph text");
+        };
+        let page = app.page_rect();
+        let height = c[2].y - c[0].y;
+        assert!(height > 5.0 && height < 30.0, "{height} mm tall");
+        assert!((c[2].y - (page.y1 - 20.0)).abs() < 1e-6, "top at the margin");
+        assert!((c[1].x - c[0].x - (page.width() - 40.0)).abs() < 1e-6);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     /// A frame of a linked chain flowed live takes the text of the frames
     /// after it that fits, as the release flows it, and does not show
     /// red for the rest, which flows on.

@@ -3023,6 +3023,20 @@ pub fn transform_outline_paths(app: &App, s: &tracedraw_core::Shape, t: Affine) 
     let mut paths = Vec::new();
     match app.live_frame(s.id, t) {
         Some(live) => paths.push(live.outline.clone()),
+        // A paragraph text too long to flow anew at each step: the frame
+        // follows alone and the text flows on release. Its letters
+        // scaled with the frame showed the text squashed or stretched,
+        // as the release does not make it (#5828).
+        None if app.resizes_text_frame(s.id, t) => match moved.text_frame_corners() {
+            Some(c) => paths.push(BezPath::from_vec(vec![
+                tracedraw_core::geometry::PathEl::MoveTo(c[0]),
+                tracedraw_core::geometry::PathEl::LineTo(c[1]),
+                tracedraw_core::geometry::PathEl::LineTo(c[2]),
+                tracedraw_core::geometry::PathEl::LineTo(c[3]),
+                tracedraw_core::geometry::PathEl::ClosePath,
+            ])),
+            None => paths.push(s.page_path_after(t)),
+        },
         None if holds_outline_warp(&moved) => warped_outlines(&moved, &mut paths),
         None => paths.push(s.page_path_after(t)),
     }

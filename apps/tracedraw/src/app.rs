@@ -13524,8 +13524,9 @@ impl App {
     }
 
     /// Import a text document (TXT, RTF, DOCX) as a paragraph text frame
-    /// filling the page inside 20 mm margins, or the document's own
-    /// margins when it gives them (DOCX). A text longer than the page
+    /// as wide as the page inside 20 mm margins, or the document's own
+    /// margins when it gives them (DOCX), and as tall as its lines (#5828).
+    /// A text longer than the page
     /// goes on over new pages after the current one, of its size, in
     /// frames linked one to the next; a page break of the file starts a
     /// new page (#4780). One undo step.
@@ -13567,6 +13568,29 @@ impl App {
                 };
                 for f in &mut frames {
                     f.name = name.clone();
+                }
+                // A text that fits on the page comes in a frame as tall as
+                // its lines, its top edge where the page's text starts,
+                // not a frame filling the page below it (#5828).
+                if let [only] = frames.as_mut_slice() {
+                    if let ShapeKind::Text {
+                        spans,
+                        origin,
+                        frame: Some(frame),
+                        align,
+                        para,
+                        ..
+                    } = &mut only.kind
+                    {
+                        if let Some((o, f)) =
+                            crate::text_frames::grown_frame(spans, *origin, *frame, *align, para)
+                        {
+                            if f.height < frame.height {
+                                *origin = o;
+                                *frame = f;
+                            }
+                        }
+                    }
                 }
                 let first = frames.remove(0);
                 let first_id = first.id;
