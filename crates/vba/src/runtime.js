@@ -228,15 +228,29 @@ V.wb = function (x, v) { if (x instanceof Ref) x.s(v); };
 
 // ----- Arrays ---------------------------------------------------------------
 
+// How an array's elements take a number, for V.six1 (#5818): 1 any
+// number as it is (Double, Single), 2 a whole number in Long range as it
+// is, 0 through its conversion.
+function numKind(co) {
+  if (co === V.cdbl || co === V.csng) return 1;
+  if (co === V.clng) return 2;
+  return 0;
+}
+
 class VArray {
   constructor(dims, def, co, fixed) {
     this.def = def || (() => undefined);
     this.co = co || null;
+    this.nk = numKind(this.co);
     this.fixed = !!fixed;
     this.setDims(dims);
   }
   setDims(dims) {
     this.dims = dims;
+    // The lower bound of a one-dimensional array, read by the element
+    // access the compiled code does itself (NaN otherwise, which sends it
+    // the general way) (#5818).
+    this.lo = dims && dims.length === 1 ? dims[0][0] : NaN;
     if (!dims) { this.data = null; return; }
     let n = 1;
     for (const d of dims) {
@@ -269,6 +283,7 @@ class VArray {
   clone() {
     const c = new VArray(null, this.def, this.co, this.fixed);
     c.dims = this.dims ? this.dims.map((d) => d.slice()) : null;
+    c.lo = this.lo;
     c.data = this.data ? this.data.map((x) => V.letv(x)) : null;
     return c;
   }
@@ -313,7 +328,7 @@ V.redim = function (arr, dims, preserve, def, co) {
       return arr;
     }
     if (def) arr.def = def;
-    if (co !== undefined && co !== null) arr.co = co;
+    if (co !== undefined && co !== null) { arr.co = co; arr.nk = numKind(co); }
     arr.setDims(dims);
     return arr;
   }
@@ -733,8 +748,17 @@ V.ix1 = function (o, i) {
 };
 // The same, as a number (an element of an array of a numeric type).
 V.ixn = function (o, i) {
-  const x = V.ix1(o, i);
-  return typeof x === "number" ? x : V.num(x);
+  if (o instanceof VArray && typeof i === "number") {
+    const d = o.dims;
+    if (d !== null && d.length === 1) {
+      const k = i - d[0][0];
+      if (k >= 0 && k < o.data.length && (k | 0) === k) {
+        const x = o.data[k];
+        if (typeof x === "number") return x;
+      }
+    }
+  }
+  return V.num(V.index(o, [i]));
 };
 // `o(i) = v` with one index.
 V.six1 = function (o, i, v) {
@@ -743,7 +767,9 @@ V.six1 = function (o, i, v) {
     if (d !== null && d.length === 1) {
       const k = i - d[0][0];
       if (k >= 0 && k < o.data.length && (k | 0) === k) {
-        o.data[k] = o.co ? o.co(v) : V.letv(v);
+        const nk = o.nk;
+        if (nk !== 0 && typeof v === "number" && (nk === 1 || (v | 0) === v)) o.data[k] = v;
+        else o.data[k] = o.co ? o.co(v) : V.letv(v);
         return;
       }
     }

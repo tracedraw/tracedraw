@@ -1173,16 +1173,30 @@ Sub Main()
     k = 30000 + 30000
     Debug.Print Err.Number: Err.Clear
     s = gD(w * h)
-    Debug.Print Err.Number
+    Debug.Print Err.Number: Err.Clear
+    gD(-1) = 1
+    Debug.Print Err.Number: Err.Clear
+    Erase a
+    s = a(0)
+    Debug.Print Err.Number: Err.Clear
+    Dim m(2, 2) As Long
+    m(1, 2) = 7.5
+    Debug.Print m(1, 2) + 1
 End Sub
 "##;
     let program = compile(&[Module::new("Module1", ModuleKind::Standard, src)]).unwrap();
     assert!(
-        program.js.contains("__v.ixn($l_a,$l_q)*2"),
+        program.js.contains("__v.ixn($l_a,__ia))*2"),
         "{}",
         program.js
     );
-    assert!(!program.js.contains("__v.index("), "{}", program.js);
+    // Two indexes go the general way.
+    assert_eq!(
+        program.js.matches("__v.index(").count(),
+        1,
+        "{}",
+        program.js
+    );
     let out = run(src);
     // Each column i: 20 cells of 2 * i + 0.5.
     let want: f64 = (0..30).map(|i| 20.0 * (2.0 * i as f64 + 0.5)).sum();
@@ -1193,4 +1207,7 @@ End Sub
     assert_eq!(out[4], "small");
     assert_eq!(out[5], "6");
     assert_eq!(out[6], "9");
+    assert_eq!(out[7], "9");
+    assert_eq!(out[8], "9");
+    assert_eq!(out[9], "9");
 }

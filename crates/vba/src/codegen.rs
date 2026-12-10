@@ -845,7 +845,8 @@ impl<'a> Gen<'a> {
         cx.proc_lname = Some(low(&p.name));
         cx.ret_ty = p.ret.clone();
         let args: Vec<String> = (0..p.params.len()).map(|i| format!("a{i}")).collect();
-        let mut pre = String::new();
+        // Scratch for the array element access compiled in place (#5818).
+        let mut pre = String::from("let __ia,__ka,__xa;\n");
         for (i, prm) in p.params.iter().enumerate() {
             let js = format!("$l_{}", low(&prm.name));
             cx.locals.insert(
@@ -1246,6 +1247,24 @@ impl<'a> Gen<'a> {
                 String::new()
             }
             StmtKind::Assign { target, value, set } => {
+                // A plain number stored in a variable of a numeric type:
+                // a Double or Single takes it as it is, a whole type when
+                // it is already whole and in range (#5818).
+                if let (false, Some(v), Expr::Ident(n)) = (*set, self.num_expr(cx, value)?, target)
+                {
+                    if let Some((js, ty, None)) = self.var_info(cx, n) {
+                        match ty.as_ref().map(|t| t.key()).as_deref() {
+                            Some("double" | "single") => return Ok(format!("{js}={v};")),
+                            Some("long") => {
+                                return Ok(format!(
+                                    "{js}=(__xa={v},(__xa|0)===__xa?__xa:__v.clng(__xa));"
+                                ))
+                            }
+                            _ => {}
+                        }
+                    }
+                    return self.assign(cx, target, v, false);
+                }
                 let v = self.expr(cx, value)?;
                 self.assign(cx, target, v, *set)?
             }
@@ -1660,7 +1679,16 @@ impl<'a> Gen<'a> {
                     Some(i) => i,
                     None => self.expr(cx, i)?,
                 };
-                Some(format!("__v.ixn({js},{i})"))
+                if cx.proc_lname.is_none() {
+                    return Ok(Some(format!("__v.ixn({js},{i})")));
+                }
+                // In place: the element of a one-dimensional array read
+                // at once, anything else (another shape, an index out of
+                // range or not whole, an element not yet a number) the
+                // runtime's way, which raises what VBA raises.
+                Some(format!(
+                    "(__ia={i},(__ka=__ia-{js}.lo)>=0&&__ka<{js}.data.length&&(__ka|0)===__ka&&typeof(__xa={js}.data[__ka])===\"number\"?__xa:__v.ixn({js},__ia))"
+                ))
             }
             _ => None,
         })
@@ -1752,6 +1780,17 @@ impl<'a> Gen<'a> {
                         }
                         _ => {
                             let c = self.expr(cx, callee)?;
+                            let declared_array = self
+                                .var_info(cx, n)
+                                .is_some_and(|(_, ty, elem)| ty.is_none() && elem.is_some());
+                            if one_plain_arg(args) && declared_array && cx.proc_lname.is_some() {
+                                // An element of an array declared with a
+                                // type, written in place when it is a
+                                // number the type takes as it is (#5818).
+                                return Ok(format!(
+                                    "{{const __wa={a},__ya={value};const __na=__wa-{c}.lo;if(__na>=0&&__na<{c}.data.length&&(__na|0)===__na&&{c}.nk!==0&&typeof __ya===\"number\"&&({c}.nk===1||(__ya|0)===__ya)){c}.data[__na]=__ya;else __v.six1({c},__wa,__ya);}}"
+                                ));
+                            }
                             if one_plain_arg(args) {
                                 return Ok(format!("__v.six1({c},{a},{value});"));
                             }
@@ -2035,7 +2074,11 @@ impl<'a> Gen<'a> {
                 let b = self.expr(cx, base)?;
                 format!("__v.index({b},[{}])", js_string(name))
             }
-            Expr::Call(callee, args) => self.call(cx, callee, args)?,
+            Expr::Call(callee, args) => match self.num_expr(cx, e)? {
+                // An element of an array of a numeric type (#5818).
+                Some(js) => js,
+                None => self.call(cx, callee, args)?,
+            },
             Expr::New(t) => self.new_expr(t),
             Expr::Unary(UnOp::Neg, e) => format!("__v.neg({})", self.expr(cx, e)?),
             Expr::Unary(UnOp::Not, e) => format!("__v.not({})", self.expr(cx, e)?),
