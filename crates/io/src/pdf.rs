@@ -1134,6 +1134,23 @@ impl PageWriter<'_> {
                         fade = Some((crate::svg::average_luminance(mask) as f64, *target));
                         mask_fill = Some(mask.clone());
                         blend = pdf_blend_mode(*merge);
+                        // Invert lays the object's opposite colours over
+                        // what lies beneath (#5778): its colours go out
+                        // turned round and drawn normally. A picture has
+                        // pixels no colour reaches, so an object holding
+                        // one keeps the nearest blend.
+                        if *merge == tracedraw_core::live::MergeMode::Invert
+                            && !holds_picture(&main)
+                        {
+                            tracedraw_core::color_convert::map_shape_colors(
+                                &mut main,
+                                &|c: Color| {
+                                    let [r, g, b] = c.to_rgb8();
+                                    Color::rgb8(255 - r, 255 - g, 255 - b)
+                                },
+                            );
+                            blend = "Normal";
+                        }
                     }
                     tracedraw_core::live::Effect::Lens(
                         tracedraw_core::live::Lens::Transparency { rate, color },
@@ -2835,6 +2852,18 @@ const MASK_DPI: f64 = 300.0;
 
 /// The resolution drop shadows are drawn at in PDF output.
 const SHADOW_DPI: f64 = 300.0;
+
+/// Whether `s` is or holds a picture (at any depth).
+fn holds_picture(s: &Shape) -> bool {
+    match &s.kind {
+        ShapeKind::Bitmap { .. } => true,
+        ShapeKind::Group { children } => children.iter().any(holds_picture),
+        ShapeKind::ClipFrame { frame, contents } => {
+            holds_picture(frame) || contents.iter().any(holds_picture)
+        }
+        _ => false,
+    }
+}
 
 /// The PDF blend mode closest to a merge mode (the drawing window's blend
 /// for it, see `tracedraw_render::merge_blend`), of a shadow or a
@@ -5034,6 +5063,13 @@ mod pdfx_tests {
             let fill = content.find("0 0 1 rg").expect("the blue fill");
             assert!(gs < fill, "{merge:?}: the state before the object");
         }
+        // #5778: Invert goes out as the opposite colour drawn normally
+        // (the blue rectangle yellow), as the drawing window lays it over.
+        let bytes = document_to_pdf(&doc_with(MergeMode::Invert));
+        assert!(!String::from_utf8_lossy(&bytes).contains("/BM"));
+        let content = page_content(&bytes);
+        assert!(content.contains("1 1 0 rg"), "{content}");
+        assert!(!content.contains("0 0 1 rg"), "{content}");
         // #1238: Add goes out as Screen, the nearest blend.
         let bytes = document_to_pdf(&doc_with(MergeMode::Add));
         assert!(String::from_utf8_lossy(&bytes).contains("/BM /Screen"));
