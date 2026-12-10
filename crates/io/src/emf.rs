@@ -2815,6 +2815,9 @@ fn drawn_family(family: &str) -> String {
 /// clip frames as clip paths. Live effects are expanded first.
 pub fn page_to_emf(doc: &tracedraw_core::Document, page_index: usize) -> Vec<u8> {
     let doc = &*crate::for_export(doc, Some(page_index));
+    // The format holds no transparency: see-through objects as they
+    // show on white (they went out solid).
+    let doc = &*crate::on_white::opaque_on_white(doc);
     let Some(page) = doc.pages.get(page_index) else {
         return Vec::new();
     };
@@ -3981,6 +3984,9 @@ pub fn page_to_wmf_with(
     opts: &WmfOptions,
 ) -> Vec<u8> {
     let doc = &*crate::for_export(doc, Some(page_index));
+    // The format holds no transparency: see-through objects as they
+    // show on white (they went out solid).
+    let doc = &*crate::on_white::opaque_on_white(doc);
     let Some(page) = doc.pages.get(page_index) else {
         return Vec::new();
     };

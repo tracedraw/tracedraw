@@ -10,6 +10,7 @@ pub mod eps;
 pub mod eps_import;
 pub mod ggr;
 pub mod html;
+mod on_white;
 pub mod pdf;
 pub mod pdf_crypt;
 pub(crate) mod pdf_glyphs;
