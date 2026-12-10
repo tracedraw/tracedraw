@@ -483,6 +483,18 @@ impl App {
     }
 
     fn snap_axis(&self, v: f64, candidates: &[f64], horizontal: bool) -> Option<f64> {
+        self.snap_axis_to(v, candidates, horizontal, true)
+    }
+
+    /// [`Self::snap_axis`], with whole pixels as the last stop only when
+    /// `pixels` (and Pixels is ticked).
+    fn snap_axis_to(
+        &self,
+        v: f64,
+        candidates: &[f64],
+        horizontal: bool,
+        pixels: bool,
+    ) -> Option<f64> {
         let tol = self.snap_tolerance();
         let mut best: Option<(f64, f64)> = None;
         for c in candidates {
@@ -499,7 +511,7 @@ impl App {
                 return Some(g);
             }
         }
-        if best.is_none() && self.snap.pixels {
+        if best.is_none() && pixels && self.snap.pixels {
             // Whole pixels of the document resolution from the page corner.
             let step = 25.4 / self.document_dpi().max(1.0);
             let g = (v / step).round() * step;
@@ -1204,20 +1216,36 @@ impl App {
             return q;
         }
         let (xs, ys) = self.snap_candidates(exclude, true, false);
+        // Whole pixels last: the lattice is always within the radius, so
+        // ahead of the objects' edges it left them out of reach (#5653).
         let axis = Point::new(
-            self.snap_axis(p.x, &xs, true).unwrap_or(p.x),
-            self.snap_axis(p.y, &ys, false).unwrap_or(p.y),
+            self.snap_axis_to(p.x, &xs, true, false).unwrap_or(p.x),
+            self.snap_axis_to(p.y, &ys, false, false).unwrap_or(p.y),
         );
         if axis != p {
             self.mark_axis_snap(p, axis);
             return axis;
         }
+        let edge_or_pixel = || {
+            let q = edge();
+            if q != p || !self.snap.pixels {
+                return q;
+            }
+            let px = Point::new(
+                self.snap_axis(p.x, &[], true).unwrap_or(p.x),
+                self.snap_axis(p.y, &[], false).unwrap_or(p.y),
+            );
+            if px != p {
+                self.mark_axis_snap(p, px);
+            }
+            px
+        };
         // An angled grid (#4395): its crossings first, then its lines.
         if let Some(q) = self.angled_grid_snap(p) {
             return q;
         }
         if !self.snap.guides {
-            return edge();
+            return edge_or_pixel();
         }
         // Angled guides: project onto the nearest one within tolerance.
         let tol = self.snap_tolerance();
@@ -1242,7 +1270,7 @@ impl App {
                 return q;
             }
         }
-        edge()
+        edge_or_pixel()
     }
 
     /// `p` snapped to an angled document grid (#4395): onto the crossing
@@ -1971,24 +1999,28 @@ impl App {
             return (d + off, true);
         }
         let (xs, ys) = self.snap_candidates_near(&self.selection, true, true, Some(moved));
-        let mut best_dx: Option<f64> = None;
-        for edge in [moved.x0, moved.x1, moved.center().x] {
-            if let Some(t) = self.snap_axis(edge, &xs, true) {
-                let dx = t - edge;
-                if best_dx.map(|b| dx.abs() < b.abs()).unwrap_or(true) {
-                    best_dx = Some(dx);
+        // Whole pixels only where no edge, centre, guideline or grid line
+        // is caught on the axis: the nearer pixel of another side of the
+        // box took the move off the objects it was lined up with (#5653).
+        let catch = |sides: [f64; 3], candidates: &[f64], horizontal: bool| {
+            for pixels in [false, true] {
+                let mut best: Option<f64> = None;
+                for side in sides {
+                    if let Some(t) = self.snap_axis_to(side, candidates, horizontal, pixels) {
+                        let off = t - side;
+                        if best.map(|b| off.abs() < b.abs()).unwrap_or(true) {
+                            best = Some(off);
+                        }
+                    }
+                }
+                if best.is_some() || !self.snap.pixels {
+                    return best;
                 }
             }
-        }
-        let mut best_dy: Option<f64> = None;
-        for edge in [moved.y0, moved.y1, moved.center().y] {
-            if let Some(t) = self.snap_axis(edge, &ys, false) {
-                let dy = t - edge;
-                if best_dy.map(|b| dy.abs() < b.abs()).unwrap_or(true) {
-                    best_dy = Some(dy);
-                }
-            }
-        }
+            None
+        };
+        let best_dx = catch([moved.x0, moved.x1, moved.center().x], &xs, true);
+        let best_dy = catch([moved.y0, moved.y1, moved.center().y], &ys, false);
         // A slanted guideline the selection's outline comes near: the
         // move takes it onto the guideline, across it, when that is a
         // nearer catch than the straight lines' (#4383).
@@ -3792,5 +3824,55 @@ mod tests {
         })
         .expect("text");
         assert!((app.snap_guide_near(301.2, false, 330.0) - 300.0).abs() < 1e-6);
+    }
+
+    /// #5653: with Pixels ticked beside Objects (all modes), a drawing
+    /// tool still finds the crossing of two turned lines, the centre of
+    /// a picture and the edge of an object: the pixel lattice, always
+    /// within the radius, took the pointer before the edges.
+    #[test]
+    fn pixel_snapping_leaves_object_points_and_edges_in_reach() {
+        use kurbo::BezPath;
+        let mut app = app();
+        app.snap.pixels = true;
+        app.snap.guides = true;
+        app.snap.page = true;
+        app.settings.snap.threshold_px = 3.0;
+        let line = |app: &mut App, a: Point, b: Point| {
+            let mut path = BezPath::new();
+            path.move_to(a);
+            path.line_to(b);
+            app.new_shape(ShapeKind::Path { path, closed: false })
+                .expect("a line")
+        };
+        line(&mut app, Point::new(40.0, 40.0), Point::new(80.0, 80.0));
+        line(&mut app, Point::new(40.0, 80.0), Point::new(80.0, 40.0));
+        let q = app.snap_point(Point::new(61.3, 59.2));
+        assert_eq!(q, Point::new(60.0, 60.0), "crossing");
+        assert_eq!(
+            app.snap_mark.get().map(|m| m.mode),
+            Some(SnapMode::Intersection)
+        );
+        let png = crate::bitmap_fx::encode(&image::RgbaImage::new(8, 8)).expect("png");
+        app.new_shape(ShapeKind::Bitmap {
+            rect: Rect::new(120.0, 20.0, 180.0, 80.0),
+            width_px: 8,
+            height_px: 8,
+            png: png.into(),
+            fx: None,
+        })
+        .expect("picture");
+        let q = app.snap_point(Point::new(151.2, 48.9));
+        assert_eq!(q, Point::new(150.0, 50.0), "picture centre");
+        rect(&mut app, 100.0, 100.0, 160.0, 140.0);
+        app.snap_mark.set(None);
+        let q = app.snap_point(Point::new(161.1, 110.37));
+        assert_eq!(app.snap_mark.get().map(|m| m.mode), Some(SnapMode::Edge));
+        assert!((q.x - 160.0).abs() < 1e-9, "on the edge: {q:?}");
+        // A box moved beside the rectangle lines its left side up with
+        // the rectangle's right one, not its right side with a pixel.
+        let b = Rect::new(170.0, 121.0, 190.3, 131.0);
+        let d = app.snap_move(b, Vec2::new(-8.8, 0.0));
+        assert!((b.x0 + d.x - 160.0).abs() < 1e-9, "lined up: {d:?}");
     }
 }

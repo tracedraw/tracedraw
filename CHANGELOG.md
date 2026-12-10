@@ -6,6 +6,7 @@ full, row-by-row status.
 
 ## Unreleased
 
+- Snapping: with Pixels ticked in Snap To, drawing tools and moved objects snap to the edges of objects again, with their mark; whole pixels now come last, where they took the pointer first and left the edges out of reach (#5653).
 - PDF export: an object merged as Invert goes out in its opposite colours drawn over what lies beneath, as the drawing window shows it, where it went out as an exclusion (#5778).
 - SVG export: an object merged as Invert goes out with its colours turned round by a filter and laid over as they are, as the drawing window shows it, where it went out as an exclusion (#5778).
 - .cdr version 13 to 15: a transparency's merge mode is read in every code the format has, so an object merged as Invert, Add, Subtract and the rest opens so, where all but a multiply opened as Normal; and Invert lays the object's opposite colour over what lies beneath, so a black object under a see-through bitmap pattern (an inner glow) lights it white, where it showed black, and set by hand left it as it was (#5778).
