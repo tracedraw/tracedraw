@@ -7072,7 +7072,10 @@ impl App {
                 (Key::E, Align::CenterH),
                 (Key::P, Align::CenterPage),
             ] {
-                if pressed(k, Modifiers::NONE) && self.center_selected_guides(a) {
+                // The key is used even when no guideline moved, so it
+                // never falls through to a tool shortcut.
+                if pressed(k, Modifiers::NONE) {
+                    self.center_selected_guides(a);
                     return;
                 }
             }
@@ -7100,17 +7103,6 @@ impl App {
             for (k, d) in App::DISTRIBUTE_KEYS {
                 if pressed(k, Modifiers::SHIFT) {
                     self.distribute(d);
-                    return;
-                }
-            }
-        }
-        // Guidelines selected and no objects: P puts them through the
-        // page centre, E centres the vertical ones across and C the
-        // horizontal ones up and down, as the keys align objects (#5594).
-        if self.selection.is_empty() && !self.selected_guides.is_empty() && self.curve.is_none() {
-            for (k, c) in [(Key::P, 'P'), (Key::E, 'E'), (Key::C, 'C')] {
-                if pressed(k, Modifiers::NONE) {
-                    self.centre_selected_guides(c);
                     return;
                 }
             }

@@ -845,6 +845,9 @@ impl App {
             };
         }
         if guides == before {
+            if self.selected_guides.iter().any(|&i| before.get(i).is_some_and(|g| g.locked)) {
+                self.status = crate::i18n::tr("status.guideline_locked");
+            }
             return false;
         }
         self.set_guides(guides, "Centre Guidelines");

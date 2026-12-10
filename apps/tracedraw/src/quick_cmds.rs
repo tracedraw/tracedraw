@@ -1,12 +1,10 @@
 //! Small selection commands asked for in 0.60: Add to Group and Extract
 //! from Group (#5718), Extract Selected from a clip frame (#5617), Highlight and Remove Highlight on characters
-//! (#5619), guidelines to the page centre (#5594) and Ctrl+A by kind
+//! (#5619) and Ctrl+A by kind
 //! (#5441). Each is one step on the Undo list.
 
 use crate::app::App;
-use tracedraw_core::{
-    document::GuideLine, Color, Command, Fill, Shape, ShapeId, ShapeKind,
-};
+use tracedraw_core::{Color, Command, Fill, Shape, ShapeId, ShapeKind};
 
 /// The group the selected objects go into with Add to Group: the last
 /// group picked, so a click on the group after the objects says which.
@@ -16,19 +14,6 @@ pub(crate) fn target_group(selected: &[Shape], order: &[ShapeId]) -> Option<Shap
             .iter()
             .any(|s| s.id == *id && matches!(s.kind, ShapeKind::Group { .. }))
     })
-}
-
-/// Where a guideline goes with the centre keys: `both` (P) puts it
-/// through the page's centre, else only vertical guidelines move across
-/// (E) or only horizontal ones up or down (C).
-pub(crate) fn centred_line(line: GuideLine, w: f64, h: f64, key: char) -> GuideLine {
-    let (cx, cy) = (w / 2.0, h / 2.0);
-    match (line, key) {
-        (GuideLine::Vertical { .. }, 'P' | 'E') => GuideLine::Vertical { x: cx },
-        (GuideLine::Horizontal { .. }, 'P' | 'C') => GuideLine::Horizontal { y: cy },
-        (GuideLine::Angled { angle, .. }, 'P') => GuideLine::Angled { x: cx, y: cy, angle },
-        (l, _) => l,
-    }
 }
 
 impl App {
@@ -168,20 +153,6 @@ impl App {
                 .any(|s| matches!(s.kind, ShapeKind::Text { .. }))
     }
 
-    /// The selected guidelines to the page centre (#5594): `key` P
-    /// through the centre, E vertical ones across, C horizontal ones up
-    /// or down. Locked ones stay. False when none moved.
-    pub fn centre_selected_guides(&mut self, key: char) -> bool {
-        if self.selected_guides.is_empty() {
-            return false;
-        }
-        let size = self.page_size();
-        let (w, h) = (size.width, size.height);
-        self.edit_selected_guides("Center Guidelines", move |g| {
-            g.line = centred_line(g.line, w, h, key);
-        })
-    }
-
     /// Ctrl+A with Options > Edit > "Ctrl+A selects the same kind first"
     /// (#5441): with objects selected, the first press takes every object
     /// of the page of the same kinds; when that is what is selected
@@ -264,22 +235,6 @@ mod tests {
 
     fn span(t: &str, font: &str) -> TextSpan {
         TextSpan::new(t, font, 12.0)
-    }
-
-    #[test]
-    fn centre_keys_move_guidelines_to_the_page_centre() {
-        let v = GuideLine::Vertical { x: 3.0 };
-        let h = GuideLine::Horizontal { y: 7.0 };
-        assert_eq!(centred_line(v, 210.0, 297.0, 'P'), GuideLine::Vertical { x: 105.0 });
-        assert_eq!(centred_line(h, 210.0, 297.0, 'P'), GuideLine::Horizontal { y: 148.5 });
-        assert_eq!(centred_line(v, 210.0, 297.0, 'E'), GuideLine::Vertical { x: 105.0 });
-        assert_eq!(centred_line(h, 210.0, 297.0, 'E'), h);
-        assert_eq!(centred_line(h, 210.0, 297.0, 'C'), GuideLine::Horizontal { y: 148.5 });
-        let a = GuideLine::Angled { x: 1.0, y: 1.0, angle: 30.0 };
-        assert_eq!(
-            centred_line(a, 100.0, 50.0, 'P'),
-            GuideLine::Angled { x: 50.0, y: 25.0, angle: 30.0 }
-        );
     }
 
     fn rect_at(app: &mut App, x: f64) -> ShapeId {

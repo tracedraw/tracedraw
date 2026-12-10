@@ -315,7 +315,7 @@ fn guide_menu(app: &mut App, ui: &mut Ui, close: &mut bool) {
         "guides.center_page" => {
             sep(ui);
             if ci(ui, close, "guides.center_page", "P", !locked && !selected.is_empty()) {
-                app.centre_selected_guides('P');
+                app.center_selected_guides(crate::ops::Align::CenterPage);
             }
         }
         guide_lock_key => {
