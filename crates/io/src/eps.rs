@@ -158,6 +158,7 @@ pub fn page_to_eps(doc: &Document, page_index: usize) -> String {
     // screen shows them, pictures in clip frames without the pixels their
     // frames hide.
     let doc = &*crate::for_export(doc, Some(page_index));
+    let doc = &*crate::on_white::effects_as_pictures(doc);
     let Some(page) = doc.pages.get(page_index) else {
         return String::new();
     };
@@ -193,6 +194,7 @@ pub fn document_to_ps(doc: &Document) -> String {
     // screen shows them, pictures in clip frames without the pixels their
     // frames hide.
     let doc = &*crate::for_export(doc, None);
+    let doc = &*crate::on_white::effects_as_pictures(doc);
     let pt = |mm: f64| mm * MM_PT;
     let (mw, mh) = doc.pages.iter().fold((0.0f64, 0.0f64), |(w, h), p| {
         (w.max(pt(p.size.width)), h.max(pt(p.size.height)))

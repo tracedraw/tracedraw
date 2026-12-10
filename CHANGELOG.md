@@ -13,6 +13,7 @@ full, row-by-row status.
 - Interface languages: the image editor's texts that still showed in English are translated in every language.
 - Interface languages: the texts that still showed in English in palettes, panels, dialogs, menus, AI image commands, serial numbers and cutting output are translated in every language.
 - SVG and PDF export: shadows, glows and a blur set on an object go out with it, where they were left out and the object went out sharp and plain. In SVG they are a filter on the object (an inner shadow or glow cut to its shape); in a PDF an outer shadow or glow is a picture beneath the object, as a drop shadow is, and a blurred object a picture of it. Halftone and grain make the object a picture of it in both.
+- EMF, WMF and EPS export: drop shadows, shadows, glows, a blur, a soft edge, halftone and grain go out with their object, where they were left out and the object went out sharp and plain. A drop shadow is a picture beneath the object, which keeps its own form; the other effects make the object a picture of it with them. In EPS, whose pictures are clear or not, a soft edge comes out hard.
 - SVG and PDF export: an object with a soft edge goes out fading towards its edge, where it went out with a hard edge; in SVG as a filter, in a PDF as a picture of it.
 - Interface languages: the Shape generator panel's texts that still showed in English are translated in every language (#5759).
 - Quick Export panel: its title, labels, tips and messages are translated into every interface language, where they showed in English (#5760).
