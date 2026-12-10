@@ -3020,6 +3020,16 @@ impl<'a> Importer<'a> {
                     self.warn("form XObjects nested too deeply; skipped");
                     return;
                 }
+                let group = self
+                    .get(&stream.dict, b"Group")
+                    .and_then(|o| self.dict_of(o))
+                    .and_then(|g| self.get(g, b"S"))
+                    .and_then(|o| o.as_name().ok())
+                    .is_some_and(|n| n == b"Transparency");
+                if group && gs.fill_alpha < 1.0 {
+                    self.draw_see_through_group(&stream, gs, depth);
+                    return;
+                }
                 let mut inner = gs.clone();
                 self.draw_form(&stream, &mut inner, depth + 1);
             }
@@ -3029,6 +3039,42 @@ impl<'a> Importer<'a> {
                 String::from_utf8_lossy(other)
             )),
         }
+    }
+
+    /// A transparency group form painted with a fill alpha below 1: the
+    /// alpha goes on the group as a whole (11.6.6), its content drawn
+    /// with the alpha, the soft mask and the clip set back, as one group
+    /// drawn as one. The content's own alpha settings replaced the
+    /// group's, so a group a browser printed at half opacity came in
+    /// solid; on each member, overlapping members would show through
+    /// each other.
+    fn draw_see_through_group(&mut self, stream: &Stream, gs: &GState, depth: usize) {
+        let saved_open = self.open.take();
+        let saved = std::mem::take(&mut self.shapes);
+        let mut inner = gs.clone();
+        inner.fill_alpha = 1.0;
+        inner.stroke_alpha = 1.0;
+        inner.soft_mask = None;
+        inner.clip = None;
+        self.draw_form(stream, &mut inner, depth + 1);
+        self.close_frame();
+        let mut shapes = std::mem::replace(&mut self.shapes, saved);
+        self.open = saved_open;
+        let mut group = match shapes.len() {
+            0 => return,
+            1 => shapes.pop().expect("one shape"),
+            _ => {
+                let mut g = self.new_shape(ShapeKind::Group { children: shapes });
+                g.group_look = Some(tracedraw_core::document::GroupLook {
+                    as_one: true,
+                    knockout: false,
+                });
+                g
+            }
+        };
+        group.opacity *= gs.fill_alpha;
+        masked(&mut group, &gs.soft_mask);
+        self.push(group, &gs.clip);
     }
 
     fn draw_form(&mut self, stream: &Stream, gs: &mut GState, depth: usize) {
@@ -3734,6 +3780,11 @@ impl<'a> Importer<'a> {
             .as_ref()
             .map(|o| self.color_space_object(o, 0))
             .unwrap_or(ColorSpace::Rgb);
+        if stype == 1 {
+            if let Some(f) = self.function_shading(sh, m, &cs) {
+                return Some(f);
+            }
+        }
         let func = sh.get(b"Function").ok().cloned();
         let stops = match &func {
             Some(f) => self.sample_function(f, &cs),
@@ -3789,6 +3840,116 @@ impl<'a> Importer<'a> {
             kind,
             stops,
             angle,
+            offset: Point::ZERO,
+            edge_pad: 0.0,
+            ..Default::default()
+        })
+    }
+
+    /// A function-based shading (type 1) whose PostScript calculator
+    /// function varies along the first coordinate only, or with the
+    /// distance from the origin only: a linear or a radial fountain over
+    /// the shading's domain, its colours sampled from the function. This
+    /// is how a browser prints a gradient that repeats or reflects
+    /// (CSS repeating gradients, SVG spread methods); its two inputs were
+    /// read as one, and the gradient came in black to white.
+    fn function_shading(&mut self, sh: &Dictionary, m: Affine, cs: &ColorSpace) -> Option<Fountain> {
+        let func = sh.get(b"Function").ok().cloned()?;
+        let obj = self.deref(&func).clone();
+        let Object::Stream(stream) = &obj else {
+            return None;
+        };
+        let fd = stream.dict.clone();
+        if self.get(&fd, b"FunctionType").and_then(Self::num)? as i64 != 4 {
+            return None;
+        }
+        let data = stream
+            .decompressed_content()
+            .unwrap_or_else(|_| stream.content.clone());
+        let range = self
+            .get(&fd, b"Range")
+            .map(|o| self.nums(o))
+            .unwrap_or_default();
+        let domain = self
+            .get(sh, b"Domain")
+            .map(|o| self.nums(o))
+            .unwrap_or_else(|| vec![0.0, 1.0, 0.0, 1.0]);
+        let [x0, x1, y0, y1] = domain.get(..4)? else {
+            return None;
+        };
+        let (x0, x1, y0, y1) = (*x0, *x1, *y0, *y1);
+        if !(x1 > x0 && y1 > y0) {
+            return None;
+        }
+        let m = m * self
+            .get(sh, b"Matrix")
+            .and_then(|o| self.matrix_of(o))
+            .unwrap_or(Affine::IDENTITY);
+        let colour = |x: f64, y: f64| {
+            crate::pdf_calc::eval(&data, &[x, y], &range)
+                .and_then(|c| color_from_components(&c, cs))
+        };
+        let near = |a: Color, b: Color| {
+            let (a, b) = (a.to_rgb8(), b.to_rgb8());
+            a.iter().zip(b).all(|(p, q)| (i32::from(*p) - i32::from(q)).abs() <= 3)
+        };
+        // Which way the colours run: across the first coordinate alone,
+        // or out from the origin alone.
+        let (mut along_x, mut radial) = (true, true);
+        let n = 12;
+        for i in 0..=n {
+            for j in 0..=n {
+                let x = x0 + (x1 - x0) * f64::from(i) / f64::from(n);
+                let y = y0 + (y1 - y0) * f64::from(j) / f64::from(n);
+                let c = colour(x, y)?;
+                along_x &= near(c, colour(x, y0)?);
+                radial &= near(c, colour(x.hypot(y), 0.0)?);
+            }
+        }
+        // The colours along the run, every step kept where it bends.
+        let sample = |from: f64, to: f64, at: &dyn Fn(f64) -> Option<Color>| {
+            let k = 512;
+            let mut all = Vec::with_capacity(k + 1);
+            for i in 0..=k {
+                let t = i as f64 / k as f64;
+                all.push(Stop::new(t, at(from + (to - from) * t)?));
+            }
+            Some(fewer_stops(all))
+        };
+        let (kind, stops, frame) = if along_x {
+            let yc = (y0 + y1) / 2.0;
+            let stops = sample(x0, x1, &|x| colour(x, yc))?;
+            let (p0, p1) = (Point::new(x0, yc), Point::new(x1, yc));
+            let across = p0 + Vec2::new(0.0, x1 - x0);
+            (FountainKind::Linear, stops, [m * p0, m * p1, m * across])
+        } else if radial {
+            let r = [(x0, y0), (x1, y0), (x0, y1), (x1, y1)]
+                .iter()
+                .map(|(x, y)| x.hypot(*y))
+                .fold(0.0, f64::max);
+            let stops = sample(0.0, r, &|d| colour(d, 0.0))?;
+            let c = Point::ZERO;
+            (
+                FountainKind::Radial,
+                stops,
+                [m * c, m * Point::new(r, 0.0), m * Point::new(0.0, r)],
+            )
+        } else {
+            return None;
+        };
+        if stops.len() < 2 {
+            return None;
+        }
+        let d = frame[1] - frame[0];
+        self.shading_frame = Some(frame);
+        Some(Fountain {
+            kind,
+            stops,
+            angle: if kind == FountainKind::Linear {
+                d.y.atan2(d.x).to_degrees()
+            } else {
+                0.0
+            },
             offset: Point::ZERO,
             edge_pad: 0.0,
             ..Default::default()
@@ -5626,6 +5787,28 @@ fn continues_text(text: &str, piece: &str, backwards: bool) -> bool {
         return backwards && (deva_consonant(prev) || prev == DEVA_NUKTA);
     }
     joins_syllable(prev, first)
+}
+
+/// `stops` sampled closely along a run, without those that lie on the
+/// straight blend between their neighbours: a sawtooth of a few cycles
+/// keeps its corners and edges, not hundreds of stops.
+fn fewer_stops(stops: Vec<Stop>) -> Vec<Stop> {
+    let rgb = |s: &Stop| s.color.to_rgb8().map(f64::from);
+    let mut out: Vec<Stop> = Vec::new();
+    for (i, s) in stops.iter().enumerate() {
+        let (Some(last), Some(next)) = (out.last(), stops.get(i + 1)) else {
+            out.push(*s);
+            continue;
+        };
+        let span = next.pos - last.pos;
+        let t = if span > 1e-12 { (s.pos - last.pos) / span } else { 0.0 };
+        let (a, b, c) = (rgb(last), rgb(next), rgb(s));
+        let on_line = (0..3).all(|k| (a[k] + (b[k] - a[k]) * t - c[k]).abs() <= 2.0);
+        if !on_line {
+            out.push(*s);
+        }
+    }
+    out
 }
 
 fn dedup_stops(mut stops: Vec<Stop>) -> Vec<Stop> {
@@ -7650,6 +7833,38 @@ mod tests {
         }
     }
 
+    /// A transparency group painted at half opacity, as a browser prints
+    /// an element with `opacity`: its content sets the alpha back to 1
+    /// with a graphics state of its own, which replaced the group's, so
+    /// the group came in solid. The group's alpha goes on the group as a
+    /// whole, drawn as one.
+    #[test]
+    fn a_see_through_transparency_group_keeps_its_opacity() {
+        let form = stream(
+            "/Type /XObject /Subtype /Form /BBox [0 0 200 100] /Group << /Type /Group /S /Transparency /I true >> /Resources << /ExtGState << /G3 << /ca 1 >> >> >>",
+            "1 0 0 rg /G3 gs 10 10 40 40 re f 0 0 1 rg 30 30 40 40 re f",
+        );
+        let bytes = one_page(
+            "/G4 gs /X5 Do 0 1 0 rg 150 10 20 20 re f",
+            "<< /XObject << /X5 5 0 R >> /ExtGState << /G4 << /ca 0.5 >> >> >>",
+            &[form],
+        );
+        let mut ids = IdSource::default();
+        let imp = parse(&bytes, &mut ids).expect("parse");
+        let p = &imp.pages[0];
+        assert_eq!(p.shapes.len(), 2, "{:?}", imp.warnings);
+        let g = &p.shapes[0];
+        let ShapeKind::Group { children } = &g.kind else {
+            panic!("{:?}", g.kind);
+        };
+        assert_eq!(children.len(), 2);
+        assert!(children.iter().all(|c| (c.opacity - 1.0).abs() < 1e-9));
+        assert!((g.opacity - 0.5).abs() < 1e-9, "{}", g.opacity);
+        assert!(g.group_look.is_some_and(|l| l.as_one), "{:?}", g.group_look);
+        // After the group, the page's own alpha as set.
+        assert!((p.shapes[1].opacity - 0.5).abs() < 1e-9);
+    }
+
     #[test]
     fn paint_at_alpha_zero_leaves_no_invisible_object() {
         // Canva lays see-through boxes (ca 0) over its pictures (#2640).
@@ -8063,6 +8278,63 @@ mod tests {
             cmyk[0].abs() < 1e-6 && (cmyk[1] - 0.2).abs() < 1e-6 && (cmyk[2] - 1.0).abs() < 1e-6,
             "{cmyk:?}"
         );
+    }
+
+    /// A function-based shading whose calculator takes two inputs, as a
+    /// browser prints a reflected or repeated gradient: the colours run
+    /// along the first input (or out from the origin) and repeat over the
+    /// domain. Its two inputs were read as one: black to white.
+    #[test]
+    fn a_function_shading_of_a_repeating_gradient_keeps_its_colours() {
+        // Reflected: red at whole even x, blue at whole odd x.
+        let linear = stream(
+            "/FunctionType 4 /Domain [-2 3 0 1] /Range [0 1 0 1 0 1]",
+            "{ pop abs dup truncate dup cvi 2 mod 0 gt 3 1 roll sub exch { 1 exch sub } if dup 1 exch sub exch 0 exch }",
+        );
+        // Repeated from the origin: black at each whole distance, white
+        // just before it.
+        let radial = stream(
+            "/FunctionType 4 /Domain [-3 3 -3 3] /Range [0 1 0 1 0 1]",
+            "{ dup mul exch dup mul add sqrt dup truncate sub dup dup }",
+        );
+        let bytes = one_page(
+            "/Pattern cs /P1 scn 0 0 100 100 re f /Pattern cs /P2 scn 100 0 100 100 re f",
+            "<< /Pattern << /P1 << /PatternType 2 /Matrix [20 0 0 100 40 0] /Shading << /ShadingType 1 /ColorSpace /DeviceRGB /Domain [-2 3 0 1] /Function 5 0 R >> >> \
+             /P2 << /PatternType 2 /Matrix [15 0 0 15 150 50] /Shading << /ShadingType 1 /ColorSpace /DeviceRGB /Domain [-3 3 -3 3] /Function 6 0 R >> >> >> >>",
+            &[linear, radial],
+        );
+        let mut ids = IdSource::default();
+        let imp = parse(&bytes, &mut ids).expect("parse");
+        let shapes = &imp.pages[0].shapes;
+        assert_eq!(shapes.len(), 2, "{:?}", imp.warnings);
+        let colour = |s: &Shape, x: f64, y: f64| {
+            let Fill::Fountain(f) = &s.fill else {
+                panic!("{:?}", s.fill);
+            };
+            let b = s.bounds();
+            let t = f.param_at(b, Point::new(x * PT_MM, y * PT_MM)).expect("a run");
+            f.color_at(t).to_rgb8()
+        };
+        let Fill::Fountain(f) = &shapes[0].fill else {
+            panic!("{:?}", shapes[0].fill);
+        };
+        assert_eq!(f.kind, FountainKind::Linear);
+        assert!(f.stops.len() < 40, "{}", f.stops.len());
+        // x = 0 at 40 pt, one unit every 20 pt.
+        for (x, want) in [(40.0, [255, 0, 0]), (60.0, [0, 0, 255]), (70.0, [128, 0, 128]), (80.0, [255, 0, 0]), (20.0, [0, 0, 255])] {
+            let got = colour(&shapes[0], x, 50.0);
+            assert!(got.iter().zip(want).all(|(g, w)| (i32::from(*g) - w).abs() <= 6), "{x}: {got:?}");
+        }
+        let Fill::Fountain(f) = &shapes[1].fill else {
+            panic!("{:?}", shapes[1].fill);
+        };
+        assert_eq!(f.kind, FountainKind::Radial);
+        // Centre at (150, 50), one unit every 15 pt: half way through the
+        // second ring at 22.5 pt from the centre.
+        let got = colour(&shapes[1], 172.5, 50.0);
+        assert!(got.iter().all(|g| (i32::from(*g) - 128).abs() <= 8), "{got:?}");
+        let got = colour(&shapes[1], 150.0, 50.0 + 15.0 * 0.25);
+        assert!(got.iter().all(|g| (i32::from(*g) - 64).abs() <= 8), "{got:?}");
     }
 
     /// Text filled with a gradient pattern keeps the gradient, in a text

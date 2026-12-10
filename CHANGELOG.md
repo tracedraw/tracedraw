@@ -6,6 +6,7 @@ full, row-by-row status.
 
 ## Unreleased
 
+- PDF import: a see-through transparency group (a form drawn with an opacity) is drawn as one group, so its overlapping parts no longer show through each other, and a gradient written as a calculator function shading (reflected and repeated gradients from browsers and other tools) comes in as a gradient with its colour bands, where it came in as one flat colour.
 - SVG import: fill and outline opacity (`fill-opacity`, `stroke-opacity`) are kept, a group's opacity goes on the group as a whole, reflected and repeated gradients run over the whole object, a gradient outline keeps its gradient, and patterns come in as vector patterns of their tile, where shapes came in solid, overlapping members of a see-through group showed through each other, gradients held their end colours, outlines took one colour and patterns a flat grey.
 - Print, tiled as a poster: the sketch under the layout fields shows the tiles over the sheet with their names, and its sheet count is the number of tiles that print, where it showed one sheet whatever the tiles (#5746).
 - Saved as .cdr version 13, 14 or 15, objects keep their transparency: uniform and graded transparencies (and a multiply merge) go into the transparency record those versions hold, where every object opened opaque in other programs before; a version 14 file opens with its graded transparencies running where they were saved (#5725).
