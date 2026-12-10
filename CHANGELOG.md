@@ -6,6 +6,7 @@ full, row-by-row status.
 
 ## Unreleased
 
+- SVG import: fill and outline opacity (`fill-opacity`, `stroke-opacity`) are kept, a group's opacity goes on the group as a whole, reflected and repeated gradients run over the whole object, a gradient outline keeps its gradient, and patterns come in as vector patterns of their tile, where shapes came in solid, overlapping members of a see-through group showed through each other, gradients held their end colours, outlines took one colour and patterns a flat grey.
 - Print, tiled as a poster: the sketch under the layout fields shows the tiles over the sheet with their names, and its sheet count is the number of tiles that print, where it showed one sheet whatever the tiles (#5746).
 - Saved as .cdr version 13, 14 or 15, objects keep their transparency: uniform and graded transparencies (and a multiply merge) go into the transparency record those versions hold, where every object opened opaque in other programs before; a version 14 file opens with its graded transparencies running where they were saved (#5725).
 - Pasting cells copied from a spreadsheet keeps their look: fills, text colour, bold, italic, underline, font and size, alignment, merged cells and column widths come in with the table (#5600).
