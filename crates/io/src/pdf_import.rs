@@ -1148,6 +1148,9 @@ struct TextRun {
     gap_spaces: Vec<(usize, f64)>,
     /// The em in the units of `end_x`: the font size, scaled across.
     em: f64,
+    /// The width of the font's space glyph in the units of `end_x`, once
+    /// one is drawn.
+    space_w: Option<f64>,
     /// Where the first glyph that is not a space or a tab starts along
     /// the baseline, in the units of `end_x`: a text that starts with
     /// the space glyph of a tab starts there instead (#3718).
@@ -5400,6 +5403,7 @@ impl<'a> Importer<'a> {
                     extra: Some(Vec::new()),
                     gap_spaces: Vec::new(),
                     em: gs.font_size * gs.hscale,
+                    space_w: None,
                     ink_x: None,
                     stroked_bold: fake_bold(gs),
                     filled: text_filled(gs),
@@ -5471,8 +5475,16 @@ impl<'a> Importer<'a> {
                             if let Some(xs) = r.xs.as_mut() {
                                 xs.extend(a.text.chars().map(|_| r.end_x + advance));
                             }
-                            r.extra = None;
+                            // The text stands for its glyphs as one (a
+                            // ligature's letters): spacing after it all.
+                            if let Some(e) = r.extra.as_mut() {
+                                let n = a.text.chars().count();
+                                e.extend(std::iter::repeat_n(0.0, n.saturating_sub(1)));
+                                e.push(gs.char_spacing * gs.hscale);
+                            }
                             r.typed.push(at..r.text.len());
+                        } else if let Some(last) = r.extra.as_mut().and_then(|e| e.last_mut()) {
+                            *last += gs.char_spacing * gs.hscale;
                         }
                         a.own.push_str(&own);
                     }
@@ -5481,15 +5493,20 @@ impl<'a> Importer<'a> {
                         if let Some(xs) = r.xs.as_mut() {
                             xs.extend(own.chars().map(|_| r.end_x + advance));
                         }
-                        // One character a glyph: its spacing is what the
-                        // pen moves past the glyph's own width. A word
-                        // space, or a glyph of several characters, is no
-                        // even letter spacing.
-                        let one = own.chars().count() == 1;
+                        // A glyph's spacing is what the pen moves past
+                        // its own width, after its last character (a
+                        // ligature's first letters take none). A word
+                        // spacing of the file's own is no even spacing.
+                        let n = own.chars().count();
+                        let one = n >= 1;
                         let worded = is_space && gs.word_spacing != 0.0;
                         let same_em = (r.em - gs.font_size * gs.hscale).abs() < 1e-9;
+                        if own == " " && r.space_w.is_none() {
+                            r.space_w = Some(w0 * gs.font_size * gs.hscale);
+                        }
                         match r.extra.as_mut() {
                             Some(e) if one && !worded && same_em => {
+                                e.extend(std::iter::repeat_n(0.0, n - 1));
                                 e.push(gs.char_spacing * gs.hscale)
                             }
                             _ => r.extra = None,
@@ -5614,12 +5631,13 @@ impl<'a> Importer<'a> {
         transform *= Affine::translate((shift * scale, 0.0));
         // The characters' places hold only while the text is as drawn.
         let text_chars = text.chars().count();
+        let spacing = even_spacing(&text, r.extra.as_deref(), r.em, r.space_w, shift > 0.0);
         let span = TextSpan {
             bold: r.font.bold
                 || r.stroked_bold
                 || (r.struck_twice > 0 && r.struck_twice * 2 >= r.spots.len()),
             italic: r.font.italic || slanted,
-            tracking_pct: even_spacing(r.extra.as_deref(), r.em, text_chars, shift > 0.0),
+            tracking_pct: spacing.0,
             ..TextSpan::new(text, r.font.family.clone(), r.size_pt)
         };
         let mut shape = self.new_shape(ShapeKind::Text {
@@ -5627,7 +5645,10 @@ impl<'a> Importer<'a> {
             origin: Point::ZERO,
             frame: None,
             align: TextAlign::Left,
-            para: ParagraphStyle::default(),
+            para: ParagraphStyle {
+                word_spacing_pct: spacing.1,
+                ..ParagraphStyle::default()
+            },
             on_path: None,
         });
         shape.transform = transform;
@@ -5723,41 +5744,76 @@ fn letter_spaced_gaps(r: &mut TextRun) {
     r.gap_spaces.clear();
 }
 
-/// The letter spacing, % of the em, of a text whose characters each
-/// took `extra` beyond their glyphs' own advance: most characters but
-/// the last (whose spacing leads nowhere) alike and the rest a kerning
-/// pair off them, and at least three characters to tell. A text written
-/// with letter spacing comes in with it, where its letters came in set
-/// tight and the line short (the spacing was there only as the numbers
-/// between its glyphs).
-/// 0 for uneven spacing (kerning, justified lines), and for a text that
-/// lost its leading spaces (`trimmed`).
-fn even_spacing(extra: Option<&[f64]>, em: f64, chars: usize, trimmed: bool) -> f64 {
-    let Some(extra) = extra.filter(|e| e.len() == chars && chars >= 3 && !trimmed) else {
-        return 0.0;
+/// The letter spacing, % of the em, and the width of its spaces, % of
+/// their own (100 as drawn), of `text` whose characters each took
+/// `extra` beyond their glyphs' own advance (the last's spacing leads
+/// nowhere and does not count). Letters: most alike and the rest a
+/// kerning pair off them, at least three to tell. Spaces: all alike,
+/// wider or narrower than the letters' spacing by more than a hair, on
+/// a space glyph `space_w` wide (a justified line, its word gaps
+/// stretched, as browsers write it). A text written with letter
+/// spacing comes in with it, where its letters came in set tight and
+/// the line short (the spacing was there only as the numbers between
+/// its glyphs), and a justified line comes in as wide as drawn. No
+/// spacing for uneven gaps, and for a text that lost its leading spaces
+/// (`trimmed`).
+fn even_spacing(
+    text: &str,
+    extra: Option<&[f64]>,
+    em: f64,
+    space_w: Option<f64>,
+    trimmed: bool,
+) -> (f64, f64) {
+    const NONE: (f64, f64) = (0.0, 100.0);
+    let chars: Vec<char> = text.chars().collect();
+    let Some(extra) = extra.filter(|e| e.len() == chars.len() && chars.len() >= 3 && !trimmed)
+    else {
+        return NONE;
     };
     if !(em.is_finite() && em.abs() > 1e-9) {
-        return 0.0;
+        return NONE;
     }
-    let body = &extra[..chars - 1];
+    let em = em.abs();
+    let n = chars.len() - 1;
+    let letters: Vec<f64> = (0..n).filter(|i| chars[*i] != ' ').map(|i| extra[i]).collect();
+    let spaces: Vec<f64> = (0..n).filter(|i| chars[*i] == ' ').map(|i| extra[i]).collect();
     // Most gaps alike, the others a kerning pair off them: the font's
     // kerning went out in the same numbers as the spacing.
-    let mut sorted = body.to_vec();
-    sorted.sort_by(f64::total_cmp);
-    let median = sorted[sorted.len() / 2];
-    let close = |v: f64| (v - median).abs() <= (em.abs() * 1e-3).max(median.abs() * 0.01);
-    let alike = body.iter().filter(|v| close(**v)).count();
-    let kerned = body.iter().all(|v| (v - median).abs() <= em.abs() * KERN_REACH);
-    if median.abs() < em.abs() * 1e-3 || alike * 5 < body.len() * 3 || !kerned {
-        return 0.0;
+    let mut tracking = 0.0;
+    let mut letter_extra = 0.0;
+    if letters.len() >= 2 {
+        let mut sorted = letters.clone();
+        sorted.sort_by(f64::total_cmp);
+        let median = sorted[sorted.len() / 2];
+        let close = |v: f64| (v - median).abs() <= (em * 1e-3).max(median.abs() * 0.01);
+        let alike = letters.iter().filter(|v| close(**v)).count();
+        let kerned = letters.iter().all(|v| (v - median).abs() <= em * KERN_REACH);
+        if !kerned || alike * 5 < letters.len() * 3 {
+            return NONE;
+        }
+        if median.abs() >= em * 1e-3 {
+            let mean = letters.iter().filter(|v| close(**v)).sum::<f64>() / alike as f64;
+            let pct = mean / em * 100.0;
+            // Wider than an em between letters is words set apart.
+            if pct.abs() > 100.0 {
+                return NONE;
+            }
+            tracking = (pct * 1000.0).round() / 1000.0;
+            letter_extra = tracking / 100.0 * em;
+        }
     }
-    let mean = body.iter().filter(|v| close(**v)).sum::<f64>() / alike as f64;
-    let pct = mean / em * 100.0;
-    // Wider than an em between letters is words set apart, not spacing.
-    if pct.abs() > 100.0 {
-        return 0.0;
+    let mut words = 100.0;
+    if let (Some(&first), Some(w)) = (spaces.first(), space_w.filter(|w| *w > em * 0.05)) {
+        let alike = spaces.iter().all(|v| (v - first).abs() <= em * 2e-3);
+        let more = first - letter_extra;
+        if alike && more.abs() > em * 2e-3 {
+            let pct = (w + more) / w * 100.0;
+            if (0.0..=2000.0).contains(&pct) {
+                words = (pct * 100.0).round() / 100.0;
+            }
+        }
     }
-    (pct * 1000.0).round() / 1000.0
+    (tracking, words)
 }
 
 /// `visual`, a line of text in the order its glyphs are drawn (left to
@@ -9357,6 +9413,42 @@ mod tests {
         assert_eq!(texts.len(), 1, "{texts:?}");
         assert_eq!(texts[0].0, "Hi you");
         assert!((texts[0].1 - 30.0).abs() < 0.5, "{texts:?}");
+    }
+
+    /// A justified line, its word gaps stretched and each word placed by
+    /// a move of its own as a browser writes it, comes in with its spaces
+    /// that wide, so the line is as long as drawn: it came in with plain
+    /// spaces, short of the right edge.
+    #[test]
+    fn a_justified_lines_wide_spaces_come_in_as_word_spacing() {
+        let font =
+            "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>";
+        // Helvetica at 10 pt: a 5.56, space 2.78, b 5.56, c 5; each space
+        // 4 wider.
+        let bytes = one_page(
+            "BT /F1 10 Tf 1 0 0 1 20 80 Tm (a ) Tj 12.34 0 Td (bc ) Tj 17.34 0 Td (d) Tj ET",
+            "<< /Font << /F1 5 0 R >> >>",
+            &[font.to_string()],
+        );
+        let mut ids = IdSource::default();
+        let imp = parse(&bytes, &mut ids).expect("parse");
+        let texts: Vec<(String, f64, f64)> = imp.pages[0]
+            .shapes
+            .iter()
+            .filter_map(|s| match &s.kind {
+                ShapeKind::Text { spans, para, .. } => Some((
+                    spans.iter().map(|p| p.text.as_str()).collect(),
+                    spans[0].tracking_pct,
+                    para.word_spacing_pct,
+                )),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(texts.len(), 1, "{texts:?}");
+        assert_eq!(texts[0].0, "a bc d");
+        assert_eq!(texts[0].1, 0.0, "{texts:?}");
+        let want = (2.78 + 4.0) / 2.78 * 100.0;
+        assert!((texts[0].2 - want).abs() < 0.5, "{want}: {texts:?}");
     }
 
     /// An embedded font's own weight goes before a wide stem width in its
