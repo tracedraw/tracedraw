@@ -1262,7 +1262,8 @@ fn fmt(v: f64) -> String {
 /// object, inner shadows and glows over it cut to its shape. An outer
 /// shadow's softness is about twice its standard deviation, as its three
 /// blur passes of half the softness spread it; an inner one's passes are
-/// as wide as its softness.
+/// as wide as its softness. A soft edge fades the object out towards its
+/// edge.
 fn effect_filter(
     shape: &Shape,
     bounds: kurbo::Rect,
@@ -1283,6 +1284,7 @@ fn effect_filter(
     let mut under = Vec::new();
     let mut over = Vec::new();
     let mut blur = 0.0;
+    let mut feather: f64 = 0.0;
     let mut body = String::new();
     let mut n = 0;
     let mut shade = |body: &mut String,
@@ -1354,13 +1356,16 @@ fn effect_filter(
                 blur = radius * scale;
                 reach = reach.max(3.0 * blur);
             }
+            Effect::Feather { radius } if radius.is_finite() && *radius > 0.0 => {
+                feather = radius.min(1000.0) * scale;
+            }
             _ => {}
         }
     }
-    if under.is_empty() && over.is_empty() && blur <= 0.0 {
+    if under.is_empty() && over.is_empty() && blur <= 0.0 && feather <= 0.0 {
         return None;
     }
-    let object = if blur > 0.0 {
+    let mut object = if blur > 0.0 {
         let _ = write!(
             body,
             "<feGaussianBlur in=\"SourceGraphic\" stdDeviation=\"{}\" result=\"obj\"/>",
@@ -1370,6 +1375,18 @@ fn effect_filter(
     } else {
         "SourceGraphic"
     };
+    // A soft edge: the object kept through its shape shrunk by half the
+    // radius and blurred over the rest, so it fades out towards its edge
+    // and no further, as the drawing window draws it.
+    if feather > 0.0 {
+        let _ = write!(
+            body,
+            "<feMorphology in=\"SourceAlpha\" operator=\"erode\" radius=\"{}\"/><feGaussianBlur stdDeviation=\"{}\" result=\"edge\"/><feComposite in=\"{object}\" in2=\"edge\" operator=\"in\" result=\"soft\"/>",
+            fmt(feather / 2.0),
+            fmt(feather / 6.0),
+        );
+        object = "soft";
+    }
     if !(under.is_empty() && over.is_empty()) {
         body.push_str("<feMerge>");
         for r in under.iter().map(String::as_str).chain([object]).chain(over.iter().map(String::as_str)) {
@@ -2434,6 +2451,10 @@ pub(crate) mod tests {
         assert!(svg.contains("<feMergeNode in=\"SourceGraphic\"/><feMergeNode in=\"s1\"/>"), "{svg}");
         let svg = svg_with(vec![Effect::Grain { amount: 50.0, size: 1.0, mono: false, seed: 1 }]);
         assert!(svg.contains("<image") && !svg.contains("<filter"), "{svg}");
+        // A soft edge: the object kept through its shrunk, blurred shape.
+        let svg = svg_with(vec![Effect::Feather { radius: 3.0 }]);
+        assert!(svg.contains("operator=\"erode\" radius=\"1.5\""), "{svg}");
+        assert!(svg.contains("<feComposite in=\"SourceGraphic\" in2=\"edge\" operator=\"in\""), "{svg}");
         // No such effect: no filter.
         assert!(!svg_with(Vec::new()).contains("<filter"));
     }

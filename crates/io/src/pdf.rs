@@ -1093,11 +1093,12 @@ impl PageWriter<'_> {
             return;
         }
         if !shape.effects.is_empty() {
-            // A blur, an inner glow, a halftone or grain on the object's
-            // own pixels has no PDF form: the object goes in as a picture
-            // of it with its effects, as the drawing window draws it
-            // (they were left out, the object sharp and plain). Without
-            // transparency in the file the page flattening draws it.
+            // A blur, an inner glow, a soft edge, a halftone or grain on
+            // the object's own pixels has no PDF form: the object goes in
+            // as a picture of it with its effects, as the drawing window
+            // draws it (they were left out, the object sharp and plain).
+            // Without transparency in the file the page flattening draws
+            // it.
             if self.pdf.allow_alpha && drawn_on_its_pixels(shape) {
                 let reach = crate::drawn_effects_reach(shape);
                 if let Some(raster) =
@@ -2921,7 +2922,7 @@ pub(crate) fn effect_shadows(
 }
 
 /// Effects drawn on the object's own pixels that a PDF has no form for:
-/// a blur, an inner glow, a halftone, grain.
+/// a blur, an inner glow, a soft edge, a halftone, grain.
 fn drawn_on_its_pixels(s: &Shape) -> bool {
     use tracedraw_core::live::Effect;
     crate::needs_picture(s)
@@ -2930,6 +2931,7 @@ fn drawn_on_its_pixels(s: &Shape) -> bool {
                 tracedraw_core::live::blur_reach(*radius, pins) > 0.0
             }
             Effect::Glow { inner: true, opacity, .. } => *opacity > 0.0,
+            Effect::Feather { radius } => *radius > 0.0,
             _ => false,
         })
 }
