@@ -6694,7 +6694,8 @@ fn wide_box_blur(pm: &mut Pixmap, radius: i32, passes: usize) {
         accel::box_blur(pm, radius, passes);
         return;
     }
-    let k = (radius + BLUR_REACH - 1) / BLUR_REACH;
+    // Saturating: a softness of any size in a file stays a number.
+    let k = radius.saturating_add(BLUR_REACH - 1) / BLUR_REACH;
     let (w, h) = (pm.width(), pm.height());
     let ku = k as u32;
     let (sw, sh) = (w.div_ceil(ku), h.div_ceil(ku));
@@ -6781,7 +6782,11 @@ fn shade_shadow(
     // width each spread it over three and a half times that, and the
     // shadow of a small object or a thin letter came out so faint it
     // could hardly be seen, at any opacity (#4848).
-    let radius = (blur * zoom / 2.0).round() as i32;
+    // A blur wider than the layer spreads it evenly all the same: kept
+    // within the layer's side, a softness of any size in a file (1e30)
+    // made a radius past what the passes can count (a crash).
+    let side = f64::from(layer.width().max(layer.height()));
+    let radius = (blur * zoom / 2.0).round().clamp(0.0, side) as i32;
     let feathered = radius > 0;
     if feathered {
         match sh.feather_direction {
@@ -11821,6 +11826,26 @@ mod tests {
         // Out of range values are kept in range.
         let wild = shade(f64::NAN);
         assert_eq!(px(&wild, 24, 50), px(&plain, 24, 50));
+    }
+
+    /// A shadow, glow or inner shadow softness of any size, as a damaged
+    /// or hand-written file may hold (1e30 mm), draws without a crash: the
+    /// blur radius went past what an i32 holds.
+    #[test]
+    fn huge_shadow_softness_draws_without_a_crash() {
+        use tracedraw_core::geometry::Vec2;
+        use tracedraw_core::live::{Effect, MergeMode};
+        for blur in [1e30, 1e9, f64::MAX] {
+            let mut s = rect(1, Rect::new(30.0, 30.0, 70.0, 70.0), Color::BLACK);
+            s.effects = vec![
+                Effect::OuterShadow { offset: Vec2::new(2.0, 0.0), color: Color::BLACK, opacity: 1.0, blur, merge: MergeMode::Normal },
+                Effect::Glow { inner: false, color: Color::WHITE, opacity: 1.0, blur, merge: MergeMode::Normal },
+                Effect::InnerShadow { offset: Vec2::ZERO, color: Color::WHITE, opacity: 1.0, blur, merge: MergeMode::Normal, spread: 0.0 },
+            ];
+            s.shadow = Some(tracedraw_core::Shadow { blur, opacity: 1.0, ..Default::default() });
+            let (doc, page) = doc_with(vec![s]);
+            assert!(render_page_image(&doc, page, 25.4).is_some(), "{blur}");
+        }
     }
 
     /// The layer effects drawn by the renderer (#1141): an outer shadow
