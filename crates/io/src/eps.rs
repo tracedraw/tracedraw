@@ -435,6 +435,28 @@ impl Writer<'_> {
             }
             return self.shape(&shown, parent);
         }
+        // A see-through group or clip frame: each member takes its
+        // opacity, so each shows its colour on white (they went out
+        // solid; where members overlap the upper one shows, not both).
+        if shape.opacity < 1.0 && shape.effects.is_empty() {
+            let o = shape.opacity;
+            let mut shown = shape.clone();
+            let fade = |c: &mut Shape| c.opacity *= o;
+            match &mut shown.kind {
+                ShapeKind::Group { children } => {
+                    children.iter_mut().for_each(fade);
+                    shown.opacity = 1.0;
+                    return self.shape(&shown, parent);
+                }
+                ShapeKind::ClipFrame { frame, contents } => {
+                    fade(frame);
+                    contents.iter_mut().for_each(fade);
+                    shown.opacity = 1.0;
+                    return self.shape(&shown, parent);
+                }
+                _ => {}
+            }
+        }
         if !shape.effects.is_empty() {
             let ev = tracedraw_core::live::evaluate(shape);
             for b in &ev.below {
@@ -559,7 +581,24 @@ impl Writer<'_> {
                 return;
             }
             ShapeKind::Bitmap { rect, png, .. } => {
-                if let Ok(pm) = tiny_skia::Pixmap::decode_png(png) {
+                if let Ok(mut pm) = tiny_skia::Pixmap::decode_png(png) {
+                    // A see-through picture: its colours as they show on
+                    // white, its clear parts kept clear (it went out
+                    // solid).
+                    if shape.opacity < 1.0 {
+                        let o = shape.opacity.clamp(0.0, 1.0) as f32;
+                        for p in pm.pixels_mut() {
+                            let d = p.demultiply();
+                            let on = |v: u8| (v as f32 * o + 255.0 * (1.0 - o)).round() as u8;
+                            let c = tiny_skia::ColorU8::from_rgba(
+                                on(d.red()),
+                                on(d.green()),
+                                on(d.blue()),
+                                d.alpha(),
+                            );
+                            *p = c.premultiply();
+                        }
+                    }
                     let m = transform
                         * Affine::new([rect.width(), 0.0, 0.0, rect.height(), rect.x0, rect.y0]);
                     let _ = writeln!(self.out, "gsave");
@@ -890,6 +929,55 @@ mod tests {
         let eps = eps_with(MergeMode::Invert, 2);
         assert!(eps.contains("0.498 1 1 setrgbcolor"), "{eps}");
         assert!(eps.contains("1 1 0.498 setrgbcolor"), "{eps}");
+    }
+
+    /// A see-through group passes its opacity to its members and a
+    /// see-through picture shows its colours on white; both went out
+    /// solid.
+    #[test]
+    fn see_through_groups_and_pictures_show_on_white() {
+        let mut doc = Document::default();
+        let layer = doc.pages[0].layers[0].id;
+        let mut rect = |ids: &mut Document, x: f64| {
+            let id = ids.ids_mut().shape();
+            let mut s = Shape::new(
+                id,
+                ShapeKind::Rect {
+                    rect: Rect::new(x, 10.0, x + 10.0, 20.0),
+                    radius: 0.0,
+                    corners: None,
+                },
+            );
+            s.fill = Fill::Solid(Color::rgb8(255, 0, 0));
+            s.stroke = None;
+            s
+        };
+        let children = vec![rect(&mut doc, 10.0), rect(&mut doc, 30.0)];
+        let id = doc.ids_mut().shape();
+        let mut group = Shape::new(id, ShapeKind::Group { children });
+        group.opacity = 0.5;
+        let mut pm = tiny_skia::Pixmap::new(2, 2).unwrap();
+        pm.fill(tiny_skia::Color::from_rgba8(0, 0, 255, 255));
+        let id = doc.ids_mut().shape();
+        let mut pic = Shape::new(
+            id,
+            ShapeKind::Bitmap {
+                rect: Rect::new(50.0, 10.0, 60.0, 20.0),
+                width_px: 2,
+                height_px: 2,
+                png: pm.encode_png().unwrap().into(),
+                fx: None,
+            },
+        );
+        pic.opacity = 0.5;
+        let shapes = &mut doc.layer_mut(layer).unwrap().shapes;
+        shapes.push(group);
+        shapes.push(pic);
+        let eps = page_to_eps(&doc, 0);
+        assert_eq!(eps.matches("1 0.502 0.502 setrgbcolor").count(), 2, "{eps}");
+        assert!(!eps.contains("1 0 0 setrgbcolor"), "{eps}");
+        assert!(eps.to_lowercase().contains("8080ff"), "{eps}");
+        assert!(!eps.to_lowercase().contains("0000ff"), "{eps}");
     }
 
     #[test]
