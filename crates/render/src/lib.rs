@@ -747,6 +747,66 @@ pub fn moved_reach(doc: &Document, ids: &[ShapeId], from: Affine, to: Affine) ->
     region.filter(|r| [r.x0, r.y0, r.x1, r.y1].iter().all(|v| v.is_finite()))
 }
 
+/// Whether a drag of the top level objects `ids` of `page` over `visible`
+/// (page mm, the part of the page in the window) may be shown as the
+/// page drawn once without them with them drawn once alone laid over it
+/// where the drag takes them, the same pixels as drawing the page again:
+/// each of them plain (no effects, shadow, transparency mask, overprint
+/// or text wrap around it, so it paints the same over anything and
+/// changes nothing beneath), no lens on the page, and nothing drawn
+/// after the first of them that is not one of them reaching into
+/// `visible` (it would be drawn beneath them) (#5757).
+#[cfg(not(target_arch = "wasm32"))]
+pub fn moves_as_a_layer(doc: &Document, page: PageId, ids: &[ShapeId], visible: Rect) -> bool {
+    fn plain(s: &Shape) -> bool {
+        s.effects.is_empty()
+            && s.shadow.is_none()
+            && s.opacity_mask.is_none()
+            && !s.overprint_fill
+            && !s.overprint_outline
+            && !s.wrap_text
+            && match &s.kind {
+                ShapeKind::Group { children } => children.iter().all(plain),
+                ShapeKind::ClipFrame { frame, contents } => plain(frame) && contents.iter().all(plain),
+                _ => true,
+            }
+    }
+    let moved: std::collections::HashSet<ShapeId> = ids.iter().copied().collect();
+    if moved.is_empty() {
+        return false;
+    }
+    let Ok(layers) = doc.layers_drawn_for_page(page) else {
+        return false;
+    };
+    if page_reach_in(doc, &layers).0 {
+        return false;
+    }
+    let mut map = PageBounds::default();
+    let (mut seen, mut found) = (false, 0usize);
+    for l in layers.iter().filter(|l| l.visible) {
+        for s in &l.shapes {
+            if moved.contains(&s.id) {
+                if !plain(s) {
+                    return false;
+                }
+                seen = true;
+                found += 1;
+                continue;
+            }
+            if !seen {
+                continue;
+            }
+            match bounds_walk(s, Affine::IDENTITY, &mut map, &doc.symbols) {
+                Reach::Nothing => {}
+                Reach::Inside(r) if r.x1 < visible.x0 || r.x0 > visible.x1 || r.y1 < visible.y0 || r.y0 > visible.y1 => {}
+                _ => return false,
+            }
+        }
+    }
+    // Every one of them a top level object of a layer drawn.
+    found == moved.len()
+}
+
 /// Whether something on `page` has a fill that a picture drawn with
 /// [`RenderOptions::draft`] may work out on a coarser grid: a mesh, a
 /// conical, square or point gradient, a texture. The canvas draws such a

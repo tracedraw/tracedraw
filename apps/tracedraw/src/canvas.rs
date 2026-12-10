@@ -276,6 +276,12 @@ pub fn draw_canvas(app: &App, painter: &Painter, rect: ERect) {
     // while transforming on (Options > Display, #3569), the objects
     // themselves are drawn there too.
     let live = preview.filter(|_| app.settings.live_transform_preview);
+    // Without the objects drawn where they go, the move still tells the
+    // picture what it is, to show the objects at their new place at once
+    // on release (#5757).
+    app.raster.borrow_mut().move_hint = preview
+        .filter(|_| live.is_none())
+        .map(|t| (app.selection.to_vec(), t));
     LIVE_PREVIEW_SHOWN.with(|c| c.set(false));
     draw_page(app, painter, rect, live);
     crate::pixel_edit_app::draw(app, painter);
