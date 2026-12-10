@@ -6,6 +6,7 @@ full, row-by-row status.
 
 ## Unreleased
 
+- Interface languages: the Shape generator panel's texts that still showed in English are translated in every language (#5759).
 - Quick Export panel: its title, labels, tips and messages are translated into every interface language, where they showed in English (#5760).
 - Moving objects close up, where they fill the window: a move of plain objects is shown from the page drawn once without them and the objects drawn once alone. On release the objects show at their new place at once (they stayed where they were while the whole window was drawn again), and with Show objects while transforming on each frame lays one picture over the other instead of drawing the page again, so the objects keep up with the pointer (#5757).
 - PDF import: a see-through transparency group (a form drawn with an opacity) is drawn as one group, so its overlapping parts no longer show through each other, and a gradient written as a calculator function shading (reflected and repeated gradients from browsers and other tools) comes in as a gradient with its colour bands, where it came in as one flat colour.
