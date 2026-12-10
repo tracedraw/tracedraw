@@ -11582,6 +11582,58 @@ fn transparency_merge_modes_are_written_from_16() {
     }
 }
 
+/// #5778: a version 13 to 15 transparency record's merge mode reads in
+/// the codes of the style string's, Invert (code 6) as well as Multiply:
+/// every code but 9 opened as Normal, so a black object merged as Invert
+/// (a white glow in the program that saved the file) came out black.
+#[test]
+fn transparency_merge_modes_read_back_from_13_to_15() {
+    use tracedraw_core::live::{Effect, MergeMode};
+    let mut doc = Document::new("w", Size::new(200.0, 100.0));
+    let mut ids = doc.ids().clone();
+    let mut shapes = Vec::new();
+    let merges = [MergeMode::Invert, MergeMode::Multiply, MergeMode::Add];
+    for (i, merge) in merges.iter().enumerate() {
+        let x = 10.0 + 60.0 * i as f64;
+        let mut r = Shape::new(
+            ids.shape(),
+            ShapeKind::Rect {
+                rect: Rect::new(x, 20.0, x + 40.0, 50.0),
+                radius: 0.0,
+                corners: None,
+            },
+        );
+        r.fill = Fill::Solid(Color::BLACK);
+        r.effects.push(Effect::Transparency {
+            mask: Fill::linear(Color::WHITE, Color::Gray { v: 0.5 }, 0.0),
+            merge: *merge,
+            target: 2,
+        });
+        shapes.push(r);
+    }
+    doc.pages[0].layers[0].shapes = shapes;
+    doc.set_ids(ids);
+    for v in [13u16, 14, 15] {
+        // Version 13 is a bare RIFF file, with no place for own members.
+        let written = document_to_cdr_version(&doc, v);
+        let bytes = if written.starts_with(b"PK") {
+            without_own_members(&written)
+        } else {
+            written
+        };
+        let (back, rep) = crate::open_bytes(&bytes, "back").expect("reads back");
+        let read = &back.pages[0].layers[0].shapes;
+        assert_eq!(read.len(), 3, "{v}: {:?}", rep.warnings);
+        for (s, want) in read.iter().zip(&merges) {
+            let got = s.effects.iter().find_map(|e| match e {
+                Effect::Transparency { merge, .. } => Some(*merge),
+                _ => None,
+            });
+            assert_eq!(got, Some(*want), "{v}: {:?} {:?}", s.effects, rep.warnings);
+        }
+    }
+}
+
 /// #5608: a dashed outline's style string carries its dash pattern, ends
 /// and corners, as the program that reads the files draws an object's
 /// outline from there; and the reader takes the pattern back from it.

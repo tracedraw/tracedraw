@@ -7009,7 +7009,7 @@ pub fn merge_blend(merge: tracedraw_core::live::MergeMode) -> tiny_skia::BlendMo
         M::Saturation => B::Saturation,
         M::Color => B::Color,
         M::Lightness => B::Luminosity,
-        M::Invert => B::Exclusion,
+        M::Invert => B::SourceOver,
         M::And | M::Or | M::Xor => B::Xor,
         M::Behind => B::DestinationOver,
         M::Screen => B::Screen,
@@ -7028,7 +7028,9 @@ pub fn merge_blend(merge: tracedraw_core::live::MergeMode) -> tiny_skia::BlendMo
 /// leaves the backdrop as it is and darker source colours darken it,
 /// #2512), Texturize (the backdrop multiplied by the source's lightness)
 /// and Lightness (the source's HSL lightness with the backdrop's hue and
-/// saturation), which are mixed pixel by pixel here.
+/// saturation), which are mixed pixel by pixel here, and Invert (the
+/// source's opposite colour laid over as it is: a black object under a
+/// see-through mask lights what lies beneath with white, #5778).
 pub fn composite_layer(
     target: &mut Pixmap,
     layer: &Pixmap,
@@ -7036,6 +7038,31 @@ pub fn composite_layer(
     merge: tracedraw_core::live::MergeMode,
 ) {
     use tracedraw_core::live::MergeMode as M;
+    if merge == M::Invert {
+        let mut inverted = layer.clone();
+        for px in inverted.pixels_mut() {
+            // Premultiplied: the opposite of a colour c at coverage a is
+            // a - c.
+            let a = px.alpha();
+            if let Some(np) = tiny_skia::PremultipliedColorU8::from_rgba(
+                a - px.red().min(a),
+                a - px.green().min(a),
+                a - px.blue().min(a),
+                a,
+            ) {
+                *px = np;
+            }
+        }
+        target.draw_pixmap(
+            at.0,
+            at.1,
+            inverted.as_ref(),
+            &tiny_skia::PixmapPaint::default(),
+            Transform::identity(),
+            None,
+        );
+        return;
+    }
     let mix: fn([f32; 3], [f32; 3]) -> [f32; 3] = match merge {
         M::Subtract => |cb, cs| {
             [
@@ -12408,6 +12435,32 @@ mod tests {
         );
         assert_eq!(px(&target, 0, 0), (40, 120, 220));
         assert_eq!(px(&target, 1, 0), (0, 65, 165));
+    }
+
+    /// Invert lays the source's opposite colour over what lies beneath:
+    /// a black object merged so, through a half see-through mask, lights
+    /// blue with white (#5778: drawn as exclusion, black left blue as it
+    /// was, and over nothing showed black).
+    #[test]
+    fn invert_lays_the_opposite_colour_over() {
+        let mut target = Pixmap::new(3, 1).unwrap();
+        let mut layer = Pixmap::new(3, 1).unwrap();
+        let blue = tiny_skia::ColorU8::from_rgba(40, 120, 220, 255).premultiply();
+        target.pixels_mut()[0] = blue;
+        target.pixels_mut()[1] = blue;
+        layer.pixels_mut()[0] = tiny_skia::ColorU8::from_rgba(0, 0, 0, 255).premultiply();
+        layer.pixels_mut()[1] = tiny_skia::ColorU8::from_rgba(0, 0, 0, 128).premultiply();
+        layer.pixels_mut()[2] = tiny_skia::ColorU8::from_rgba(255, 0, 0, 255).premultiply();
+        composite_layer(
+            &mut target,
+            &layer,
+            (0, 0),
+            tracedraw_core::live::MergeMode::Invert,
+        );
+        assert_eq!(px(&target, 0, 0), (255, 255, 255));
+        let (r, g, b) = px(&target, 1, 0);
+        assert!((146..=149).contains(&r) && (186..=189).contains(&g), "{r} {g} {b}");
+        assert_eq!(px(&target, 2, 0), (0, 255, 255));
     }
 
     /// Behind shows the source only where the backdrop is clear.

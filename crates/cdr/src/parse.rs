@@ -7188,9 +7188,13 @@ impl<'a> Ctx<'a> {
     /// two light grey panels at 50 percent over teal, and its reference
     /// pictures show them as a darker teal of the same hue (each channel
     /// about 0.89 of the teal beneath, which a 50 percent multiply by a
-    /// grey of 0.78 gives; a Normal mix gave a pale grey). Other codes
-    /// are named in a warning and merge as Normal. Later versions keep
-    /// the mode in the style string.
+    /// grey of 0.78 gives; a Normal mix gave a pale grey). The codes are
+    /// the style string's ([`style_merge_mode`]): 6 is Invert, which the
+    /// version 15 file of #5778 holds on a black rectangle under a bitmap
+    /// pattern transparency, a white glow in its reference picture (read
+    /// as Normal it came out black). Codes outside that list are named in
+    /// a warning and merge as Normal. Later versions keep the mode in the
+    /// style string.
     fn read_transparency_merge(
         &mut self,
         d: &'a [u8],
@@ -7210,13 +7214,15 @@ impl<'a> Ctx<'a> {
         let body = r.pos - 1;
         match self.reader_at(data, body + 77).u32() {
             None | Some(0) => MergeMode::Normal,
-            Some(9) => MergeMode::Multiply,
-            Some(code) => {
-                self.report.warn(format!(
-                    "transparency merge mode {code} not read; object merged as Normal"
-                ));
-                MergeMode::Normal
-            }
+            Some(code) => match style_merge_mode(i64::from(code)) {
+                Some(m) => m,
+                None => {
+                    self.report.warn(format!(
+                        "transparency merge mode {code} not read; object merged as Normal"
+                    ));
+                    MergeMode::Normal
+                }
+            },
         }
     }
 
@@ -17855,11 +17861,21 @@ pub(crate) mod tests {
             }] => assert!((v - 0.5).abs() < 1e-6, "{v}"),
             other => panic!("{other:?}"),
         }
-        // A code not known yet: Normal, named in a warning.
-        let (s, rep) = doc_of(record(50.0, 6));
+        // Code 6, as in the style string: Invert (#5778).
+        let (s, _) = doc_of(record(50.0, 6));
+        assert!(
+            matches!(
+                s.effects.as_slice(),
+                [Effect::Transparency { merge: MergeMode::Invert, .. }]
+            ),
+            "{:?}",
+            s.effects
+        );
+        // A code not known: Normal, named in a warning.
+        let (s, rep) = doc_of(record(50.0, 5));
         assert!((s.opacity - 0.5).abs() < 1e-9, "{}", s.opacity);
         assert!(
-            rep.warnings.iter().any(|w| w.contains("merge mode 6")),
+            rep.warnings.iter().any(|w| w.contains("merge mode 5")),
             "{:?}",
             rep.warnings
         );
