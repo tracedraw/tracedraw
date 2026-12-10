@@ -1791,6 +1791,10 @@ pub fn decode_picture_within(bytes: &[u8], limit: u64) -> image::ImageResult<ima
     if is_jxl(bytes) {
         return decode_jxl(bytes, limit);
     }
+    // A PNG with a wrong chunk checksum, which browsers and viewers
+    // draw, is read with the checksum written again; it would not open.
+    let repaired = tracedraw_core::png_repair::with_sound_checksums(bytes);
+    let bytes = repaired.as_deref().unwrap_or(bytes);
     let mut reader = image::ImageReader::new(std::io::Cursor::new(bytes)).with_guessed_format()?;
     let mut limits = image::Limits::default();
     limits.max_alloc = Some(limit);
@@ -3061,6 +3065,14 @@ mod tests {
         // Not a picture: an error, no panic.
         assert!(decode_picture(b"not a picture").is_err());
         assert!(decode_picture(&png[..png.len() / 2]).is_err());
+        // A wrong checksum on the image data, which browsers pass over:
+        // the picture opens (it would not).
+        let mut bad = png.clone();
+        let idat = bad.windows(4).position(|w| w == b"IDAT").expect("data chunk");
+        let len = u32::from_be_bytes(bad[idat - 4..idat].try_into().unwrap()) as usize;
+        bad[idat + 4 + len] ^= 0xff;
+        let back = decode_picture(&bad).expect("decodes");
+        assert_eq!((back.width(), back.height()), (60, 40));
     }
 
     /// #4524: pictures are widened to RGBA without the image library's

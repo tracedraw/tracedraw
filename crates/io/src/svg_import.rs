@@ -1283,7 +1283,11 @@ fn convert_image(img: &usvg::Image, to_page: Affine, ids: &mut IdSource) -> Opti
         usvg::ImageKind::PNG(data) => {
             let data: Arc<Vec<u8>> = data.clone();
             let (w, h) = png_size(&data)?;
-            (data.as_ref().clone(), w, h)
+            // A wrong chunk checksum, which browsers pass over, is
+            // written again; the picture went missing.
+            let png = tracedraw_core::png_repair::with_sound_checksums(&data)
+                .unwrap_or_else(|| data.as_ref().clone());
+            (png, w, h)
         }
         // A JPEG, GIF or WebP picture becomes a PNG, as the document
         // keeps its bitmaps; they were left out, so a drawing with
@@ -1359,6 +1363,28 @@ fn png_size(data: &[u8]) -> Option<(u32, u32)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A PNG whose image data fails its checksum, which browsers draw,
+    /// comes in with the checksum written again; it went missing.
+    #[test]
+    fn a_picture_with_a_wrong_checksum_comes_in() {
+        use base64::Engine as _;
+        let mut png = crate::svg::encode_png(2, 2, &[255, 0, 0, 255].repeat(4));
+        let idat = png.windows(4).position(|w| w == b"IDAT").expect("data chunk");
+        let len = u32::from_be_bytes(png[idat - 4..idat].try_into().unwrap()) as usize;
+        png[idat + 4 + len] ^= 0xff;
+        let b64 = base64::engine::general_purpose::STANDARD.encode(&png);
+        let svg = format!(r#"<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"><image href="data:image/png;base64,{b64}" width="10" height="10"/></svg>"#);
+        let mut ids = IdSource::default();
+        let out = parse(&svg, &mut ids).expect("parses");
+        let pic = out.shapes.iter().find_map(|s| match &s.kind {
+            ShapeKind::Bitmap { png, .. } => Some(png.clone()),
+            _ => None,
+        });
+        let pic = pic.expect("the picture comes in");
+        assert_eq!(tracedraw_core::png_repair::with_sound_checksums(&pic), None);
+        assert!(image::load_from_memory(&pic).is_ok());
+    }
 
     /// `stroke-dashoffset` starts the dashes that far along the pattern;
     /// it was dropped, so they started at its start.
