@@ -531,13 +531,15 @@ fn finish_group(
             });
         }
     }
+    let mut pictured = false;
     if let Some(m) = g.mask() {
-        mask_picture(m, &mut shape, to_page * to_affine(g.abs_transform()));
+        pictured = mask_picture(m, &mut shape, to_page * to_affine(g.abs_transform()));
     }
-    if let Some(mask) = g
-        .mask()
-        .and_then(|m| mask_fill(m, &shape, to_page * to_affine(g.abs_transform())))
-    {
+    let mask = g.mask().filter(|_| !pictured).and_then(|m| {
+        mask_fill(m, &shape, to_page * to_affine(g.abs_transform()))
+            .or_else(|| mask_shapes(m, to_page * to_affine(g.abs_transform()), ids))
+    });
+    if let Some(mask) = mask {
         shape
             .effects
             .push(tracedraw_core::live::Effect::Transparency {
@@ -611,9 +613,9 @@ fn mask_fill(mask: &usvg::Mask, shape: &Shape, to_page: Affine) -> Option<Fill> 
 /// the transparency apart (a photograph and its mask); the picture came
 /// in whole, its cut-out corners and background filled in (#5651). Any
 /// other mask is left to [`mask_fill`].
-fn mask_picture(mask: &usvg::Mask, shape: &mut Shape, to_page: Affine) {
+fn mask_picture(mask: &usvg::Mask, shape: &mut Shape, to_page: Affine) -> bool {
     if mask.kind() != usvg::MaskType::Luminance || mask.mask().is_some() {
-        return;
+        return false;
     }
     fn sole_image(g: &usvg::Group) -> Option<&usvg::Image> {
         let [n] = g.children() else {
@@ -645,13 +647,13 @@ fn mask_picture(mask: &usvg::Mask, shape: &mut Shape, to_page: Affine) {
         }
     }
     let Some(img) = sole_image(mask.root()) else {
-        return;
+        return false;
     };
     if !img.is_visible() {
-        return;
+        return false;
     }
     let Some(picture) = sole_bitmap(shape) else {
-        return;
+        return false;
     };
     let ShapeKind::Bitmap {
         rect,
@@ -661,7 +663,7 @@ fn mask_picture(mask: &usvg::Mask, shape: &mut Shape, to_page: Affine) {
         ..
     } = &picture.kind
     else {
-        return;
+        return false;
     };
     let (w, h) = (*width_px, *height_px);
     // The same place on the page: the corners of both, top left first.
@@ -698,23 +700,23 @@ fn mask_picture(mask: &usvg::Mask, shape: &mut Shape, to_page: Affine) {
         .zip(own.iter())
         .any(|(a, b)| (*a - *b).hypot() > near)
     {
-        return;
+        return false;
     }
     let data: &[u8] = match img.kind() {
         usvg::ImageKind::PNG(d)
         | usvg::ImageKind::JPEG(d)
         | usvg::ImageKind::GIF(d)
         | usvg::ImageKind::WEBP(d) => d,
-        usvg::ImageKind::SVG(_) => return,
+        usvg::ImageKind::SVG(_) => return false,
     };
     let Some((mask_png, mw, mh)) = decoded_png(data) else {
-        return;
+        return false;
     };
     let (Ok(mask_px), Ok(own_px)) = (
         image::load_from_memory_with_format(&mask_png, image::ImageFormat::Png),
         image::load_from_memory_with_format(png, image::ImageFormat::Png),
     ) else {
-        return;
+        return false;
     };
     // How much each pixel keeps: the mask's brightness times its own
     // opacity, at the picture's size.
@@ -724,7 +726,7 @@ fn mask_picture(mask: &usvg::Mask, shape: &mut Shape, to_page: Affine) {
     }
     let mut out = own_px.to_rgba8();
     if out.dimensions() != (w, h) {
-        return;
+        return false;
     }
     for (px, k) in out.pixels_mut().zip(keep.pixels()) {
         let share = u32::from(k[0]) * u32::from(k[1]);
@@ -732,11 +734,78 @@ fn mask_picture(mask: &usvg::Mask, shape: &mut Shape, to_page: Affine) {
     }
     let new_png = crate::svg::encode_png(w, h, out.as_raw());
     if new_png.is_empty() {
-        return;
+        return false;
     }
     if let ShapeKind::Bitmap { png, .. } = &mut picture.kind {
         *png = new_png.into();
     }
+    true
+}
+
+/// A luminance mask of any other drawing (shapes, text as outlines,
+/// pictures): its objects as a vector pattern, one tile over the mask's
+/// area, which the masked object takes as its transparency, white
+/// keeping it and black clearing it (a rectangle with a black circle on
+/// it cut a hole). Such masks were dropped and the object came in whole.
+/// `element` takes the masked element's user space (where the mask's
+/// area and objects are given) to the page.
+fn mask_shapes(mask: &usvg::Mask, element: Affine, ids: &mut IdSource) -> Option<Fill> {
+    if mask.kind() != usvg::MaskType::Luminance || mask.mask().is_some() {
+        return None;
+    }
+    let r = mask.rect();
+    let area = kurbo::Shape::bounding_box(&(element
+        * kurbo::Shape::to_path(
+            &kurbo::Rect::new(
+                r.x() as f64,
+                r.y() as f64,
+                (r.x() + r.width()) as f64,
+                (r.y() + r.height()) as f64,
+            ),
+            0.1,
+        )));
+    if !(area.width() > 1e-9 && area.height() > 1e-9) {
+        return None;
+    }
+    // The mask's objects on the page, then in the tile (its bottom left
+    // corner on the page's Y up is the origin).
+    fn collect(g: &usvg::Group, to_page: Affine, ids: &mut IdSource, out: &mut Vec<Shape>) {
+        for node in g.children() {
+            match node {
+                usvg::Node::Group(cg) => {
+                    let start = out.len();
+                    collect(cg, to_page, ids, out);
+                    let opacity = cg.opacity().get() as f64;
+                    if opacity < 1.0 {
+                        for s in &mut out[start..] {
+                            s.opacity *= opacity;
+                        }
+                    }
+                }
+                usvg::Node::Path(p) => out.extend(convert_path(p, to_page, ids)),
+                usvg::Node::Image(img) => out.extend(convert_image(img, to_page, ids)),
+                usvg::Node::Text(t) => collect(t.flattened(), to_page, ids, out),
+            }
+        }
+    }
+    let to_tile = Affine::translate((-area.x0, -area.y0)) * element;
+    let mut shapes = Vec::new();
+    collect(mask.root(), to_tile, ids, &mut shapes);
+    if shapes.is_empty() {
+        return None;
+    }
+    Some(Fill::Pattern(tracedraw_core::Pattern::Vector {
+        shapes,
+        tile: Size::new(
+            area.width().max(tracedraw_core::Pattern::MIN_TILE_MM),
+            area.height().max(tracedraw_core::Pattern::MIN_TILE_MM),
+        ),
+        placement: tracedraw_core::style::PatternPlacement {
+            offset_x: area.x0,
+            offset_y: area.y0,
+            ..Default::default()
+        },
+    }))
 }
 
 fn group_of(children: Vec<Shape>, ids: &mut IdSource) -> Shape {
@@ -1717,6 +1786,38 @@ mod mask_tests {
             s = c;
         }
         s
+    }
+
+    /// A mask drawn with shapes (a white rectangle with a black circle,
+    /// a hole) comes in as the object's transparency: its shapes as a
+    /// vector pattern, one tile over the mask's area, in the same place
+    /// on the page. Such a mask was dropped and the object came in whole.
+    #[test]
+    fn a_mask_of_shapes_comes_in_as_the_transparency() {
+        let svg = r#"<svg xmlns="http://www.w3.org/2000/svg" width="100mm" height="80mm" viewBox="0 0 100 80"><defs><mask id="m"><rect x="0" y="0" width="100" height="80" fill="white"/><circle cx="50" cy="40" r="20" fill="black"/></mask></defs><rect x="10" y="10" width="80" height="60" fill="navy" mask="url(#m)"/></svg>"#;
+        let mut ids = IdSource::default();
+        let out = parse(svg, &mut ids).expect("parses");
+        assert_eq!(out.shapes.len(), 1);
+        let mask = out.shapes[0].effects.iter().find_map(|e| match e {
+            tracedraw_core::live::Effect::Transparency { mask, .. } => Some(mask),
+            _ => None,
+        });
+        let Some(Fill::Pattern(tracedraw_core::Pattern::Vector { shapes, tile, placement })) =
+            mask
+        else {
+            panic!("{:?}", out.shapes[0].effects);
+        };
+        assert_eq!(shapes.len(), 2);
+        // The mask's area: the whole picture, 100 by 80 mm (its default
+        // area, a tenth more round the object, reaches past it).
+        assert!(tile.width >= 96.0 && tile.height >= 72.0, "{tile:?}");
+        // The circle in its place on the page: centred 50 mm across and
+        // 40 mm up, 40 mm wide.
+        let b = kurbo::Shape::bounding_box(&shapes[1].page_path());
+        let (cx, cy) = (b.center().x + placement.offset_x, b.center().y + placement.offset_y);
+        assert!((cx - 50.0).abs() < 1e-3 && (cy - 40.0).abs() < 1e-3, "{b:?} {placement:?}");
+        assert!((b.width() - 40.0).abs() < 1e-3, "{b:?}");
+        assert_eq!(shapes[1].fill, Fill::Solid(Color::BLACK));
     }
 
     /// A luminance mask painted with a gradient fades the object it
