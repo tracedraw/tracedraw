@@ -61,6 +61,7 @@ full, row-by-row status.
 - Text: Highlight puts a colour behind the selected characters (or the whole selected texts) and Remove Highlight takes it away, in the Text menu and on the right click; Sort Lines A to Z and Z to A are on a text's right click too (#5619, #5510).
 - Guidelines: with guidelines selected, P puts them through the centre of the page, E centres the vertical ones across and C the horizontal ones up and down; Center on Page is on the guideline's right click (#5594).
 - Find and Replace by properties: the replaced text can take a new font size, with the new font or alone (#5597).
+- Text tool: typed on until the text's box reaches an object above it, on a full page, the text no longer vanishes while the page is drawn again with it; the letters drawn last stay in place until the new picture shows, where the page without the text showed meanwhile, a flicker (#5814).
 - Alt+arrow keys scroll the view, Alt+Shift+arrows further (#5607).
 - Options > Edit: "Ctrl+A selects objects of the same kind first": with objects selected, the first Ctrl+A takes every object of the page of the same kinds and the next one takes everything. Off by default (#5441).
 - Object > Insert > Calendar: the fonts are picked from the font list (previews, search and the family's styles) instead of typed by name (#5557).

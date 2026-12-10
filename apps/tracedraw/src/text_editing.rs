@@ -3838,6 +3838,85 @@ mod tests {
         }
         drop(held);
     }
+
+    /// #5814: typed on until its box reaches an object above it, the text
+    /// is drawn with the whole page again; until that picture is drawn
+    /// (a while on a full page) the last letters drawn stay over the page
+    /// without the text, so the text does not vanish and come back.
+    #[test]
+    fn a_text_grown_under_an_object_above_stays_until_the_page_is_drawn() {
+        if !fonts_available() {
+            return;
+        }
+        let mut app = App::headless();
+        let ctx = crate::theme::ui_context();
+        let (_, text) = finished_text_over_backdrop(&mut app, &ctx);
+        let b = app.doc().find_shape(text).expect("text").bounds();
+        app.new_shape(ShapeKind::Rect {
+            rect: Rect::new(b.x1 + 20.0, b.y0, b.x1 + 40.0, b.y1),
+            radius: 0.0,
+            corners: None,
+        })
+        .expect("an object beside the text, above it");
+        overlay_frame(&ctx, &mut app);
+        app.begin_text_edit(text);
+        let bg = |app: &App| {
+            app.text_edit_overlay
+                .borrow()
+                .session
+                .as_ref()
+                .map(|s| s.bg_revision)
+        };
+        for _ in 0..200 {
+            overlay_frame(&ctx, &mut app);
+            if bg(&app).is_some() && app.raster.borrow().shown_revision() == bg(&app) {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        let bg_rev = bg(&app).expect("typed with the overlay");
+        assert_eq!(app.raster.borrow().shown_revision(), Some(bg_rev));
+        app.text_insert("W");
+        overlay_frame(&ctx, &mut app);
+        assert!(app.text_edit_overlay.borrow().session.is_some());
+        let hold = std::sync::Arc::new(std::sync::Mutex::new(()));
+        app.raster.borrow_mut().hold_renders(hold.clone());
+        let held = hold.lock().expect("hold");
+        for _ in 0..30 {
+            app.text_insert("W");
+            overlay_frame(&ctx, &mut app);
+        }
+        assert!(
+            app.text_edit_overlay.borrow().session.is_none(),
+            "the text's box reached the object above"
+        );
+        assert_eq!(
+            app.raster.borrow().shown_revision(),
+            Some(bg_rev),
+            "the page with the text is still on its way"
+        );
+        assert!(
+            app.text_edit_overlay.borrow().cached.is_some(),
+            "the text drawn last still shows"
+        );
+        drop(held);
+        for _ in 0..400 {
+            overlay_frame(&ctx, &mut app);
+            if app.raster.borrow().shown_revision() == Some(app.engine.revision()) {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        assert_eq!(
+            app.raster.borrow().shown_revision(),
+            Some(app.engine.revision())
+        );
+        overlay_frame(&ctx, &mut app);
+        assert!(
+            app.text_edit_overlay.borrow().cached.is_none(),
+            "the page with the text drawn, the old letters go"
+        );
+    }
 }
 
 /// The first letter of `text` is of a script written from right to left
@@ -4259,9 +4338,20 @@ impl App {
                 && self.view_mode != crate::app::ViewMode::Pixels
                 && self.render_focus().is_none()
                 && ov.cached.as_ref().is_some_and(|c| {
+                    // Typed on while the overlay stepped aside (the
+                    // text's box reached an object above it): the page
+                    // shown is still the one without the text, so the
+                    // letters drawn last stay over it until the page
+                    // with the text is drawn, or the text vanished
+                    // meanwhile, a flicker at each step aside on a full
+                    // page (#5814).
+                    let typed_on = self.text_edit.as_ref().is_some_and(|te| {
+                        te.shape == c.key.shape
+                            && self.engine.unchanged_except(c.key.shape, c.key.revision)
+                    });
                     c.key.instance == self.engine.instance()
                         && c.key.page == self.page
-                        && c.key.revision == self.engine.revision()
+                        && (c.key.revision == self.engine.revision() || typed_on)
                         && shown_rev == Some(c.bg_revision)
                 });
             if keep {
