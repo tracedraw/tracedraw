@@ -907,7 +907,9 @@ fn filter_effect(filter: &usvg::filter::Filter, t: Affine) -> Option<tracedraw_c
                 offset: tracedraw_core::geometry::Vec2::new(o.x, o.y),
                 color,
                 opacity,
-                blur: blur * scale,
+                // A shadow's softness spreads about twice its standard
+                // deviation (its three blur passes are half as wide).
+                blur: 2.0 * blur * scale,
                 merge: Default::default(),
             })
         }
@@ -2395,7 +2397,7 @@ mod paint_tests {
         };
         assert!((offset.x - 3.0 * PX_TO_MM).abs() < 1e-6 && (offset.y + 5.0 * PX_TO_MM).abs() < 1e-6, "{offset:?}");
         assert_eq!(color.to_rgb8(), [0, 0, 255]);
-        assert!((opacity - 0.5).abs() < 1e-6 && (blur - 2.0 * PX_TO_MM).abs() < 1e-6);
+        assert!((opacity - 0.5).abs() < 1e-6 && (blur - 4.0 * PX_TO_MM).abs() < 1e-6);
         let s = shapes(
             r##"<filter id="c"><feGaussianBlur in="SourceAlpha" stdDeviation="3"/><feOffset dx="4" dy="4" result="o"/><feFlood flood-color="#008000" flood-opacity="0.6"/><feComposite in2="o" operator="in"/><feMerge><feMergeNode/><feMergeNode in="SourceGraphic"/></feMerge></filter><rect x="10" y="10" width="40" height="30" fill="red" filter="url(#c)"/>"##,
         );
@@ -2404,7 +2406,7 @@ mod paint_tests {
         };
         assert!((offset.x - 4.0 * PX_TO_MM).abs() < 1e-6 && (offset.y + 4.0 * PX_TO_MM).abs() < 1e-6, "{offset:?}");
         assert_eq!(color.to_rgb8(), [0, 128, 0]);
-        assert!((opacity - 0.6).abs() < 1e-6 && (blur - 3.0 * PX_TO_MM).abs() < 1e-6);
+        assert!((opacity - 0.6).abs() < 1e-6 && (blur - 6.0 * PX_TO_MM).abs() < 1e-6);
         // A filter this program has no effect for: nothing, as before.
         let s = shapes(
             r#"<filter id="t"><feTurbulence baseFrequency="0.1"/></filter><rect x="10" y="10" width="40" height="30" fill="red" filter="url(#t)"/>"#,
