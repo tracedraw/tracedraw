@@ -844,7 +844,7 @@ enum MoveLayersState {
     /// The drag cannot be shown so: drawn as before.
     Refused,
     Drawing {
-        rx: std::sync::mpsc::Receiver<Option<(ColorImage, ColorImage)>>,
+        rx: std::sync::mpsc::Receiver<Option<(ColorImage, ColorImage, [usize; 4])>>,
         cancel: std::sync::Arc<std::sync::atomic::AtomicBool>,
     },
     Ready {
@@ -1590,12 +1590,12 @@ impl Raster {
                 (f64::from(w) - vt.origin_x) / vt.zoom,
                 vt.origin_y / sy,
             );
-            let state = if tracedraw_render::moves_as_a_layer(doc, page, ids, visible) {
-                self.start_move_layers(ctx, doc, page, key, vt, ids)
-                    .unwrap_or(MoveLayersState::Refused)
-            } else {
-                MoveLayersState::Refused
-            };
+            // Whether the move may be shown so is asked on the thread
+            // too: on a large drawing the question alone walked it for
+            // seconds while the pointer waited (#5832).
+            let state = self
+                .start_move_layers(ctx, doc, page, key, vt, ids, visible)
+                .unwrap_or(MoveLayersState::Refused);
             self.move_layers = Some(Box::new(MoveLayers {
                 key: base_key,
                 ids: set,
@@ -1606,8 +1606,7 @@ impl Raster {
         let layers = self.move_layers.as_mut()?;
         if let MoveLayersState::Drawing { rx, .. } = &layers.state {
             match rx.try_recv() {
-                Ok(Some((base, moved))) => {
-                    let reach = painted_reach(&moved);
+                Ok(Some((base, moved, reach))) => {
                     layers.state = MoveLayersState::Ready {
                         base,
                         moved,
@@ -1759,8 +1758,14 @@ impl Raster {
 
     /// Starts drawing the two pictures of [`MoveLayers`] on a thread:
     /// the page of `key` with `ids` left out, and `ids` alone on a clear
-    /// picture, where they stand.
+    /// picture, where they stand, with where the latter has pixels. The
+    /// thread first asks [`tracedraw_render::moves_as_a_layer`] (the page
+    /// part `visible` shows) and gives `None` when the move may not be
+    /// shown so; asked here, on a drawing of many objects it held the
+    /// frame for seconds before the drag could follow the pointer, and so
+    /// did the scan of the pixels (#5832).
     #[cfg(not(target_arch = "wasm32"))]
+    #[allow(clippy::too_many_arguments)]
     fn start_move_layers(
         &mut self,
         ctx: &Context,
@@ -1769,10 +1774,12 @@ impl Raster {
         key: &Key,
         vt: ViewTransform,
         ids: &[ShapeId],
+        visible: tracedraw_core::geometry::Rect,
     ) -> Option<MoveLayersState> {
-        let shared = match self.snapshot.clone() {
-            Some(shared) => shared,
-            None => self.copy_of(doc, key.revision).0,
+        // A copy no longer kept is freed on the thread too (#5832).
+        let (shared, stale) = match self.snapshot.clone() {
+            Some(shared) => (shared, None),
+            None => self.copy_of(doc, key.revision),
         };
         let lut = key.proof.then(|| {
             self.proof
@@ -1813,7 +1820,14 @@ impl Raster {
         let cancel = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
         let gives_up = cancel.clone();
         let wake = ctx.clone();
+        let moved_ids = ids.to_vec();
         let started = start_worker("canvas-move-layers", move || {
+            drop(stale);
+            if !tracedraw_render::moves_as_a_layer(&shared, page, &moved_ids, visible) {
+                let _ = tx.send(None);
+                wake.request_repaint();
+                return;
+            }
             let draw = |o: &RenderOptions| {
                 if gives_up.load(std::sync::atomic::Ordering::Relaxed) {
                     return None;
@@ -1821,7 +1835,11 @@ impl Raster {
                 let pixmap = render_page(&shared, page, o)?;
                 try_to_image(&pixmap, lut.as_deref())
             };
-            let out = draw(&without).and_then(|base| Some((base, draw(&alone)?)));
+            let out = draw(&without).and_then(|base| {
+                let moved = draw(&alone)?;
+                let reach = painted_reach(&moved);
+                Some((base, moved, reach))
+            });
             let _ = tx.send(out);
             wake.request_repaint();
         });
