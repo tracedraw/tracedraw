@@ -50,6 +50,9 @@ pub struct NewText {
     pub step: u64,
 }
 
+/// The undo step of a change autocorrect makes while typing (#5816).
+pub(crate) const AUTOCORRECT_STEP: &str = "Autocorrect";
+
 impl TextEdit {
     pub fn at_end(shape: ShapeId, len: usize) -> Self {
         TextEdit {
@@ -1027,6 +1030,9 @@ impl App {
             });
         }
         let mut web_link = None;
+        // What was typed before autocorrect changed it, kept so the
+        // change goes as an undo step of its own.
+        let mut typed_as = None;
         // Letters typed in a font with another script at the places of
         // Latin ones (older Tamil fonts) are that script's: capitals and
         // quotes would change them into other letters (#1358).
@@ -1079,6 +1085,7 @@ impl App {
                     .take_while(|(x, y)| x == y)
                     .count();
                 if common >= skip {
+                    typed_as = Some((spans.clone(), caret));
                     let tail: String = fixed.chars().skip(common).collect();
                     let common = common - skip;
                     spans_delete(&mut spans, common, caret);
@@ -1087,7 +1094,16 @@ impl App {
                 }
             }
         }
-        self.set_edit_spans(spans);
+        // A correction is a step of its own after the typing, so Undo
+        // takes back the correction alone and leaves what was typed (the
+        // capital went with the word's letters, #5816).
+        if let Some((typed, at)) = typed_as {
+            self.set_edit_spans(typed);
+            self.set_caret(at, false);
+            self.set_edit_spans_as(spans, AUTOCORRECT_STEP, false);
+        } else {
+            self.set_edit_spans(spans);
+        }
         self.set_caret(caret, false);
         if let Some(te) = self.text_edit.as_mut() {
             te.goal_x = None;

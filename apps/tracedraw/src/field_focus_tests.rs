@@ -293,6 +293,41 @@ fn undo_while_typing_puts_the_caret_where_the_text_changed() {
     assert_eq!(caret(&app), Some((8, 8)));
 }
 
+/// A capital autocorrect puts at the start of a sentence is an undo
+/// step of its own (#5816): Ctrl+Z takes back the capital alone, the
+/// letters and the space typed stay with the caret after them, and
+/// Ctrl+Shift+Z puts the capital back.
+#[test]
+fn ctrl_z_takes_back_an_autocorrect_capital_alone() {
+    let (ctx, mut app, _) = setup();
+    app.settings.autocorrect.enabled = true;
+    app.settings.autocorrect.capitalize_sentences = true;
+    app.set_tool(Tool::Text);
+    app.start_text(Point::new(20.0, 80.0), None);
+    for c in ["h", "e", "l", "l", "o", " "] {
+        app.text_insert(c);
+    }
+    let id = app.text_edit.as_ref().expect("editing").shape;
+    assert_eq!(app.edit_text(), "Hello ");
+    let caret = |app: &App| app.text_edit.as_ref().map(|t| (t.caret, t.anchor));
+    tap(&ctx, &mut app, egui::Key::Z, Modifiers::COMMAND);
+    assert_eq!(app.text_edit.as_ref().map(|t| t.shape), Some(id));
+    assert_eq!(app.edit_text(), "hello ");
+    assert_eq!(caret(&app), Some((6, 6)), "after the space");
+    tap(
+        &ctx,
+        &mut app,
+        egui::Key::Z,
+        Modifiers::COMMAND | Modifiers::SHIFT,
+    );
+    assert_eq!(app.edit_text(), "Hello ");
+    assert_eq!(caret(&app), Some((6, 6)));
+    // Undone again, typing goes on after the space.
+    tap(&ctx, &mut app, egui::Key::Z, Modifiers::COMMAND);
+    app.text_insert("w");
+    assert_eq!(app.edit_text(), "hello w");
+}
+
 /// Ctrl+Shift+T while a text is being typed with the Text tool opens
 /// Edit Text for it (#3266).
 #[test]

@@ -5826,6 +5826,13 @@ impl App {
         };
         let before: Vec<char> = self.edit_text().chars().collect();
         let at_end = te.caret == te.anchor && te.caret == before.len();
+        // An autocorrect step changes the word just typed: the caret stays
+        // after the typing (with its space), so typing goes on (#5816).
+        let correction = if redo {
+            self.engine.redo_label()
+        } else {
+            self.engine.undo_label()
+        } == Some(crate::text_editing::AUTOCORRECT_STEP);
         self.finish_text();
         if self.doc().find_shape(te.shape).is_none() {
             return;
@@ -5858,6 +5865,14 @@ impl App {
                 .count();
             (after.len() - suffix).min(len)
         });
+        // After an autocorrect step the caret keeps its place from the
+        // end of the text.
+        let changed_at = if correction && te.caret == te.anchor {
+            let from_end = before.len().saturating_sub(te.caret);
+            Some(len.saturating_sub(from_end))
+        } else {
+            changed_at
+        };
         // A caret at the end stays at the end (typing goes on after what
         // came back); elsewhere it stays where it was.
         self.text_edit = Some(if let Some(at) = changed_at {
