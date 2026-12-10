@@ -6,6 +6,8 @@ full, row-by-row status.
 
 ## Unreleased
 
+## 0.60.0 (2026-12-10)
+
 - Snapping: with Pixels ticked in Snap To, drawing tools and moved objects snap to the edges of objects again, with their mark; whole pixels now come last, where they took the pointer first and left the edges out of reach (#5653).
 - PDF export: an object merged as Invert goes out in its opposite colours drawn over what lies beneath, as the drawing window shows it, where it went out as an exclusion (#5778).
 - SVG export: an object merged as Invert goes out with its colours turned round by a filter and laid over as they are, as the drawing window shows it, where it went out as an exclusion (#5778).
@@ -102,16 +104,16 @@ full, row-by-row status.
 - Image editor: fill layers (one colour, a gradient or one of eight patterns) whose settings stay changeable in the Layers panel, and two more layer styles, Satin and Pattern Overlay.
 - Image editor: text layers can be set along a circle, an arch, a bowl or a wave, and warped as a whole (arch, arcs, bulge, squeeze, flag, wave, rise, fish) by an amount, all still changeable.
 - Image editor: Actions record the commands and effects run (with their settings) and play them again on the picture as one undo step; Batch plays an action on many picture files and exports each to a folder in the format chosen.
-- Number boxes: turning the wheel to scroll a docker, a dialog or a bar no longer changes the number box that comes under the pointer on the way; the wheel changes a box only when the turn starts over it (after a rest, a move of the pointer or a click) (#5604, #5605).
+- Number boxes: turning the wheel to scroll a panel, a dialog or a bar no longer changes the number box that comes under the pointer on the way; the wheel changes a box only when the turn starts over it (after a rest, a move of the pointer or a click) (#5604, #5605).
 - Text and number boxes on the bars: a right click opens the box's own menu, which now starts with Undo, then Cut, Copy, Paste, Select All and Delete; the bar's menu opened over it instead (#5611).
 - PDF, EPS and EMF import: an outline's mitre limit is read (PDF `M` and a graphics state's `/ML`, with its `/LC` and `/LJ`; PostScript `setmiterlimit`; the EMF record), 10 when the file sets none as these formats have it, where every outline took the program's own and sharp corners came in bevelled; EMF export writes the limit too.
 - Text tool: the caret blinks while it rests and shows at once when it moves, in artistic and paragraph text and in table cells (#5616).
 - Text: with characters selected, the property bar shows the font, size and style of the first selected character, whichever way they were selected; selected from right to left it showed the character before the selection, and a size set then put that character's font on the selection too (#5606).
-- Paste: objects pasted in the drawing they were copied from go to the top of their own layer, not all to the topmost layer; a layer made active in the Objects docker after the copy still takes them (#5622).
+- Paste: objects pasted in the drawing they were copied from go to the top of their own layer, not all to the topmost layer; a layer made active in the Objects panel after the copy still takes them (#5622).
 - A graphics card lost while TraceDraw runs (its driver restarted or stopped answering) no longer closes the program with "Failed to create staging buffer for index data": the drawings with unsaved changes are backed up and TraceDraw starts again and offers them (#5610).
 - Clip frames: a copy of an object picked inside a frame (Duplicate, the + key, a drag let go as a copy) stays among the frame's contents instead of landing outside the frame (#5612).
 - Text on a path: Mirror Horizontally or Vertically with only the text selected keeps it on the circle or other object it follows, moving it to the other side of it, instead of mirroring its path about the text and leaving the object (#5595).
-- Scripts docker: the output is one text, so Ctrl+A or a drag selects all of a long output and Ctrl+C copies it, and it grows with the docker instead of stopping at a few lines (#5599).
+- Scripts panel: the output is one text, so Ctrl+A or a drag selects all of a long output and Ctrl+C copies it, and it grows with the panel instead of stopping at a few lines (#5599).
 - PDF import: Hindi text from programs that write each word glyph by glyph comes in whole. Words drawn twice to look bold (the second time a hair aside) came in twice, one copy on top of the other: they are one bold word now. Conjuncts, half letters and the longer short i signs, which such a file gives no characters for, were left out of their words: they are read off the glyphs' outlines and from the same font when it is installed, and when a glyph still cannot be named the font's text is drawn as curves so that no letter goes missing. A font named with a shortened style ("-Regu", "-ReguItal") is matched to the installed regular or italic face (#5603).
 - PDF import: a justified line whose words are set apart by a wider gap and then a space character comes in with one space between them; it came in with two, most visibly after commas and brackets and before numbers (#5679).
 - Bitmap effects on a picture with fully transparent parts (a cut-out) no longer draw the colour kept under the transparent pixels, often black or white, into the edge of what shows: Median, Emboss, Find Edges, Halftone, Crystallize, Mosaic and some forty other effects left a dark or light fringe there. Every effect now gives the same picture whatever the transparent pixels hold.
@@ -153,7 +155,7 @@ full, row-by-row status.
 - .cdr: range kerning, all capitals, small capitals and titling capitals now open as they were made, and are saved back to .cdr (#5578).
 - .cdr: a transparency's merge mode (Texturize, Subtract, Multiply and the others) is now saved, so it no longer turns into a plain transparency or disappears when the file is opened again (#5620).
 - .cdr: a dashed outline now stays dashed, with its own ends and corners, when the saved file is opened in other programs, instead of turning solid with rounded corners (#5608).
-- Import (Options > Global > Warnings, off at first): opening or importing a Duotone Photoshop file says on the status line that it came in as its grey picture and that its inks are not read (#3025).
+- Import (Options > Global > Warnings, off at first): opening or importing a Duotone .psd file says on the status line that it came in as its grey picture and that its inks are not read (#3025).
 - Shelf (Options > File Locations, the preferences folder at first): the Shelf can keep its items in a folder of choice, on another disk or shared with other computers; a Shelf already there is used, otherwise the items move there (#1987).
 - Zoom (Options > Tools > Zoom/Pan, off at first): a mouse wheel turned fast zooms up to four steps a notch, from the whole page to a detail at once; a slow turn still zooms one step (#1648).
 - Image editor: brushes and other round tools show their ring as the pointer over the picture, with a dot at its centre, instead of a cross drawn over the ring; a tiny brush shows a small cross.
@@ -171,7 +173,7 @@ full, row-by-row status.
 - Knife (Options > Edit, off at first): a cut through a closed object leaves open curves, with no line closing them along the cut (#5246).
 - Text: Undo and Redo while typing put the cursor where the text changed, after the characters that came back or where those that went were, instead of leaving it at an unrelated place (#5613).
 - Color Management (off at first): an Apply button gives the drawing the profiles, color mode and rendering intent while the window stays open (#5453).
-- Objects docker (Options > Edit, off at first): Copy Layers and Paste Layers carry whole layers, with their objects, names and settings, from one drawing to another (#5389).
+- Objects panel (Options > Edit, off at first): Copy Layers and Paste Layers carry whole layers, with their objects, names and settings, from one drawing to another (#5389).
 - Page tabs (off at first): Ctrl+click and Shift+click pick several pages, which then move together when dragged and are deleted together (#5507).
 - On start: a new choice "Nothing" opens an empty window with no drawing and no welcome screen (#5514).
 - Export (Options > Save, off at first): the export dialog offers "All objects, also off the page", whose area covers every object in the drawing (#5524).
@@ -184,7 +186,7 @@ full, row-by-row status.
 - Bitmaps: Upscale with Magnific, shown only once a user enters their own Magnific API key in the AI options, enlarges the selected bitmap 2x to 16x in place, in one undo step (#5516).
 - macOS: a Quick Look extension shows thumbnails of .tdraw and .cdr drawings in Finder (#5501).
 - Thumbnails: a saved .tdraw file carries a small picture of its first page, which Explorer, Finder and Linux file managers show without reading the whole drawing; drawings over 256 MB had no thumbnail in Explorer and large ones took long (#1740). Drawings saved before get it the next time they are saved.
-- Butt Shapes (Options > Edit, off at first): four arrows in the Align and Distribute docker set the selected objects together against a side of the last selected one, top or left edges level (#5512).
+- Butt Shapes (Options > Edit, off at first): four arrows in the Align and Distribute panel set the selected objects together against a side of the last selected one, top or left edges level (#5512).
 - Draw ahead when panning (Options > Zoom/Pan, off at first, needs Reuse pixels when panning): a thin strip on the side the view moves towards is drawn in the background, so the next pan step shows its edge sooner (#5459).
 - Free Font Gallery (Options > Text, off at first): the Font Manager's File menu lists the families of a collection of free fonts, searched by name, and Download fetches a family and adds it, kept for the next start, without a browser (#5454).
 - Trace Bitmap: a Noise slider (Options > Bitmap Tracing, off at first) sets the smallest spot of one colour kept, in pixels, whatever the detail; at 0 the detail decides as before (#5448).
@@ -263,8 +265,8 @@ full, row-by-row status.
 - View: Options > Tools > Zoom/Pan > "Draw long curves faster while moving" draws curves of many segments without smoothed edges, as slightly coarser straight pieces, while the view pans or zooms (about 7 times faster on a page of 400 long curves) and at full quality once it rests; exports and prints are not changed; off at first (#4925).
 - Canvas: a render for a zoom the view has left gives up once the wheel settles also when the canvas was resized meanwhile (a panel opened or closed, the window resized); it kept the render turn to the end and the picture for the latest zoom waited for it (#5467).
 - Drawing speed: shapes with a flat drop shadow and a Gaussian Blur, Grain or uniform transparency work on a layer only as large as what they paint, not the whole view, and plain polygons with a flat shadow are skipped in the parts of the view neither they nor their shadow reach (#5431, #5433).
-- Text: right-to-left and Arabic-script paragraphs can draw their numbers with Persian or Arabic-Indic digits (Text docker > Paragraph > Digits), the text keeping the digits typed; Text > Insert Formatting Code > Zero-width Non-joiner keeps two letters of a word apart (#5249).
-- Objects docker: Options > Clip Frames > "Objects docker: objects dropped onto an object inside a group go inside it" makes that object a clip frame where it lies in the group, in one undo step; off at first (#5391).
+- Text: right-to-left and Arabic-script paragraphs can draw their numbers with Persian or Arabic-Indic digits (Text panel > Paragraph > Digits), the text keeping the digits typed; Text > Insert Formatting Code > Zero-width Non-joiner keeps two letters of a word apart (#5249).
+- Objects panel: Options > Clip Frames > "Objects panel: objects dropped onto an object inside a group go inside it" makes that object a clip frame where it lies in the group, in one undo step; off at first (#5391).
 - Interactive Fill: Options > Appearance > "Gradient node bar: transparency only in its colour picker" leaves out the node bar's own transparency slider, the picker under its colour button holding it already; off at first (D#5383).
 - Palettes: in an XML palette, a named color space marked process="true" now opens as a named process color instead of a spot ink (#5252).
 - Save As: Options > Global > File Formats > "Remember the save options of each format" brings back the colour profile and fonts last saved with a .cdr file and the fonts and version last saved with a .tdraw file; off at first (#5334).
@@ -297,9 +299,9 @@ full, row-by-row status.
 - Edit Text box (Ctrl+Shift+T): white or pale text, which could not be seen on the box's white background, shows on a grey one when most of the characters are that pale (#5449).
 - Eyedropper: on the outline of an object with a transparency, the colour is read as it shows, what lies beneath coming through, in the outline's own colour model; the outline's colour was read as if it had no transparency (#5369).
 - Text: an outline colour, width or no outline given to a whole text reaches every character, also the ones that had an outline of their own (from a .cdr file's character style, or set while editing the text); they kept their old outline and the text looked unchanged (#5463).
-- Shape Builder and Segment Delete: segments of objects beside the page (on the desktop layer, where objects drawn off the page go) are found and taken as those on the page are; they were missed (#5365).
-- Shape Builder: parts cut by an open curve follow the curve, the new object and what is left of the others, instead of many short lines along it; the curve itself is no longer cut into pieces where it bounds the new object (#5356).
-- Shape Builder: cells of a grid merged make one outline, with no line left across it or step where two cells met (#5359).
+- merging overlapping parts with a drag and Segment Delete: segments of objects beside the page (on the desktop layer, where objects drawn off the page go) are found and taken as those on the page are; they were missed (#5365).
+- Merging overlapping parts with a drag: parts cut by an open curve follow the curve, the new object and what is left of the others, instead of many short lines along it; the curve itself is no longer cut into pieces where it bounds the new object (#5356).
+- Merging overlapping parts with a drag: cells of a grid merged make one outline, with no line left across it or step where two cells met (#5359).
 - Image editing: on a narrow screen (a phone held upright) the menus that do not fit the menu bar go under the » title at its end, as on the drawing's menu bar; Window and Help were cut off and could not be reached (#5405).
 - Trace Bitmap: the number of colours set is kept when the picture has gradients; each gradient drawn as a blend counted as a colour more, so 11 colours asked for came out as 25. The blends are drawn as before (#5221).
 - Shape tool: the segment chosen with a click is worked out once for its outline and handles, not once for each of its points (#5362).
@@ -312,7 +314,7 @@ full, row-by-row status.
 - Zoom: the pictures kept of other zooms survive a change of the window's size, so going back to an earlier zoom after resizing the window shows it at once instead of drawing it again (#5384).
 - Shadow and Contour: dragging their handles over a large object shows the preview as sharp as the screen, in the part of the object seen in the window; the preview was made at a fixed small size, so it came out blurred and flickered as the effect grew (#5350).
 - Image editing: dragging the Move tool's box on a large picture (a million pixels or more) moves, scales and turns its pixels on the screen right away, over the layers beneath and under those above as they were when the drag began; the picture is put together only once the drag ends. Every step of the drag made the whole picture again, so on a tablet a picture of some millions of pixels froze while it was moved or resized (#5397).
-- Text docker: the space after a paragraph in % of the character height shows as the larger of it and the space before, as .cdr files give it: a heading with 125 % after showed 25 %, and 125 % typed opened a gap of one and a quarter lines instead of a quarter (#5349).
+- Text panel: the space after a paragraph in % of the character height shows as the larger of it and the space before, as .cdr files give it: a heading with 125 % after showed 25 %, and 125 % typed opened a gap of one and a quarter lines instead of a quarter (#5349).
 - .cdr: dotted tab leaders open and are saved: an index's dots between the entries and their page numbers were left out, and paragraph text saved as lines keeps them as dots between the parts (#5347).
 - Drawing: an object whose only effect is a transparency is left out of the parts of the view it does not reach, as an object without effects is; it was drawn, with its mask made ready, in every band of the page (#5338).
 - Page border: it stays on while the view zooms, where the picture shown scaled until the new one came covered it, and with Mask Outside Page on, turning the border off takes it away (it stayed drawn over the mask) (#5346).
