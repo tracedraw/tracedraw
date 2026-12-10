@@ -710,9 +710,9 @@ fn finish_group(
     // soft glow made with them came in as nothing. Other filters are
     // left out, as before.
     if let [filter] = g.filters() {
-        if let Some(e) = filter_effect(filter, to_page * to_affine(g.abs_transform())) {
-            shape.effects.push(e);
-        }
+        shape
+            .effects
+            .extend(filter_effect(filter, to_page * to_affine(g.abs_transform())));
     }
     // `mix-blend-mode`: the group drawn over what lies beneath with that
     // merge, as a transparency that keeps it whole. It came in drawn
@@ -769,152 +769,296 @@ fn merge_of(blend: usvg::BlendMode) -> Option<tracedraw_core::live::MergeMode> {
 /// What a filter result holds, as [`filter_effect`] follows it.
 #[derive(Clone)]
 enum Fx {
-    /// The object as drawn.
-    Graphic,
-    /// The object's shape (its alpha) painted in `color` at `opacity`,
-    /// blurred by `blur` and moved by `offset` (user units).
+    /// The object as drawn, blurred by `blur` (user units) and faded out
+    /// towards its edge over `soft` (0: not).
+    Graphic { blur: f64, soft: f64 },
+    /// The object's shape (its alpha), or with `inner` the part outside
+    /// it, painted in `color` at `opacity`, blurred by `blur` and moved
+    /// by `offset` (user units); `doubled` its blurred edge made twice as
+    /// strong (a glow), `cut` kept to the object's shape.
     Shade {
         blur: f64,
         offset: (f64, f64),
         color: tracedraw_core::Color,
         opacity: f64,
+        inner: bool,
+        doubled: bool,
+        cut: bool,
     },
+    /// The object's shape shrunk by `shrink` and blurred by `blur`.
+    Edge { shrink: f64, blur: f64 },
     /// A flat colour.
     Flood(tracedraw_core::Color, f64),
 }
 
-/// The effect a filter draws, when it is one this program has: a blur
-/// of the object (`feGaussianBlur` on it) or a shadow beneath it
+impl Fx {
+    const ALPHA: Fx = Fx::Shade {
+        blur: 0.0,
+        offset: (0.0, 0.0),
+        color: tracedraw_core::Color::BLACK,
+        opacity: 1.0,
+        inner: false,
+        doubled: false,
+        cut: false,
+    };
+    const GRAPHIC: Fx = Fx::Graphic { blur: 0.0, soft: 0.0 };
+}
+
+/// The effects a filter draws, when they are ones this program has: a
+/// blur of the object (`feGaussianBlur` on it), a soft edge (the object
+/// kept through its eroded, blurred alpha), shadows and glows beneath it
 /// (`feDropShadow`, or the object's alpha blurred, moved, coloured and
-/// merged under the object, as drawing programs write a drop shadow).
-/// `t` takes the filter's user space to the page.
-fn filter_effect(filter: &usvg::filter::Filter, t: Affine) -> Option<tracedraw_core::live::Effect> {
+/// merged under the object, as drawing programs write a drop shadow) and
+/// inner shadows and glows over it (the alpha turned round, blurred,
+/// coloured and cut to the object), as TraceDraw writes them. Empty for
+/// any other filter. `t` takes the filter's user space to the page.
+fn filter_effect(filter: &usvg::filter::Filter, t: Affine) -> Vec<tracedraw_core::live::Effect> {
     use tracedraw_core::live::Effect;
-    use usvg::filter::{ColorMatrixKind, CompositeOperator, Input, Kind};
+    use usvg::filter::{
+        ColorMatrixKind, CompositeOperator, Input, Kind, MorphologyOperator, TransferFunction,
+    };
     let c = t.as_coeffs();
     let scale = (c[0] * c[3] - c[1] * c[2]).abs().sqrt();
     let rgb = |c: usvg::Color| tracedraw_core::Color::rgb8(c.red, c.green, c.blue);
     let mut results: std::collections::HashMap<&str, Fx> = Default::default();
-    let mut merged_shadow: Option<Fx> = None;
-    let mut ended_on_merge = false;
+    let count = filter.primitives().len();
+    let mut out: Option<Vec<Fx>> = None;
     for (i, p) in filter.primitives().iter().enumerate() {
+        let last = i + 1 == count;
         let get = |input: &Input| -> Option<Fx> {
             match input {
-                Input::SourceGraphic => Some(Fx::Graphic),
-                Input::SourceAlpha => Some(Fx::Shade {
-                    blur: 0.0,
-                    offset: (0.0, 0.0),
-                    color: tracedraw_core::Color::BLACK,
-                    opacity: 1.0,
-                }),
+                Input::SourceGraphic => Some(Fx::GRAPHIC),
+                Input::SourceAlpha => Some(Fx::ALPHA),
                 Input::Reference(name) => results.get(name.as_str()).cloned(),
             }
         };
-        ended_on_merge = false;
-        let out = match p.kind() {
-            Kind::GaussianBlur(b) => {
-                let sigma = (b.std_dev_x().get() + b.std_dev_y().get()) as f64 / 2.0;
-                match get(b.input())? {
-                    Fx::Graphic if i + 1 == filter.primitives().len() => {
-                        return (sigma > 0.0).then(|| Effect::GaussianBlur {
-                            radius: sigma * scale,
-                            pins: Vec::new(),
-                        });
+        let is_alpha = |input: &Input| matches!(input, Input::SourceAlpha);
+        let step = (|| -> Option<Fx> {
+            Some(match p.kind() {
+                Kind::GaussianBlur(b) => {
+                    let sigma = (b.std_dev_x().get() + b.std_dev_y().get()) as f64 / 2.0;
+                    let add = |v: f64| (v * v + sigma * sigma).sqrt();
+                    match get(b.input())? {
+                        Fx::Graphic { blur, soft: 0.0 } => Fx::Graphic { blur: add(blur), soft: 0.0 },
+                        Fx::Shade { blur, offset, color, opacity, inner, doubled: false, cut: false } => {
+                            Fx::Shade { blur: add(blur), offset, color, opacity, inner, doubled: false, cut: false }
+                        }
+                        Fx::Edge { shrink, blur } => Fx::Edge { shrink, blur: add(blur) },
+                        _ => return None,
                     }
-                    Fx::Shade { blur, offset, color, opacity } => Fx::Shade {
-                        blur: (blur * blur + sigma * sigma).sqrt(),
-                        offset,
+                }
+                Kind::Offset(o) => match get(o.input())? {
+                    Fx::Shade { blur, offset, color, opacity, inner, doubled, cut: false } => Fx::Shade {
+                        blur,
+                        offset: (offset.0 + o.dx() as f64, offset.1 + o.dy() as f64),
                         color,
                         opacity,
+                        inner,
+                        doubled,
+                        cut: false,
                     },
                     _ => return None,
-                }
-            }
-            Kind::Offset(o) => match get(o.input())? {
-                Fx::Shade { blur, offset, color, opacity } => Fx::Shade {
-                    blur,
-                    offset: (offset.0 + o.dx() as f64, offset.1 + o.dy() as f64),
-                    color,
-                    opacity,
                 },
-                _ => return None,
-            },
-            Kind::Flood(f) => Fx::Flood(rgb(f.color()), f.opacity().get() as f64),
-            Kind::Composite(cm) if cm.operator() == CompositeOperator::In => {
-                match (get(cm.input1())?, get(cm.input2())?) {
-                    (Fx::Flood(color, o), Fx::Shade { blur, offset, opacity, .. }) => Fx::Shade {
-                        blur,
-                        offset,
-                        color,
-                        opacity: opacity * o,
-                    },
-                    _ => return None,
-                }
-            }
-            // A matrix that paints the alpha in one colour: no colour
-            // taken from the source, the colour in the offsets column.
-            Kind::ColorMatrix(cm) => match (cm.kind(), get(cm.input())?) {
-                (ColorMatrixKind::Matrix(m), Fx::Shade { blur, offset, .. })
-                    if m.len() == 20
-                        && [0, 1, 2, 3, 5, 6, 7, 8, 10, 11, 12, 13, 15, 16, 17, 19]
-                            .iter()
-                            .all(|&k| m[k].abs() < 1e-4) =>
-                {
-                    let ch = |v: f32| (v.clamp(0.0, 1.0) * 255.0).round() as u8;
-                    Fx::Shade {
-                        blur,
-                        offset,
-                        color: tracedraw_core::Color::rgb8(ch(m[4]), ch(m[9]), ch(m[14])),
-                        opacity: (m[18] as f64).clamp(0.0, 1.0),
+                Kind::Flood(f) => Fx::Flood(rgb(f.color()), f.opacity().get() as f64),
+                // The alpha turned round (the part outside the object), or
+                // a blurred alpha made twice as strong (a glow's edge).
+                Kind::ComponentTransfer(ct) => {
+                    let alpha_only = matches!(ct.func_r(), TransferFunction::Identity)
+                        && matches!(ct.func_g(), TransferFunction::Identity)
+                        && matches!(ct.func_b(), TransferFunction::Identity);
+                    if !alpha_only {
+                        return None;
+                    }
+                    match (ct.func_a(), get(ct.input())?) {
+                        (TransferFunction::Table(v), Fx::Shade { blur: 0.0, inner: false, .. })
+                            if v.len() == 2
+                                && (v[0] - 1.0).abs() < 1e-4
+                                && v[1].abs() < 1e-4 =>
+                        {
+                            Fx::Shade {
+                                blur: 0.0,
+                                offset: (0.0, 0.0),
+                                color: tracedraw_core::Color::BLACK,
+                                opacity: 1.0,
+                                inner: true,
+                                doubled: false,
+                                cut: false,
+                            }
+                        }
+                        (
+                            TransferFunction::Linear { slope, intercept },
+                            Fx::Shade { blur, offset, color, opacity, inner: false, doubled: false, cut: false },
+                        ) if (slope - 2.0).abs() < 1e-3 && intercept.abs() < 1e-4 => Fx::Shade {
+                            blur,
+                            offset,
+                            color,
+                            opacity,
+                            inner: false,
+                            doubled: true,
+                            cut: false,
+                        },
+                        _ => return None,
                     }
                 }
+                Kind::Morphology(m)
+                    if m.operator() == MorphologyOperator::Erode && is_alpha(m.input()) =>
+                {
+                    Fx::Edge {
+                        shrink: (m.radius_x().get() + m.radius_y().get()) as f64 / 2.0,
+                        blur: 0.0,
+                    }
+                }
+                Kind::Composite(cm) if cm.operator() == CompositeOperator::In => {
+                    match (get(cm.input1())?, get(cm.input2())?) {
+                        (Fx::Flood(color, o), Fx::Shade { blur, offset, opacity, inner, doubled, cut: false, .. }) => {
+                            Fx::Shade { blur, offset, color, opacity: opacity * o, inner, doubled, cut: false }
+                        }
+                        // An inner shade kept to the object's shape.
+                        (Fx::Shade { inner: true, cut: false, blur, offset, color, opacity, doubled }, _)
+                            if is_alpha(cm.input2()) =>
+                        {
+                            Fx::Shade { blur, offset, color, opacity, inner: true, doubled, cut: true }
+                        }
+                        // A soft edge: the object kept through its eroded,
+                        // blurred shape, the blur a sixth of the radius.
+                        (Fx::Graphic { blur, soft: 0.0 }, Fx::Edge { shrink, blur: eb })
+                            if shrink > 0.0 =>
+                        {
+                            let _ = eb;
+                            Fx::Graphic { blur, soft: 2.0 * shrink }
+                        }
+                        _ => return None,
+                    }
+                }
+                // A matrix that paints the alpha in one colour: no colour
+                // taken from the source, the colour in the offsets column.
+                Kind::ColorMatrix(cm) => match (cm.kind(), get(cm.input())?) {
+                    (ColorMatrixKind::Matrix(m), Fx::Shade { blur, offset, inner: false, cut: false, doubled, .. })
+                        if m.len() == 20
+                            && [0, 1, 2, 3, 5, 6, 7, 8, 10, 11, 12, 13, 15, 16, 17, 19]
+                                .iter()
+                                .all(|&k| m[k].abs() < 1e-4) =>
+                    {
+                        let ch = |v: f32| (v.clamp(0.0, 1.0) * 255.0).round() as u8;
+                        Fx::Shade {
+                            blur,
+                            offset,
+                            color: tracedraw_core::Color::rgb8(ch(m[4]), ch(m[9]), ch(m[14])),
+                            opacity: (m[18] as f64).clamp(0.0, 1.0),
+                            inner: false,
+                            doubled,
+                            cut: false,
+                        }
+                    }
+                    _ => return None,
+                },
+                // The object with shades beneath and over it.
+                Kind::Merge(mg) if last => {
+                    let parts: Vec<Fx> = mg.inputs().iter().map(get).collect::<Option<_>>()?;
+                    let graphics = parts.iter().filter(|p| matches!(p, Fx::Graphic { .. })).count();
+                    if graphics != 1 {
+                        return None;
+                    }
+                    let at = parts.iter().position(|p| matches!(p, Fx::Graphic { .. }))?;
+                    let fits = parts.iter().enumerate().all(|(k, p)| match p {
+                        Fx::Shade { inner: false, .. } => k < at,
+                        Fx::Shade { inner: true, cut: true, .. } => k > at,
+                        Fx::Graphic { .. } => true,
+                        _ => false,
+                    });
+                    if !fits {
+                        return None;
+                    }
+                    out = Some(parts.clone());
+                    Fx::GRAPHIC
+                }
+                Kind::DropShadow(d) if last => {
+                    let Fx::Graphic { blur, soft } = get(d.input())? else {
+                        return None;
+                    };
+                    out = Some(vec![
+                        Fx::Shade {
+                            blur: (d.std_dev_x().get() + d.std_dev_y().get()) as f64 / 2.0,
+                            offset: (d.dx() as f64, d.dy() as f64),
+                            color: rgb(d.color()),
+                            opacity: d.opacity().get() as f64,
+                            inner: false,
+                            doubled: false,
+                            cut: false,
+                        },
+                        Fx::Graphic { blur, soft },
+                    ]);
+                    Fx::GRAPHIC
+                }
                 _ => return None,
-            },
-            Kind::Merge(mg) => {
-                let inputs = mg.inputs();
-                let (top, under) = inputs.split_last()?;
-                let [shadow] = under else {
-                    return None;
-                };
-                if !matches!(get(top)?, Fx::Graphic) {
-                    return None;
-                }
-                merged_shadow = Some(get(shadow)?);
-                ended_on_merge = true;
-                Fx::Graphic
-            }
-            Kind::DropShadow(d) if i + 1 == filter.primitives().len() => {
-                if !matches!(get(d.input())?, Fx::Graphic) {
-                    return None;
-                }
-                merged_shadow = Some(Fx::Shade {
-                    blur: (d.std_dev_x().get() + d.std_dev_y().get()) as f64 / 2.0,
-                    offset: (d.dx() as f64, d.dy() as f64),
-                    color: rgb(d.color()),
-                    opacity: d.opacity().get() as f64,
-                });
-                ended_on_merge = true;
-                Fx::Graphic
-            }
-            _ => return None,
-        };
-        results.insert(p.result(), out);
-    }
-    match merged_shadow.filter(|_| ended_on_merge)? {
-        Fx::Shade { blur, offset, color, opacity } => {
-            let o = t * kurbo::Point::new(offset.0, offset.1) - t * kurbo::Point::ORIGIN;
-            Some(Effect::OuterShadow {
-                offset: tracedraw_core::geometry::Vec2::new(o.x, o.y),
-                color,
-                opacity,
-                // A shadow's softness spreads about twice its standard
-                // deviation (its three blur passes are half as wide).
-                blur: 2.0 * blur * scale,
-                merge: Default::default(),
             })
+        })();
+        let Some(fx) = step else {
+            return Vec::new();
+        };
+        if last && out.is_none() {
+            out = Some(vec![fx.clone()]);
         }
-        _ => None,
+        results.insert(p.result(), fx);
     }
+    let Some(parts) = out else {
+        return Vec::new();
+    };
+    let mut effects = Vec::new();
+    let mut graphic = false;
+    for part in parts {
+        match part {
+            Fx::Graphic { blur, soft } => {
+                graphic = true;
+                if blur > 0.0 {
+                    effects.push(Effect::GaussianBlur { radius: blur * scale, pins: Vec::new() });
+                }
+                if soft > 0.0 {
+                    effects.push(Effect::Feather { radius: soft * scale });
+                }
+            }
+            Fx::Shade { blur, offset, color, opacity, inner, doubled, cut } => {
+                if inner != cut {
+                    return Vec::new();
+                }
+                let o = t * kurbo::Point::new(offset.0, offset.1) - t * kurbo::Point::ORIGIN;
+                let still = o.hypot() < 1e-9;
+                effects.push(if inner && still {
+                    // An inner glow: an inner shadow that does not move,
+                    // blurred over its softness.
+                    Effect::Glow { inner: true, color, opacity, blur: blur * scale, merge: Default::default() }
+                } else if inner {
+                    Effect::InnerShadow {
+                        offset: tracedraw_core::geometry::Vec2::new(o.x, o.y),
+                        color,
+                        opacity,
+                        blur: blur * scale,
+                        merge: Default::default(),
+                        spread: 0.0,
+                    }
+                } else if doubled && still {
+                    // An outer glow: its edge at full strength, fading
+                    // out over twice the standard deviation.
+                    Effect::Glow { inner: false, color, opacity, blur: 2.0 * blur * scale, merge: Default::default() }
+                } else {
+                    // A shadow's softness spreads about twice its standard
+                    // deviation (its three blur passes are half as wide).
+                    Effect::OuterShadow {
+                        offset: tracedraw_core::geometry::Vec2::new(o.x, o.y),
+                        color,
+                        opacity,
+                        blur: 2.0 * blur * scale,
+                        merge: Default::default(),
+                    }
+                });
+            }
+            _ => return Vec::new(),
+        }
+    }
+    if !graphic {
+        return Vec::new();
+    }
+    effects
 }
 
 /// A luminance mask that paints one fill, a gradient or a flat colour, over
@@ -2412,6 +2556,62 @@ mod paint_tests {
             r#"<filter id="t"><feTurbulence baseFrequency="0.1"/></filter><rect x="10" y="10" width="40" height="30" fill="red" filter="url(#t)"/>"#,
         );
         assert!(s.iter().all(|s| s.effects.is_empty()), "{:?}", s.iter().map(|s| &s.effects).collect::<Vec<_>>());
+    }
+
+    /// Shadows, glows, a blur and a soft edge written to SVG come back
+    /// as they were: inner shadows and glows, outer glows and soft edges
+    /// were left out on the way back in.
+    #[test]
+    fn exported_shadows_glows_and_soft_edges_come_back() {
+        use tracedraw_core::geometry::Vec2;
+        use tracedraw_core::live::Effect;
+        let blue = Color::rgb8(0, 0, 255);
+        let cases = vec![
+            vec![Effect::OuterShadow { offset: Vec2::new(2.0, -1.0), color: blue, opacity: 0.5, blur: 3.0, merge: Default::default() }],
+            vec![Effect::InnerShadow { offset: Vec2::new(1.0, -1.0), color: blue, opacity: 0.7, blur: 2.0, merge: Default::default(), spread: 0.0 }],
+            vec![Effect::Glow { inner: false, color: blue, opacity: 0.8, blur: 3.0, merge: Default::default() }],
+            vec![Effect::Glow { inner: true, color: blue, opacity: 0.8, blur: 3.0, merge: Default::default() }],
+            vec![Effect::GaussianBlur { radius: 1.5, pins: Vec::new() }],
+            vec![Effect::Feather { radius: 3.0 }],
+        ];
+        for effects in cases {
+            let mut doc = tracedraw_core::Document::default();
+            let layer = doc.pages[0].layers[0].id;
+            let id = doc.ids_mut().shape();
+            let mut s = Shape::new(
+                id,
+                ShapeKind::Rect { rect: Rect::new(20.0, 20.0, 60.0, 50.0), radius: 0.0, corners: None },
+            );
+            s.fill = Fill::Solid(Color::rgb8(255, 0, 0));
+            s.stroke = None;
+            s.effects = effects.clone();
+            doc.layer_mut(layer).unwrap().shapes.push(s);
+            let svg = crate::svg::page_to_svg(&doc, 0);
+            let back = parse(&svg, &mut IdSource::default()).expect("parses");
+            let mut found = Vec::new();
+            fn walk(s: &Shape, out: &mut Vec<Effect>) {
+                out.extend(s.effects.iter().cloned());
+                if let ShapeKind::Group { children } = &s.kind {
+                    children.iter().for_each(|c| walk(c, out));
+                }
+            }
+            back.shapes.iter().for_each(|s| walk(s, &mut found));
+            assert_eq!(found.len(), 1, "{effects:?} came back as {found:?}");
+            let close = |a: f64, b: f64| (a - b).abs() < 1e-3;
+            let same = match (&effects[0], &found[0]) {
+                (Effect::OuterShadow { offset: a, blur: b, opacity: o, .. }, Effect::OuterShadow { offset: a2, blur: b2, opacity: o2, color, .. })
+                | (Effect::InnerShadow { offset: a, blur: b, opacity: o, .. }, Effect::InnerShadow { offset: a2, blur: b2, opacity: o2, color, .. }) => {
+                    close(a.x, a2.x) && close(a.y, a2.y) && close(*b, *b2) && close(*o, *o2) && *color == blue
+                }
+                (Effect::Glow { inner: i, blur: b, opacity: o, .. }, Effect::Glow { inner: i2, blur: b2, opacity: o2, color, .. }) => {
+                    i == i2 && close(*b, *b2) && close(*o, *o2) && *color == blue
+                }
+                (Effect::GaussianBlur { radius: a, .. }, Effect::GaussianBlur { radius: b, .. }) => close(*a, *b),
+                (Effect::Feather { radius: a }, Effect::Feather { radius: b }) => close(*a, *b),
+                _ => false,
+            };
+            assert!(same, "{effects:?} came back as {found:?}");
+        }
     }
 
     /// `spreadMethod` reflect and repeat: the colours run again past the
