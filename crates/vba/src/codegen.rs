@@ -130,6 +130,10 @@ struct Local {
     js: String,
     ty: Option<TypeRef>,
     is_const: bool,
+    /// An array's element type as declared (`Dim a() As Double`): kept
+    /// by a ReDim without its own `As`, and what reading an element
+    /// gives (#5818).
+    elem: Option<TypeRef>,
 }
 
 #[derive(Clone)]
@@ -317,6 +321,29 @@ fn line_map(js: &str) -> Vec<LineMapEntry> {
     out
 }
 
+/// One argument, by position and given.
+fn one_plain_arg(args: &[Arg]) -> bool {
+    args.len() == 1 && args[0].name.is_none() && args[0].value.is_some()
+}
+
+/// A type whose variables always hold a plain number (#5818).
+fn numeric_type(ty: Option<&TypeRef>) -> bool {
+    matches!(
+        ty.map(|t| t.key()).as_deref(),
+        Some(
+            "integer"
+                | "long"
+                | "longlong"
+                | "longptr"
+                | "byte"
+                | "single"
+                | "double"
+                | "currency"
+                | "decimal"
+        )
+    )
+}
+
 fn num_lit(n: f64) -> String {
     if n.is_finite() {
         if n == n.trunc() && n.abs() < 1e15 {
@@ -457,6 +484,16 @@ impl<'a> Gen<'a> {
                 }
             }
         })
+    }
+
+    /// What a variable of a numeric type passed by reference converts a
+    /// value written back to, so it always holds a number (#5818).
+    fn ref_store(&self, mi: usize, ty: Option<&TypeRef>) -> &'static str {
+        if numeric_type(ty) {
+            self.coerce_fn(mi, ty).unwrap_or("")
+        } else {
+            ""
+        }
     }
 
     fn coerce(&self, mi: usize, ty: Option<&TypeRef>, js: String) -> String {
@@ -817,6 +854,7 @@ impl<'a> Gen<'a> {
                     js: js.clone(),
                     ty: if prm.is_array { None } else { prm.ty.clone() },
                     is_const: false,
+                    elem: if prm.is_array { prm.ty.clone() } else { None },
                 },
             );
             let init = if prm.param_array {
@@ -879,6 +917,7 @@ impl<'a> Gen<'a> {
                                     v.ty.clone()
                                 },
                                 is_const: false,
+                                elem: v.bounds.as_ref().and(v.ty.clone()),
                             },
                         );
                     } else {
@@ -894,6 +933,7 @@ impl<'a> Gen<'a> {
                                     v.ty.clone()
                                 },
                                 is_const: false,
+                                elem: v.bounds.as_ref().and(v.ty.clone()),
                             },
                         );
                     }
@@ -910,6 +950,7 @@ impl<'a> Gen<'a> {
                             js,
                             ty: ty.clone(),
                             is_const: true,
+                            elem: None,
                         },
                     );
                 }
@@ -946,6 +987,7 @@ impl<'a> Gen<'a> {
                         js,
                         ty: None,
                         is_const: false,
+                        elem: None,
                     },
                 );
             }
@@ -1304,6 +1346,14 @@ impl<'a> Gen<'a> {
                 cx.loops.push((LoopKind::For, lab.clone()));
                 let b = self.block(cx, body)?;
                 cx.loops.pop();
+                if numeric_type(ty.as_ref()) {
+                    // A counter of a numeric type always holds a number:
+                    // it is compared and stepped as one (#5818).
+                    let next = self.coerce(cx.mi, ty.as_ref(), format!("{read}+__s{n}"));
+                    return Ok(format!(
+                        "{{const __e{n}=__v.num({to}),__s{n}=__v.num({step});\n{lab}:for({read}={set_from};(__s{n}>=0?{read}<=__e{n}:{read}>=__e{n});{read}={next}){{\n{b}}}}}"
+                    ));
+                }
                 format!(
                     "{{const __e{n}=__v.num({to}),__s{n}=__v.num({step});\n{lab}:for({read}={set_from};(__s{n}>=0?__v.num({read})<=__e{n}:__v.num({read})>=__e{n});{read}={next}){{\n{b}}}}}"
                 )
@@ -1427,7 +1477,10 @@ impl<'a> Gen<'a> {
                 let mut s = String::new();
                 for (name, bounds, ty) in vars {
                     let (read, vty) = self.lvalue_var(cx, name)?;
-                    let ty = ty.clone().or(vty);
+                    // Without its own `As`, the array keeps the element
+                    // type it was declared with (#5818).
+                    let elem = self.var_info(cx, name).and_then(|(_, _, e)| e);
+                    let ty = ty.clone().or(vty).or(elem);
                     let dims = self.dims(cx, bounds)?;
                     let def = self.default_for(cx.mi, ty.as_ref(), false);
                     let co = self
@@ -1530,6 +1583,89 @@ impl<'a> Gen<'a> {
         u8::from(self.ast(cx.mi).option_compare_text)
     }
 
+    /// A variable's JavaScript name, its type when it is not an array,
+    /// and its element type when it is one (`None` for anything but a
+    /// variable): what the numeric fast paths go by (#5818).
+    fn var_info(&self, cx: &Ctx, name: &str) -> Option<(String, Option<TypeRef>, Option<TypeRef>)> {
+        if let Some(l) = cx.locals.get(&low(name)) {
+            return (!l.is_const).then(|| (l.js.clone(), l.ty.clone(), l.elem.clone()));
+        }
+        let Res::Var { js, .. } = self.resolve(cx, name) else {
+            return None;
+        };
+        let key = low(name);
+        for m in 0..self.modules.len() {
+            let own_class = m == cx.mi && self.is_class(m);
+            let mjs = if own_class {
+                format!("this.${key}")
+            } else {
+                format!("$v_{}_{key}", self.lnames[m])
+            };
+            if mjs != js {
+                continue;
+            }
+            let v = self.ast(m).vars.iter().find(|v| low(&v.decl.name) == key)?;
+            return Some(if v.decl.bounds.is_some() {
+                (js, None, v.decl.ty.clone())
+            } else {
+                (js, v.decl.ty.clone(), None)
+            });
+        }
+        None
+    }
+
+    /// JavaScript giving a plain number for `e` when it surely is one: a
+    /// number, a variable of a numeric type, an element of an array of
+    /// one, and sums, differences, products and quotients of those. Such
+    /// code runs as plain arithmetic, many times faster than through the
+    /// runtime's conversions, which tight loops over large arrays need
+    /// (#5818). `None` for anything else.
+    fn num_expr(&mut self, cx: &mut Ctx, e: &Expr) -> R<Option<String>> {
+        Ok(match e {
+            Expr::Num(n) => Some(num_lit(*n)),
+            Expr::Paren(x) => self.num_expr(cx, x)?.map(|j| format!("({j})")),
+            Expr::Ident(n) => self
+                .var_info(cx, n)
+                .filter(|(_, ty, _)| numeric_type(ty.as_ref()))
+                .map(|(js, ..)| js),
+            Expr::Unary(UnOp::Neg, x) => self.num_expr(cx, x)?.map(|j| format!("(-{j})")),
+            Expr::Binary(op @ (BinOp::Add | BinOp::Sub | BinOp::Mul | BinOp::Div), a, b) => {
+                let Some(a) = self.num_expr(cx, a)? else {
+                    return Ok(None);
+                };
+                let Some(b) = self.num_expr(cx, b)? else {
+                    return Ok(None);
+                };
+                Some(match op {
+                    BinOp::Add => format!("({a}+{b})"),
+                    BinOp::Sub => format!("({a}-{b})"),
+                    BinOp::Mul => format!("({a}*{b})"),
+                    _ => format!("__v.div({a},{b})"),
+                })
+            }
+            Expr::Call(callee, args)
+                if args.len() == 1 && args[0].name.is_none() && args[0].value.is_some() =>
+            {
+                let Expr::Ident(n) = callee.as_ref() else {
+                    return Ok(None);
+                };
+                let Some((js, None, elem)) = self.var_info(cx, n) else {
+                    return Ok(None);
+                };
+                if !numeric_type(elem.as_ref()) {
+                    return Ok(None);
+                }
+                let i = args[0].value.as_ref().expect("checked");
+                let i = match self.num_expr(cx, i)? {
+                    Some(i) => i,
+                    None => self.expr(cx, i)?,
+                };
+                Some(format!("__v.ixn({js},{i})"))
+            }
+            _ => None,
+        })
+    }
+
     /// A variable to assign to by name (loop variables, ReDim, Erase):
     /// its JavaScript and type.
     fn lvalue_var(&self, cx: &Ctx, name: &str) -> R<(String, Option<TypeRef>)> {
@@ -1616,6 +1752,9 @@ impl<'a> Gen<'a> {
                         }
                         _ => {
                             let c = self.expr(cx, callee)?;
+                            if one_plain_arg(args) {
+                                return Ok(format!("__v.six1({c},{a},{value});"));
+                            }
                             Ok(format!("__v.setIdx({c},[{a}],{value});"))
                         }
                     },
@@ -1739,7 +1878,10 @@ impl<'a> Gen<'a> {
         for a in args {
             out.push(match &a.value {
                 Some(Expr::Ident(n)) => match self.resolve(cx, n) {
-                    Res::Var { js, .. } => format!("__v.ref(()=>{js},(__x)=>{{{js}=__x;}})"),
+                    Res::Var { js, ty } => {
+                        let set = self.ref_store(cx.mi, ty.as_ref());
+                        format!("__v.ref(()=>{js},(__x)=>{{{js}={set}(__x);}})")
+                    }
                     _ => self.expr(cx, a.value.as_ref().unwrap())?,
                 },
                 Some(v) => self.expr(cx, v)?,
@@ -1842,8 +1984,9 @@ impl<'a> Gen<'a> {
             // A variable or an array element goes by reference.
             match e {
                 Expr::Ident(n) => {
-                    if let Res::Var { js, .. } = self.resolve(cx, n) {
-                        return Ok(format!("__v.ref(()=>{js},(__x)=>{{{js}=__x;}})"));
+                    if let Res::Var { js, ty } = self.resolve(cx, n) {
+                        let set = self.ref_store(cx.mi, ty.as_ref());
+                        return Ok(format!("__v.ref(()=>{js},(__x)=>{{{js}={set}(__x);}})"));
                     }
                 }
                 Expr::Call(callee, args) => {
@@ -1897,8 +2040,34 @@ impl<'a> Gen<'a> {
             Expr::Unary(UnOp::Neg, e) => format!("__v.neg({})", self.expr(cx, e)?),
             Expr::Unary(UnOp::Not, e) => format!("__v.not({})", self.expr(cx, e)?),
             Expr::Binary(op, a, b) => {
-                let a = self.expr(cx, a)?;
-                let b = self.expr(cx, b)?;
+                let na = self.num_expr(cx, a)?;
+                let nb = self.num_expr(cx, b)?;
+                if let (Some(x), Some(y)) = (&na, &nb) {
+                    // Plain numbers: plain arithmetic (#5818).
+                    let raw = match op {
+                        BinOp::Add => Some("+"),
+                        BinOp::Sub => Some("-"),
+                        BinOp::Mul => Some("*"),
+                        BinOp::Eq => Some("==="),
+                        BinOp::Ne => Some("!=="),
+                        BinOp::Lt => Some("<"),
+                        BinOp::Gt => Some(">"),
+                        BinOp::Le => Some("<="),
+                        BinOp::Ge => Some(">="),
+                        _ => None,
+                    };
+                    if let Some(o) = raw {
+                        return Ok(format!("({x}{o}{y})"));
+                    }
+                }
+                let a = match na {
+                    Some(a) => a,
+                    None => self.expr(cx, a)?,
+                };
+                let b = match nb {
+                    Some(b) => b,
+                    None => self.expr(cx, b)?,
+                };
                 let ct = self.ct(cx);
                 match op {
                     BinOp::Add => format!("__v.add({a},{b})"),
@@ -2073,6 +2242,10 @@ impl<'a> Gen<'a> {
                     _ => {
                         let v = self.ident(cx, n)?;
                         let a = self.plain_args(cx, args)?;
+                        if one_plain_arg(args) {
+                            // One index: the runtime's quick way (#5818).
+                            return Ok(format!("__v.ix1({v},{a})"));
+                        }
                         Ok(format!("__v.index({v},[{a}])"))
                     }
                 }
