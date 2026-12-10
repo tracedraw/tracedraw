@@ -49,6 +49,19 @@ pub struct ViewTransform {
     pub stretch_y: f64,
 }
 
+/// Whole pixels for a side of `v` pixels: rounded up, but a size a
+/// rounding error over a whole number (1280 px of a page measured in
+/// pixels, through millimetres and back) is that number, not one more
+/// (#5766: a 1280 by 720 px page came out 1281 by 721).
+pub fn whole_pixels(v: f64) -> f64 {
+    let snapped = v.round();
+    if (v - snapped).abs() <= 1e-6 * v.abs().max(1.0) {
+        snapped
+    } else {
+        v.ceil()
+    }
+}
+
 impl ViewTransform {
     /// A page of `width` by `height` mm at `zoom` pixels per mm as a
     /// picture of whole pixels: the page's size rounded up, as the
@@ -59,7 +72,7 @@ impl ViewTransform {
     /// picture's width, height and the view.
     pub fn whole_page(width: f64, height: f64, zoom: f64) -> (u32, u32, ViewTransform) {
         let px = |mm: f64| {
-            let v = (mm * zoom).ceil();
+            let v = whole_pixels(mm * zoom);
             // A size that is not a number asks for a picture too large
             // to make, as before (no picture rather than a wrong one).
             if v.is_nan() {
@@ -8812,8 +8825,8 @@ pub fn render_area_image_on_desk(
     if !(area.width() > 0.0 && area.height() > 0.0) || !zoom.is_finite() || zoom <= 0.0 {
         return None;
     }
-    let w = (area.width() * zoom).ceil().clamp(1.0, 8192.0) as u32;
-    let h = (area.height() * zoom).ceil().clamp(1.0, 8192.0) as u32;
+    let w = whole_pixels(area.width() * zoom).clamp(1.0, 8192.0) as u32;
+    let h = whole_pixels(area.height() * zoom).clamp(1.0, 8192.0) as u32;
     let view = ViewTransform {
         zoom,
         origin_x: -area.x0 * zoom,
@@ -8909,8 +8922,8 @@ pub fn render_page_image_with(
 ) -> Option<Pixmap> {
     let p = doc.page(page).ok()?;
     let zoom = dpi / 25.4;
-    let w = (p.size.width * zoom).ceil() as u32;
-    let h = (p.size.height * zoom).ceil() as u32;
+    let w = whole_pixels(p.size.width * zoom) as u32;
+    let h = whole_pixels(p.size.height * zoom) as u32;
     let view = ViewTransform {
         zoom,
         origin_x: 0.0,

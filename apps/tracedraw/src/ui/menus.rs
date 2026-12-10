@@ -3902,7 +3902,8 @@ fn file_menu(app: &mut App, ui: &mut Ui) {
         }
         sub(ui, "menu.file.export_for", |ui| {
             if item(ui, "menu.file.export_for_web", "", doc) {
-                app.dialog = Dialog::Export(crate::ui::dialogs::ExportState::web());
+                let st = crate::ui::dialogs::ExportState::web_for(app.units, app.document_dpi());
+                app.dialog = Dialog::Export(st);
             }
             if item(ui, "menu.file.export_for_office", "", doc) {
                 app.dialog = Dialog::Export(crate::ui::dialogs::ExportState::office());
