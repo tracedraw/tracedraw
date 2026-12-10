@@ -6,6 +6,7 @@ full, row-by-row status.
 
 ## Unreleased
 
+- SVG export: an object merged as Invert goes out with its colours turned round by a filter and laid over as they are, as the drawing window shows it, where it went out as an exclusion (#5778).
 - .cdr version 13 to 15: a transparency's merge mode is read in every code the format has, so an object merged as Invert, Add, Subtract and the rest opens so, where all but a multiply opened as Normal; and Invert lays the object's opposite colour over what lies beneath, so a black object under a see-through bitmap pattern (an inner glow) lights it white, where it showed black, and set by hand left it as it was (#5778).
 - Interface languages: the image editor's texts that still showed in English are translated in every language.
 - Interface languages: the texts that still showed in English in palettes, panels, dialogs, menus, AI image commands, serial numbers and cutting output are translated in every language.

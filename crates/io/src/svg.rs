@@ -303,6 +303,11 @@ fn write_unlinked(
         // a flat one as the object's opacity. The merge mode goes out as
         // the CSS blend mode when one matches it.
         let mut blend = None;
+        // Invert lays the object's opposite colours over what lies
+        // beneath: a filter turns the colours round and the part is laid
+        // over as it is (#5778; as an exclusion, black left what lay
+        // beneath as it was).
+        let mut invert = false;
         // The transparency's opacity and its target (the fill, the
         // outline or the whole object, live test of 0.41).
         let mut fade: Option<(f64, u8)> = None;
@@ -317,6 +322,10 @@ fn write_unlinked(
                     fade = Some((average_luminance(mask) as f64, *target));
                     mask_fill = Some(mask).filter(|m| crate::pdf::varies(m));
                     blend = svg_blend_mode(*merge);
+                    invert = *merge == tracedraw_core::live::MergeMode::Invert;
+                    if invert {
+                        blend = None;
+                    }
                 }
                 tracedraw_core::live::Effect::Lens(tracedraw_core::live::Lens::Transparency {
                     rate,
@@ -341,6 +350,15 @@ fn write_unlinked(
             Some((_, target)) => tracedraw_core::live::transparency_parts(&main, target),
             None => vec![(main, false)],
         };
+        let mut look = blend
+            .map(|b| format!(" style=\"mix-blend-mode:{b}\""))
+            .unwrap_or_default();
+        if invert {
+            if !defs.contains("id=\"td-invert\"") {
+                defs.push_str(INVERT_FILTER);
+            }
+            look.push_str(" filter=\"url(#td-invert)\"");
+        }
         for (mut part, faded) in parts {
             if !faded {
                 write_shape(&part, symbols, parent, out, defs, ctx, indent + 1);
@@ -351,10 +369,7 @@ fn write_unlinked(
             // drawing window applies it. The flat average stood in for it.
             if let Some(mask) = mask_fill {
                 if let Some(id) = transparency_mask(&part, mask, symbols, parent, defs, ctx) {
-                    let style = blend
-                        .map(|b| format!(" style=\"mix-blend-mode:{b}\""))
-                        .unwrap_or_default();
-                    let _ = writeln!(out, "{pad}  <g mask=\"url(#{id})\"{style}>");
+                    let _ = writeln!(out, "{pad}  <g mask=\"url(#{id})\"{look}>");
                     write_shape(&part, symbols, parent, out, defs, ctx, indent + 2);
                     let _ = writeln!(out, "{pad}  </g>");
                     continue;
@@ -363,13 +378,12 @@ fn write_unlinked(
             if let Some((opacity, _)) = fade {
                 part.opacity *= opacity;
             }
-            match blend {
-                Some(b) => {
-                    let _ = writeln!(out, "{pad}  <g style=\"mix-blend-mode:{b}\">");
-                    write_shape(&part, symbols, parent, out, defs, ctx, indent + 2);
-                    let _ = writeln!(out, "{pad}  </g>");
-                }
-                None => write_shape(&part, symbols, parent, out, defs, ctx, indent + 1),
+            if look.is_empty() {
+                write_shape(&part, symbols, parent, out, defs, ctx, indent + 1);
+            } else {
+                let _ = writeln!(out, "{pad}  <g{look}>");
+                write_shape(&part, symbols, parent, out, defs, ctx, indent + 2);
+                let _ = writeln!(out, "{pad}  </g>");
             }
         }
         for a in &ev.above {
@@ -1219,9 +1233,13 @@ fn fmt(v: f64) -> String {
     }
 }
 
+/// The filter that turns an object's colours round (Invert, #5778).
+const INVERT_FILTER: &str = "<filter id=\"td-invert\" color-interpolation-filters=\"sRGB\"><feColorMatrix type=\"matrix\" values=\"-1 0 0 0 1 0 -1 0 0 1 0 0 -1 0 1 0 0 0 1 0\"/></filter>\n";
+
 /// The CSS `mix-blend-mode` that draws a merge mode as the drawing
 /// window does (see `tracedraw_render::merge_blend`); None for the modes
-/// CSS has no blend for, which draw normally.
+/// CSS has no blend for, which draw normally (Invert goes out as a
+/// filter instead, [`INVERT_FILTER`]).
 pub fn svg_blend_mode(merge: tracedraw_core::live::MergeMode) -> Option<&'static str> {
     use tracedraw_core::live::MergeMode as M;
     Some(match merge {
@@ -2197,6 +2215,12 @@ pub(crate) mod tests {
         for merge in [MergeMode::Normal, MergeMode::Behind, MergeMode::Xor] {
             assert!(!svg_with(merge).contains("mix-blend-mode"), "{merge:?}");
         }
+        // Invert: the colours turned round by a filter and laid over as
+        // they are, one filter for the file (#5778: as an exclusion).
+        let svg = svg_with(MergeMode::Invert);
+        assert!(!svg.contains("mix-blend-mode"), "{svg}");
+        assert!(svg.contains("filter=\"url(#td-invert)\""), "{svg}");
+        assert_eq!(svg.matches("<filter id=\"td-invert\"").count(), 1, "{svg}");
     }
 
     /// The placement goes out as `patternTransform`; mirrored tiles make
