@@ -11704,3 +11704,99 @@ fn one_letter_width_for_a_text_goes_out_as_its_stretch() {
     let two = text_shape(&mut ids, vec![a, b], TextAlign::Left);
     assert!(super::letter_width_on_object(&two).is_none());
 }
+
+/// Bold text TraceDraw thickens from the only face of its font, a
+/// regular one, goes out regular beside that face when the font is
+/// embedded: no bold style, `font` record or font table entry, so the
+/// program that reads the files does not ask for a bold face neither the
+/// file nor the system has (#5830, "Daylove_DEMO" with one regular face).
+/// The object takes an outline of its colour as wide as the thickening,
+/// and TraceDraw opens the text bold again with no outline. Saved without
+/// embedding, the text stays bold.
+#[test]
+fn thickened_bold_goes_out_regular_beside_the_embedded_face() {
+    const REGULAR: &[u8] =
+        include_bytes!("../../../../apps/tracedraw/assets/fonts/Selawik-Regular.ttf");
+    let regular = std::sync::Arc::new(with_fs_selection(
+        &with_weight(
+            &with_names(
+                REGULAR,
+                &[(1, "Daylove_DEMO"), (2, "Regular"), (6, "Daylove_DEMO")],
+            ),
+            400,
+        ),
+        0x40,
+    ));
+    let mut ids = tracedraw_core::id::IdSource::default();
+    let mut span = TextSpan::new("Teste do TraceDraw", "Daylove_DEMO", 48.0);
+    span.bold = true;
+    let doc = doc_with(vec![text_shape(&mut ids, vec![span], TextAlign::Left)]);
+    for embed in [true, false] {
+        let previews = Previews {
+            fonts: vec![FontFace {
+                family: "Daylove_DEMO".into(),
+                bold: true,
+                italic: false,
+                data: Some(regular.clone()),
+            }],
+            embed_fonts: embed,
+            ..Default::default()
+        };
+        let bytes = document_to_cdr_version_with(&doc, NEWEST_VERSION, &previews);
+        let p = package_fonts(&bytes);
+        let bold_written = p.styles.contains(r#""weight":"4096""#);
+        assert_eq!(bold_written, !embed, "{embed}: {}", p.styles);
+        assert_eq!(p.entries.len(), 1, "{:?}", p.entries);
+        assert_eq!(p.entries[0].1, 0x40);
+        assert_eq!(
+            p.records.iter().any(|r| r.1 == 0x1000),
+            !embed,
+            "{embed}: {:?}",
+            p.records
+        );
+        let (back, _) = crate::open_bytes(&bytes, "back").expect("reads back");
+        let shape = &back.pages[0].layers[0].shapes[0];
+        let ShapeKind::Text { spans, .. } = &shape.kind else {
+            panic!("not text");
+        };
+        assert!(spans[0].bold, "{embed}");
+        assert!(shape.stroke.is_none(), "{embed}: {:?}", shape.stroke);
+        if embed {
+            // Without TraceDraw's own member: regular text with an
+            // outline of 0.02 of its size.
+            let plain = without_member(&bytes, crate::kept_effects::MEMBER);
+            let (other, _) = crate::open_bytes(&plain, "other").expect("reads");
+            let s = &other.pages[0].layers[0].shapes[0];
+            let ShapeKind::Text { spans, .. } = &s.kind else {
+                panic!("not text");
+            };
+            assert!(!spans[0].bold);
+            let w = s.stroke.as_ref().expect("an outline").width;
+            assert!((w - 48.0 * 25.4 / 72.0 * 0.02).abs() < 0.01, "{w}");
+        }
+    }
+}
+
+/// A version 16+ package without its member `drop`, every member stored.
+fn without_member(bytes: &[u8], drop: &str) -> Vec<u8> {
+    use std::io::{Read, Write};
+    let mut archive = zip::ZipArchive::new(std::io::Cursor::new(bytes)).expect("a package");
+    let mut out = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+    let stored =
+        zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored);
+    let mut dropped = false;
+    for i in 0..archive.len() {
+        let mut m = archive.by_index(i).expect("a member");
+        let name = m.name().expect("name").into_owned();
+        if name == drop {
+            dropped = true;
+            continue;
+        }
+        let mut data = Vec::new();
+        m.read_to_end(&mut data).expect("reads");
+        out.start_file(name, stored).expect("member");
+        out.write_all(&data).expect("writes");
+    }
+    assert!(dropped, "the member to drop");
+    out.finish().expect("package").into_inner()
+}

@@ -282,10 +282,10 @@ pub(crate) fn has_arrowheads(st: &tracedraw_core::Stroke) -> bool {
     st.start_arrow != Arrowhead::None || st.end_arrow != Arrowhead::None
 }
 
-/// Text with an italic run: text written upright for a slant TraceDraw
-/// draws (#1733).
+/// Text with an italic or bold run: text written upright for a slant
+/// TraceDraw draws (#1733), or regular for bold it thickens (#5830).
 fn italic_text(s: &Shape) -> bool {
-    matches!(&s.kind, ShapeKind::Text { spans, .. } if spans.iter().any(|sp| sp.italic))
+    matches!(&s.kind, ShapeKind::Text { spans, .. } if spans.iter().any(|sp| sp.italic || sp.bold))
 }
 
 fn near(a: Rect, b: Rect) -> bool {
