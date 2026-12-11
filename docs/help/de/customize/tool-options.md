@@ -50,6 +50,7 @@ Werkzeugs.
 - [[options.tiny_text_strips]]: [[options.tiny_text_strips_tip]]
 - [[options.wheel_zoom_step]] wie stark eine Rastung hinein- oder herauszoomt,
   von 1 bis 100 Prozent (anfangs 15 %).
+- [[options.zoom_commands_step]]: [[options.zoom_commands_step_tip]]
 - [[options.pan_right_button]] [[options.zoom_out]] oder das [[options.context_menu]] (anfangs).
 - [[options.pan_inertia]] (aus): ein Verschieben, das Sie loslassen, während sich
   der Zeiger noch bewegt, lässt die Ansicht in dieselbe Richtung weitergleiten

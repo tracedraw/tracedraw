@@ -49,6 +49,7 @@ również na pasku właściwości każdego narzędzia.
 - [[options.tiny_text_strips]]: [[options.tiny_text_strips_tip]]
 - [[options.wheel_zoom_step]] jak bardzo jeden ząbek powiększa lub pomniejsza,
   od 1 do 100 procent (na początku 15 %).
+- [[options.zoom_commands_step]]: [[options.zoom_commands_step_tip]]
 - [[options.pan_right_button]] [[options.zoom_out]] lub [[options.context_menu]] (na początku).
 - [[options.pan_inertia]] (wyłączone): przesunięcie puszczone, gdy wskaźnik
   jeszcze się porusza, sprawia, że widok sunie dalej w tę samą stronę i

@@ -49,6 +49,7 @@ maioria desses valores também está na barra de propriedades de cada ferramenta
 - [[options.tiny_text_strips]]: [[options.tiny_text_strips_tip]]
 - [[options.wheel_zoom_step]] quanto um clique aproxima ou afasta, de 1 a 100 por
   cento (15 % no início).
+- [[options.zoom_commands_step]]: [[options.zoom_commands_step_tip]]
 - [[options.pan_right_button]] [[options.zoom_out]] ou o [[options.context_menu]] (de início).
 - [[options.pan_inertia]] (desligado): um deslocamento solto com o ponteiro
   ainda em movimento faz a vista continuar deslizando na mesma direção e parar

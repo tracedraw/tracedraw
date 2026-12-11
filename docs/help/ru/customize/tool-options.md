@@ -50,6 +50,7 @@
 - [[options.tiny_text_strips]]: [[options.tiny_text_strips_tip]]
 - [[options.wheel_zoom_step]] насколько один щелчок увеличивает или уменьшает
   масштаб, от 1 до 100 процентов (сначала 15 %).
+- [[options.zoom_commands_step]]: [[options.zoom_commands_step_tip]]
 - [[options.pan_right_button]] [[options.zoom_out]] или [[options.context_menu]] (сначала).
 - [[options.pan_inertia]] (выключено): если отпустить прокрутку, пока указатель
   ещё движется, вид продолжает скользить в ту же сторону и плавно

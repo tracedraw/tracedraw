@@ -50,6 +50,7 @@ ada di bilah properti masing-masing alat.
 - [[options.tiny_text_strips]]: [[options.tiny_text_strips_tip]]
 - [[options.wheel_zoom_step]] seberapa besar satu takik memperbesar atau
   memperkecil, 1 sampai 100 persen (awalnya 15 %).
+- [[options.zoom_commands_step]]: [[options.zoom_commands_step_tip]]
 - [[options.pan_right_button]] [[options.zoom_out]] atau [[options.context_menu]] (awalnya).
 - [[options.pan_inertia]] (nonaktif): geseran yang dilepas saat penunjuk masih
   bergerak membuat tampilan terus meluncur ke arah yang sama lalu melambat.

@@ -46,6 +46,7 @@ property bar of each tool.
 - [[options.tiny_text_strips]]: [[options.tiny_text_strips_tip]]
 - [[options.wheel_zoom_step]] how much one notch zooms in or out, from 1 to 100
   percent (15 % at first).
+- [[options.zoom_commands_step]]: [[options.zoom_commands_step_tip]]
 - [[options.pan_right_button]] [[options.zoom_out]] or the [[options.context_menu]] (at first).
 - [[options.pan_inertia]] (off): a pan you let go of while the pointer is still
   moving keeps the view sliding the same way and easing out, as a flick does.

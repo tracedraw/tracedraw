@@ -111,7 +111,11 @@ when zooming with the mouse wheel, off: a wheel notch first brings the
 spot under the pointer to the middle of the canvas and moves the pointer
 there (not in the browser, which cannot move it), then zooms about the
 middle, plain wheel or Ctrl+wheel as the mouse wheel action says
-(`settings.wheel_zoom_centers`); mouse wheel action, and under it Ctrl+wheel
+(`settings.wheel_zoom_centers`); Zoom In and Zoom Out use this step too,
+off at first: the two commands and their keys zoom by the wheel zoom step
+instead of going to the next of 10, 25, 50, 75, 100, 150, 200, 300, 400,
+800 and 1600 % (#5886, `settings.zoom_commands_step`,
+`pick_drag_tests::zoom_commands_can_use_the_wheel_step`); mouse wheel action, and under it Ctrl+wheel
 zooms (off: Ctrl+wheel scrolls sideways while the wheel zooms; on, it
 zooms too, #3473, `settings.ctrl_wheel_zooms`); Calibrate Zoom... opens the ruler
 calibration on the Display page; Pan tool section: right mouse button of

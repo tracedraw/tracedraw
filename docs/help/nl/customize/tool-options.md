@@ -49,6 +49,7 @@ deze waarden staan ook op de eigenschappenbalk van elk gereedschap.
 - [[options.tiny_text_strips]]: [[options.tiny_text_strips_tip]]
 - [[options.wheel_zoom_step]] hoeveel één klik in- of uitzoomt, van 1 tot 100
   procent (eerst 15 %).
+- [[options.zoom_commands_step]]: [[options.zoom_commands_step_tip]]
 - [[options.pan_right_button]] [[options.zoom_out]] of het [[options.context_menu]] (eerst).
 - [[options.pan_inertia]] (uit): een pan die u loslaat terwijl de aanwijzer nog
   beweegt, laat de weergave dezelfde kant op doorglijden en uitlopen. Een klik

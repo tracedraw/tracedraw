@@ -37,6 +37,7 @@
 - [[options.sharpen_reduced]]: [[options.sharpen_reduced_tip]]
 - [[options.tiny_text_strips]]: [[options.tiny_text_strips_tip]]
 - [[options.wheel_zoom_step]]滚轮每格放大或缩小的幅度，1 到 100 百分比（初始为 15 %）。
+- [[options.zoom_commands_step]]: [[options.zoom_commands_step_tip]]
 - [[options.pan_right_button]][[options.zoom_out]] 或 [[options.context_menu]]（初始）。
 - [[options.pan_inertia]]（关闭）：在指针仍在移动时松开平移，视图会沿同一方向继续滑动并逐渐停下。单击或滚动滚轮可停止。适用于平移工具、鼠标中键和双指。
 
