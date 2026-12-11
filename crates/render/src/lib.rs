@@ -3159,7 +3159,15 @@ impl Renderer<'_> {
             // it came twice, the second time over the contents.
             if let Some(sh) = frame.shadow.as_ref().filter(|sh| sh.opacity > 0.0) {
                 if frame.visible && frame.opacity > 0.0 && shape.opacity > 0.0 {
-                    let page_path = (transform * frame.transform) * frame.local_path();
+                    // Cast by the frame as bent by its live warps (#5999).
+                    let page_path = if frame.has_outline_warp() {
+                        transform
+                            * tracedraw_core::live::evaluate_with(frame, self.symbols)
+                                .main
+                                .page_path()
+                    } else {
+                        (transform * frame.transform) * frame.local_path()
+                    };
                     self.draw_object_shadow(sh, frame, transform, &page_path);
                 }
             }
@@ -3910,7 +3918,18 @@ impl Renderer<'_> {
         parent: Affine,
     ) {
         let (w, h) = (self.pixmap.width(), self.pixmap.height());
-        let frame_path = self.screen * (parent * fill_only.page_path());
+        // A frame bent by a live warp (an envelope, a perspective, a
+        // distortion) cuts the contents to its outline as bent and drawn:
+        // they were cut to the outline before the warp, so they showed
+        // outside the frame's letters and missed parts of them (#5999).
+        let frame_page = if fill_only.has_outline_warp() {
+            tracedraw_core::live::evaluate_with(fill_only, self.symbols)
+                .main
+                .page_path()
+        } else {
+            fill_only.page_path()
+        };
+        let frame_path = self.screen * (parent * frame_page);
         let Some(sk) = to_sk_path(&frame_path) else {
             // No frame to cut to: its fill alone, as it is.
             self.draw_shape(fill_only, parent);
@@ -6875,7 +6894,16 @@ fn casts_whole(ev: &tracedraw_core::live::Evaluated) -> bool {
 /// as a body turned in space does); the second reaches round what its
 /// effects add. `None` when they are not finite.
 fn cast_boxes(shape: &Shape, parent: Affine) -> Option<(Rect, Rect)> {
-    let plain = || (parent * shape.page_path()).bounding_box();
+    // A clip frame is measured on its frame as its live warps bend it, as
+    // drawn (#5999: an enveloped text frame's perspective shadow hung from
+    // the box of the text before its envelope, above and left of it).
+    let plain = || match &shape.kind {
+        ShapeKind::ClipFrame { frame, .. } if frame.has_outline_warp() => (parent
+            * shape.transform
+            * tracedraw_core::live::evaluate(frame).main.page_path())
+        .bounding_box(),
+        _ => (parent * shape.page_path()).bounding_box(),
+    };
     let (b, extent) = if shape.has_live_effects() {
         let drawn = (!shape.effects.is_empty())
             .then(|| tracedraw_core::live::evaluate(shape).main.page_path())
@@ -7015,13 +7043,24 @@ fn silhouette(
             }
         }
         ShapeKind::ClipFrame { frame, contents } => {
-            let Some(sk_frame) = to_sk_path(&(inner * frame.page_path())) else {
+            // A frame bent by live warps cuts and casts as bent (#5999).
+            let frame_path = if frame.has_outline_warp() {
+                tracedraw_core::live::evaluate(frame).main.page_path()
+            } else {
+                frame.page_path()
+            };
+            let Some(sk_frame) = to_sk_path(&(inner * frame_path)) else {
                 return;
             };
             // A filled frame shows whole: its fill casts the shadow, and
             // the contents, all inside it, add nothing. Painted over the
             // fill they thickened its soft edge, a darker line along a
-            // sharp shadow's edge.
+            // sharp shadow's edge. A frame with live effects casts what
+            // they draw too (the body of an extrusion).
+            if !matches!(frame.fill, Fill::None) && frame.visible && !frame.effects.is_empty() {
+                silhouette(layer, frame, inner, clip, anti_alias, text);
+                return;
+            }
             if !matches!(frame.fill, Fill::None) && frame.visible {
                 let mut paint = Paint::default();
                 paint.anti_alias = anti_alias;
@@ -12481,6 +12520,39 @@ mod tests {
         assert_eq!(px(&pm, 40, 60), (0, 0, 255), "the fill, over the outline");
         assert_eq!(px(&pm, 28, 72), (255, 0, 0), "the contents, over the outline");
         assert_eq!(px(&pm, 12, 60), (0, 0, 0), "the outline, past the frame");
+    }
+
+    /// A clip frame bent by a live warp cuts its contents to its outline
+    /// as bent, and its box takes the warp in (#5999: an enveloped text
+    /// frame showed its contents in the letters before the envelope).
+    #[test]
+    fn a_warped_clip_frame_cuts_its_contents_as_drawn() {
+        let mut frame = rect(1, Rect::new(20.0, 20.0, 60.0, 60.0), Color::rgb8(0, 0, 255));
+        frame.effects.push(tracedraw_core::live::Effect::Perspective {
+            corners: [
+                Point::new(20.0, 20.0),
+                Point::new(80.0, 20.0),
+                Point::new(80.0, 60.0),
+                Point::new(20.0, 60.0),
+            ],
+        });
+        let content = rect(2, Rect::new(0.0, 0.0, 100.0, 100.0), Color::rgb8(255, 0, 0));
+        let clip = Shape::new(
+            ShapeId(3),
+            ShapeKind::ClipFrame {
+                frame: Box::new(frame),
+                contents: vec![content],
+            },
+        );
+        let b = clip.visual_bounds();
+        assert!((b.x1 - 80.0).abs() < 1e-6 && (b.x0 - 20.0).abs() < 1e-6, "{b:?}");
+        let (doc, page) = doc_with(vec![clip]);
+        let pm = render_page_image_with(&doc, page, 25.4, &RenderOptions::default()).unwrap();
+        // Page y 40 is row 60 of the 100 px picture.
+        assert_eq!(px(&pm, 40, 60), (255, 0, 0), "inside the frame as it was");
+        assert_eq!(px(&pm, 70, 60), (255, 0, 0), "inside the frame as bent");
+        assert_eq!(px(&pm, 90, 60), (255, 255, 255), "outside it");
+        assert_eq!(px(&pm, 40, 90), (255, 255, 255), "outside it");
     }
 
     /// A picture in the Wireframe view shows what it holds, pale and in

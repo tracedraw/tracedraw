@@ -1589,6 +1589,16 @@ impl Shape {
     /// warp it to and the objects they add (contours, blends, extrusions)
     /// included. The same as [`Shape::bounds`] without live effects.
     pub fn visual_bounds(&self) -> Rect {
+        // A clip frame draws its frame and what lies inside it: a frame
+        // with live effects of its own (an envelope, an extrusion, #5999)
+        // reaches as far as they draw.
+        if let (true, ShapeKind::ClipFrame { frame, .. }) = (self.effects.is_empty(), &self.kind) {
+            if !frame.effects.is_empty() {
+                let mut f = (**frame).clone();
+                f.transform_by(self.transform);
+                return f.visual_bounds();
+            }
+        }
         if !self.has_live_effects() {
             return self.bounds();
         }

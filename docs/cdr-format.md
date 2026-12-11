@@ -651,3 +651,69 @@ Native saves preserve the source and settings. CDR output uses a prepared
 bitmap appearance plus TraceDraw's private source member from version 14,
 not the source application's native filter records. See
 [`behavior/cdr-bitmap-effects.md`](behavior/cdr-bitmap-effects.md).
+
+## Version 27 extrusions, side perspective shadows and retyped enveloped text
+
+Found in one file, the reporter's version 27 drawing of #5999
+(2026-12-11, not committed), read with TraceDraw's own inspector; its
+preview picture and the `bbox` records of its objects were compared with
+TraceDraw's render. These refine the rows on version 16+ `trfd` entries,
+version 16+ envelopes and version 23 and 24 drop shadows above.
+
+**Extrusion (`trfd` entry of type 4).** 307 bytes after the tag and
+length. After the type: 6 zero bytes, then a record marked u32 1300
+with its length less 8 (291). From the record's start: three rows of
+five i32 at 8, 28 and 48 with 1.0 in 16.16 fixed point on the diagonal
+(taken to be a turn in space; not read); the vanishing point at 68 (two
+i32, from the page centre, y upwards, in the space the matrices before
+the entry make); 5080000 at 76 (not read); a u16 at 80 (80 in the file);
+7 bytes (4, 100, 4, 100, 4, 100, 100; not read); then sized colours
+(byte 1, u32 12, a 12-byte colour, byte 7, u32 16 and 16 bytes): the
+first at 89 (C, M, Y and K all 255), two more (10 % and 100 % black), a
+second record marked 1300 of 61 bytes holding 25400 (2.54 mm) and
+45000000 (45 degrees), and a fourth colour (10 % black). The object's
+linked group (`lnkg` of object type 8 with only an argument 100, linked
+to the object with type 0x30 in `lnkt`) holds no faces. Status: assumed
+(one file). Read as TraceDraw's live extrusion of the object, small and
+going back, the vanishing point carried through the matrices after the
+entry and kept on the object; the far face lies `(100 - u16 at 80) /
+100` of the way to the point (a fifth here: the linked group's `bbox`
+reaches 3.4 mm below the text's, a fifth of the 17 mm to the point); the
+faces take the first colour (black on screen, as the preview shows
+them; whether it is a solid colour or the colours make a shade is not
+known). Not read: the turn in space, the lights, the colouring mode, the
+bevel (the second record, taken to be its depth and angle). Not written.
+
+**Perspective shadows from the left or right edge.** In a drop shadow
+record of kind 4 after its object, the u32 at 36 is the edge the shadow
+hangs from: 3 the left one, 4 the right one (a row of digits holds 4,
+183.899643 degrees and -0.98655; an enveloped, extruded text 3,
+356.789844 degrees and 0.95982). Each shadow's linked group keeps in its
+own `trfd` the matrix that takes the object's outline to the shadow, and
+that matrix holds the right, or left, edge of the object's `bbox` in
+place and moves only the far side. For these the turn is the direction
+the far side moves in, counter-clockwise from the x axis, and the reach
+how far it moves along the x axis for the object's width, signed. Read
+as TraceDraw's perspective shadow from that edge, direction the turn,
+length the reach over the cosine of the turn, they give the group's
+matrix to a ten-thousandth: the digits' shadow is an upright copy
+slanting down to the left from the right edge, as the preview shows it,
+not the mirrored copy under the text it was read as before. Status:
+confirmed in layout (two records). The 1 of the file of #5506 stays read
+as the bottom edge; 2 is not seen.
+
+**Enveloped text typed over.** The text "TRACE" holds an envelope whose
+box is the box of the six letters "REGARA" it was copied from, laid at
+its own origin (same height and left side bearing offset, 421 mm wide
+against the 336 mm of "TRACE"). The preview and the text's `bbox` show
+"TRACE" over the left four fifths of the frame: the box is the box of
+the letters when the envelope was put on, kept when the text is typed
+over. When the entry's box is not the box of the letters, within a tenth
+of its size, TraceDraw's live envelope maps the entry's box (its
+`reference`), the letters where they stand in it; the result lies
+within 2 mm of the text's `bbox`.
+
+**Clip frames with a bent frame.** The same text is a clip frame (its
+contents a text and an ellipse): the contents are cut to the frame as
+the envelope bends it, and the frame casts its shadow and the extrusion
+as bent.

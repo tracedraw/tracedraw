@@ -8,6 +8,7 @@ full, row-by-row status.
 
 - Color Styles: New from selection makes a style for each fill and outline colour of the selected objects, also inside groups, and New gradient shows the harmony it made (#6020, #6021).
 - Color Styles: changing a harmony together with the wheel or the Hue, Saturation and Brightness sliders keeps the colours apart and gives them back exactly when dragged back; harmony rules apply to the harmony picked whole and keep its extra colours as shades; objects held over the panel no longer scroll the drawing (#6022, #6023, #6024).
+- .cdr import: extrusions are read and drawn (they opened flat), perspective shadows hanging from an object's left or right edge open upright where they belong instead of mirrored under it, and a clip frame bent by an envelope shows its contents only inside its letters as bent, with an envelope that keeps the frame of the letters it was first put on (#5999).
 - Speed: when the system is short of memory, the zoom just left is still kept (one picture, up to a 4K window's size), so going back to it shows it again at once instead of drawing and uploading the whole view again; the other kept zooms are still let go (#6015).
 - The export dialog lets you choose only one of Selected only and All objects, also off the page, at a time (#5998).
 - Interface languages: the Undo and Redo lists and the History panel show translated action names for common drawing operations (#5994).
