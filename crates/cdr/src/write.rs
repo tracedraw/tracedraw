@@ -4033,6 +4033,63 @@ pub(crate) const NO_OUTLINE_JSON: &str = concat!(
     r#""width":"0"}"#
 );
 
+/// The `outline` of an object's style string for the outline `s`: all
+/// the members the program's own files of versions 16 to 27 give an
+/// outlined object (#1226: 25 members, `type` 0), in their order, with
+/// the outline's width (hairline 0), colour, nib (`aspect` the stretch in
+/// percent, `angle` in millionths of a degree as the outline record
+/// holds it), place on the line (`justification`), mitre limit in
+/// degrees (#384), dashes, ends, corners and its own flags (#5608,
+/// #5944). Arrowheads go out as curves beside the line, so none here.
+fn outline_style_json(s: &Stroke) -> String {
+    let width = if s.width <= Stroke::HAIRLINE + 1e-9 {
+        0
+    } else {
+        units(s.width)
+    };
+    let caps = match s.cap {
+        tracedraw_core::LineCap::Butt => 0,
+        tracedraw_core::LineCap::Round => 1,
+        tracedraw_core::LineCap::Square => 2,
+    };
+    let join = match s.join {
+        tracedraw_core::LineJoin::Miter => 0,
+        tracedraw_core::LineJoin::Round => 1,
+        tracedraw_core::LineJoin::Bevel => 2,
+    };
+    let justification = match s.position {
+        tracedraw_core::OutlinePosition::Center => 0,
+        tracedraw_core::OutlinePosition::Inside => 1,
+        tracedraw_core::OutlinePosition::Outside => 2,
+    };
+    let aspect = (s.stretch.clamp(0.01, 1.0) * 100.0).round() as u16;
+    let angle = (crate::nib_angle_write(s.nib_angle, s.stretch) * 1_000_000.0).round() as i32;
+    format!(
+        concat!(
+            r#"{{"angle":"{angle}","aspect":"{aspect}","behindFill":"{behind}","color":"{color}","#,
+            r#""dashAdjust":"0","dashDotSpec":"{dash}","dotLength":"0","endCaps":"{caps}","#,
+            r#""joinType":"{join}","justification":"{just}","leftArrow":"|0","#,
+            r#""leftArrowAttributes":"0|0|0|0|0|0|0","matrix":"1,0,0,0,1,0","#,
+            r#""miterLimit":"{miter}","overlapArrow":"0","overprint":"0","#,
+            r#""projectMatrix":"1,0,0,0,1,0","rightArrow":"|0","#,
+            r#""rightArrowAttributes":"0|0|0|0|0|0|0","scaleWithObject":"{scale}","#,
+            r#""screenSpec":"0,0,45000000,60,0","shareArrow":"0","type":"0","#,
+            r#""variableAttributes":"0|0","width":"{width}"}}"#
+        ),
+        angle = angle,
+        aspect = aspect,
+        behind = u8::from(s.behind_fill),
+        color = colour_spec(s.color),
+        dash = dash_dot_spec(Some(s)),
+        caps = caps,
+        join = join,
+        just = justification,
+        miter = Stroke::miter_angle_from_ratio(s.miter_ratio()),
+        scale = u8::from(s.scale_with_object),
+        width = width,
+    )
+}
+
 /// The style string of an object (versions 16+): its fill, outline and
 /// transparency.
 fn object_style_json(
@@ -4065,27 +4122,13 @@ fn object_style_json(
         // The dash pattern, ends and corners too (#5608): the program
         // that reads the files draws the outline from here, and a dashed
         // border with none of them came out solid, its corners rounded.
-        Some(s) => format!(
-            r#"{{"width":"{}","color":"{}","miterLimit":"{}","dashDotSpec":"{}","endCaps":"{}","joinType":"{}"}}"#,
-            if s.width <= Stroke::HAIRLINE + 1e-9 {
-                0
-            } else {
-                units(s.width)
-            },
-            colour_spec(s.color),
-            Stroke::miter_angle_from_ratio(s.miter_ratio()),
-            dash_dot_spec(Some(s)),
-            match s.cap {
-                tracedraw_core::LineCap::Butt => 0,
-                tracedraw_core::LineCap::Round => 1,
-                tracedraw_core::LineCap::Square => 2,
-            },
-            match s.join {
-                tracedraw_core::LineJoin::Miter => 0,
-                tracedraw_core::LineJoin::Round => 1,
-                tracedraw_core::LineJoin::Bevel => 2,
-            },
-        ),
+        //
+        // Every member, in the order the program's own files of versions
+        // 16 to 27 give an outlined object's outline, with `type` 0
+        // (#5944): with width, colour, mitre limit, dashes, ends and
+        // corners alone, a dashed border saved by 0.60 still opened solid
+        // with rounded corners there.
+        Some(s) => outline_style_json(s),
         // As the files of versions 16 to 27 hold an object without an
         // outline: every member with width 0 and no `type`. TraceDraw
         // wrote `{"type":"1","width":"0"}`, a type no file holds; the

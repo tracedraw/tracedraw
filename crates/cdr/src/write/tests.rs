@@ -3893,8 +3893,11 @@ fn objects_without_an_outline_write_the_files_outline_of_width_0() {
         // The picture and the bare rectangle (written in either order).
         let bare: Vec<&String> = styles.iter().filter(|s| s.contains(&no_outline)).collect();
         assert_eq!(bare.len(), 2, "{v}: {styles:?}");
+        // The outlined one: every member, `type` 0, its width (#5944).
         assert!(
-            styles.iter().any(|s| s.contains(r#"{"width":"5000","#)),
+            styles
+                .iter()
+                .any(|s| s.contains(r#""type":"0","variableAttributes":"0|0","width":"5000"}"#)),
             "{v}: {styles:?}"
         );
         for s in &styles {
@@ -11726,6 +11729,32 @@ fn dashed_outline_is_in_the_style_string() {
     st.join = LineJoin::Miter;
     let json = object_style_json(&Fill::None, Some(&st), 1.0, None, false, 0);
     assert!(json.contains(r#""dashDotSpec":"2,3,1""#), "{json}");
+    // #5944: every member the program's own files give an outlined
+    // object, in their order, with `type` 0; with the dashes, ends and
+    // corners alone a dashed border still opened solid and rounded.
+    let outline = json
+        .split(r#""outline":"#)
+        .nth(1)
+        .and_then(|o| o.split('}').next())
+        .unwrap_or_default();
+    let keys: Vec<&str> = outline
+        .split(',')
+        .filter_map(|kv| kv.split(':').next())
+        .map(|k| k.trim_matches(|c| c == '{' || c == '"'))
+        .filter(|k| k.chars().next().is_some_and(|c| c.is_ascii_lowercase()))
+        .collect();
+    assert_eq!(
+        keys,
+        [
+            "angle", "aspect", "behindFill", "color", "dashAdjust", "dashDotSpec", "dotLength",
+            "endCaps", "joinType", "justification", "leftArrow", "leftArrowAttributes", "matrix",
+            "miterLimit", "overlapArrow", "overprint", "projectMatrix", "rightArrow",
+            "rightArrowAttributes", "scaleWithObject", "screenSpec", "shareArrow", "type",
+            "variableAttributes", "width",
+        ],
+        "{json}"
+    );
+    assert!(json.contains(r#""type":"0""#), "{json}");
     assert!(json.contains(r#""endCaps":"0""#), "{json}");
     assert!(json.contains(r#""joinType":"0""#), "{json}");
     st.dash.clear();
