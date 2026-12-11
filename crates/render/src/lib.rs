@@ -5599,7 +5599,10 @@ impl Renderer<'_> {
             return;
         }
         // A mesh far larger than the canvas is worked out for the part on
-        // it only, and not kept.
+        // it only: a crop of the mesh's own pixel grid, kept under its
+        // place on that grid, so that coming back to a view takes the
+        // kept crop and a pan by whole pixels works out only the columns
+        // or rows it brings in (#5903).
         let (cw, ch) = (self.pixmap.width() as f64, self.pixmap.height() as f64);
         let huge = bounds.width() * bounds.height() > MESH_RASTER_PIXELS as f64;
         let area = if huge {
@@ -5625,19 +5628,31 @@ impl Renderer<'_> {
         // only, and the ring is cleared besides), so the path shows
         // nothing outside the grid, at every step.
         let pad = 2.0 * step as f64;
-        let x0 = area.x0 - pad;
-        let y0 = area.y0 - pad;
-        let w = ((area.width() + 2.0 * pad) / step as f64).ceil().max(1.0) as u32 + 1;
-        let h = ((area.height() + 2.0 * pad) / step as f64).ceil().max(1.0) as u32 + 1;
-        let key = if huge {
-            None
+        let sf = step as f64;
+        let (gx, gy) = (bounds.x0 - pad, bounds.y0 - pad);
+        let full_w = ((bounds.width() + 2.0 * pad) / sf).ceil().max(1.0) as i64 + 1;
+        let full_h = ((bounds.height() + 2.0 * pad) / sf).ceil().max(1.0) as i64 + 1;
+        // The crop on the mesh's grid: whole pixels of it, from a little
+        // before the canvas to a little after, within the whole picture.
+        let crop = if huge {
+            let ix0 = (((area.x0 - pad - gx) / sf).floor() as i64).clamp(0, full_w - 1);
+            let iy0 = (((area.y0 - pad - gy) / sf).floor() as i64).clamp(0, full_h - 1);
+            let ix1 = (((area.x1 + pad - gx) / sf).ceil() as i64 + 1).clamp(ix0 + 1, full_w);
+            let iy1 = (((area.y1 + pad - gy) / sf).ceil() as i64 + 1).clamp(iy0 + 1, full_h);
+            MeshCrop { x: ix0, y: iy0, w: ix1 - ix0, h: iy1 - iy0 }
         } else {
+            MeshCrop { x: 0, y: 0, w: full_w, h: full_h }
+        };
+        let x0 = gx + crop.x as f64 * sf;
+        let y0 = gy + crop.y as f64 * sf;
+        let (w, h) = (crop.w as u32, crop.h as u32);
+        let mesh_key = {
             use std::hash::{Hash, Hasher};
             let mut hs = std::collections::hash_map::DefaultHasher::new();
             let q = |p: Point| {
                 (
-                    ((p.x - x0) * 64.0).round() as i64,
-                    ((p.y - y0) * 64.0).round() as i64,
+                    ((p.x - gx) * 64.0).round() as i64,
+                    ((p.y - gy) * 64.0).round() as i64,
                 )
             };
             for n in &lm.nodes {
@@ -5651,18 +5666,34 @@ impl Renderer<'_> {
                 }
             }
             (lm.rows, lm.cols, lm.smooth).hash(&mut hs);
-            Some(format!("mesh|{:x}|{w},{h},{step}", hs.finish()))
+            format!("mesh|{:x}|", hs.finish())
         };
+        let key = if huge {
+            format!("{mesh_key}{step}|crop|{}", crop.key())
+        } else {
+            format!("{mesh_key}{w},{h},{step}")
+        };
+        let crop_prefix = format!("{mesh_key}{step}|crop|");
         let compute = || {
+            let to_raster = |c: &MeshCrop| {
+                Affine::scale(1.0 / sf)
+                    * Affine::translate((-(gx + c.x as f64 * sf), -(gy + c.y as f64 * sf)))
+            };
+            if huge {
+                if let Some((old, pm)) = kept_mesh_crop(&crop_prefix, &crop) {
+                    let raster = |c: &MeshCrop, out: &mut Pixmap| {
+                        rasterise_mesh(&lm, to_raster(c), out)
+                    };
+                    if let Some(pm) = mesh_crop_from(&old, &pm, &crop, raster) {
+                        return Some(pm);
+                    }
+                }
+            }
             let mut pm = Pixmap::new(w, h)?;
-            let to_raster = Affine::scale(1.0 / step as f64) * Affine::translate((-x0, -y0));
-            rasterise_mesh(&lm, to_raster, &mut pm);
+            rasterise_mesh(&lm, to_raster(&crop), &mut pm);
             Some(pm)
         };
-        let Some(pm) = (match key {
-            Some(key) => procedural_cached(&key, compute),
-            None => compute().map(std::sync::Arc::new),
-        }) else {
+        let Some(pm) = procedural_cached(&key, compute) else {
             return;
         };
         let mut paint = Paint::default();
@@ -7410,9 +7441,139 @@ fn for_rows(
     }
 }
 
-/// The largest mesh picture kept, in pixels; past it only the part on
-/// the canvas is worked out, and not kept.
+/// The largest mesh picture worked out whole, in pixels; past it only
+/// the part on the canvas is worked out (and kept as a crop).
 const MESH_RASTER_PIXELS: u32 = 8_000_000;
+
+/// A crop of a large mesh's picture, in whole pixels of the mesh's own
+/// grid (which starts two pixels before the mesh's corner).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct MeshCrop {
+    x: i64,
+    y: i64,
+    w: i64,
+    h: i64,
+}
+
+impl MeshCrop {
+    fn key(&self) -> String {
+        format!("{},{},{},{}", self.x, self.y, self.w, self.h)
+    }
+
+    fn parse(s: &str) -> Option<MeshCrop> {
+        let mut it = s.split(',').map(|v| v.parse::<i64>().ok());
+        let c = MeshCrop {
+            x: it.next()??,
+            y: it.next()??,
+            w: it.next()??,
+            h: it.next()??,
+        };
+        (it.next().is_none() && c.w > 0 && c.h > 0).then_some(c)
+    }
+}
+
+/// The kept crop of the same mesh, at the same step, latest first, that
+/// shares its rows or its columns with `new` and overlaps it (a render
+/// in bands keeps one crop for each band).
+fn kept_mesh_crop(prefix: &str, new: &MeshCrop) -> Option<(MeshCrop, std::sync::Arc<Pixmap>)> {
+    let c = PROCEDURAL.lock().unwrap_or_else(|e| e.into_inner());
+    c.iter().rev().find_map(|(k, pm)| {
+        let crop = MeshCrop::parse(k.strip_prefix(prefix)?)?;
+        let across = crop.y == new.y
+            && crop.h == new.h
+            && crop.x < new.x + new.w
+            && new.x < crop.x + crop.w;
+        let down = crop.x == new.x
+            && crop.w == new.w
+            && crop.y < new.y + new.h
+            && new.y < crop.y + crop.h;
+        (pm.width() as i64 == crop.w && pm.height() as i64 == crop.h && (across || down))
+            .then(|| (crop, pm.clone()))
+    })
+}
+
+/// The crop `new` of a mesh's picture made from the kept crop `old`,
+/// when they share their rows (a pan across) or their columns (a pan up
+/// or down): the shared part is copied and only the rest is worked out
+/// by `raster` (a crop and the picture of it, as `rasterise_mesh`), with
+/// a margin, so that each pixel comes out as in a crop worked out whole.
+/// None when they share neither, or too little to be worth it.
+fn mesh_crop_from(
+    old: &MeshCrop,
+    pm: &Pixmap,
+    new: &MeshCrop,
+    mut raster: impl FnMut(&MeshCrop, &mut Pixmap),
+) -> Option<Pixmap> {
+    // A crop's outermost pixels are cleared, and those next to them grow
+    // the edge from their neighbours, so the kept crop is good from two
+    // pixels in; at the canvas's own edges the crops end alike.
+    const MARGIN: i64 = 2;
+    let across = old.y == new.y && old.h == new.h;
+    let down = old.x == new.x && old.w == new.w;
+    if !(across || down) {
+        return None;
+    }
+    // The axis that moved, as (start, length) of old and new.
+    let (os, ol, ns, nl) = if across {
+        (old.x, old.w, new.x, new.w)
+    } else {
+        (old.y, old.h, new.y, new.h)
+    };
+    // The kept part: shared, two pixels in from the old crop's edges
+    // unless that edge is the new crop's too.
+    let lo = if os == ns { ns } else { (os + MARGIN).max(ns) };
+    let hi = if os + ol == ns + nl { ns + nl } else { (os + ol - MARGIN).min(ns + nl) };
+    if hi - lo < nl / 4 {
+        return None;
+    }
+    let mut out = Pixmap::new(new.w as u32, new.h as u32)?;
+    let sub = |a: i64, b: i64| {
+        if across {
+            MeshCrop { x: a, y: new.y, w: b - a, h: new.h }
+        } else {
+            MeshCrop { x: new.x, y: a, w: new.w, h: b - a }
+        }
+    };
+    // Copies the part [a, b) of the moved axis from `src` (the crop `sc`).
+    let copy = |out: &mut Pixmap, src: &Pixmap, sc: &MeshCrop, a: i64, b: i64| {
+        let (sw, ow) = (src.width() as usize, out.width() as usize);
+        let s = src.pixels();
+        let o = out.pixels_mut();
+        if across {
+            let (sx, ox, n) = ((a - sc.x) as usize, (a - new.x) as usize, (b - a) as usize);
+            for y in 0..new.h as usize {
+                o[y * ow + ox..y * ow + ox + n].copy_from_slice(&s[y * sw + sx..y * sw + sx + n]);
+            }
+        } else {
+            let (sy, oy, n) = ((a - sc.y) as usize, (a - new.y) as usize, (b - a) as usize);
+            o[oy * ow..(oy + n) * ow].copy_from_slice(&s[sy * sw..(sy + n) * sw]);
+        }
+    };
+    copy(&mut out, pm, old, lo, hi);
+    // The rest, worked out with a margin on the side of the kept part.
+    for (a, b) in [(ns, lo), (hi, ns + nl)] {
+        if a >= b {
+            continue;
+        }
+        let ra = if a == ns { a } else { (a - MARGIN).max(ns) };
+        let rb = if b == ns + nl { b } else { (b + MARGIN).min(ns + nl) };
+        let rc = sub(ra, rb);
+        let mut part = Pixmap::new(rc.w as u32, rc.h as u32)?;
+        raster(&rc, &mut part);
+        copy(&mut out, &part, &rc, a, b);
+    }
+    // The new crop's outermost pixels are clear, as worked out whole;
+    // the kept crop had the mesh there.
+    let (w, h) = (new.w as usize, new.h as usize);
+    for (i, px) in out.pixels_mut().iter_mut().enumerate() {
+        let (x, y) = (i % w, i / w);
+        if x == 0 || y == 0 || x + 1 == w || y + 1 == h {
+            *px = tiny_skia::PremultipliedColorU8::TRANSPARENT;
+        }
+    }
+    Some(out)
+}
+
 /// Triangles gathered before they are painted: bounds the memory a mesh
 /// takes while it is drawn (96 bytes a triangle).
 const MESH_TRIANGLE_BATCH: usize = 1 << 17;
@@ -12643,6 +12804,80 @@ mod tests {
         let (r, _, b) = px(&pm, 32, 50);
         assert!(b > r, "outer contour step should be bluish");
         assert_eq!(px(&pm, 5, 5), (255, 255, 255));
+    }
+
+    /// A crop of a large mesh made from the crop kept before it (a pan
+    /// across, or up or down, by whole pixels, either way) is the crop
+    /// worked out whole, pixel for pixel, also at the mesh's own edges
+    /// (#5903).
+    #[test]
+    fn a_mesh_crop_made_from_the_last_one_is_the_whole_crop() {
+        let area = Rect::new(0.0, 0.0, 600.0, 400.0);
+        let mut m = tracedraw_core::Mesh::new(area, 1, 1, Color::BLACK);
+        m.smooth = true;
+        let corners = [(15, 29, 110), (227, 84, 41), (46, 221, 160), (239, 210, 109)];
+        for (n, c) in m.nodes.iter_mut().zip(corners) {
+            n.color = Color::rgb8(c.0, c.1, c.2);
+        }
+        let mut m2 = tracedraw_core::Mesh::new(area, 3, 4, Color::BLACK);
+        for (i, n) in m2.nodes.iter_mut().enumerate() {
+            n.color = Color::rgb8((i * 37 % 255) as u8, (i * 91 % 255) as u8, (i * 53 % 255) as u8);
+            n.alpha = if i % 3 == 0 { 0.5 } else { 1.0 };
+        }
+        for m in [m, m2] {
+            let at = |c: &MeshCrop| Affine::translate((2.0 - c.x as f64, 2.0 - c.y as f64));
+            let raster = |c: &MeshCrop, out: &mut Pixmap| rasterise_mesh(&m, at(c), out);
+            let whole = |c: &MeshCrop| {
+                let mut pm = Pixmap::new(c.w as u32, c.h as u32).unwrap();
+                raster(c, &mut pm);
+                pm
+            };
+            let a = MeshCrop { x: 100, y: 50, w: 300, h: 200 };
+            for b in [
+                MeshCrop { x: 220, y: 50, w: 300, h: 200 },
+                MeshCrop { x: 0, y: 50, w: 300, h: 200 },
+                MeshCrop { x: 160, y: 50, w: 260, h: 200 },
+                MeshCrop { x: 100, y: 130, w: 300, h: 275 },
+                MeshCrop { x: 100, y: 0, w: 300, h: 180 },
+            ] {
+                let made = mesh_crop_from(&a, &whole(&a), &b, raster).expect("shares a part");
+                assert!(made.data() == whole(&b).data(), "{b:?}");
+            }
+            // Sharing neither rows nor columns: worked out whole.
+            let c = MeshCrop { x: 150, y: 60, w: 300, h: 200 };
+            assert!(mesh_crop_from(&a, &whole(&a), &c, raster).is_none());
+        }
+    }
+
+    /// A mesh far larger than the canvas, panned by whole pixels and back,
+    /// draws the same as drawn afresh, and coming back takes the crop kept
+    /// for that view (#5903).
+    #[test]
+    fn a_huge_mesh_panned_and_back_draws_as_afresh() {
+        let area = Rect::new(0.0, 0.0, 1524.0, 571.5);
+        let mut s = rect(1, area, Color::WHITE);
+        let mut m = tracedraw_core::Mesh::new(area, 1, 1, Color::BLACK);
+        m.smooth = true;
+        let corners = [(15, 29, 110), (227, 84, 41), (46, 221, 160), (239, 210, 109)];
+        for (n, c) in m.nodes.iter_mut().zip(corners) {
+            n.color = Color::rgb8(c.0, c.1, c.2);
+        }
+        s.fill = Fill::Mesh(m);
+        let (doc, page) = doc_with(vec![s]);
+        let at = |x: f64| RenderOptions {
+            width: 640,
+            height: 360,
+            view: ViewTransform { zoom: 4.0, origin_x: x, origin_y: 360.0, stretch_y: 1.0 },
+            draft: false,
+            ..Default::default()
+        };
+        let draw = |x: f64| render_page(&doc, page, &at(x)).unwrap();
+        let (a, b) = (draw(-300.0), draw(-620.0));
+        let back = draw(-300.0);
+        assert!(back.data() == a.data());
+        assert!(procedural_cache_keys().iter().any(|k| k.contains("|crop|")));
+        clear_procedural_cache();
+        assert!(draw(-620.0).data() == b.data(), "the pan matches a fresh draw");
     }
 
     /// Smooth colour carries a bright middle node's colour further into
