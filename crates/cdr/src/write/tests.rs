@@ -1221,8 +1221,11 @@ fn text_on_a_path_is_written_as_its_outline() {
     doc.pages[0].layers[0].shapes = vec![t];
     doc.set_ids(ids);
     for v in [7, 15, 21] {
-        let (back, rep) =
-            crate::open_bytes(&document_to_cdr_version(&doc, v), "back").expect("reads back");
+        let mut bytes = document_to_cdr_version(&doc, v);
+        if v >= 14 {
+            bytes = without_own_members(&bytes);
+        }
+        let (back, rep) = crate::open_bytes(&bytes, "back").expect("reads back");
         let read = &back.pages[0].layers[0].shapes;
         assert_eq!(read.len(), 1, "{v}: {:?}", rep.warnings);
         assert!(
@@ -1231,6 +1234,19 @@ fn text_on_a_path_is_written_as_its_outline() {
             read[0].kind
         );
         assert_eq!(read[0].fill, Fill::Solid(Color::BLACK), "{v}");
+    }
+    // #6036: TraceDraw opens it again as the text on its path, editable,
+    // from the package's own member (version 14 on).
+    for v in [15, 21, 27] {
+        let (back, rep) =
+            crate::open_bytes(&document_to_cdr_version(&doc, v), "back").expect("reads back");
+        let read = &back.pages[0].layers[0].shapes;
+        assert_eq!(read.len(), 1, "{v}: {:?}", rep.warnings);
+        let ShapeKind::Text { spans, on_path, .. } = &read[0].kind else {
+            panic!("{v}: text again: {:?}", read[0].kind);
+        };
+        assert!(on_path.is_some(), "{v}: still on its path");
+        assert_eq!(spans[0].text, "arc", "{v}");
     }
 }
 
@@ -9459,8 +9475,8 @@ fn text_fitted_to_a_path_goes_out_filling_nonzero() {
     doc.pages[0].layers[0].shapes = vec![t];
     doc.set_ids(ids);
     for v in versions().filter(|v| *v >= 16) {
-        let (back, rep) =
-            crate::open_bytes(&document_to_cdr_version(&doc, v), "back").expect("reads back");
+        let bytes = without_own_members(&document_to_cdr_version(&doc, v));
+        let (back, rep) = crate::open_bytes(&bytes, "back").expect("reads back");
         let s = &back.pages[0].layers[0].shapes[0];
         assert!(
             matches!(s.kind, ShapeKind::Path { .. }),
@@ -11176,8 +11192,18 @@ fn transparencies_go_into_the_record_and_fill_alphas_from_16() {
         };
         let clear: Vec<f32> = f.stops.iter().map(|s| s.opacity).collect();
         assert!(clear.iter().any(|o| *o < 0.01) && clear.iter().any(|o| *o > 0.99), "{v}: {clear:?}");
-        // The run covers the lower half only: a padded edge.
-        assert!(f.edge_pad > 0.2, "{v}: {}", f.edge_pad);
+        // The run covers the lower half only: placed by its nodes from
+        // the record's run (#5852), or a padded edge.
+        let b = shapes[2].page_path().bounding_box();
+        match f.handles {
+            Some(h) => {
+                let s = tracedraw_core::Fountain::rel_to_page(b, h.start);
+                let e = tracedraw_core::Fountain::rel_to_page(b, h.end);
+                assert!((s.y - b.center().y).abs() < 0.5, "{v}: {s:?} {b:?}");
+                assert!((e.y - b.y1).abs() < 0.5 || (e.y - b.y0).abs() < 0.5, "{v}: {e:?} {b:?}");
+            }
+            None => assert!(f.edge_pad > 0.2, "{v}: {}", f.edge_pad),
+        }
     }
 }
 
@@ -11893,4 +11919,73 @@ fn a_spot_colour_is_written_as_its_cmyk_tint_not_rgb() {
             "{v}: {c} {m} {y} {k}"
         );
     }
+}
+
+/// #5852: a version 16+ fountain whose colours are not all opaque holds
+/// each colour's transparency in the block tagged 1700 after its colours
+/// in the `fild` record, as the version 23 file the reporter attached
+/// has it (the centre offset, the turn as a matrix, then five bytes a
+/// colour: alpha, two zeros, midpoint, zero); with the style string's
+/// alphas alone the program that reads the files showed the clear end
+/// opaque. An opaque fountain's record is as before. The package read
+/// back without TraceDraw's own members keeps the alphas.
+#[test]
+fn a_fountain_with_clear_colours_holds_their_alphas_in_its_record() {
+    use tracedraw_core::style::FountainKind;
+    let mut doc = Document::new("w", Size::new(200.0, 200.0));
+    let mut ids = doc.ids().clone();
+    let mut e = Shape::new(
+        ids.shape(),
+        ShapeKind::Ellipse {
+            rect: Rect::new(10.0, 10.0, 90.0, 90.0),
+            arc: None,
+        },
+    );
+    let mut f = tracedraw_core::Fountain::two(
+        FountainKind::Linear,
+        Color::Cmyk { c: 1.0, m: 0.0, y: 0.0, k: 0.0 },
+        Color::Cmyk { c: 0.0, m: 0.83, y: 0.83, k: 0.75 },
+        -90.0,
+    );
+    f.stops[1].opacity = 0.0;
+    e.fill = Fill::Fountain(f);
+    doc.pages[0].layers[0].shapes = vec![e];
+    doc.set_ids(ids);
+    let block = |bytes: &[u8]| {
+        let (_, tree, riff) = chunk_ids(bytes);
+        let mut found = None;
+        tree.root.walk(&mut |c, _| {
+            if c.is(b"fild") && found.is_none() {
+                let d = tree.data(&riff, c);
+                let tag = 1700u32.to_le_bytes();
+                if let Some(at) = d.windows(4).position(|w| w == tag) {
+                    found = Some(d[at..].to_vec());
+                }
+            }
+        });
+        found
+    };
+    for v in [16u16, 20, 23, 27] {
+        let bytes = document_to_cdr_version(&doc, v);
+        let b = block(&bytes).unwrap_or_else(|| panic!("{v}: the alpha block"));
+        let len = u32::from_le_bytes(b[4..8].try_into().unwrap()) as usize;
+        assert_eq!(len, 90, "{v}");
+        let d = &b[8..8 + len];
+        let f64_at = |at: usize| f64::from_le_bytes(d[at..at + 8].try_into().unwrap());
+        // The turn of -90 degrees: cos 0, -sin 1, sin -1.
+        assert!(f64_at(16).abs() < 1e-9 && (f64_at(24) - 1.0).abs() < 1e-9, "{v}");
+        assert!((f64_at(40) + 1.0).abs() < 1e-9, "{v}");
+        assert_eq!(&d[80..90], &[255, 0, 0, 50, 0, 0, 0, 0, 50, 0], "{v}");
+        let (back, _) = crate::open_bytes(&without_own_members(&bytes), "back").expect("reads back");
+        let Fill::Fountain(read) = &back.pages[0].layers[0].shapes[0].fill else {
+            panic!("{v}: a fountain");
+        };
+        assert!(read.stops.first().is_some_and(|s| s.opacity > 0.99), "{v}");
+        assert!(read.stops.last().is_some_and(|s| s.opacity < 0.01), "{v}");
+    }
+    // Opaque: no block.
+    if let Fill::Fountain(f) = &mut doc.pages[0].layers[0].shapes[0].fill {
+        f.stops[1].opacity = 1.0;
+    }
+    assert!(block(&document_to_cdr_version(&doc, 23)).is_none());
 }

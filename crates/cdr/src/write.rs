@@ -2051,6 +2051,13 @@ fn linear_handles_as_pad(f: &mut tracedraw_core::Fountain, page_box: Rect) {
 
 /// `fild`: a fill record. See `docs/cdr-format.md` for both layouts.
 fn fild(v: Ver, id: u32, fill: &Fill) -> Vec<u8> {
+    fild_framed(v, id, fill, None)
+}
+
+/// [`fild`]; `frame` (version 16+, a linear fountain with colours that are
+/// not all opaque) is the fill's run in the object's box as the block
+/// after its colours holds it (see [`fountain_alpha_block`]).
+fn fild_framed(v: Ver, id: u32, fill: &Fill, frame: Option<[f64; 8]>) -> Vec<u8> {
     let fill = match fill {
         Fill::Fountain(f) => {
             // Repeats, mirror, inversion and the shaped kind have no field
@@ -2137,17 +2144,25 @@ fn fild(v: Ver, id: u32, fill: &Fill) -> Vec<u8> {
                     .zeros(5)
                     .u16((s.pos.clamp(0.0, 1.0) * 100.0).round() as u16);
             }
-            inner.zeros(8);
-            if late {
-                // The fill's place and size relative to the object.
-                inner.f64(0.0).f64(0.0).f64(1.0).f64(1.0);
+            // A fountain with clear colours (#5852): the colours end the
+            // body's first part, the block of their alphas follows it.
+            let alpha_frame = frame.filter(|_| late && has_clear_stops(f));
+            if alpha_frame.is_none() {
+                inner.zeros(8);
+                if late {
+                    // The fill's place and size relative to the object.
+                    inner.f64(0.0).f64(0.0).f64(1.0).f64(1.0);
+                }
             }
             let inner = inner.done();
             body.u16(2)
                 .u32(SINCE_13)
                 .u32(inner.len() as u32)
-                .bytes(&inner)
-                .zeros(8);
+                .bytes(&inner);
+            if let Some(frame) = alpha_frame {
+                body.bytes(&fountain_alpha_block(f, frame));
+            }
+            body.zeros(8);
         }
         _ => {
             body.u16(0);
@@ -2162,6 +2177,86 @@ fn fild(v: Ver, id: u32, fill: &Fill) -> Vec<u8> {
         b.zeros(8);
     }
     b.done()
+}
+
+/// Whether any of the colours a fountain's record holds is not opaque.
+fn has_clear_stops(f: &tracedraw_core::Fountain) -> bool {
+    f.stops.iter().take(64).any(|s| s.opacity < 0.999)
+}
+
+/// The block (tag 1700) after a version 16+ fountain's colours that
+/// holds its run and each colour's transparency, as the version 23 file
+/// attached to #5852 has it after its fountain: `frame` (eight doubles:
+/// the run's centre, x and y, then a matrix a, c, e, b, d, f in the
+/// object box's units, as `parse::linear_frame` reads it), a 1, twelve
+/// zero bytes, then five bytes per colour (its alpha, 255 opaque to 0
+/// clear, two zero bytes, its midpoint in percent, a zero). With the
+/// style string's alphas alone the program that saved that file showed
+/// the clear colour opaque until it was clicked there.
+fn fountain_alpha_block(f: &tracedraw_core::Fountain, frame: [f64; 8]) -> Vec<u8> {
+    let mut data = Buf::default();
+    for x in frame {
+        data.f64(x);
+    }
+    data.u32(1).zeros(12);
+    for s in f.stops.iter().take(64) {
+        let alpha = (s.opacity.clamp(0.0, 1.0) * 255.0).round() as u8;
+        let mid = (s.mid.clamp(0.0, 1.0) * 100.0).round() as u8;
+        data.u8(alpha).zeros(2).u8(mid).u8(0);
+    }
+    let data = data.done();
+    let mut b = Buf::default();
+    b.u32(1700).u32(data.len() as u32).bytes(&data);
+    b.done()
+}
+
+/// The run of the linear fountain `f` (on the page, its nodes or its
+/// angle and edge pad placing it on `page_box`) in the box `local_box`
+/// of the object's own outline, `to_local` taking the page into the
+/// object's space: as `parse::linear_frame` reads it, the inverse of it.
+fn linear_frame_of(
+    f: &tracedraw_core::Fountain,
+    page_box: Rect,
+    to_local: Affine,
+    local_box: Rect,
+) -> Option<[f64; 8]> {
+    use tracedraw_core::Fountain as F;
+    if f.kind != tracedraw_core::FountainKind::Linear
+        || local_box.width() < 1e-9
+        || local_box.height() < 1e-9
+    {
+        return None;
+    }
+    let h = match f.handles {
+        Some(h) => h,
+        None => {
+            // The angle's run over the box, shortened by the edge pad.
+            let mut h = f.default_handles(page_box);
+            let (s, e) = (F::rel_to_page(page_box, h.start), F::rel_to_page(page_box, h.end));
+            let k = F::rel_to_page(page_box, h.skew);
+            let pad = f.edge_pad.clamp(0.0, 0.49);
+            let d = e - s;
+            let (s2, e2) = (s + d * pad, e - d * pad);
+            let rel = |p: Point| F::page_to_rel(page_box, p);
+            h.start = rel(s2);
+            h.end = rel(e2);
+            h.skew = rel(s2 + (k - s));
+            h
+        }
+    };
+    let local = |r: Point| F::page_to_rel(local_box, to_local * F::rel_to_page(page_box, r));
+    let (start, end, skew) = (local(h.start), local(h.end), local(h.skew));
+    let a = (end - start) / 2.0;
+    if !(a.hypot() > 1e-9 && a.x.is_finite() && a.y.is_finite()) {
+        return None;
+    }
+    let o = (start.to_vec2() + end.to_vec2()) / 4.0;
+    // The bands' axis as long as the run's half, as the files hold it.
+    let mut y = skew - start;
+    if y.hypot() > 1e-12 {
+        y = y * (a.hypot() / y.hypot());
+    }
+    Some([o.x, o.y, a.x, y.x, 0.0, a.y, y.y, 0.0])
 }
 
 /// Bytes of the identity matrix as six doubles.
@@ -4985,13 +5080,22 @@ impl<'a> Writer<'a> {
                 .push((png.clone(), key.0, key.1, key.2, id));
             return id;
         }
-        let key = format!("{fill:?}");
+        self.fill_id_framed(fill, None)
+    }
+
+    /// [`Self::fill_id`] for a fill whose record holds its run in the
+    /// object's box (`frame`, see [`fild_framed`]): one record per run.
+    fn fill_id_framed(&mut self, fill: &Fill, frame: Option<[f64; 8]>) -> u32 {
+        let key = match frame {
+            Some(fr) => format!("{fill:?} {fr:?}"),
+            None => format!("{fill:?}"),
+        };
         if let Some(id) = self.fill_ids.get(&key) {
             return *id;
         }
         let id = self.next_fill;
         self.next_fill += 1;
-        self.fills.push(fild(self.v, id, fill));
+        self.fills.push(fild_framed(self.v, id, fill, frame));
         self.fill_ids.insert(key, id);
         id
     }
@@ -6296,7 +6400,21 @@ impl<'a> Writer<'a> {
             }
             _ => fill.clone(),
         };
-        let fill_id = self.fill_id(&record_fill);
+        // A linear fountain with clear colours holds its run and their
+        // alphas in its record (#5852), in the box of the object's own
+        // outline.
+        let frame = match fill {
+            Fill::Fountain(f) if v.0 >= 16 && has_clear_stops(f) => {
+                let local = s.local_path().bounding_box();
+                let page = (transform * s.local_path()).bounding_box();
+                let mut plain = f.to_plain(64);
+                crate::mirror_centred_stops(&mut plain);
+                plain.handles = f.handles;
+                linear_frame_of(&plain, page, transform.inverse(), local)
+            }
+            _ => None,
+        };
+        let fill_id = self.fill_id_framed(&record_fill, frame);
         // A calligraphic nib that scales with the object as the file holds
         // it: before the object's matrix (#5427).
         let record_stroke = s.stroke.clone().map(|mut st| {
