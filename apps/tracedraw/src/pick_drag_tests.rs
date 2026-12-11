@@ -8136,6 +8136,13 @@ fn a_focused_clip_frame_picks_and_edits_its_contents() {
     double_click_at(&ctx, &mut app, on_text);
     assert!(app.editing_text());
     assert_eq!(app.edit_text(), "Invitation");
+    // The caret is where the double click was (#5884): to the end.
+    frame(
+        &ctx,
+        &mut app,
+        vec![key(egui::Key::End, Modifiers::NONE)],
+        Modifiers::NONE,
+    );
     frame(
         &ctx,
         &mut app,
@@ -35317,4 +35324,51 @@ fn x_shift_x_and_d_work_the_fill_and_outline_when_asked() {
     app.doc().defaults.apply_to(&mut d);
     let s = shape(&app);
     assert_eq!((&s.fill, &s.stroke), (&d.fill, &d.stroke), "the defaults");
+}
+
+/// A double click with the Pick tool on a text goes into it with the
+/// caret where the click was, not at the end; with the Text tool a
+/// double click then selects the word, a third click the paragraph and
+/// a fourth all the text (#5884): the third and fourth only put the
+/// caret down, and the word went away.
+#[test]
+fn clicks_on_a_text_place_the_caret_then_select_word_paragraph_and_all() {
+    let (ctx, mut app, _) = setup();
+    app.select(Vec::new());
+    app.settings.autocorrect.enabled = false;
+    app.start_text(Point::new(30.0, 50.0), None);
+    app.text_insert("Hello world\nSecond line");
+    let caret = |app: &mut App, i: usize| {
+        app.text_set_caret_at(i, false);
+        let (a, b, _) = app.text_caret_geometry().expect("caret");
+        a.midpoint(b)
+    };
+    // A quarter into the "l" after "He".
+    let (c2, c3) = (caret(&mut app, 2), caret(&mut app, 3));
+    let at = Point::new(c2.x + (c3.x - c2.x) * 0.25, c2.y);
+    app.finish_text();
+    app.set_tool(Tool::Pick);
+    app.select(Vec::new());
+    let screen = app.view.to_screen(at);
+    double_click_at(&ctx, &mut app, screen);
+    let te = app.text_edit.as_ref().expect("editing the text");
+    assert_eq!((te.anchor, te.caret), (2, 2));
+    // Clicks in a row, with the Text tool now.
+    let clicks = |ctx: &egui::Context, app: &mut App, n: usize| {
+        let m = Modifiers::NONE;
+        for _ in 0..40 {
+            frame(ctx, app, Vec::new(), m);
+        }
+        frame(ctx, app, vec![Event::PointerMoved(screen)], m);
+        for _ in 0..n {
+            frame(ctx, app, vec![button(screen, true, PointerButton::Primary, m)], m);
+            frame(ctx, app, vec![button(screen, false, PointerButton::Primary, m)], m);
+        }
+    };
+    clicks(&ctx, &mut app, 2);
+    assert_eq!(app.text_selected(), "Hello");
+    clicks(&ctx, &mut app, 3);
+    assert_eq!(app.text_selected(), "Hello world");
+    clicks(&ctx, &mut app, 4);
+    assert_eq!(app.text_selected(), "Hello world\nSecond line");
 }

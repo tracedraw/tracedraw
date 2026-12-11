@@ -1314,6 +1314,33 @@ impl App {
         }
     }
 
+    /// Select the paragraph around the character index `idx` (triple
+    /// click); with that paragraph already selected, all the text (the
+    /// click after it, which egui also counts as a triple click).
+    pub fn text_select_paragraph_at(&mut self, idx: usize) {
+        let text: Vec<char> = self.edit_text().chars().collect();
+        let idx = idx.min(text.len());
+        let breaks = |c: char| c == '\n' || c == '\r' || c == '\u{2029}';
+        let mut a = idx;
+        while a > 0 && !text.get(a - 1).is_some_and(|c| breaks(*c)) {
+            a -= 1;
+        }
+        let mut b = idx;
+        while b < text.len() && !breaks(text[b]) {
+            b += 1;
+        }
+        let Some(te) = self.text_edit.as_mut() else {
+            return;
+        };
+        if (te.anchor.min(te.caret), te.anchor.max(te.caret)) == (a, b) {
+            te.anchor = 0;
+            te.caret = text.len();
+        } else {
+            te.anchor = a;
+            te.caret = b;
+        }
+    }
+
     /// Character index under the page point `p` in the text being edited.
     pub fn text_hit_char(&self, p: Point) -> Option<usize> {
         let te = self.text_edit.as_ref()?;
