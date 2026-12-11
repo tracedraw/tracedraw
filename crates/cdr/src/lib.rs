@@ -316,6 +316,13 @@ pub fn open_bytes_keeping(
         return wl::open_bytes(bytes, title).map(|(d, r)| (d, r, RawTable::default()));
     }
     let container = container::detect(bytes)?;
+    // Gigabytes of picture streams with less memory free stop here, with
+    // why, rather than run the machine out of memory (#5865).
+    container::room_for_streams(
+        bytes,
+        &container,
+        parse::FREE_RAM.load(std::sync::atomic::Ordering::Relaxed),
+    )?;
     let riff = Arc::new(container::riff_stream(bytes, &container)?);
     let externals = container::external_streams(bytes, &container);
     let root = riff::parse_with_externals(&riff, externals, container.version.0)?;
