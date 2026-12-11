@@ -107,8 +107,12 @@ fn path_glyph_frames(s: &Shape) -> Vec<(usize, Point, (Vec2, Vec2))> {
         return Vec::new();
     };
     let mut out: Vec<(usize, Point, (Vec2, Vec2))> = Vec::new();
+    // The characters already given a frame: the first valid glyph of each
+    // keeps it (a search of the list for each glyph grew as its square on
+    // a long text, #5912).
+    let mut seen = std::collections::HashSet::new();
     for g in &layout.glyphs {
-        if g.text.is_empty() || g.text == "\n" || out.iter().any(|(c, _, _)| *c == g.char_idx) {
+        if g.text.is_empty() || g.text == "\n" || seen.contains(&g.char_idx) {
             continue;
         }
         let o = g.transform * Point::ZERO;
@@ -124,6 +128,7 @@ fn path_glyph_frames(s: &Shape) -> Vec<(usize, Point, (Vec2, Vec2))> {
         if up.dot(y) < 0.0 {
             up = -up;
         }
+        seen.insert(g.char_idx);
         out.push((g.char_idx, o, (along, up)));
     }
     out.sort_by_key(|(c, _, _)| *c);

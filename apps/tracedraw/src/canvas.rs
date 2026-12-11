@@ -4890,9 +4890,23 @@ fn draw_nodes(app: &App, painter: &Painter) {
         if matches!(s.kind, ShapeKind::Text { .. }) {
             let chars = crate::text_nodes::char_nodes(&s);
             if !chars.is_empty() {
+                // Only the markers in the window are drawn, and the chosen
+                // characters are looked up in a set: a long text zoomed in
+                // drew and searched for every character (#5912).
+                let shown = painter.clip_rect().expand(4.0);
+                let chosen_chars: std::collections::HashSet<usize> = app
+                    .node_selection
+                    .iter()
+                    .filter(|(id, _)| *id == s.id)
+                    .map(|(_, c)| *c)
+                    .collect();
                 for (c, p) in chars {
-                    let chosen = app.node_selection.contains(&(s.id, c));
-                    let r = ERect::from_center_size(view.to_screen(p), egui::vec2(6.0, 6.0));
+                    let at = view.to_screen(p);
+                    if !shown.contains(at) {
+                        continue;
+                    }
+                    let chosen = chosen_chars.contains(&c);
+                    let r = ERect::from_center_size(at, egui::vec2(6.0, 6.0));
                     painter.rect_filled(r, 0.0, if chosen { main } else { Color32::WHITE });
                     painter.rect_stroke(
                         r,
