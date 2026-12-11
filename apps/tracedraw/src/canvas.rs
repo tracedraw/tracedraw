@@ -1213,10 +1213,11 @@ fn draw_page(app: &App, painter: &Painter, rect: ERect, preview: Option<Affine>)
     #[cfg(not(target_arch = "wasm32"))]
     crate::gpu_fx::set_enabled(app.settings.gpu_effects);
     // Pictures shown smaller sharpened when Options asks (#4923): the
-    // page is drawn anew once when it changes.
+    // quick pictures are drawn anew once when it changes, those drawn at
+    // full quality kept (#5913).
     if tracedraw_render::sharpen_reduced() != app.settings.sharpen_reduced {
         tracedraw_render::set_sharpen_reduced(app.settings.sharpen_reduced);
-        app.raster.borrow_mut().invalidate();
+        app.raster.borrow_mut().draft_options_changed();
     }
     // Enlarged pictures smoothed or with square pixels (#4989).
     if tracedraw_render::smooth_bitmaps() != app.settings.smooth_bitmaps {
@@ -1230,7 +1231,7 @@ fn draw_page(app: &App, painter: &Painter, rect: ERect, preview: Option<Affine>)
     // Tiny text drawn as lines while the view moves (#4949).
     if tracedraw_render::tiny_text_strips() != app.settings.tiny_text_strips {
         tracedraw_render::set_tiny_text_strips(app.settings.tiny_text_strips);
-        app.raster.borrow_mut().invalidate();
+        app.raster.borrow_mut().draft_options_changed();
     }
     // Wireframe in the layers' own colours (#5799).
     if tracedraw_render::wire_layer_colors() != app.settings.wire_layer_colors {
@@ -1240,7 +1241,7 @@ fn draw_page(app: &App, painter: &Painter, rect: ERect, preview: Option<Affine>)
     // Long curves drawn simplified while the view moves (#4925).
     if tracedraw_render::quick_curves() != app.settings.quick_curves {
         tracedraw_render::set_quick_curves(app.settings.quick_curves);
-        app.raster.borrow_mut().invalidate();
+        app.raster.borrow_mut().draft_options_changed();
     }
     {
         let mut raster = app.raster.borrow_mut();

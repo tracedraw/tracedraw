@@ -388,16 +388,25 @@ struct Level {
     texture: TextureHandle,
     page_rect: tracedraw_core::geometry::Rect,
     bytes: usize,
+    /// Drawn at full quality (#4902): the options of the quick pictures
+    /// do not change its pixels (#5913).
+    fine: bool,
 }
 
 impl Level {
-    fn new(key: Key, texture: TextureHandle, page_rect: tracedraw_core::geometry::Rect) -> Self {
+    fn new(
+        key: Key,
+        texture: TextureHandle,
+        page_rect: tracedraw_core::geometry::Rect,
+        fine: bool,
+    ) -> Self {
         let bytes = Self::texture_bytes(&texture);
         Self {
             key,
             texture,
             page_rect,
             bytes,
+            fine,
         }
     }
 
@@ -1923,6 +1932,39 @@ impl Raster {
         }
     }
 
+    /// An option of the quick pictures alone changed (sharpened reduced
+    /// pictures, tiny text as strips, quick curves): the pictures drawn
+    /// at full quality do not depend on it and are kept, the shown one
+    /// and those of the zooms the view showed, so coming back to one of
+    /// them shows it at once; quick pictures and a quick render under
+    /// way are of what no longer holds and go (#5913).
+    pub fn draft_options_changed(&mut self) {
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            self.draft_fills = None;
+            if self.job.as_ref().is_some_and(|j| !j.fine) {
+                if let Some(job) = self.job.take() {
+                    job.cancel.store(true, std::sync::atomic::Ordering::Relaxed);
+                }
+            }
+            self.backdrop = None;
+            self.backdrop_job = None;
+            self.pan_ahead = None;
+        }
+        self.levels.retain(|l| l.fine);
+        if !self.shown_fine {
+            self.key = None;
+            self.settle = None;
+            self.zoom_step = None;
+            #[cfg(not(target_arch = "wasm32"))]
+            {
+                self.rested = None;
+                self.pan_pixels = None;
+                self.shown_doc = None;
+            }
+        }
+    }
+
     /// True once a picture has been rendered.
     pub fn has_picture(&self) -> bool {
         self.texture.is_some()
@@ -2989,7 +3031,7 @@ impl Raster {
         {
             self.awaiting_page = false;
         }
-        self.shown_fine = false;
+        let was_fine = std::mem::take(&mut self.shown_fine);
         let keep = cfg!(not(target_arch = "wasm32"))
             && !self.follows_zoom
             && page_rect.is_some()
@@ -3015,7 +3057,7 @@ impl Raster {
             if let (Some(k), Some(old), Some(r)) =
                 (self.key.take(), self.texture.take(), self.page_rect)
             {
-                self.levels.push(Level::new(k, old, r));
+                self.levels.push(Level::new(k, old, r, was_fine));
             }
             self.texture = Some(ctx.load_texture("page", image, filter));
         } else if let Some(t) = &mut self.texture {
@@ -3070,14 +3112,14 @@ impl Raster {
             if k.same_but_view(key, true) {
                 let (_, budget) = self.level_budget.capacity.limits();
                 if budget != 0 && Level::texture_bytes(&t) <= budget {
-                    self.levels.push(Level::new(k, t, r));
+                    self.levels.push(Level::new(k, t, r, self.shown_fine));
                 }
             }
         }
         self.texture = Some(level.texture);
         self.page_rect = Some(level.page_rect);
         self.key = Some(key.clone());
-        self.shown_fine = false;
+        self.shown_fine = level.fine;
         self.trim_levels();
         true
     }
@@ -5009,6 +5051,92 @@ mod tests {
         assert_eq!(raster.levels.len(), 1, "the zoomed-out picture kept in turn");
         raster.invalidate();
         assert!(raster.levels.is_empty());
+    }
+
+    /// #5913: an option of the quick pictures alone (sharpened reduced
+    /// pictures, tiny text as strips, quick curves) keeps the pictures
+    /// drawn at full quality, the shown one and the kept zoom's: coming
+    /// back to that zoom shows it at once, still full quality, and the
+    /// shown one is not drawn again; a quick picture is drawn anew.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn a_quick_picture_option_keeps_the_full_quality_pictures() {
+        static TURNS: Turns = Turns::new();
+        let ctx = Context::default();
+        let rect = Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(320.0, 200.0));
+        let mut doc = Document::new("t", Size::new(100.0, 50.0));
+        let layer = doc.pages[0].layers[0].id;
+        let mut s = tracedraw_core::Shape::new(
+            ShapeId(1),
+            tracedraw_core::document::ShapeKind::Rect {
+                rect: tracedraw_core::geometry::Rect::new(0.0, 0.0, 100.0, 50.0),
+                radius: 0.0,
+                corners: None,
+            },
+        );
+        let mut f = tracedraw_core::Fountain::default();
+        f.kind = tracedraw_core::FountainKind::Conical;
+        s.fill = tracedraw_core::Fill::Fountain(f);
+        doc.layer_mut(layer).expect("layer").shapes.push(s);
+        let mut raster = Raster {
+            turns: Some(&TURNS),
+            ..Default::default()
+        };
+        let mut view = View::default();
+        let mut t = 0.0;
+        let mut fine = |raster: &mut Raster, view: &View, zoom: f32, t: &mut f64| {
+            for _ in 0..2000 {
+                *t += 0.05;
+                pass(&ctx, raster, &doc, view, rect, *t);
+                if raster.picture_zoom() == Some(zoom) && raster.job.is_none() && raster.shown_fine {
+                    return;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(2));
+            }
+            panic!("no full-quality picture at zoom {zoom}");
+        };
+        let first = view.zoom;
+        fine(&mut raster, &view, first, &mut t);
+        let at = egui::pos2(160.0, 100.0);
+        view.zoom_at(at, 0.5);
+        let out = view.zoom;
+        fine(&mut raster, &view, out, &mut t);
+        assert_eq!(raster.levels.len(), 1, "the first zoom's picture is kept");
+        assert!(raster.levels[0].fine);
+        let renders = raster.render_count();
+        raster.draft_options_changed();
+        for _ in 0..20 {
+            t += 0.05;
+            pass(&ctx, &mut raster, &doc, &view, rect, t);
+        }
+        assert_eq!(raster.render_count(), renders, "the full-quality picture shown stays");
+        assert_eq!(raster.levels.len(), 1, "and the kept one");
+        view.zoom_at(at, 2.0);
+        t += 0.05;
+        pass(&ctx, &mut raster, &doc, &view, rect, t);
+        assert_eq!(raster.render_count(), renders, "no render to come back");
+        assert_eq!(raster.picture_zoom(), Some(first));
+        assert!(raster.shown_fine, "the picture come back is the full-quality one");
+        // A quick picture (a plain page has no full-quality pass) is
+        // drawn anew for the option.
+        let plain = Document::new("t", Size::new(100.0, 50.0));
+        let mut quick = Raster {
+            turns: Some(&TURNS),
+            ..Default::default()
+        };
+        for _ in 0..400 {
+            t += 0.05;
+            pass(&ctx, &mut quick, &plain, &view, rect, t);
+            if quick.has_picture() && quick.job.is_none() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(2));
+        }
+        let renders = quick.render_count();
+        quick.draft_options_changed();
+        t += 0.05;
+        pass(&ctx, &mut quick, &plain, &view, rect, t);
+        assert_eq!(quick.render_count(), renders + 1, "the quick picture is drawn anew");
     }
 
     /// #5467: a zoom step while a render runs, and the canvas resized

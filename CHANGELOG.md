@@ -6,6 +6,7 @@ full, row-by-row status.
 
 ## Unreleased
 
+- Speed: changing an option of the quick pictures alone (sharpened reduced pictures, tiny text as strips, simplified long curves) keeps the full-quality pictures of the drawing window, the one shown and those of the zooms it showed last, instead of drawing them all again; only quick pictures are drawn anew (#5913).
 - Interface: Korean is a new interface language (Options > Global > Language, also offered by the Windows installer and picked on a Korean system), a machine translation of every text for a first version; Korean text uses a Korean system font (#5895).
 - Color palette: Options > Customization > Color Palette has "Alt+click sets the outline colour", off at first; on, a click on a swatch with Alt held colours the outline of the selection as a right click does and leaves the fill (#5906).
 - Zoom: Options > Tools > Zoom/Pan has "Zoom In and Zoom Out (Ctrl++ and Ctrl+-) by a fixed step", off at first, with its percent (25 by default); on, each Zoom In multiplies the zoom by that much more and each Zoom Out divides by it, instead of going to the next level of the list (#5886).
