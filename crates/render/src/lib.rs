@@ -5845,59 +5845,74 @@ impl Renderer<'_> {
             return;
         }
         let (x0, y0) = (vis.x0.floor(), vis.y0.floor());
-        let full_w = ((vis.x1.ceil() - x0) as u32).clamp(1, 8192);
-        let full_h = ((vis.y1.ceil() - y0) as u32).clamp(1, 8192);
-        let step = if self.flags.draft {
-            procedural_step(full_w, full_h)
-        } else {
-            1
-        };
-        let w = full_w.div_ceil(step).max(1);
-        let h = full_h.div_ceil(step).max(1);
-        // The sampler can depend on the page bounds even when the same
-        // pixels cover the same screen rectangle, as for a texture whose
-        // grain is measured in millimetres. The exact screen bounds also
-        // determine the sampling phase inside that rectangle.
-        let page_bounds = [b.x0, b.y0, b.x1, b.y1].map(f64::to_bits);
-        let screen_bounds = [sb.x0, sb.y0, sb.x1, sb.y1].map(f64::to_bits);
-        let cache_key = format!(
-            "{key}|{page_bounds:x?}|{screen_bounds:x?}|{x0},{y0},{w},{h},{step}"
-        );
-        let pm = match procedural_cache_get(&cache_key) {
-            Some(pm) => pm,
-            None => {
-                let Some(mut pm) = Pixmap::new(w, h) else {
+        let (whole_w, whole_h) = (vis.x1.ceil() - x0, vis.y1.ceil() - y0);
+        if whole_w <= PROCEDURAL_SIDE && whole_h <= PROCEDURAL_SIDE {
+            let (w, h) = ((whole_w as u32).max(1), (whole_h as u32).max(1));
+            let step = if self.flags.draft { procedural_step(w, h) } else { 1 };
+            let Some(pm) = procedural_piece(key, &b, &sb, x0, y0, w, h, step, &f) else {
+                return;
+            };
+            let mut paint = Paint::default();
+            paint.anti_alias = self.flags.anti_alias;
+            paint.shader = tiny_skia::Pattern::new(
+                (*pm).as_ref(),
+                SpreadMode::Pad,
+                tiny_skia::FilterQuality::Bilinear,
+                1.0,
+                Transform::from_translate(x0 as f32, y0 as f32)
+                    .pre_scale(step as f32, step as f32),
+            );
+            self.pixmap
+                .fill_path(sk, &paint, rule, Transform::identity(), None);
+            return;
+        }
+        // Wider or taller than one piece (a wide page exported at a high
+        // resolution): worked out in pieces at full resolution, each drawn
+        // into its own place, so the fill keeps varying across the whole
+        // object (#5919: one piece, capped, stretched its last column or
+        // row over the rest).
+        let side = PROCEDURAL_PIECE as f64;
+        let mut py = y0;
+        while py < y0 + whole_h {
+            let ph = side.min(y0 + whole_h - py) as u32;
+            let mut px = x0;
+            while px < x0 + whole_w {
+                let pw = side.min(x0 + whole_w - px) as u32;
+                let Some(pm) = procedural_piece(key, &b, &sb, px, py, pw, ph, 1, &f) else {
                     return;
                 };
-                let (bw, bh) = (sb.width(), sb.height());
-                let st = step as f64;
-                let row = |y: u32, out: &mut [tiny_skia::PremultipliedColorU8]| {
-                    for (x, px) in out.iter_mut().enumerate() {
-                        let u = (x0 + (x as f64 + 0.5) * st - sb.x0) / bw;
-                        let v = 1.0 - (y0 + (y as f64 + 0.5) * st - sb.y0) / bh;
-                        let (c, o) = f(u, v);
-                        let [r, g, bb] = c.to_rgb8();
-                        let a = (o.clamp(0.0, 1.0) * 255.0).round() as u8;
-                        *px = tiny_skia::ColorU8::from_rgba(r, g, bb, a).premultiply();
-                    }
+                let Some(mut piece) = Pixmap::new(pw, ph) else {
+                    return;
                 };
-                for_rows(pm.pixels_mut(), w as usize, &row);
-                let pm = std::sync::Arc::new(pm);
-                procedural_cache_put(cache_key, pm.clone());
-                pm
+                let mut paint = Paint::default();
+                paint.anti_alias = self.flags.anti_alias;
+                paint.shader = tiny_skia::Pattern::new(
+                    (*pm).as_ref(),
+                    SpreadMode::Pad,
+                    tiny_skia::FilterQuality::Nearest,
+                    1.0,
+                    // The path's move to the piece moves the shader too.
+                    Transform::from_translate(px as f32, py as f32),
+                );
+                piece.fill_path(
+                    sk,
+                    &paint,
+                    rule,
+                    Transform::from_translate(-px as f32, -py as f32),
+                    None,
+                );
+                self.pixmap.draw_pixmap(
+                    px as i32,
+                    py as i32,
+                    piece.as_ref(),
+                    &tiny_skia::PixmapPaint::default(),
+                    Transform::identity(),
+                    None,
+                );
+                px += side;
             }
-        };
-        let mut paint = Paint::default();
-        paint.anti_alias = self.flags.anti_alias;
-        paint.shader = tiny_skia::Pattern::new(
-            (*pm).as_ref(),
-            SpreadMode::Pad,
-            tiny_skia::FilterQuality::Bilinear,
-            1.0,
-            Transform::from_translate(x0 as f32, y0 as f32).pre_scale(step as f32, step as f32),
-        );
-        self.pixmap
-            .fill_path(sk, &paint, rule, Transform::identity(), None);
+            py += side;
+        }
     }
 
     /// A pattern fill: the block of tiles that repeats (one tile, or the
@@ -7426,6 +7441,59 @@ fn procedural_step(w: u32, h: u32) -> u32 {
         350_001..=1_400_000 => 2,
         _ => 3,
     }
+}
+
+/// The widest or tallest stretch of a procedural fill worked out as one
+/// picture; past it the fill is worked out in pieces of
+/// [`PROCEDURAL_PIECE`] pixels.
+const PROCEDURAL_SIDE: f64 = 8192.0;
+const PROCEDURAL_PIECE: u32 = 4096;
+
+/// A procedural fill's picture for the `w` × `h` screen pixels from
+/// (`x0`, `y0`), one sample every `step` pixels, `f` sampled at the
+/// object's (u, v) across its screen bounds `sb` (`b` on the page); kept
+/// in the procedural cache.
+#[allow(clippy::too_many_arguments)]
+fn procedural_piece(
+    key: &str,
+    b: &tracedraw_core::Rect,
+    sb: &tracedraw_core::Rect,
+    x0: f64,
+    y0: f64,
+    full_w: u32,
+    full_h: u32,
+    step: u32,
+    f: &(impl Fn(f64, f64) -> (Color, f32) + Sync),
+) -> Option<std::sync::Arc<Pixmap>> {
+    let w = full_w.div_ceil(step).max(1);
+    let h = full_h.div_ceil(step).max(1);
+    // The sampler can depend on the page bounds even when the same
+    // pixels cover the same screen rectangle, as for a texture whose
+    // grain is measured in millimetres. The exact screen bounds also
+    // determine the sampling phase inside that rectangle.
+    let page_bounds = [b.x0, b.y0, b.x1, b.y1].map(f64::to_bits);
+    let screen_bounds = [sb.x0, sb.y0, sb.x1, sb.y1].map(f64::to_bits);
+    let cache_key = format!("{key}|{page_bounds:x?}|{screen_bounds:x?}|{x0},{y0},{w},{h},{step}");
+    if let Some(pm) = procedural_cache_get(&cache_key) {
+        return Some(pm);
+    }
+    let mut pm = Pixmap::new(w, h)?;
+    let (bw, bh) = (sb.width(), sb.height());
+    let st = step as f64;
+    let row = |y: u32, out: &mut [tiny_skia::PremultipliedColorU8]| {
+        for (x, px) in out.iter_mut().enumerate() {
+            let u = (x0 + (x as f64 + 0.5) * st - sb.x0) / bw;
+            let v = 1.0 - (y0 + (y as f64 + 0.5) * st - sb.y0) / bh;
+            let (c, o) = f(u, v);
+            let [r, g, bb] = c.to_rgb8();
+            let a = (o.clamp(0.0, 1.0) * 255.0).round() as u8;
+            *px = tiny_skia::ColorU8::from_rgba(r, g, bb, a).premultiply();
+        }
+    };
+    for_rows(pm.pixels_mut(), w as usize, &row);
+    let pm = std::sync::Arc::new(pm);
+    procedural_cache_put(cache_key, pm.clone());
+    Some(pm)
 }
 
 /// Fill the rows of `px` (`w` pixels wide) with `row`, on several threads
@@ -14530,6 +14598,62 @@ mod tests {
         let deep = render_page(&doc, page, &view(64, 0.0, 100_000.0)).unwrap();
         assert!(t.elapsed().as_secs_f64() < 2.0);
         assert!(deep.pixel(10, 10).unwrap().alpha() == 255);
+    }
+
+    /// A procedural fill wider than one picture (a wide object exported
+    /// at a high resolution) keeps varying past 8192 pixels, worked out in
+    /// pieces that match the same part rendered alone (#5919: the last
+    /// column was stretched over the rest).
+    #[test]
+    fn a_procedural_fill_past_8192_pixels_keeps_varying() {
+        let mut doc = Document::new("t", tracedraw_core::geometry::Size::new(1000.0, 10.0));
+        let layer = doc.pages[0].layers[0].id;
+        let id = doc.ids_mut().shape();
+        let mut s = Shape::new(
+            id,
+            ShapeKind::Rect {
+                rect: Rect::new(0.0, 0.0, 1000.0, 1.0),
+                radius: 0.0,
+                corners: None,
+            },
+        );
+        s.fill = Fill::Texture(Texture {
+            kind: TextureKind::Clouds,
+            color_a: Color::rgb8(0, 0, 0),
+            color_b: Color::rgb8(255, 255, 255),
+            scale: 0.2,
+            seed: 5,
+        });
+        s.stroke = None;
+        doc.layer_mut(layer).unwrap().shapes.push(s);
+        let page = doc.pages[0].id;
+        let view = |w: u32, ox: f64| RenderOptions {
+            width: w,
+            height: 10,
+            view: ViewTransform {
+                zoom: 10.0,
+                origin_x: ox,
+                origin_y: 10.0,
+                stretch_y: 1.0,
+            },
+            ..Default::default()
+        };
+        let whole = render_page(&doc, page, &view(10_000, 0.0)).unwrap();
+        let far: std::collections::HashSet<_> = (8300..9900)
+            .step_by(37)
+            .map(|x| whole.pixel(x, 5).unwrap().red())
+            .collect();
+        assert!(far.len() > 3, "{far:?}");
+        let part = render_page(&doc, page, &view(2000, -8000.0)).unwrap();
+        for x in [100u32, 191, 192, 193, 1000, 1999] {
+            for y in [1u32, 5, 9] {
+                let (a, b) = (whole.pixel(x + 8000, y).unwrap(), part.pixel(x, y).unwrap());
+                assert!(
+                    a.red().abs_diff(b.red()) <= 1 && a.alpha().abs_diff(b.alpha()) <= 1,
+                    "{x},{y}: {a:?} {b:?}"
+                );
+            }
+        }
     }
 
     #[test]
