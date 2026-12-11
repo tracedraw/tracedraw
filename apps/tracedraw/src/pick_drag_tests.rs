@@ -25332,6 +25332,36 @@ fn repeat_copies_fills_the_page_from_the_panel() {
     );
 }
 
+/// A rotation handle of a guideline dragged with the mouse turns it in
+/// whole degrees, and with Shift held to the pointer's own angle (#5847).
+#[test]
+fn shift_turns_a_guideline_to_any_angle_while_rotating() {
+    use tracedraw_core::document::{Guide, GuideLine};
+    let turned = |mods: Modifiers| -> f64 {
+        let (ctx, mut app, _id) = setup();
+        app.select(Vec::new());
+        app.add_guide(Guide::horizontal(150.0));
+        let pivot = Point::new(100.0, 150.0);
+        assert!(app.click_guide(pivot, false));
+        assert!(app.click_guide(pivot, false));
+        let (_, at, handles) = app.guide_rotate_handles().expect("rotation handles");
+        let a = 12.4_f64.to_radians();
+        let reach = (handles[0] - at).hypot();
+        let to = at + tracedraw_core::geometry::Vec2::new(a.cos(), a.sin()) * reach;
+        let from = app.view.to_screen(handles[0]);
+        let to = app.view.to_screen(to);
+        drag(&ctx, &mut app, from, to, mods, Vec::new());
+        match app.page_guides()[0].line {
+            GuideLine::Angled { angle, .. } => angle,
+            other => panic!("not turned: {other:?}"),
+        }
+    };
+    let whole = turned(Modifiers::NONE);
+    assert!((whole - 12.0).abs() < 0.1, "whole degrees: {whole}");
+    let free = turned(Modifiers::SHIFT);
+    assert!((free - 12.4).abs() < 0.1, "the pointer's angle: {free}");
+}
+
 /// #1385: guidelines locked from the Objects panel's Guides row (every
 /// guideline of the page) cannot be rotated, moved, nudged or deleted
 /// from the canvas: a double click shows no rotation handles, a drag
