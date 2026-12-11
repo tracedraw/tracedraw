@@ -7038,10 +7038,17 @@ fn layer_alpha_sampler(layer: &Pixmap, k: f64, pad: u32) -> impl Fn(u32, u32) ->
 }
 
 /// A box blur of `radius` pixels and `passes` passes on `pm`, however
-/// wide: past [`BLUR_REACH`] it runs on a copy that many times smaller,
-/// then blown back up, so a shadow keeps its width at every zoom (#2895).
+/// wide. For an export, a print or Convert to Bitmap it runs at the
+/// picture's own pixels at any radius: the sliding box costs the same
+/// whatever its width. On screen, past [`BLUR_REACH`], it runs on a copy
+/// that many times smaller, then blown back up, so a shadow keeps its
+/// width at every zoom (#2895); that copy keeps 8 more bits for each
+/// channel through the passes and the blow-up, so a wide shadow's tail
+/// fades smoothly instead of in bands as wide as the copy's pixels and
+/// no step shows where the radius passes the reach while zooming
+/// (#5921).
 fn wide_box_blur(pm: &mut Pixmap, radius: i32, passes: usize) {
-    if radius <= BLUR_REACH {
+    if radius <= BLUR_REACH || !accel::drawing_on_screen() {
         accel::box_blur(pm, radius, passes);
         return;
     }
@@ -7050,13 +7057,17 @@ fn wide_box_blur(pm: &mut Pixmap, radius: i32, passes: usize) {
     let (w, h) = (pm.width(), pm.height());
     let ku = k as u32;
     let (sw, sh) = (w.div_ceil(ku), h.div_ceil(ku));
-    let Some(mut small) = Pixmap::new(sw, sh) else {
+    let Some(len) = (sw as usize)
+        .checked_mul(sh as usize)
+        .and_then(|n| n.checked_mul(4))
+    else {
         accel::box_blur(pm, BLUR_REACH, passes);
         return;
     };
+    // Each channel times 256: the levels between two of the picture's.
+    let mut small = vec![0u16; len];
     {
         let src = pm.data();
-        let dst = small.data_mut();
         for sy in 0..sh {
             for sx in 0..sw {
                 let mut acc = [0u32; 4];
@@ -7071,17 +7082,22 @@ fn wide_box_blur(pm: &mut Pixmap, radius: i32, passes: usize) {
                     }
                 }
                 let o = ((sy * sw + sx) * 4) as usize;
+                let n = n.max(1);
                 for c in 0..4 {
-                    dst[o + c] = ((acc[c] + n / 2) / n.max(1)) as u8;
+                    small[o + c] = ((acc[c] * 256 + n / 2) / n) as u16;
                 }
             }
         }
     }
-    let r = (f64::from(radius) / f64::from(k)).round() as i32;
-    accel::box_blur(&mut small, r, passes);
+    let r = ((f64::from(radius) / f64::from(k)).round() as usize).max(1);
+    let mut tmp = vec![0u16; len];
+    let (swu, shu) = (sw as usize, sh as usize);
+    for _ in 0..passes {
+        blur_pass16(&small, &mut tmp, swu, shu, r, true);
+        blur_pass16(&tmp, &mut small, swu, shu, r, false);
+    }
     let kf = f64::from(k);
     let (sw, sh) = (i64::from(sw), i64::from(sh));
-    let sd = small.data();
     let dst = pm.data_mut();
     for y in 0..h {
         let fy = (f64::from(y) + 0.5) / kf - 0.5;
@@ -7099,12 +7115,14 @@ fn wide_box_blur(pm: &mut Pixmap, radius: i32, passes: usize) {
                 (ix as i64).clamp(0, sw - 1),
                 (ix as i64 + 1).clamp(0, sw - 1),
             );
-            let p = |xx: i64, yy: i64, c: usize| f64::from(sd[((yy * sw + xx) * 4) as usize + c]);
+            let p = |xx: i64, yy: i64, c: usize| f64::from(small[((yy * sw + xx) * 4) as usize + c]);
             let o = ((y * w + x) * 4) as usize;
             let mut v: [u8; 4] = std::array::from_fn(|c| {
                 let top = p(x0, y0, c) * (1.0 - tx) + p(x1, y0, c) * tx;
                 let bottom = p(x0, y1, c) * (1.0 - tx) + p(x1, y1, c) * tx;
-                (top * (1.0 - ty) + bottom * ty).round().clamp(0.0, 255.0) as u8
+                ((top * (1.0 - ty) + bottom * ty) / 256.0)
+                    .round()
+                    .clamp(0.0, 255.0) as u8
             });
             // Premultiplied: no channel above the alpha.
             let a = v[3];
@@ -7112,6 +7130,50 @@ fn wide_box_blur(pm: &mut Pixmap, radius: i32, passes: usize) {
                 *c = (*c).min(a);
             }
             dst[o..o + 4].copy_from_slice(&v);
+        }
+    }
+}
+
+/// [`blur_pass`] on channels held at 256 times their level.
+fn blur_pass16(src: &[u16], dst: &mut [u16], w: usize, h: usize, r: usize, horizontal: bool) {
+    let (outer, inner) = if horizontal { (h, w) } else { (w, h) };
+    if inner == 0 {
+        return;
+    }
+    let idx = |o: usize, i: usize| -> usize {
+        if horizontal {
+            (o * w + i) * 4
+        } else {
+            (i * w + o) * 4
+        }
+    };
+    let span = (2 * r + 1) as u64;
+    let half = span / 2;
+    for o in 0..outer {
+        let mut acc = [0u64; 4];
+        // The edge pixels repeated, as the 8-bit passes do.
+        for i in 0..=r {
+            let p = idx(o, i.min(inner - 1));
+            for c in 0..4 {
+                acc[c] += u64::from(src[p + c]);
+            }
+        }
+        for _ in 0..r {
+            let p = idx(o, 0);
+            for c in 0..4 {
+                acc[c] += u64::from(src[p + c]);
+            }
+        }
+        for i in 0..inner {
+            let d = idx(o, i);
+            for c in 0..4 {
+                dst[d + c] = ((acc[c] + half) / span) as u16;
+            }
+            let add = idx(o, (i + r + 1).min(inner - 1));
+            let sub = idx(o, i.saturating_sub(r));
+            for c in 0..4 {
+                acc[c] = acc[c] + u64::from(src[add + c]) - u64::from(src[sub + c]);
+            }
         }
     }
 }
@@ -10460,6 +10522,49 @@ mod tests {
         assert_eq!(at(&warped, 60.0, 66.0), (0, 0, 255));
         assert_eq!(at(&warped, 8.0, 23.0), (255, 0, 0));
         assert_eq!(at(&warped, 92.0, 23.0), (0, 0, 255));
+    }
+
+    /// #5921: a shadow's blur wider than the reach follows the blur at
+    /// the picture's own pixels. For an export it is that blur, byte for
+    /// byte; on screen, on the smaller copy, within a level of it, the
+    /// tail fading without bands: the copy held 8 bits a channel and its
+    /// levels came back as steps as wide as its pixels.
+    #[test]
+    fn a_wide_shadow_blur_fades_like_the_blur_at_full_size() {
+        let edge = || {
+            let mut pm = Pixmap::new(900, 24).unwrap();
+            for (i, px) in pm.pixels_mut().iter_mut().enumerate() {
+                if i % 900 < 450 {
+                    *px = tiny_skia::ColorU8::from_rgba(255, 255, 255, 255).premultiply();
+                }
+            }
+            pm
+        };
+        let radius = 236;
+        let mut exact = edge();
+        box_blur_passes(&mut exact, radius, 3);
+        let alpha = |pm: &Pixmap| -> Vec<i32> {
+            (0..900).map(|x| i32::from(pm.pixel(x, 12).unwrap().alpha())).collect()
+        };
+        let want = alpha(&exact);
+        let mut export = edge();
+        {
+            let _off = accel::on_screen(false);
+            wide_box_blur(&mut export, radius, 3);
+        }
+        assert_eq!(export.data(), exact.data(), "an export blurs at full size");
+        let mut screen = edge();
+        {
+            let _on = accel::on_screen(true);
+            wide_box_blur(&mut screen, radius, 3);
+        }
+        let got = alpha(&screen);
+        let worst = want.iter().zip(&got).map(|(a, b)| (a - b).abs()).max().unwrap();
+        assert!(worst <= 1, "{worst} levels off the full size blur");
+        // Down the tail every pixel steps by two levels at most, never back.
+        for pair in got.windows(2) {
+            assert!(pair[1] <= pair[0] && pair[0] - pair[1] <= 2, "{pair:?}");
+        }
     }
 
     /// #4666: the blur keeps the amount of colour and coverage: a white
