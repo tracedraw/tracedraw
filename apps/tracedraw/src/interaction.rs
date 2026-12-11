@@ -3603,7 +3603,13 @@ impl App {
             self.drag,
             Drag::MoveGuide { .. } | Drag::RotateGuide { .. } | Drag::GuidePivot
         ) {
-            self.drag_guide_to(p);
+            // Shift held turns a guideline to any angle, not whole
+            // degrees (#5847).
+            if mods.shift && matches!(self.drag, Drag::RotateGuide { .. }) {
+                self.rotate_guide_to(p, false);
+            } else {
+                self.drag_guide_to(p);
+            }
             return;
         }
         // Once the pointer has left the snapping radius of where the move
