@@ -117,6 +117,15 @@ change marked `TraceDraw:` in a comment.
   runs: TraceDraw backs the open drawings up there and starts again
   (`gpu::start_again_after_card_lost`). TraceDraw's tests include and
   run the guard (`gpu::eframe_card_lost::tests`).
+- Change: on macOS, a program run from inside an app bundle
+  (`….app/Contents/MacOS/`) no longer sets the application's icon at run
+  time (`native/app_icon.rs`), so the Dock keeps the bundle's own icon.
+  The icon set at run time replaced it while the program was open, and
+  TraceDraw's window icon, drawn edge to edge, looked bigger in the Dock
+  than the bundle's icon shown when the program is closed (#5985). A
+  program run on its own still sets it. The check is in
+  `native/app_bundle.rs`; TraceDraw's tests include and run it
+  (`splash::eframe_app_bundle::tests`).
 - Change: the application can keep a paste shortcut from egui-winit's
   clipboard text read (#1488). egui-winit reads the clipboard as text on
   every Ctrl+V, before the application sees the key. On X11, an owner
