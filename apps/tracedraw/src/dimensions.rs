@@ -632,10 +632,18 @@ pub fn is_dimension(shape: &Shape) -> bool {
     matches!(shape.kind, ShapeKind::Group { .. }) && shape.data.iter().any(|(k, _)| k == DATA_KEY)
 }
 
+#[cfg(test)]
+thread_local! {
+    /// Walks made by [`dimension_artwork_ids`] on this thread, for tests.
+    static ARTWORK_SCANS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 /// The IDs of dimension groups and their generated children. Imported files
 /// can preserve dimension metadata while changing shape IDs; old anchors can
 /// then resolve to dimension artwork by coincidence.
 fn dimension_artwork_ids(doc: &tracedraw_core::Document) -> std::collections::HashSet<ShapeId> {
+    #[cfg(test)]
+    ARTWORK_SCANS.with(|n| n.set(n.get() + 1));
     fn collect(s: &Shape, in_dimension: bool, ids: &mut std::collections::HashSet<ShapeId>) {
         let in_dimension = in_dimension || is_dimension(s);
         if in_dimension {
@@ -2153,7 +2161,14 @@ impl App {
         // One amend for all of them: a keystroke in a label costs one copy
         // of the drawing.
         let mut cmds = Vec::new();
-        let dimension_artwork = dimension_artwork_ids(self.doc());
+        // The dimensions' own artwork is gathered only when a point held
+        // to an object is to be followed: on a large drawing it was a
+        // second walk of every object after each edit (#5911).
+        let dimension_artwork = if changed.iter().any(|(_, d, _)| !d.anchors.is_empty()) {
+            dimension_artwork_ids(self.doc())
+        } else {
+            std::collections::HashSet::new()
+        };
         for (g, d, redraw) in changed {
             // Points held to an object follow it (#838).
             let followed = self.follow_anchors(&g, &d, &dimension_artwork);
@@ -2553,6 +2568,42 @@ mod tests {
         assert!(bottom.y1 <= 10.0 + 1e-6, "{bottom:?}");
         assert!(right.x0 >= 60.0 - 1e-6, "{right:?}");
         assert!(big[0].1.y < 5.0 && big[1].1.x > 65.0, "{big:?}");
+    }
+
+    /// An edit on a drawing with no dimension holding an object does not
+    /// walk the drawing a second time for the dimensions' artwork; one
+    /// that holds an object still follows it (#5911).
+    #[test]
+    fn an_edit_without_held_dimensions_skips_the_artwork_walk() {
+        let mut app = App::headless();
+        let rect = app
+            .new_shape(ShapeKind::Rect {
+                rect: Rect::new(10.0, 10.0, 60.0, 40.0),
+                radius: 0.0,
+                corners: None,
+            })
+            .expect("rect");
+        app.bake_dimensions();
+        let before = ARTWORK_SCANS.with(|n| n.get());
+        let mut moved = app.doc().find_shape(rect).expect("rect").clone();
+        moved.transform = Affine::translate((5.0, 0.0));
+        app.run(tracedraw_core::Command::ReplaceShapes {
+            replacements: vec![(rect, moved)],
+        });
+        app.bake_dimensions();
+        assert_eq!(ARTWORK_SCANS.with(|n| n.get()), before);
+        // Measured by Add Dimensions, held to it: one walk for the batch.
+        app.select(vec![rect]);
+        app.add_dimensions(false);
+        app.bake_dimensions();
+        let before = ARTWORK_SCANS.with(|n| n.get());
+        let mut moved = app.doc().find_shape(rect).expect("rect").clone();
+        moved.transform = Affine::translate((10.0, 0.0));
+        app.run(tracedraw_core::Command::ReplaceShapes {
+            replacements: vec![(rect, moved)],
+        });
+        app.bake_dimensions();
+        assert_eq!(ARTWORK_SCANS.with(|n| n.get()), before + 1);
     }
 
     /// A stale imported anchor must not follow the generated paths inside a
