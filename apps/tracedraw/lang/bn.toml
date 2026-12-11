@@ -1006,6 +1006,7 @@ docker.default_properties = "নতুন অবজেক্টের ডিফ�
 docker.delete = "মুছুন"
 docker.delete_effect = "ইফেক্ট মুছুন"
 docker.delete_hint = "নির্বাচিত অবজেক্ট মুছুন, বা কিছু নির্বাচিত না থাকলে সক্রিয় লেয়ার"
+docker.delete_empty_layers = "খালি লেয়ার মুছুন" # mt
 docker.delete_layer = "লেয়ার মুছুন"
 docker.depth = "গভীরতা"
 docker.direct = "সরাসরি"

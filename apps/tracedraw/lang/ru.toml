@@ -1006,6 +1006,7 @@ docker.default_properties = "Свойства по умолчанию для н�
 docker.delete = "Удалить"
 docker.delete_effect = "Удалить эффект"
 docker.delete_hint = "Удалить выделенные объекты, а без выделения активный слой"
+docker.delete_empty_layers = "Удалить пустые слои" # mt
 docker.delete_layer = "Удалить слой"
 docker.depth = "Глубина"
 docker.direct = "Прямой"

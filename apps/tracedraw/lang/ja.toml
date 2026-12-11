@@ -1006,6 +1006,7 @@ docker.default_properties = "新しいオブジェクトの既定のプロパテ
 docker.delete = "削除"
 docker.delete_effect = "効果を削除"
 docker.delete_hint = "選択したオブジェクトを削除。選択がないときはアクティブレイヤーを削除"
+docker.delete_empty_layers = "空のレイヤーを削除" # mt
 docker.delete_layer = "レイヤーを削除"
 docker.depth = "深さ"
 docker.direct = "直接"

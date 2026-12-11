@@ -1006,6 +1006,7 @@ docker.default_properties = "Yeni nesneler için varsayılan özellikler"
 docker.delete = "Sil"
 docker.delete_effect = "Efekti sil"
 docker.delete_hint = "Seçili nesneleri veya hiçbir şey seçili değilse etkin katmanı sil"
+docker.delete_empty_layers = "Boş katmanları sil" # mt
 docker.delete_layer = "Katmanı sil"
 docker.depth = "Derinlik"
 docker.direct = "Doğrudan"

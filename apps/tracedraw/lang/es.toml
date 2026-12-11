@@ -1006,6 +1006,7 @@ docker.default_properties = "Propiedades predeterminadas para objetos nuevos"
 docker.delete = "Eliminar"
 docker.delete_effect = "Eliminar efecto"
 docker.delete_hint = "Eliminar los objetos seleccionados o, sin selección, la capa activa"
+docker.delete_empty_layers = "Eliminar capas vacías" # mt
 docker.delete_layer = "Eliminar capa"
 docker.depth = "Profundidad"
 docker.direct = "Directa"

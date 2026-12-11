@@ -1006,6 +1006,7 @@ docker.default_properties = "新对象的默认属性"
 docker.delete = "删除"
 docker.delete_effect = "删除效果"
 docker.delete_hint = "删除所选对象;未选择时删除活动图层"
+docker.delete_empty_layers = "删除空图层" # mt
 docker.delete_layer = "删除图层"
 docker.depth = "深度"
 docker.direct = "直接"

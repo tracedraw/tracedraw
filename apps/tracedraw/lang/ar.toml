@@ -1006,6 +1006,7 @@ docker.default_properties = "الخصائص الافتراضية للكائنا�
 docker.delete = "حذف"
 docker.delete_effect = "حذف التأثير"
 docker.delete_hint = "حذف الكائنات المحددة، أو الطبقة النشطة إن لم يكن هناك تحديد"
+docker.delete_empty_layers = "حذف الطبقات الفارغة" # mt
 docker.delete_layer = "حذف الطبقة"
 docker.depth = "العمق"
 docker.direct = "مباشر"

@@ -1006,6 +1006,7 @@ docker.default_properties = "新物件的預設屬性"
 docker.delete = "刪除"
 docker.delete_effect = "刪除效果"
 docker.delete_hint = "刪除選取的物件；未選取任何物件時則刪除作用中的圖層"
+docker.delete_empty_layers = "刪除空白圖層" # mt
 docker.delete_layer = "刪除圖層"
 docker.depth = "深度"
 docker.direct = "直接"

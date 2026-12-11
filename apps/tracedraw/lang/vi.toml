@@ -1102,6 +1102,7 @@ docker.default_properties = "Thuộc tính mặc định cho đối tượng m�
 docker.delete = "Xóa"
 docker.delete_effect = "Xóa hiệu ứng"
 docker.delete_hint = "Xóa các đối tượng đã chọn hoặc lớp hiện hoạt khi không có gì được chọn"
+docker.delete_empty_layers = "Xóa các lớp trống" # mt
 docker.delete_layer = "Xóa lớp"
 docker.depth = "Độ sâu"
 docker.direct = "trực tiếp"

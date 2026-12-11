@@ -1107,6 +1107,7 @@ docker.default_properties = "Implicitaj ecoj por novaj objektoj" # mt
 docker.delete = "Forigi" # mt
 docker.delete_effect = "Forigi efikon" # mt
 docker.delete_hint = "Forigi elektitajn objektojn aŭ, sen elektaĵo, la aktivan tavolon" # mt
+docker.delete_empty_layers = "Forigi malplenajn tavolojn" # mt
 docker.delete_layer = "Forigi tavolon" # mt
 docker.depth = "Profundo" # mt
 docker.direct = "Rekta" # mt
