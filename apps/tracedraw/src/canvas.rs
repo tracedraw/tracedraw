@@ -3085,6 +3085,15 @@ pub fn transform_outline_paths(app: &App, s: &tracedraw_core::Shape, t: Affine) 
             ])),
             None => paths.push(s.page_path_after(t)),
         },
+        // A text fitted to a path stays on it, its letters scaled on
+        // release (#2962): the outline shows them there, not the text and
+        // its path scaled away from the curve (#5929).
+        None if app.resizes_fitted_text(s.id, t, &app.selection) => {
+            match app.fitted_text_after(s.id, t) {
+                Some(after) => paths.push(after.page_path()),
+                None => paths.push(s.page_path_after(t)),
+            }
+        }
         None if holds_outline_warp(&moved) => warped_outlines(&moved, &mut paths),
         None => paths.push(s.page_path_after(t)),
     }

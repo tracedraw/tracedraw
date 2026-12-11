@@ -453,6 +453,19 @@ impl App {
             .is_some_and(|(_, s)| resized_kind(s, t).is_some())
     }
 
+    /// Text `id`, fitted to a path, as the scale `t` leaves it when
+    /// [`App::resizes_fitted_text`]: its letters scaled on the path it
+    /// stays on, for the drag outline to show what the release makes
+    /// (#5929: the outline showed the text and its path scaled, away from
+    /// the curve the text stays on).
+    pub fn fitted_text_after(&self, id: ShapeId, t: Affine) -> Option<Shape> {
+        let (_, s) = self.doc().shape(id).ok()?;
+        let kind = resized_fitted_text(s, t)?;
+        let mut out = s.clone();
+        out.kind = kind;
+        Some(out)
+    }
+
     /// `t` (page space) scales the letters of text `id`, fitted to a path,
     /// instead of the text and its path (#2962): `t` an axis-aligned
     /// scale by positive amounts, and no other kind of object among
