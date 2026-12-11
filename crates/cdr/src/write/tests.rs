@@ -11181,14 +11181,14 @@ fn transparencies_go_into_the_record_and_fill_alphas_from_16() {
     }
 }
 
-/// #5399: the box of a graded transparency record is on the page, as
-/// the object's `bbox` (the version 22 file of #1544), with 0 at bytes 9
-/// and 57 and a fountain's number at 33. Written in the object's own
-/// space, it lay away from a scaled and moved object, and the program
-/// that reads the files showed the run's handles but drew the object
-/// opaque. A uniform record has no box (the version 24 file of #1706).
+/// #5852: a version 16+ graded transparency record holds no box, the
+/// object's own fill at byte 33 and the greys' fill at 105, 0 at 9 and
+/// -1 at 57, as the version 23 file of #5852 the program that reads the
+/// files saved holds them. The greys' number at 33 and the object's page
+/// box (#5399) left the object opaque in that program. A uniform record
+/// has no box either (the version 24 file of #1706).
 #[test]
-fn a_graded_transparency_record_box_is_the_object_page_box() {
+fn a_graded_transparency_record_names_the_object_fill() {
     use tracedraw_core::live::{Effect, MergeMode};
     let mut doc = Document::new("w", Size::new(210.0, 297.0));
     let mut ids = doc.ids().clone();
@@ -11226,45 +11226,34 @@ fn a_graded_transparency_record_box_is_the_object_page_box() {
     for v in [17u16, 27] {
         let bytes = document_to_cdr_version(&doc, v);
         let (_, tree, riff) = chunk_ids(&bytes);
-        let mut objects: Vec<(Vec<u8>, Vec<u8>)> = Vec::new();
-        let mut bbox = Vec::new();
+        let mut objects: Vec<(Vec<u8>, u32)> = Vec::new();
         tree.root.walk(&mut |c, _| {
-            if c.is(b"bbox") {
-                bbox = tree.data(&riff, c).to_vec();
-            }
             if c.is(b"loda") {
-                for (ty, body) in loda_args(tree.data(&riff, c)) {
+                let args = loda_args(tree.data(&riff, c));
+                let fill = args.iter().find(|(ty, _)| *ty == 20).map_or(0, |(_, b)| {
+                    u32::from_le_bytes(b[..4].try_into().expect("u32"))
+                });
+                for (ty, body) in args {
                     if ty == 8000 {
-                        objects.push((body.to_vec(), bbox.clone()));
+                        objects.push((body.to_vec(), fill));
                     }
                 }
             }
         });
         assert_eq!(objects.len(), 2, "{v}");
-        for (r, b) in &objects {
+        for (r, object_fill) in &objects {
             let kind = u16::from_le_bytes([r[8 + 37], r[8 + 38]]);
             let record_box: Vec<i32> = (0..4).map(|k| i32_at(r, 13 + 4 * k)).collect();
             assert_eq!(u32_at(r, 9), 0, "{v}");
             assert_eq!(u32_at(r, 29), 1, "{v}");
+            assert_eq!(record_box, [0, 0, 0, 0], "{v}: no box");
             if kind == 0 {
-                assert_eq!(record_box, [0, 0, 0, 0], "{v}: a uniform record has no box");
                 continue;
             }
-            let object_box: Vec<i32> = (0..4)
-                .map(|k| i32::from_le_bytes(b[4 * k..4 * k + 4].try_into().expect("i32")))
-                .collect();
-            // Left, top, right, bottom: the record's box holds the object's.
-            assert!(
-                record_box[0] <= object_box[0]
-                    && record_box[1] >= object_box[1]
-                    && record_box[2] >= object_box[2]
-                    && record_box[3] <= object_box[3],
-                "{v}: {record_box:?} against {object_box:?}"
-            );
-            assert!(record_box[2] - record_box[0] < object_box[2] - object_box[0] + 1000, "{v}");
-            assert_eq!(i32_at(r, 57), 0, "{v}");
-            let (number, fill) = (u32_at(r, 33), u32_at(r, 105));
-            assert!(number != 0 && number != u32::MAX && number == fill, "{v}: {number} {fill}");
+            assert_eq!(i32_at(r, 57), -1, "{v}");
+            let (own, greys) = (u32_at(r, 33), u32_at(r, 105));
+            assert!(*object_fill != 0 && own == *object_fill, "{v}: {own} {object_fill}");
+            assert!(greys != 0 && greys != own, "{v}: {greys}");
         }
     }
 }

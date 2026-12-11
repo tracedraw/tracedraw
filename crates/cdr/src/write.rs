@@ -6535,18 +6535,21 @@ impl<'a> Writer<'a> {
                 let page_start = tracedraw_core::Fountain::rel_to_page(page_box, h.start);
                 let page_end = tracedraw_core::Fountain::rel_to_page(page_box, h.end);
                 let (start, end) = (inverse * page_start, inverse * page_end);
-                // The box is on the page as the object's `bbox` (#5399: the
-                // version 22 file of #1544 holds the object's page box
-                // grown to its run there). A box in the object's own space
-                // lay away from the object on the page, and the program
-                // that reads the files showed the run's handles but drew
-                // the object opaque.
-                let run_box = page_box
-                    .union_pt(page_start)
-                    .union_pt(page_end)
-                    - centre.to_vec2();
-                for x in [run_box.x0, run_box.y1, run_box.x1, run_box.y0] {
-                    rec.i32(units(x));
+                // Version 16+: no box, the object's own fill at 33 and -1
+                // at 57, as the version 23 file of #5852 the program that
+                // reads the files saved holds them (fills 1, the object's,
+                // and 2, the greys, at 33 and 105). The grey fill's number
+                // was written at 33 too, with the object's page box
+                // (#5399), and that program still opened the object
+                // opaque. Versions 13 to 15 keep the box on the page.
+                if self.v.style_strings() {
+                    rec.zeros(16);
+                } else {
+                    let run_box =
+                        page_box.union_pt(page_start).union_pt(page_end) - centre.to_vec2();
+                    for x in [run_box.x0, run_box.y1, run_box.x1, run_box.y0] {
+                        rec.i32(units(x));
+                    }
                 }
                 // The mask as a fountain of greys, its angle on the
                 // object's axis as fills are written.
@@ -6559,14 +6562,13 @@ impl<'a> Writer<'a> {
                 }
                 crate::turn_fountain(&mut grey, transform, -1.0);
                 let grey_id = self.fill_id(&Fill::Fountain(grey));
-                // A fountain's number at 33 (5, a fountain fill, in the
-                // file of #1544) and 0 at 57, as there.
-                rec.u32(1).u32(grey_id).u16(kind).u16(0);
+                let at_33 = if self.v.style_strings() { fill_id } else { grey_id };
+                rec.u32(1).u32(at_33).u16(kind).u16(0);
                 for x in [start.x, start.y, end.x, end.y] {
                     rec.i32(units(x));
                 }
                 // 125 at 57 in the version 13 and 15 files of #1257.
-                let at_57 = if self.v.style_strings() { 0 } else { 125 };
+                let at_57 = if self.v.style_strings() { u32::MAX } else { 125 };
                 rec.u32(at_57).f64(0.0).f64(100.0).u32(merge).u32(2).zeros(20);
                 rec.u32(grey_id).zeros(8);
             }
