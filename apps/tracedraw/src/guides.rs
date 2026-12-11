@@ -1333,6 +1333,7 @@ impl App {
     pub fn finish_guide_drag(&mut self) {
         if let Drag::NewGuide { horizontal, pos } = self.drag.clone() {
             if self.canvas_rect.contains(self.view.to_screen(pos)) {
+                let pos = self.facing_guide_page(pos);
                 let guide = if horizontal {
                     Guide::horizontal(pos.y)
                 } else {
@@ -1343,6 +1344,42 @@ impl App {
             }
             self.drag = Drag::None;
         }
+    }
+
+    /// With facing pages, a guideline dragged out of a ruler belongs to
+    /// the page of the spread it is released over, as that page's own
+    /// (#5848): the master page's guidelines show on every page, so one
+    /// placed on the left page came back at the same place on the right
+    /// page, and one released over the facing page went to the current
+    /// page. That page becomes current and its own guidelines are
+    /// edited; `pos` (current page's coordinates) comes back in that
+    /// page's coordinates. Without facing pages nothing changes.
+    fn facing_guide_page(&mut self, pos: Point) -> Point {
+        if self.doc().facing().is_none() || !self.shows_other_pages() {
+            return pos;
+        }
+        let shown = self.shown_pages();
+        let Some(target) = crate::multipage::page_at(&shown, pos) else {
+            return pos;
+        };
+        let mut local = pos;
+        if target != self.page {
+            let here = shown
+                .iter()
+                .find(|(id, _)| *id == self.page)
+                .map(|(_, r)| *r);
+            let there = shown.iter().find(|(id, _)| *id == target).map(|(_, r)| *r);
+            let (Some(here), Some(there)) = (here, there) else {
+                return pos;
+            };
+            self.multipage_activate(target);
+            if self.page != target {
+                return pos;
+            }
+            local = Point::new(pos.x - (there.x0 - here.x0), pos.y - (there.y0 - here.y0));
+        }
+        self.choose_master_guides(false);
+        local
     }
 
     /// Screen positions of the rotation handles of the guideline in rotate
@@ -1842,6 +1879,57 @@ mod tests {
         app.set_guides_shown(None, false);
         app.set_guides_shown(None, true);
         assert!(app.show_guides && app.doc().guides_shown(None));
+    }
+
+    /// #5848: with facing pages, a guideline dragged out of a ruler goes
+    /// to the page of the spread it is released over, as that page's
+    /// own, so the facing page does not show it too.
+    #[test]
+    fn a_ruler_guideline_on_a_spread_belongs_to_the_page_it_lands_on() {
+        let mut app = app();
+        app.add_page();
+        app.add_page();
+        app.set_facing_pages(true, tracedraw_core::spreads::PageSide::Right);
+        let pages: Vec<_> = app.doc().pages.iter().map(|p| p.id).collect();
+        app.goto_page(1);
+        let spread = app.fit_rect();
+        let window = app.canvas_rect;
+        app.view.fit(spread, window);
+        assert!(app.edit_master_guides, "new drawings edit the master's");
+        let shown = app.shown_pages();
+        assert_eq!(shown.len(), 2, "the spread of pages 2 and 3");
+        let right = shown.iter().find(|(id, _)| *id == pages[2]).unwrap().1;
+        let left = shown.iter().find(|(id, _)| *id == pages[1]).unwrap().1;
+        // On the left page.
+        app.drag = Drag::NewGuide {
+            horizontal: false,
+            pos: Point::new(left.x0 + 30.0, left.y0 + 50.0),
+        };
+        app.finish_guide_drag();
+        assert!(app.doc().master_guides.is_empty());
+        assert_eq!(app.page, pages[1]);
+        assert_eq!(
+            app.doc().page(pages[1]).unwrap().guides[0].line,
+            GuideLine::Vertical { x: 30.0 }
+        );
+        assert!(app.doc().page(pages[2]).unwrap().guides.is_empty());
+        assert!(
+            app.other_page_guides().is_empty(),
+            "the right page shows none"
+        );
+        // On the right page: it goes there, in that page's own place.
+        app.drag = Drag::NewGuide {
+            horizontal: false,
+            pos: Point::new(right.x0 + 40.0, right.y0 + 50.0),
+        };
+        app.finish_guide_drag();
+        assert_eq!(app.page, pages[2]);
+        assert_eq!(app.doc().page(pages[1]).unwrap().guides.len(), 1);
+        assert_eq!(
+            app.doc().page(pages[2]).unwrap().guides[0].line,
+            GuideLine::Vertical { x: 40.0 }
+        );
+        assert_eq!(app.selected_guides, vec![0]);
     }
 
     /// #1928: with the master page's guidelines chosen (the Objects
