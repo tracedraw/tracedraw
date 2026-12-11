@@ -1933,6 +1933,10 @@ impl App {
             // docker while the row was aimed at (#4838).
             || (matches!(self.drag, Drag::Move { .. })
                 && self.objects_docker_rect.is_some_and(|r| r.contains(p)))
+            // The Color Styles docker the same: objects held there to
+            // become styles left the view scrolling away (#6022).
+            || (matches!(self.drag, Drag::Move { .. })
+                && self.color_styles_rect.is_some_and(|r| r.contains(p)))
     }
 
     /// The modifier keys as the Pick tool reads them. With the Windows
