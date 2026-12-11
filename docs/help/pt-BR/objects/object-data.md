@@ -16,6 +16,11 @@ salvos com o desenho e acompanham o objeto quando você o copia.
    botões de campos comuns: Name, Cost, Comments e CDRStaticID.
 4. Clique no **x** no fim de uma linha para remover o campo.
 
+Os dois botões ao lado de [[docker.data_sheet]] atuam em vários objetos de uma
+vez: [[docker.data_copy_to_selection]] passa os campos do primeiro objeto para
+os outros objetos selecionados, e [[docker.data_clear_all]] esvazia todos os
+valores, mantendo os nomes dos campos.
+
 Quando os objetos selecionados têm um campo Cost com um número, o painel mostra
 o custo total deles.
 

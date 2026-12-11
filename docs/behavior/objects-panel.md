@@ -305,3 +305,9 @@ the same name takes the value, their other fields stay, and the fields
 TraceDraw keeps for itself (names with a dot, `connector`, `hinting`)
 are not copied
 (`ui::dockers2::object_data_copy_tests::copy_to_selection_gives_the_fields_in_one_step`).
+
+Copy to Selection and Clear All Fields (#4497: every field value of the
+selected objects is emptied in one step, the names stay) are picture
+buttons beside Data Sheet, shown at all times and greyed when they have
+nothing to do (#5492,
+`ui::dockers2::object_data_copy_tests::copy_and_clear_sit_beside_data_sheet`).
