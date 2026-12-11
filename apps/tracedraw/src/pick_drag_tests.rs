@@ -35201,3 +35201,29 @@ fn a_press_on_selected_characters_without_a_drag_places_the_caret() {
     app.text_move_chars((4, 8), 0);
     assert_eq!(app.edit_text(), "two one three");
 }
+
+/// While a text is being edited Alt+arrows scroll the view, as on the
+/// page, and leave the typing cursor where it is (#5954).
+#[test]
+fn alt_arrows_scroll_the_view_while_typing() {
+    let (ctx, mut app, _id) = editing_with_ruler(Vec::new());
+    let caret = |app: &App| app.text_edit.as_ref().expect("editing").caret;
+    let press = |app: &mut App, k: egui::Key, mods: Modifiers| {
+        frame(&ctx, app, vec![key(k, mods)], mods);
+        frame(&ctx, app, Vec::new(), Modifiers::NONE);
+    };
+    press(&mut app, egui::Key::ArrowRight, Modifiers::NONE);
+    let at = caret(&app);
+    let before = app.view.origin;
+    press(&mut app, egui::Key::ArrowLeft, Modifiers::ALT);
+    assert!(app.view.origin.x > before.x, "the drawing slid right");
+    assert_eq!(caret(&app), at);
+    let before = app.view.origin;
+    press(&mut app, egui::Key::ArrowDown, Modifiers::ALT | Modifiers::SHIFT);
+    assert!(app.view.origin.y < before.y);
+    assert_eq!(caret(&app), at);
+    // Without Alt the arrows still move the cursor.
+    press(&mut app, egui::Key::ArrowLeft, Modifiers::NONE);
+    assert_ne!(caret(&app), at);
+}
+

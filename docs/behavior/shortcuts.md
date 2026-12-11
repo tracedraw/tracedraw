@@ -106,6 +106,7 @@ original, #471). Checks:
 | Keys | Action |
 | --- | --- |
 | F2, Shift+F2, F3, F4, Shift+F4 | Zoom tool, zoom to selection, zoom out, zoom to fit, zoom to page (also while a text is being edited, #1699) |
+| Alt+arrows, Alt+Shift+arrows | Scroll the view, with Shift four times as far (#5607); also while a text is being edited, where the typing cursor stays put (#5954, `pick_drag_tests::alt_arrows_scroll_the_view_while_typing`) |
 | Ctrl++ (or Ctrl+=), Ctrl+- | Zoom in and out one step |
 | Alt+Shift+R | Rulers on and off |
 | Ctrl+;, Ctrl+' | Guidelines, document grid, shown and hidden (View > Guidelines, View > Grid > Document Grid; #2201) |
