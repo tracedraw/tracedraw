@@ -5831,7 +5831,9 @@ impl Renderer<'_> {
     /// `mask` (screen space) towards its inside, 0 on the edge and 1 at
     /// the deepest point; `area` is painted with it. The distances are
     /// worked out on a grid of at most `SHAPED_GRID` pixels across the
-    /// whole mask, so zooming and panning keep the colours in place.
+    /// whole mask while the view moves (`SHAPED_GRID_FINE` for the
+    /// finished picture, an export or a print), so zooming and panning
+    /// keep the colours in place.
     fn fill_shaped(
         &mut self,
         f: &tracedraw_core::Fountain,
@@ -5844,7 +5846,16 @@ impl Renderer<'_> {
         if !(bw > 0.0 && bh > 0.0 && bw.is_finite() && bh.is_finite()) {
             return;
         }
-        let scale = (SHAPED_GRID / bw.max(bh)).min(1.0);
+        // A large shape at close zoom or at print resolution has its
+        // ridges and corners sharp: on a grid of 384 one cell of the
+        // distances spanned a dozen pixels of a 200 mm star at 600 dpi,
+        // its middle lines soft and its slanted bands rippling (#5920).
+        let grid = if self.flags.draft {
+            SHAPED_GRID
+        } else {
+            SHAPED_GRID_FINE
+        };
+        let scale = (grid / bw.max(bh)).min(1.0);
         let gw = (bw * scale).ceil() as u32 + 2;
         let gh = (bh * scale).ceil() as u32 + 2;
         // Grid pixel (1, 1) is the mask's top-left corner.
@@ -7731,6 +7742,9 @@ fn outline_paint(stroke: &Stroke, transform: Affine) -> Option<Fill> {
 /// Largest side, in pixels, of the grid a shaped fountain measures its
 /// distances on.
 const SHAPED_GRID: f32 = 384.0;
+
+/// [`SHAPED_GRID`] for a finished picture, an export or a print.
+const SHAPED_GRID_FINE: f32 = 1536.0;
 
 /// For each pixel of a `w` by `h` grid, the distance in pixels from its
 /// centre to the edge of the region `inside` marks (0 outside): exact
@@ -15090,6 +15104,29 @@ mod tests {
         assert!((e - w).abs() <= 8 && (e - n).abs() <= 8, "{e} {w} {n}");
         assert!(at(&img, 30, cy) > 230, "{}", at(&img, 30, cy));
         assert!(at(&img, 2, cy) < at(&img, 15, cy));
+    }
+
+    /// #5920: a long shape exported at 600 dpi has its shaped fountain
+    /// follow the distance to the edge closely, the ridge down its middle
+    /// sharp: a strip 200 mm long and 10 mm tall, 4724 pixels by 237, had
+    /// its distances on a grid of 384, one cell twelve pixels, and came
+    /// out up to 7.6 levels off them (1.1 now).
+    #[test]
+    fn a_long_shaped_fountain_keeps_its_ridge_at_print_resolution() {
+        use tracedraw_core::geometry::Shape as _;
+        let f = Fountain::two(FountainKind::Shaped, Color::BLACK, Color::WHITE, 0.0);
+        let strip = Rect::new(0.0, 0.0, 200.0, 10.0).to_path(0.01);
+        let img = render_fill_image_in(&Fill::Fountain(f), &strip, 600.0).expect("rendered");
+        let h = f64::from(img.height());
+        let x = img.width() / 2;
+        let mut worst = 0.0f64;
+        for y in 0..img.height() {
+            let d = (f64::from(y) + 0.5).min(h - f64::from(y) - 0.5) / (h / 2.0);
+            let want = 255.0 * d;
+            let got = f64::from(img.pixel(x, y).unwrap().demultiply().red());
+            worst = worst.max((want - got).abs());
+        }
+        assert!(worst <= 3.0, "{worst} levels off the distance");
     }
 
     #[test]
