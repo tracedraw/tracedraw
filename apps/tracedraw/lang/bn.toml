@@ -14435,3 +14435,7 @@ palgen.copy_rgb = "RGB কপি" # mt
 palgen.copy_cmyk = "CMYK কপি" # mt
 palgen.copy_all = "সব কোড কপি" # mt
 palgen.set_base = "মূল হিসেবে নির্ধারণ" # mt
+stars.milestone = "1,000"
+stars.title = "GitHub স্টার!"
+stars.body = "ধন্যবাদ! TraceDraw ভালো লাগলে GitHub-এ আমাদের একটি স্টারও দিন: প্রতিটি স্টার আরও মানুষকে প্রোগ্রামটি খুঁজে পেতে সাহায্য করে।"
+stars.about_tip = "GitHub-এ ১,০০০ স্টার। ধন্যবাদ আবার দেখতে ক্লিক করুন।"

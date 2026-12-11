@@ -14435,3 +14435,7 @@ palgen.copy_rgb = "RGBをコピー" # mt
 palgen.copy_cmyk = "CMYKをコピー" # mt
 palgen.copy_all = "すべてのコードをコピー" # mt
 palgen.set_base = "基準色にする" # mt
+stars.milestone = "1,000"
+stars.title = "GitHub スター達成！"
+stars.body = "ありがとうございます！TraceDraw を気に入っていただけたら、GitHub でスターをお願いします。スターが増えるほど、多くの人にプログラムが届きます。"
+stars.about_tip = "GitHub スター 1,000 個。クリックするとお礼をもう一度表示します。"

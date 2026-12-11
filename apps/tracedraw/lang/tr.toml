@@ -14435,3 +14435,7 @@ palgen.copy_rgb = "RGB kopyala" # mt
 palgen.copy_cmyk = "CMYK kopyala" # mt
 palgen.copy_all = "Tüm kodları kopyala" # mt
 palgen.set_base = "Temel yap" # mt
+stars.milestone = "1.000"
+stars.title = "GitHub yıldızı!"
+stars.body = "Teşekkürler! TraceDraw'u beğeniyorsanız GitHub'da bize bir yıldız da verin: her yıldız programı daha çok kişinin bulmasına yardım eder."
+stars.about_tip = "GitHub'da 1.000 yıldız. Teşekkürü yeniden görmek için tıklayın."

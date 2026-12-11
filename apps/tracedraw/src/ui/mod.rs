@@ -132,6 +132,7 @@ pub mod shelf_docker;
 pub mod simple;
 pub mod sizes;
 pub mod slider;
+pub(crate) mod stars_show;
 pub mod status;
 pub mod help_strip;
 pub mod straighten_dialog;
@@ -398,6 +399,9 @@ fn set_window_title(ctx: &egui::Context, title: String) {
 }
 
 pub fn root(app: &mut App, ui: &mut Ui) {
+    // The thank-you for the stars on GitHub takes this frame's keys and
+    // clicks while it plays.
+    stars_show::begin(app, ui.ctx());
     let steps = app.step_merge_start();
     // The Color Eyedropper's sample of the window's pixels (#3040).
     app.screen_sample_frame(ui.ctx());
@@ -421,6 +425,9 @@ pub fn root(app: &mut App, ui: &mut Ui) {
     detached::show(app, &ctx);
     // Sample from Screen: a cover over everything takes the next click.
     app.screen_pick_cover(&ctx);
+    if stars_show::show(&ctx) {
+        app.open_url(env!("CARGO_PKG_REPOSITORY"));
+    }
     // An import that asked a question first goes where it was placed.
     app.finish_waiting_import_placement();
     // The next of several files picked with File > Import (#2695).

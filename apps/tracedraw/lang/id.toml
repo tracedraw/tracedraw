@@ -14435,3 +14435,7 @@ palgen.copy_rgb = "Salin RGB" # mt
 palgen.copy_cmyk = "Salin CMYK" # mt
 palgen.copy_all = "Salin Semua Kode" # mt
 palgen.set_base = "Jadikan Dasar" # mt
+stars.milestone = "1.000"
+stars.title = "bintang di GitHub!"
+stars.body = "Terima kasih! Jika Anda menyukai TraceDraw, beri kami bintang di GitHub juga: setiap bintang membantu lebih banyak orang menemukan program ini."
+stars.about_tip = "1.000 bintang di GitHub. Klik untuk melihat ucapan terima kasih lagi."

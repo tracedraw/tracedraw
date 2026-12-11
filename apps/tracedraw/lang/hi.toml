@@ -14435,3 +14435,7 @@ palgen.copy_rgb = "RGB कॉपी करें" # mt
 palgen.copy_cmyk = "CMYK कॉपी करें" # mt
 palgen.copy_all = "सभी कोड कॉपी करें" # mt
 palgen.set_base = "मूल बनाएँ" # mt
+stars.milestone = "1,000"
+stars.title = "GitHub स्टार!"
+stars.body = "धन्यवाद! अगर आपको TraceDraw पसंद आ रहा है, तो GitHub पर हमें एक स्टार भी दें: हर स्टार और लोगों तक प्रोग्राम पहुँचाने में मदद करता है।"
+stars.about_tip = "GitHub पर 1,000 स्टार। धन्यवाद फिर से देखने के लिए क्लिक करें।"

@@ -758,6 +758,10 @@ pub struct Settings {
     /// draws less, for slower graphics).
     #[serde(default = "default_true")]
     pub ui_shadows: bool,
+    /// The thank-you for the stars on GitHub was shown once
+    /// (`ui::stars_show`).
+    #[serde(default)]
+    pub stars_milestone_shown: bool,
     /// Customization > Appearance: open menus let the window show
     /// through, at `menu_opacity` (off by default).
     #[serde(default)]
@@ -3830,6 +3834,7 @@ impl Default for Settings {
             single_instance: false,
             center_dialogs: true,
             ui_shadows: true,
+            stars_milestone_shown: false,
             translucent_menus: false,
             menu_opacity: default_menu_opacity(),
             colored_icons: false,

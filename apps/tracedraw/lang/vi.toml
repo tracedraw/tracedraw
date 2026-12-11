@@ -14430,3 +14430,7 @@ palgen.copy_rgb = "Sao chép RGB" # mt
 palgen.copy_cmyk = "Sao chép CMYK" # mt
 palgen.copy_all = "Sao chép tất cả mã" # mt
 palgen.set_base = "Đặt làm màu gốc" # mt
+stars.milestone = "1.000"
+stars.title = "sao trên GitHub!"
+stars.body = "Cảm ơn bạn! Nếu bạn thích TraceDraw, hãy tặng chúng tôi một sao trên GitHub: mỗi sao giúp nhiều người biết đến chương trình hơn."
+stars.about_tip = "1.000 sao trên GitHub. Bấm để xem lại lời cảm ơn."

@@ -14435,3 +14435,7 @@ palgen.copy_rgb = "ສຳເນົາ RGB" # mt
 palgen.copy_cmyk = "ສຳເນົາ CMYK" # mt
 palgen.copy_all = "ສຳເນົາລະຫັດທັງໝົດ" # mt
 palgen.set_base = "ຕັ້ງເປັນສີພື້ນ" # mt
+stars.milestone = "1,000"
+stars.title = "ດາວໃນ GitHub!"
+stars.body = "ຂອບໃຈ! ຖ້າທ່ານມັກ TraceDraw, ກະລຸນາໃຫ້ດາວພວກເຮົາໃນ GitHub ນຳ: ທຸກດາວຊ່ວຍໃຫ້ຄົນຫຼາຍຂຶ້ນຮູ້ຈັກໂປຣແກຣມ."
+stars.about_tip = "1,000 ດາວໃນ GitHub. ຄລິກເພື່ອເບິ່ງຄຳຂອບໃຈອີກຄັ້ງ."

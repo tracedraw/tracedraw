@@ -14435,3 +14435,7 @@ palgen.copy_rgb = "複製 RGB" # mt
 palgen.copy_cmyk = "複製 CMYK" # mt
 palgen.copy_all = "複製所有代碼" # mt
 palgen.set_base = "設為基礎顏色" # mt
+stars.milestone = "1,000"
+stars.title = "個 GitHub 星星！"
+stars.body = "謝謝！如果你喜歡 TraceDraw，也請在 GitHub 上給我們一顆星：每一顆星都能幫助更多人發現這個程式。"
+stars.about_tip = "GitHub 上 1,000 顆星星。按一下再看一次感謝動畫。"
