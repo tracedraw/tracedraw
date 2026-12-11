@@ -510,3 +510,11 @@ change marked `TraceDraw:` in a comment.
   program was ended at once with "panic in a function that cannot
   unwind" and the drawing was lost (#4017, #4042). One event left out
   (a redraw, a pointer move) costs nothing next to that.
+- Change: Windows, a `WM_CHAR` that no key press came before reaches
+  the program as text (`platform_impl/windows/keyboard.rs`,
+  `orphan_char`). Typing programs for fonts made before Unicode post
+  their letters so; winit dropped every such character because it found
+  no key event to attach it to, and those letters never appeared
+  (#5889). The character comes as a key event with an unknown key and
+  only its text, so it types and never runs a shortcut; surrogate pairs
+  are joined and control characters left out.
