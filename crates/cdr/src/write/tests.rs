@@ -11571,6 +11571,71 @@ fn transparency_merge_modes_are_written_from_16() {
     }
 }
 
+/// #5873: in versions 13 to 15 the graded transparency record's box is
+/// in the object's own space, as its two points: it was the page box, so
+/// on an object scaled down the points of a linear run fell outside it,
+/// and the program reading the file opened the object opaque.
+#[test]
+fn a_scaled_objects_run_lies_in_its_records_box_from_13_to_15() {
+    use tracedraw_core::live::{Effect, MergeMode};
+    let mut doc = Document::new("w", Size::new(210.0, 297.0));
+    let mut ids = doc.ids().clone();
+    let mut s = Shape::new(
+        ids.shape(),
+        ShapeKind::Rect {
+            rect: Rect::new(60.0, 100.0, 150.0, 400.0),
+            radius: 0.0,
+            corners: None,
+        },
+    );
+    s.fill = Fill::Solid(Color::rgb8(153, 0, 204));
+    s.transform = Affine::new([0.2897, 0.0, 0.0, 0.2897, 30.8, 100.0]);
+    s.effects.push(Effect::Transparency {
+        mask: Fill::linear(Color::WHITE, Color::BLACK, -90.0),
+        merge: MergeMode::Normal,
+        target: 2,
+    });
+    doc.pages[0].layers[0].shapes = vec![s];
+    doc.set_ids(ids);
+    let i32_at =
+        |r: &[u8], at: usize| i32::from_le_bytes(r[8 + at..8 + at + 4].try_into().expect("i32"));
+    for v in [13u16, 14, 15] {
+        let written = document_to_cdr_version(&doc, v);
+        let bytes = if written.starts_with(b"PK") {
+            without_own_members(&written)
+        } else {
+            written
+        };
+        let (_, tree, riff) = chunk_ids(&bytes);
+        let mut records = Vec::new();
+        tree.root.walk(&mut |c, _| {
+            if c.is(b"loda") {
+                for (ty, body) in loda_args(tree.data(&riff, c)) {
+                    if ty == 8000 {
+                        records.push(body.to_vec());
+                    }
+                }
+            }
+        });
+        assert_eq!(records.len(), 1, "{v}");
+        let r = &records[0];
+        let (x0, y1, x1, y0) = (i32_at(r, 13), i32_at(r, 17), i32_at(r, 21), i32_at(r, 25));
+        assert!(x0 < x1 && y0 < y1, "{v}: {x0} {y1} {x1} {y0}");
+        for at in [41, 49] {
+            let (x, y) = (i32_at(r, at), i32_at(r, at + 4));
+            assert!(
+                (x0..=x1).contains(&x) && (y0..=y1).contains(&y),
+                "{v}: point {x} {y} outside {x0} {y1} {x1} {y0}"
+            );
+        }
+        // The object's own size: 90 by 300 mm, not the 26 by 87 mm it
+        // takes on the page.
+        let mm = |u: i32| u as f64 / 10_000.0;
+        assert!((mm(x1 - x0) - 90.0).abs() < 0.5, "{v}: {}", mm(x1 - x0));
+        assert!((mm(y1 - y0) - 300.0).abs() < 0.5, "{v}: {}", mm(y1 - y0));
+    }
+}
+
 /// #5778: a version 13 to 15 transparency record's merge mode reads in
 /// the codes of the style string's, Invert (code 6) as well as Multiply:
 /// every code but 9 opened as Normal, so a black object merged as Invert

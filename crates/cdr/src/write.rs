@@ -6347,7 +6347,7 @@ impl<'a> Writer<'a> {
             // program that reads them hold every one there (#5125): a
             // graded transparency in the style string alone opened
             // opaque in it.
-            if let Some(record) = self.transparency_record(s, transform, fill_id, centre) {
+            if let Some(record) = self.transparency_record(s, transform, fill_id) {
                 args.push((ARG_OPACITY, record));
                 ttil = true;
             }
@@ -6369,7 +6369,7 @@ impl<'a> Writer<'a> {
             // the 117-byte record of the files of those versions (#5725:
             // saved as them, every transparency went out opaque).
             if v.tagged() {
-                if let Some(record) = self.transparency_record(s, transform, fill_id, centre) {
+                if let Some(record) = self.transparency_record(s, transform, fill_id) {
                     args.push((ARG_OPACITY, record));
                 }
             }
@@ -6488,7 +6488,6 @@ impl<'a> Writer<'a> {
         s: &Shape,
         transform: Affine,
         fill_id: u32,
-        centre: Point,
     ) -> Option<Vec<u8>> {
         use tracedraw_core::FountainKind;
         let graded = self.graded.get(&s.id).cloned();
@@ -6545,9 +6544,21 @@ impl<'a> Writer<'a> {
                 if self.v.style_strings() {
                     rec.zeros(16);
                 } else {
-                    let run_box =
-                        page_box.union_pt(page_start).union_pt(page_end) - centre.to_vec2();
-                    for x in [run_box.x0, run_box.y1, run_box.x1, run_box.y0] {
+                    // The box in the object's own space, as the two
+                    // points: it was the page box, the same only for an
+                    // object drawn at its size, and on an object scaled
+                    // down the points of a linear run fell outside it, so
+                    // the reading program opened it opaque (#5873).
+                    let corners = [
+                        Point::new(page_box.x0, page_box.y0),
+                        Point::new(page_box.x1, page_box.y0),
+                        Point::new(page_box.x1, page_box.y1),
+                        Point::new(page_box.x0, page_box.y1),
+                    ];
+                    let own_box = corners.iter().fold(Rect::from_points(start, end), |r, &c| {
+                        r.union_pt(inverse * c)
+                    });
+                    for x in [own_box.x0, own_box.y1, own_box.x1, own_box.y0] {
                         rec.i32(units(x));
                     }
                 }
