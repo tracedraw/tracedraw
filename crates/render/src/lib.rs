@@ -5363,16 +5363,33 @@ impl Renderer<'_> {
             }
         }
         if blend != tiny_skia::BlendMode::SourceOver && !matches!(fill, Fill::Solid(_)) {
-            let (w, h) = (self.pixmap.width(), self.pixmap.height());
+            // The layer covers only what the path can touch (a pixel more
+            // for its smoothed edge), not the whole target: a small
+            // gradient under a merge mode or a simulated overprint made a
+            // layer the size of the window or band (#5922).
+            let (tw, th) = (self.pixmap.width() as f32, self.pixmap.height() as f32);
+            let r = sk.bounds();
+            let (x0, y0) = ((r.left() - 1.0).floor().max(0.0), (r.top() - 1.0).floor().max(0.0));
+            let (x1, y1) = ((r.right() + 1.0).ceil().min(tw), (r.bottom() + 1.0).ceil().min(th));
+            if !(x1 > x0 && y1 > y0) {
+                return;
+            }
+            let (x, y, w, h) = (x0 as u32, y0 as u32, (x1 - x0) as u32, (y1 - y0) as u32);
             let Some(mut layer) = Pixmap::new(w, h) else {
+                return;
+            };
+            note_scratch(w, h);
+            let Some(moved) = sk.clone().transform(Transform::from_translate(-x0, -y0)) else {
                 return;
             };
             {
                 let mut sub = self.sub(&mut layer);
+                sub.screen = Affine::translate((-(x as f64), -(y as f64))) * self.screen;
+                sub.origin = (self.origin.0 + x as i32, self.origin.1 + y as i32);
                 sub.draw_fill_of(
                     fill,
                     page_path,
-                    sk,
+                    &moved,
                     rule,
                     tiny_skia::BlendMode::SourceOver,
                     object,
@@ -5382,8 +5399,14 @@ impl Renderer<'_> {
                 blend_mode: blend,
                 ..Default::default()
             };
-            self.pixmap
-                .draw_pixmap(0, 0, layer.as_ref(), &pp, Transform::identity(), None);
+            self.pixmap.draw_pixmap(
+                x as i32,
+                y as i32,
+                layer.as_ref(),
+                &pp,
+                Transform::identity(),
+                None,
+            );
             return;
         }
         let mut paint = Paint::default();
@@ -11013,6 +11036,56 @@ mod tests {
         let (r, g, b) = px(&pm, 50, 50);
         assert!((120..=135).contains(&r) && g == 0 && b == 0, "{r} {g} {b}");
         assert_eq!(px(&pm, 5, 5), (255, 0, 0));
+    }
+
+    /// #5922: a small gradient under a simulated overprint is multiplied
+    /// through a layer the size of what it covers, not of the whole
+    /// target, with the same pixels, whole or in bands, at a fractional
+    /// resolution.
+    #[test]
+    fn a_blended_gradient_takes_a_layer_its_own_size() {
+        let red = rect(1, Rect::new(0.0, 0.0, 100.0, 100.0), Color::rgb8(255, 64, 0));
+        let mut g = rect(2, Rect::new(20.3, 30.7, 31.9, 43.1), Color::BLACK);
+        g.fill = Fill::Fountain(Fountain::two(
+            FountainKind::Linear,
+            Color::rgb8(0, 0, 255),
+            Color::rgb8(255, 255, 0),
+            30.0,
+        ));
+        g.overprint_fill = true;
+        let (doc, page) = doc_with(vec![red, g]);
+        let opts = RenderOptions {
+            simulate_overprints: true,
+            ..RenderOptions::default()
+        };
+        let size = doc.page(page).unwrap().size;
+        let (w, h, view) = ViewTransform::whole_page(size.width, size.height, 73.3 / 25.4);
+        let opts = RenderOptions {
+            width: w,
+            height: h,
+            view,
+            ..opts
+        };
+        let (whole, largest) = measure_scratch(|| render_page(&doc, page, &opts).unwrap());
+        let all = w as usize * h as usize;
+        assert!(largest > 0 && largest * 20 < all, "{largest} of {all}");
+        // Multiplied: blue over orange-red is near black, the backdrop
+        // beside it untouched.
+        let at = |x: f64, y: f64| {
+            let p = whole.pixel((x * 73.3 / 25.4) as u32, h - (y * 73.3 / 25.4) as u32).unwrap();
+            (p.red(), p.green(), p.blue())
+        };
+        assert_eq!(at(10.0, 10.0), (255, 64, 0));
+        assert!(at(21.0, 36.0).0 < 128, "{:?}", at(21.0, 36.0));
+        let row = w as usize * 4;
+        let mut y0 = 0;
+        while y0 < h {
+            let y1 = (y0 + 16).min(h);
+            let strip = render_page_rows(&doc, page, &opts, y0, y1).expect("strip");
+            let want = &whole.data()[y0 as usize * row..y1 as usize * row];
+            assert!(strip.data() == want, "rows {y0}..{y1} differ");
+            y0 = y1;
+        }
     }
 
     /// #4768: a Blend If that hides nothing leaves the blur as it is.
