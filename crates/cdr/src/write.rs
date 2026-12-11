@@ -1793,10 +1793,14 @@ fn page_background_args(v: Ver, c: Color) -> Vec<(u32, Vec<u8>)> {
     ]
 }
 
-/// A colour as style strings write it.
+/// A colour as style strings write it. A spot ink goes out as its
+/// process tint, as the colour records write it, and the registration
+/// colour as 100% of each process ink: both used to fall through to RGB,
+/// so a spot colour opened as an RGB colour (#5893).
 fn colour_spec(c: Color) -> String {
     const NO_ID: &str = "00000000-0000-0000-0000-000000000000";
-    match c {
+    match c.process() {
+        Color::Registration => format!("CMYK,USER,100,100,100,100,100,{NO_ID}"),
         Color::Cmyk { c, m, y, k } => {
             let pct = |x: f32| (x.clamp(0.0, 1.0) * 100.0).round() as u8;
             format!(

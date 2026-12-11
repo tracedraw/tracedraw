@@ -11854,3 +11854,43 @@ fn without_member(bytes: &[u8], drop: &str) -> Vec<u8> {
     assert!(dropped, "the member to drop");
     out.finish().expect("package").into_inner()
 }
+
+/// A spot colour goes out as its process tint in the style strings too,
+/// as the colour records write it, so another reader opens it as CMYK; the
+/// style strings wrote it as RGB, and it opened as an RGB colour (#5893).
+#[test]
+fn a_spot_colour_is_written_as_its_cmyk_tint_not_rgb() {
+    use tracedraw_core::document::Ink;
+    let ink = Ink {
+        id: 7,
+        name: "PANTONE 185 C".into(),
+        cmyk: [0.0, 0.93, 0.79, 0.0],
+    };
+    let spot = ink.color(1.0);
+    assert_eq!(
+        colour_spec(spot),
+        "CMYK,USER,0,93,79,0,100,00000000-0000-0000-0000-000000000000"
+    );
+    assert_eq!(
+        colour_spec(ink.color(0.5)),
+        "CMYK,USER,0,47,40,0,100,00000000-0000-0000-0000-000000000000"
+    );
+    assert!(colour_spec(Color::Registration).starts_with("CMYK,USER,100,100,100,100,"));
+    let mut doc = kept_rect(Fill::Solid(spot));
+    doc.inks.push(ink);
+    for v in [17u16, NEWEST_VERSION] {
+        let bytes = document_to_cdr_version(&doc, v);
+        let plain = without_member(&bytes, crate::kept_effects::MEMBER);
+        let (back, _) = crate::open_bytes(&plain, "back").expect("reads back");
+        let Fill::Solid(c) = back.pages[0].layers[0].shapes[0].fill else {
+            panic!("{v}: not solid");
+        };
+        let Color::Cmyk { c, m, y, k } = c.process() else {
+            panic!("{v}: {c:?} not CMYK");
+        };
+        assert!(
+            c.abs() < 0.01 && (m - 0.93).abs() < 0.01 && (y - 0.79).abs() < 0.01 && k.abs() < 0.01,
+            "{v}: {c} {m} {y} {k}"
+        );
+    }
+}
