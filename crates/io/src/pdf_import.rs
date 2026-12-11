@@ -219,6 +219,7 @@ pub fn parse_with_options(
         crate::pdf_paragraphs::make_paragraphs(&mut out.pages, &line_widths, &char_xs);
     } else if !options.text_as_curves {
         for page in &mut out.pages {
+            crate::pdf_paragraphs::join_line_pieces(&mut page.shapes, &mut line_widths, &char_xs);
             narrow_wide_lines(&mut page.shapes, &line_widths);
         }
     }
