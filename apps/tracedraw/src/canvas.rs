@@ -4173,14 +4173,8 @@ fn draw_grid(app: &App, painter: &Painter, rect: ERect) {
         }
         let fade = grid_fade((sx * zoom).min(sy * zoom), min_px);
         let c = major.gamma_multiply(fade);
-        for x in &xs {
-            for y in &ys {
-                px.rect(
-                    ERect::from_min_size(Pos2::new(*x, *y), egui::vec2(one, one)),
-                    c,
-                );
-            }
-        }
+        painter.add(egui::Shape::Mesh(dots_mesh(&xs, &ys, one, c)));
+        return;
     } else {
         let cx = major.gamma_multiply(grid_fade(sx * zoom, min_px));
         let cy = major.gamma_multiply(grid_fade(sy * zoom, min_px));
@@ -4198,6 +4192,55 @@ fn draw_grid(app: &App, painter: &Painter, rect: ERect) {
         }
     }
     px.paint(painter);
+}
+
+/// What a plain dots grid was last drawn from: its dots' places, size
+/// and colour.
+#[derive(PartialEq)]
+struct DotsKey {
+    xs: Vec<u32>,
+    ys: Vec<u32>,
+    one: u32,
+    color: Color32,
+}
+
+thread_local! {
+    /// The plain dots grid's mesh, kept for the frames that draw the same
+    /// dots: it was built again, one quad a dot, on every repaint, also
+    /// when only the pointer moved (#5914).
+    static DOTS_MESH: std::cell::RefCell<Option<(DotsKey, std::sync::Arc<epaint::Mesh>)>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+/// The mesh of a dot `one` point wide in colour `c` at each of `xs` ×
+/// `ys` (whole device pixels), the last one again when nothing changed.
+fn dots_mesh(xs: &[f32], ys: &[f32], one: f32, c: Color32) -> std::sync::Arc<epaint::Mesh> {
+    let key = DotsKey {
+        xs: xs.iter().map(|x| x.to_bits()).collect(),
+        ys: ys.iter().map(|y| y.to_bits()).collect(),
+        one: one.to_bits(),
+        color: c,
+    };
+    DOTS_MESH.with(|slot| {
+        let mut slot = slot.borrow_mut();
+        if let Some((k, mesh)) = slot.as_ref() {
+            if *k == key {
+                return mesh.clone();
+            }
+        }
+        let mut mesh = epaint::Mesh::default();
+        for x in xs {
+            for y in ys {
+                mesh.add_colored_rect(
+                    ERect::from_min_size(Pos2::new(*x, *y), egui::vec2(one, one)),
+                    c,
+                );
+            }
+        }
+        let mesh = std::sync::Arc::new(mesh);
+        *slot = Some((key, mesh.clone()));
+        mesh
+    })
 }
 
 /// The grid lines' and subdivision lines' colours (#4395): the colours
@@ -6268,6 +6311,30 @@ mod node_look_tests {
 #[cfg(test)]
 mod tests {
     use super::guide_pixel_grid;
+
+    /// #5914: the plain dots grid keeps its mesh for frames that draw the
+    /// same dots, and builds a new one when a dot, its size or its colour
+    /// changes; the kept mesh is the one built afresh.
+    #[test]
+    fn the_dots_grid_keeps_its_mesh_while_nothing_changes() {
+        use egui::Color32;
+        let xs = [10.0f32, 20.0, 30.4];
+        let ys = [5.0f32, 15.0];
+        let c = Color32::from_gray(90);
+        let a = super::dots_mesh(&xs, &ys, 0.8, c);
+        let b = super::dots_mesh(&xs, &ys, 0.8, c);
+        assert!(std::sync::Arc::ptr_eq(&a, &b), "kept");
+        assert_eq!(a.vertices.len(), 4 * xs.len() * ys.len());
+        let moved = super::dots_mesh(&[11.0, 21.0, 31.4], &ys, 0.8, c);
+        assert!(!std::sync::Arc::ptr_eq(&a, &moved), "a pan builds anew");
+        let other = super::dots_mesh(&[11.0, 21.0, 31.4], &ys, 0.8, Color32::RED);
+        assert!(!std::sync::Arc::ptr_eq(&moved, &other), "a colour builds anew");
+        let scaled = super::dots_mesh(&[11.0, 21.0, 31.4], &ys, 0.5, Color32::RED);
+        assert!(!std::sync::Arc::ptr_eq(&other, &scaled), "a scale builds anew");
+        let again = super::dots_mesh(&xs, &ys, 0.8, c);
+        assert_eq!(again.vertices, a.vertices);
+        assert_eq!(again.indices, a.indices);
+    }
 
     /// #5123: straight guidelines cover the same whole number of screen
     /// pixels wherever they fall, at every display scale.

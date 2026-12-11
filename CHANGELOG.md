@@ -7,6 +7,7 @@ full, row-by-row status.
 ## Unreleased
 
 - Break Apart Keeping Holes: a curve nested three levels or more (a ring around a disc, letters cut out of a rectangle) keeps every hole it shows again, the parts inside a hole coming out as pieces of their own, instead of the outer part coming out filled (#5933).
+- Speed: the dots grid keeps the shape it drew and draws it again while the view, the dots and their colour stay the same, instead of building every dot again on each repaint, such as when only the pointer moves (#5914).
 - SVG and PDF import: an object with a blend mode such as Screen keeps its colour where it lies over the empty page, as in the file, instead of turning white: the page's objects up to the last blended one come in as one group drawn as one, so the blends mix with those objects only, as SVG and PDF draw them on a clear page, while TraceDraw's own merge modes keep mixing with the white paper (#5887).
 - PDF import: a line of text the file draws in pieces (a word processor starts a new piece where the language or spelling marks change, at times in the middle of a word) comes in as one text, so no gaps like spaces open in the middle of words where the pieces met; with Join lines into paragraph text, a paragraph of one line with space after it stays apart from the next paragraph instead of running into its first line (#5905).
 - Speed: after an edit, the dimensions' own artwork is gathered only when a dimension held to an object needs following, instead of a second walk of every object of the drawing after each edit (#5911).
