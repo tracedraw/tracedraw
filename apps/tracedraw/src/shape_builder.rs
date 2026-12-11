@@ -1105,7 +1105,15 @@ impl App {
         let union = if lines.is_empty() {
             merged(&parts, &[])
         } else {
-            let grown: Vec<BezPath> = parts.iter().map(|q| grown(q, OPEN_CUT * 0.6)).collect();
+            // Grown as straight lines: a part that came with a stretch
+            // of curve laid back on (where it lies inside one object)
+            // grew with curves, the tidy step then left the weld as it
+            // was, and its hair-width notches at every node came out as
+            // dozens of tiny curves going back and forth (#6003).
+            let grown: Vec<BezPath> = parts
+                .iter()
+                .map(|q| grown(&polygon(q), OPEN_CUT * 0.6))
+                .collect();
             tidy_polygon(&without_slivers(&merged(&grown, &[])))
         };
         // The open curves are sources too: an edge a curve cut is laid
@@ -1795,14 +1803,35 @@ fn tidy_polygon(path: &BezPath) -> BezPath {
     }
     let mut out = BezPath::new();
     for ring in rings {
-        let mut pts: Vec<Point> = Vec::new();
-        for p in ring {
-            if pts.last().is_none_or(|q| (*q - p).hypot() >= 0.01) {
-                pts.push(p);
-            }
-        }
-        while pts.len() > 1 && (pts[0] - pts[pts.len() - 1]).hypot() < 0.01 {
+        let mut pts: Vec<Point> = ring;
+        while pts.len() > 1 && (pts[0] - pts[pts.len() - 1]).hypot() < 1e-9 {
             pts.pop();
+        }
+        // Of two nodes closer than 0.01, the one that turns the outline
+        // less goes: dropping the later one always lost a corner where a
+        // grown part's node sat a hair before it (a curve meeting a
+        // straight side, #6003).
+        let off = |a: Point, b: Point, c: Point| Line::new(a, c).nearest(b, 1e-9).distance_sq.sqrt();
+        let mut changed = true;
+        while changed && pts.len() > 3 {
+            changed = false;
+            let n = pts.len();
+            for i in 0..n {
+                let j = (i + 1) % n;
+                if (pts[i] - pts[j]).hypot() >= 0.01 {
+                    continue;
+                }
+                let before = pts[(i + n - 1) % n];
+                let after = pts[(j + 1) % n];
+                let drop = if off(before, pts[i], pts[j]) <= off(pts[i], pts[j], after) {
+                    i
+                } else {
+                    j
+                };
+                pts.remove(drop);
+                changed = true;
+                break;
+            }
         }
         let mut changed = true;
         while changed && pts.len() > 3 {
@@ -2045,6 +2074,50 @@ mod tests {
     fn page_area(app: &App, id: ShapeId) -> f64 {
         let s = app.doc().find_shape(id).unwrap();
         area(&s.page_path())
+    }
+
+    /// #6003: a part cut by a circle, a square, an open curve and the
+    /// grid comes out with a node where each of them cuts it, not with
+    /// dozens of tiny curves going back and forth along the arc.
+    #[test]
+    fn a_part_cut_by_lines_and_curves_keeps_few_nodes() {
+        let mut app = App::headless();
+        let layer = app.active_layer().unwrap();
+        let circle = app.engine.new_shape_id();
+        app.run(Command::AddShape {
+            layer,
+            shape: Shape::new(
+                circle,
+                ShapeKind::Ellipse {
+                    rect: Rect::new(30.0, 30.0, 70.0, 70.0),
+                    arc: None,
+                },
+            ),
+        });
+        let sq = square(&mut app, 55.0, 55.0, 90.0, 90.0);
+        let mut path = BezPath::new();
+        path.move_to((20.0, 60.0));
+        path.curve_to((40.0, 20.0), (60.0, 90.0), (95.0, 40.0));
+        let line = app.engine.new_shape_id();
+        app.run(Command::AddShape {
+            layer,
+            shape: Shape::new(line, ShapeKind::Path { path, closed: false }),
+        });
+        app.show_grid = true;
+        app.builder.use_grid = true;
+        let sel = vec![circle, sq, line];
+        app.select(sel.clone());
+        app.set_tool(Tool::ShapeBuilder);
+        let p = Point::new(66.0, 66.0);
+        let part = app.builder_part_at(p).expect("a part");
+        app.builder_take(p);
+        app.builder_finish(false);
+        let made = *app.selection.iter().find(|id| !sel.contains(id)).expect("made");
+        let got = app.doc().find_shape(made).unwrap().page_path();
+        // Grid line, square's edge, the circle's arc, the open curve:
+        // four sides.
+        assert!(got.elements().len() <= 6, "{:?}", got.elements());
+        assert!((area(&got) - area(&part)).abs() < 0.1, "{} vs {}", area(&got), area(&part));
     }
 
     /// A drag across the left part and the middle of two squares merges
