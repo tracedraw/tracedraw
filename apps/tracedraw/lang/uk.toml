@@ -944,6 +944,7 @@ docker.default_properties = "Default properties for new objects" # review
 docker.delete = "Видалити" # mt
 docker.delete_effect = "Видалити ефект" # mt
 docker.delete_hint = "Delete the selected objects, or the active layer when nothing is selected" # review
+docker.delete_empty_layers = "Видалити порожні шари" # mt
 docker.delete_layer = "Видалити шар" # mt
 docker.depth = "Глибина" # mt
 docker.direct = "Безпосередньо" # mt

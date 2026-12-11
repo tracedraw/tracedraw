@@ -1006,6 +1006,7 @@ docker.default_properties = "Výchozí vlastnosti pro nové objekty"
 docker.delete = "Odstranit"
 docker.delete_effect = "Odstranit efekt"
 docker.delete_hint = "Odstranit vybrané objekty, nebo aktivní vrstvu, pokud není nic vybráno"
+docker.delete_empty_layers = "Odstranit prázdné vrstvy" # mt
 docker.delete_layer = "Odstranit vrstvu"
 docker.depth = "Hloubka"
 docker.direct = "Přímé"

@@ -1006,6 +1006,7 @@ docker.default_properties = "नए ऑब्जेक्ट के लिए �
 docker.delete = "हटाएँ"
 docker.delete_effect = "प्रभाव हटाएं"
 docker.delete_hint = "चुने गए ऑब्जेक्ट हटाएँ, या कुछ न चुना हो तो सक्रिय लेयर"
+docker.delete_empty_layers = "खाली लेयर हटाएँ" # mt
 docker.delete_layer = "लेयर हटाएँ"
 docker.depth = "गहराई"
 docker.direct = "सीधा"

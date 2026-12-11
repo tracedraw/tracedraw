@@ -1006,6 +1006,7 @@ docker.default_properties = "Properti default untuk objek baru"
 docker.delete = "Hapus"
 docker.delete_effect = "Hapus efek"
 docker.delete_hint = "Hapus objek terpilih, atau lapisan aktif bila tidak ada yang dipilih"
+docker.delete_empty_layers = "Hapus lapisan kosong" # mt
 docker.delete_layer = "Hapus lapisan"
 docker.depth = "Kedalaman"
 docker.direct = "Langsung"

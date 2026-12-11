@@ -85,6 +85,7 @@ struct Actions {
     /// The name typed in place and confirmed (Enter, or a click away).
     inline_done: Option<(RenameTarget, String)>,
     delete_layer: Option<LayerId>,
+    delete_empty_layers: bool,
     reorder: Option<(LayerId, usize)>,
     /// Each object row drawn and where, and each layer row
     /// that takes objects, for a row dragged along the list (live test
@@ -1404,6 +1405,7 @@ fn layer_rows(
             "docker.layers_start_collapsed",
             "docker.layers_only",
             "docker.delete_layer",
+            "docker.delete_empty_layers",
         ])
         .iter()
         .copied()
@@ -1718,6 +1720,19 @@ fn layer_rows(
                             .clicked()
                     {
                         act.delete_layer = Some(layer.id);
+                        ui.close();
+                    }
+                }
+                "docker.delete_empty_layers" => {
+                    if show_item(ui, key)
+                        && ui
+                            .add_enabled(
+                                !empty_layers(app.doc()).is_empty(),
+                                crate::ui::btn_icons::Ib::new("docker.delete_empty_layers"),
+                            )
+                            .clicked()
+                    {
+                        act.delete_empty_layers = true;
                         ui.close();
                     }
                 }
@@ -4226,6 +4241,20 @@ fn deletable_layers(app: &App) -> Vec<LayerId> {
     deletable_layers_from(app.doc(), &candidates)
 }
 
+/// The layers Delete Empty Layers takes (#5825): the pages' own layers
+/// with no objects, locked ones left. Every page keeps a layer, the
+/// bottom one when all of them are empty. Master layers stay.
+fn empty_layers(doc: &tracedraw_core::Document) -> Vec<LayerId> {
+    let candidates: Vec<LayerId> = doc
+        .pages
+        .iter()
+        .flat_map(|p| p.layers.iter().rev())
+        .filter(|l| l.shapes.is_empty() && !l.locked)
+        .map(|l| l.id)
+        .collect();
+    deletable_layers_from(doc, &candidates)
+}
+
 /// The active layer when Delete can take it: a master layer, or one of
 /// several layers of the page (a page keeps its last layer).
 fn deletable_layer(app: &App) -> Option<LayerId> {
@@ -4247,6 +4276,14 @@ fn delete_layer(app: &mut App, layer: LayerId) {
         return;
     }
     app.selection.clear();
+    delete_layers(app, aimed);
+}
+
+/// Delete the layers `aimed`, which may all be deleted, in one undo step.
+fn delete_layers(app: &mut App, aimed: Vec<LayerId>) {
+    if aimed.is_empty() {
+        return;
+    }
     // A frame of a linked chain on a layer leaves its text to the
     // frames left, as a deleted frame does (#1986).
     let mut ids: Vec<ShapeId> = Vec::new();
@@ -5259,6 +5296,9 @@ fn apply(app: &mut App, ui: &Ui, mut act: Actions) {
     }
     if let Some(layer) = act.delete_layer {
         delete_layer(app, layer);
+    }
+    if act.delete_empty_layers {
+        delete_layers(app, empty_layers(app.doc()));
     }
     if let Some((layer, index)) = act.reorder {
         app.run(Command::ReorderLayer { layer, index });
