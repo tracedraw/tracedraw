@@ -250,7 +250,7 @@ const OPEN_CUT: f64 = 0.002;
 fn cut_by_open(area: BezPath, open: &[BezPath], p: Point) -> Option<BezPath> {
     let style = kurbo::Stroke::new(OPEN_CUT);
     let mut piece = area;
-    for o in open {
+    for o in &open_runs_chained(open) {
         let reach = o.bounding_box().inflate(OPEN_CUT, OPEN_CUT);
         if reach.intersect(piece.bounding_box()).area() <= 0.0 {
             continue;
@@ -261,6 +261,68 @@ fn cut_by_open(area: BezPath, open: &[BezPath], p: Point) -> Option<BezPath> {
             .find(|q| inside(q, p))?;
     }
     Some(piece)
+}
+
+/// The runs of the open curves `open`, those that meet end to end joined
+/// into one, closed where a chain comes back to its start. Two curves
+/// that only touch at their ends (the halves of a curve drawn with
+/// Symmetry, meeting on its line) thickened apart had their round ends
+/// lying exactly on each other, and the overlay read the ring they make
+/// as open: the room inside them was no part (#6002).
+fn open_runs_chained(open: &[BezPath]) -> Vec<BezPath> {
+    let mut runs = Vec::new();
+    for o in open {
+        let mut run = BezPath::new();
+        for el in o.elements() {
+            if matches!(el, kurbo::PathEl::MoveTo(_)) && run.elements().len() > 1 {
+                runs.push(std::mem::take(&mut run));
+            } else if matches!(el, kurbo::PathEl::MoveTo(_)) {
+                run = BezPath::new();
+            }
+            if !matches!(el, kurbo::PathEl::ClosePath) {
+                run.push(*el);
+            }
+        }
+        if run.elements().len() > 1 {
+            runs.push(run);
+        }
+    }
+    if runs.len() < 2 {
+        return runs;
+    }
+    let near = |p: Point, q: Point| (p - q).hypot() < 1e-6;
+    let mut left = runs;
+    let mut out = Vec::new();
+    while !left.is_empty() {
+        let mut path = left.remove(0);
+        while let Some((s0, s1)) = line_ends(&path) {
+            if near(s0, s1) {
+                break;
+            }
+            let found = left.iter().position(|b| {
+                line_ends(b).is_some_and(|(b0, b1)| {
+                    near(s1, b0) || near(s1, b1) || near(s0, b0) || near(s0, b1)
+                })
+            });
+            let Some(i) = found else { break };
+            let b = left.remove(i);
+            let (b0, b1) = line_ends(&b).expect("ends");
+            if near(s1, b0) {
+                append_line(&mut path, &b);
+            } else if near(s1, b1) {
+                append_line(&mut path, &reversed_line(&b));
+            } else {
+                let mut front = if near(s0, b1) { b } else { reversed_line(&b) };
+                append_line(&mut front, &path);
+                path = front;
+            }
+        }
+        if line_ends(&path).is_some_and(|(s0, s1)| near(s0, s1)) && path.segments().count() > 1 {
+            path.close_path();
+        }
+        out.push(path);
+    }
+    out
 }
 
 /// `part` grown by `d` on every side, its corners kept sharp.
@@ -2258,6 +2320,58 @@ mod tests {
         assert!((page_area(&app, b) - 200.0).abs() < 1e-6);
         let made = *app.selection.iter().find(|id| **id != g).unwrap();
         assert!((page_area(&app, made) - 200.0).abs() < 1e-6);
+    }
+
+    /// #6002: an open curve drawn with Symmetry, its link broken: the
+    /// curve and its mirror image touch only at their ends, on the mirror
+    /// line, and the room they close in is a part; so are the rooms of
+    /// three lines meeting at one point.
+    #[test]
+    fn open_curves_meeting_end_to_end_close_in_a_part() {
+        use tracedraw_core::live::Effect;
+        let mut app = App::headless();
+        let layer = app.active_layer().unwrap();
+        let mut half = BezPath::new();
+        half.move_to((100.0, 0.0));
+        half.curve_to((80.0, 5.0), (80.0, 15.0), (100.0, 20.0));
+        let id = app.engine.new_shape_id();
+        let shape = Shape::new(id, ShapeKind::Path { path: half, closed: false });
+        app.run(Command::AddShape { layer, shape });
+        app.select(vec![id]);
+        app.run(Command::SetEffects {
+            shape: id,
+            effects: vec![Effect::Symmetry {
+                center: Point::new(100.0, 0.0),
+                angle: 90.0,
+                lines: 1,
+                rotate: false,
+            }],
+        });
+        app.break_symmetry_link();
+        assert_eq!(app.selection.len(), 2, "the curve and its mirror image");
+        app.tool = Tool::ShapeBuilder;
+        let part = app.builder_part_at(Point::new(95.0, 10.0)).expect("the room inside");
+        // Each half holds 3/4 of 20 x 15 = 150 mm² less its bulge's
+        // inner side: the two together close to 2 x 210.
+        assert!((area(&part) - 420.0).abs() < 2.0, "{}", area(&part));
+        let same = app.builder_part_at(Point::new(105.0, 10.0)).expect("either side");
+        assert!((area(&same) - area(&part)).abs() < 1e-6);
+        assert!(app.builder_part_at(Point::new(70.0, 10.0)).is_none(), "outside");
+
+        // A triangle of lines with three spokes from a point inside.
+        let line = |a: (f64, f64), b: (f64, f64)| {
+            let mut x = BezPath::new();
+            x.move_to(a);
+            x.line_to(b);
+            x
+        };
+        let o = (200.0, 0.0);
+        let (a, b, c) = ((200.0, 20.0), (180.0, -12.0), (220.0, -12.0));
+        let open = vec![line(o, a), line(o, b), line(o, c), line(b, a), line(c, a), line(b, c)];
+        let left = closed_in(&[], &open, &[], Point::new(195.0, 0.0)).expect("left room");
+        let low = closed_in(&[], &open, &[], Point::new(200.0, -8.0)).expect("low room");
+        assert!((area(&left) - 200.0).abs() < 0.5, "{}", area(&left));
+        assert!((area(&low) - 240.0).abs() < 0.5, "{}", area(&low));
     }
 
     /// #3814: a grid of 6 straight lines each way (open curves) makes
