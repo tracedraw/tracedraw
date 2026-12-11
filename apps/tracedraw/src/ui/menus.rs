@@ -6769,6 +6769,14 @@ fn window_menu(app: &mut App, ui: &mut Ui) {
     });
     sep(ui);
     sub(ui, "menu.window.dockers", |ui| panels_menu(app, ui));
+    // The Objects panel folded to the selection's layers, or to its
+    // layers alone, with keys of one's own (#5800).
+    if item(ui, "menu.window.collapse_layer", "", !app.selection.is_empty()) {
+        app.collapse_selection_layers();
+    }
+    if check(ui, "menu.window.layers_only", "", app.settings.objects_layers_only) {
+        app.settings.objects_layers_only = !app.settings.objects_layers_only;
+    }
     if check(ui, "menu.effects.picker", "", app.effect_picker.open) {
         app.effect_picker.open = !app.effect_picker.open;
     }

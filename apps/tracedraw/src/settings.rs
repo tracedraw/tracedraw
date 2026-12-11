@@ -397,6 +397,10 @@ pub struct Settings {
     /// The Objects panel lists a layer collapsed the first time it shows
     /// it (#4640).
     pub objects_layers_start_collapsed: bool,
+    /// Objects panel: only the layers listed, their objects hidden, as
+    /// if every layer were collapsed (#5800). Off at first.
+    #[serde(default)]
+    pub objects_layers_only: bool,
     /// Nudge distances kept in the list beside the Nudge field, mm (#4797).
     pub nudge_presets_mm: Vec<f64>,
     pub duplicate_offset_mm: [f64; 2],
@@ -850,6 +854,21 @@ pub struct Settings {
     /// of what it holds, past its edge too (#3804). Off hides them.
     #[serde(default = "default_true")]
     pub clip_contents_outline: bool,
+    /// Options > Display: Wireframe draws each layer's objects in the
+    /// colour given to the layer in Layer Properties (#5799). Off at
+    /// first: all black.
+    #[serde(default)]
+    pub wire_layer_colors: bool,
+    /// Guidelines panel: the types side by side and every guideline
+    /// listed under a heading for its type (#5838). Off at first: a list
+    /// of types, and the guidelines of the type chosen.
+    #[serde(default)]
+    pub guides_grouped: bool,
+    /// Every drawing saved or opened shows its progress window at once,
+    /// read and written on a worker thread whatever its size (#5781).
+    /// Off at first: only large files, after a moment.
+    #[serde(default)]
+    pub progress_every_file: bool,
     /// Options > Display: pictures drawn larger than their pixels are
     /// smoothed on screen (#4989). Off shows each pixel as a hard-edged
     /// square, for tracing low-resolution artwork; exports keep smoothing.
@@ -3352,6 +3371,11 @@ pub struct SpellingPrefs {
     /// their text is typed, with suggestions on the right click (#4539).
     /// Off by default.
     pub underline_misspelled: bool,
+    /// With the underline on, every text on the page shows it, with any
+    /// tool, not only the text being typed (#5822). On screen only. Off
+    /// by default.
+    #[serde(default)]
+    pub underline_every_text: bool,
     /// A folder of Hunspell dictionaries besides TraceDraw's own.
     pub dictionary_folder: Option<PathBuf>,
     /// The dictionaries switched off, by name (`pt_BR`).
@@ -3487,6 +3511,7 @@ impl Default for Settings {
             super_nudge_mm: default_super_nudge(),
             nudge_presets_mm: Vec::new(),
             objects_layers_start_collapsed: false,
+            objects_layers_only: false,
             font_list_grow: [0.0, 0.0],
             font_list_show_text: false,
             micro_nudge_mm: default_micro_nudge(),
@@ -3539,6 +3564,9 @@ impl Default for Settings {
             live_transform_preview: false,
             transform_outline_over_objects: true,
             clip_contents_outline: true,
+            wire_layer_colors: false,
+            guides_grouped: false,
+            progress_every_file: false,
             smooth_bitmaps: true,
             symbols_in_place: false,
             clip_frame_outline: false,

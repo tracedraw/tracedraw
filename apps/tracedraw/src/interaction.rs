@@ -1842,13 +1842,38 @@ impl App {
     /// The constrain key (Options > Tools > Curve tools; Ctrl at first)
     /// is among the modifiers held.
     pub fn constrain_held(&self, mods: &Modifiers) -> bool {
-        self.settings.curves.constrain_key.held(mods)
+        let c = &self.settings.curves;
+        if !c.shift_straight {
+            self.constrain_straight.set(false);
+            return c.constrain_key.held(mods);
+        }
+        // Options > Tools > Curve tools > Shift keeps segments straight
+        // (#5774): Shift holds the segment level, upright or diagonal;
+        // the constrain key steps the angle once a base line exists.
+        let base = self.curve.as_ref().is_some_and(|c| c.nodes.len() >= 2)
+            || self.three_point_base.is_some();
+        let stepped =
+            c.constrain_key != crate::prefs::ConstrainKey::Shift && c.constrain_key.held(mods) && base;
+        let straight = mods.shift && !stepped;
+        self.constrain_straight.set(straight);
+        straight || stepped
+    }
+
+    /// The angle step the curve tools keep to while constrained: 45
+    /// degrees when Shift alone holds the segment straight (#5774), else
+    /// the constrain angle of Options.
+    pub fn constrain_step(&self) -> f64 {
+        if self.constrain_straight.get() {
+            45.0
+        } else {
+            self.settings.constrain_angle
+        }
     }
 
     pub fn curve_point(&self, p: Point, ctrl: bool) -> Point {
         match self.curve.as_ref().and_then(|c| c.nodes.last()) {
             Some((last, _)) if ctrl => {
-                let q = constrain_from(*last, p, self.settings.constrain_angle);
+                let q = constrain_from(*last, p, self.constrain_step());
                 self.grid_along_line(*last, q)
             }
             _ => p,
@@ -4145,7 +4170,11 @@ impl App {
         } else {
             mods.ctrl || mods.command
         };
-        let step = self.settings.constrain_angle;
+        let step = if self.tool == Tool::ThreePointCurve {
+            self.constrain_step()
+        } else {
+            self.settings.constrain_angle
+        };
         if self.three_point_base.is_some() {
             if response.clicked_by(PointerButton::Primary) {
                 if let Some((a, b)) = self.three_point_base.take() {
@@ -4400,7 +4429,7 @@ impl App {
             .and_then(|c| c.nodes.last().map(|n| n.0));
         let constrain = self.constrain_held(&mods);
         let p = match handle_from {
-            Some(node) if constrain => constrain_from(node, p, self.settings.constrain_angle),
+            Some(node) if constrain => constrain_from(node, p, self.constrain_step()),
             Some(_) => p,
             None => self.curve_point(p, constrain),
         };
@@ -4599,7 +4628,7 @@ impl App {
             Some(first) if constrain => constrain_from(first.0, raw, step),
             _ => raw,
         };
-        let step = self.settings.constrain_angle;
+        let step = self.constrain_step();
         if response.dragged_by(PointerButton::Primary) {
             // C held (pressed before or during the pull): a cusp; it stays
             // one after C is let go.

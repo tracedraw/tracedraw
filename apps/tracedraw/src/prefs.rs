@@ -1336,6 +1336,13 @@ pub struct CurvePrefs {
     /// steps of the constrain angle while a curve is drawn.
     #[serde(default)]
     pub constrain_key: ConstrainKey,
+    /// Shift keeps the next segment straight (level, upright or at 45
+    /// degrees from the last node), and the constrain key steps the angle
+    /// only once a base line exists: the curve has a segment already, or
+    /// a 3-point tool has its base (#5774). Off at first: the constrain
+    /// key alone holds the segment, from the first one on.
+    #[serde(default)]
+    pub shift_straight: bool,
     /// A graphics tablet's pen: its pressure along a Freehand or Brush
     /// Strokes drag sets the stroke's width (#850). The mouse, and a pen
     /// whose platform gives no pressure, draw an even width either way.
@@ -1462,6 +1469,7 @@ impl Default for CurvePrefs {
             three_point_join_any_end: false,
             three_point_round: false,
             constrain_key: ConstrainKey::Ctrl,
+            shift_straight: false,
             pen_pressure: true,
             pen_ignores_hand: true,
             corner_threshold: 0,

@@ -369,6 +369,8 @@ fn exact(key: &str) -> Option<Src> {
         "toolbar.clockwise" => Src::B(B::Clockwise),
         "toolbar.counterclockwise" => Src::B(B::CounterClockwise),
         "toolbar.line_arc" => Src::Pic(Pic::Arc),
+        "toolbar.freehand_click_ends" => Src::Pic(Pic::ToLine),
+        "toolbar.clip_contents_outline" => Src::B(B::Border),
         "toolbar.line_arc_flip" => Src::B(B::FlipArc),
         "toolbar.parallel" | "toolbar.parallel_lines" | "toolbar.parallel_both" => Src::B(B::Parallel),
         "toolbar.radial" | "toolbar.graph_radial" => Src::B(B::Radial),
@@ -442,7 +444,8 @@ fn exact(key: &str) -> Option<Src> {
         "docker.delete_layer"
         | "docker.collapse_layers"
         | "docker.expand_layers"
-        | "docker.layers_start_collapsed" => Src::B(B::Layer),
+        | "docker.layers_start_collapsed"
+        | "docker.layers_only" => Src::B(B::Layer),
         "docker.layer_to_master" | "docker.master_to_page" | "docker.move_to_page" => Src::B(B::MoveTo),
         "docker.go_to_page" => Src::Glyph(Glyph::PageGoto),
         "docker.show_on" | "command_search.hide_field" => Src::B(B::Eye),

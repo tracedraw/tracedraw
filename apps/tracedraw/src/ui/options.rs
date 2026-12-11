@@ -1280,6 +1280,12 @@ fn general_page(app: &mut App, ui: &mut Ui) {
             tr("options.show_new_document_dialog"),
         )
         .rich_tip(crate::ui::tips::keyed("options.show_new_document_dialog"));
+        // A progress bar for every save and open, small files too (#5781).
+        ui.checkbox(
+            &mut app.settings.progress_every_file,
+            tr("options.progress_every_file"),
+        )
+        .rich_tip(crate::ui::tips::keyed("options.progress_every_file"));
         if DesktopOnly::Splash.shown() {
             ui.checkbox(&mut app.settings.show_splash, tr("options.show_splash"))
                 .rich_tip(crate::ui::tips::keyed("options.show_splash"));
@@ -1614,6 +1620,18 @@ fn display_page(app: &mut App, ui: &mut Ui) {
             "options.clip_contents_outline",
             "options.clip_contents_outline_tip",
         ));
+        // The Guidelines panel listed by type (#5838).
+        ui.checkbox(&mut app.settings.guides_grouped, tr("options.guides_grouped"))
+            .rich_tip(crate::ui::tips::pair(
+                "options.guides_grouped",
+                "options.guides_grouped_tip",
+            ));
+        // Wireframe in the layers' own colours (#5799).
+        ui.checkbox(&mut app.settings.wire_layer_colors, tr("options.wire_layer_colors"))
+            .rich_tip(crate::ui::tips::pair(
+                "options.wire_layer_colors",
+                "options.wire_layer_colors_tip",
+            ));
         ui.checkbox(
             &mut app.settings.clip_frame_outline,
             tr("options.clip_frame_outline"),
@@ -3482,6 +3500,14 @@ fn spelling_tab(app: &mut App, ui: &mut Ui) {
         "options.underline_misspelled",
         "options.underline_misspelled_tip",
     ));
+    // Every text on the page, with any tool (#5822).
+    ui.add_enabled_ui(p.underline_misspelled, |ui| {
+        ui.checkbox(&mut p.underline_every_text, tr("options.underline_every_text"))
+            .rich_tip(crate::ui::tips::pair(
+                "options.underline_every_text",
+                "options.underline_every_text_tip",
+            ));
+    });
     ui.add_space(4.0);
     ui.label(egui::RichText::new(tr("options.spelling_note")).color(Tokens::text_dim()));
     chrome::section(ui, &tr("options.dictionaries"));
@@ -6845,6 +6871,11 @@ fn curves_page(app: &mut App, ui: &mut Ui) {
             },
         );
 
+        ui.end_row();
+        // Shift keeps segments straight, Ctrl steps on a base line (#5774).
+        ui.label("");
+        ui.checkbox(&mut c.shift_straight, tr("options.shift_straight"))
+            .rich_tip(crate::ui::tips::pair("options.shift_straight", "options.shift_straight_tip"));
         ui.end_row();
     });
     ui.add_space(4.0);

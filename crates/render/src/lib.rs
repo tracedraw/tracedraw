@@ -364,6 +364,20 @@ fn bounds_walk(s: &Shape, parent: Affine, map: &mut PageBounds, symbols: &[trace
 /// its page number and contents fields filled in.
 type PaintLayer<'d> = std::borrow::Cow<'d, tracedraw_core::Layer>;
 
+static WIRE_LAYER_COLORS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Options > Display > "Wireframe in layer colours" (#5799): Wireframe
+/// draws each layer's objects in the colour given to the layer (Objects
+/// panel, layer's menu), where it draws them all black. Off at first.
+pub fn set_wire_layer_colors(on: bool) {
+    WIRE_LAYER_COLORS.store(on, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// Whether Wireframe draws layers in their own colours (#5799).
+pub fn wire_layer_colors() -> bool {
+    WIRE_LAYER_COLORS.load(std::sync::atomic::Ordering::Relaxed)
+}
+
 /// Runs bitmap effects over straight (not premultiplied) RGBA pixels of
 /// `width` x `height`, in place. The renderer has no bitmap effects of its
 /// own: the application that has them registers this for the Bitmap
@@ -458,7 +472,7 @@ impl Default for RenderOptions {
 }
 
 /// Per-renderer behaviour flags, copied into every nested renderer.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 struct Flags {
     wireframe: bool,
     simulate_overprints: bool,
@@ -477,6 +491,9 @@ struct Flags {
     atop: bool,
     /// Enlarged pictures smoothed ([`RenderOptions::smooth_bitmaps`]).
     smooth_bitmaps: bool,
+    /// Wireframe: the colour of the layer being drawn, when layers show
+    /// in their own colours (#5799); black otherwise.
+    wire_color: Option<tracedraw_core::Color>,
 }
 
 impl Flags {
@@ -491,6 +508,7 @@ impl Flags {
             text_outline: false,
             atop: false,
             smooth_bitmaps: opts.smooth_bitmaps,
+            wire_color: None,
         }
     }
 }
@@ -507,6 +525,7 @@ impl Default for Flags {
             text_outline: false,
             atop: false,
             smooth_bitmaps: true,
+            wire_color: None,
         }
     }
 }
@@ -1978,6 +1997,11 @@ fn render_page_whole_layers(
         if !layer.visible || rest_hidden {
             continue;
         }
+        r.flags.wire_color = if r.flags.wireframe && wire_layer_colors() {
+            doc.layer_color(layer.id)
+        } else {
+            None
+        };
         // Below the covering picture (it is drawn), or beneath the
         // first moved object (its pixels are restored): nothing to draw.
         let from = match cut.map(|(l, s)| (l, s + 1)).or(resume) {
@@ -3143,7 +3167,7 @@ impl Renderer<'_> {
                 // apart and placed by what it shows (#4642); the grey box
                 // with a cross only when it cannot be read.
                 if self.draw_wireframe_bitmap(shape, transform, &sk) {
-                    self.hairline(&sk, tracedraw_core::Color::BLACK);
+                    self.hairline(&sk, self.wire_ink());
                     return;
                 }
                 let mut paint = Paint::default();
@@ -3159,10 +3183,10 @@ impl Renderer<'_> {
                 cross.move_to((rect.x0, rect.y1));
                 cross.line_to((rect.x1, rect.y0));
                 if let Some(cross) = to_sk_path(&(self.screen * (transform * cross))) {
-                    self.hairline(&cross, tracedraw_core::Color::BLACK);
+                    self.hairline(&cross, self.wire_ink());
                 }
             }
-            self.hairline(&sk, tracedraw_core::Color::BLACK);
+            self.hairline(&sk, self.wire_ink());
             return;
         }
         let opacity = shape.opacity.clamp(0.0, 1.0) as f32;
@@ -4823,6 +4847,12 @@ impl Renderer<'_> {
     }
 
     /// A one pixel line along `sk` (the Wireframe view).
+    /// The colour of Wireframe's hairlines: the layer's own when layers
+    /// show in their colours (#5799), else black.
+    fn wire_ink(&self) -> tracedraw_core::Color {
+        self.flags.wire_color.unwrap_or(tracedraw_core::Color::BLACK)
+    }
+
     fn hairline(&mut self, sk: &tiny_skia::Path, color: tracedraw_core::Color) {
         let mut paint = Paint::default();
         let [r, g, b] = color.to_rgb8();

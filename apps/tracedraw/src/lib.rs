@@ -173,6 +173,8 @@ mod input_method_tests;
 #[cfg(test)]
 mod small_requests_tests;
 #[cfg(test)]
+mod requests_1211_tests;
+#[cfg(test)]
 mod stress_tests;
 #[cfg(not(target_arch = "wasm32"))]
 mod instance;

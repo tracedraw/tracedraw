@@ -32,6 +32,12 @@ pub enum Command {
     SetDocumentData {
         data: Vec<(String, String)>,
     },
+    /// A layer's own colour, which Wireframe can draw its objects in
+    /// (#5799); `None` takes it away.
+    SetLayerColor {
+        layer: LayerId,
+        color: Option<crate::Color>,
+    },
 
     // Pages
     AddPage {
@@ -732,6 +738,7 @@ impl Command {
             self,
             Command::SetTitle { .. }
                 | Command::SetDocumentData { .. }
+                | Command::SetLayerColor { .. }
                 | Command::MovePage { .. }
                 | Command::RenamePage { .. }
                 | Command::RenameLayer { .. }
@@ -786,6 +793,7 @@ impl Command {
             Command::SelectSame { .. } => "Select Same",
             Command::SetTitle { .. } => "Rename Document",
             Command::SetDocumentData { .. } => "Document Data",
+            Command::SetLayerColor { .. } => "Layer Color",
             Command::AddPage { .. } | Command::InsertPage { .. } => "Insert Page",
             Command::DeletePage { .. } => "Delete Page",
             Command::ResizePage { .. } => "Resize Page",
@@ -915,6 +923,13 @@ impl Command {
             }
             Command::SetTitle { title } => doc.title = title.clone(),
             Command::SetDocumentData { data } => doc.data = data.clone(),
+            Command::SetLayerColor { layer, color } => {
+                doc.layer(*layer)?;
+                doc.layer_colors.retain(|(id, _)| id != layer);
+                if let Some(c) = color {
+                    doc.layer_colors.push((*layer, *c));
+                }
+            }
 
             Command::AddPage { name, size, layer } => {
                 let n = doc.pages.len() + 1;

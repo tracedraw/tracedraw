@@ -6,6 +6,15 @@ full, row-by-row status.
 
 ## Unreleased
 
+- Pen, Freehand, Bezier and 3-point curve: with Options > Tools > Curve tools > "Shift keeps segments straight" (off at first), Shift holds the next segment level, upright or at 45 degrees from the last node, and the constrain key steps the angle only once a base line exists (#5774).
+- Spelling: with Options > Text > Spelling > "Underline in every text, with any tool" (off at first), misspelled words get the red underline in every text on the page, also with the Pick tool, not only while the text is typed; on screen only, never printed or exported (#5822).
+- Freehand: "Second click ends the line" is also a button on the Freehand tool's property bar, where only Options had it (#5787).
+- Clip frames: with one clip frame selected, the property bar has a button to show or hide the dashed outline of its contents, the setting of Options > Display (#5775).
+- Right-button drop menu: Copy All Transformations Here gives the object under the pointer the rotation, scale, slant and mirroring of the dragged one, about its own centre; the object's right-click menu also has Copy Contents From, which copies a clip frame's contents into every selected object at once (#5752).
+- Wireframe: with Options > Display > "Wireframe in layer colours" (off at first), wireframe and simple wireframe draw each layer's objects in that layer's colour; a layer's Properties set the colour, saved with the drawing (#5799).
+- Objects docker: the object's right-click menu has Collapse Layer, and the Window menu has Collapse Layer in Objects, which can take a shortcut in Options > Commands, to fold the layers of the selection; Objects: Layers Only (also in the layer menu of the docker) lists the layers without their objects (#5800).
+- Guidelines panel: with Options > Display > "Guidelines panel listed by type" (off at first), the guide types are buttons side by side and the list shows every guide under a heading for its type (#5838).
+- Saving and opening: with Options > General > "Show a progress bar for every save and open" (off at first), the progress bar shows at once for every file, small ones too, not only when a file takes a while (#5781).
 - Guidelines with facing pages: a guideline dragged out of a ruler belongs to the page of the spread it is released over, as that page's own, so the facing page no longer shows it too; it went to the guidelines every page shows (and one released over the facing page went to the current page) (#5848).
 - Macros: `Palette.RemoveColor` and `Palette.AddColor` change the document palette, and `Document.AddColorsToDocPalette` adds the colours the drawing uses (with `AddBitmapColors`, also the main colours of its pictures), so a macro can rebuild the document palette from the page; they stopped with a compatibility error (#5835).
 - Zoom: with "Center mouse when zooming with the mouse wheel" on, a fast turn of the wheel keeps the spot first pointed at in the middle; a notch that came before the system had moved the pointer to the middle panned the drawing a second time, so the zoom often landed beside the object pointed at (#5839).

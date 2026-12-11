@@ -35,6 +35,19 @@ impl App {
         self.wireframe = mode == ViewMode::Wireframe;
     }
 
+    /// Collapse Layer (#5800): the layers holding the selected objects
+    /// fold in the Objects panel, so its layer rows are at hand without
+    /// scrolling to them.
+    pub fn collapse_selection_layers(&mut self) {
+        let layers: Vec<tracedraw_core::LayerId> = self
+            .selection
+            .iter()
+            .filter_map(|id| self.doc().top_level_of(*id))
+            .filter_map(|top| self.doc().locate(top).ok().map(|(l, _)| l))
+            .collect();
+        self.objects_collapsed.extend(layers);
+    }
+
     /// Text > Sort Lines (#4078): the lines (paragraphs) of every selected
     /// text, or of the text being edited, put in order; each line keeps
     /// its own formatting. Blank lines go to the end. All the texts in one

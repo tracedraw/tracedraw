@@ -1942,6 +1942,15 @@ pub struct App {
     /// it was made for.
     pub straight_text_doc:
         std::cell::RefCell<Option<(u64, ShapeId, std::rc::Rc<tracedraw_core::Document>)>>,
+    /// Set by `constrain_held`: Shift alone holds the curve's next
+    /// segment straight, so the step is 45 degrees (#5774).
+    pub constrain_straight: std::cell::Cell<bool>,
+    /// The misspelled-word underlines of every text on the page (#5822),
+    /// kept for the drawing, revision, page and text being typed.
+    #[allow(clippy::type_complexity)]
+    pub page_spelling_marks: std::cell::RefCell<
+        Option<((u64, u64, tracedraw_core::PageId, Option<ShapeId>), std::rc::Rc<Vec<(Point, Point, f64)>>)>,
+    >,
     /// Bitmaps > Edit Inside: the picture whose pixels are being edited
     /// in place (see pixel_edit_app.rs).
     pub pixel_edit: Option<Box<crate::pixel_edit_app::PixelEdit>>,
@@ -4099,6 +4108,8 @@ impl App {
             symmetry_doc: Default::default(),
             symbol_live_doc: Default::default(),
             straight_text_doc: Default::default(),
+            constrain_straight: Default::default(),
+            page_spelling_marks: Default::default(),
             pixel_edit: None,
             pixel_opts: Default::default(),
             pixel_kept: Default::default(),
@@ -10934,7 +10945,7 @@ impl App {
             && opened_read.is_none()
             && !(ext == "cdr" && self.open_damaged_anyway)
         {
-            let from = if ext == "tdraw" {
+            let from = if ext == "tdraw" && !self.settings.progress_every_file {
                 crate::opening::BACKGROUND_FROM
             } else {
                 0
@@ -11745,7 +11756,10 @@ impl App {
             } else {
                 std::borrow::Cow::Borrowed(&*carried)
             };
-            if progress && self.save_on_worker && crate::saving::is_large(&path, &doc) {
+            if progress
+                && self.save_on_worker
+                && (self.settings.progress_every_file || crate::saving::is_large(&path, &doc))
+            {
                 let state = (self.engine.instance(), self.engine.revision());
                 let copy = doc.into_owned();
                 match crate::saving::Saving::start(path.clone(), copy, version, state) {

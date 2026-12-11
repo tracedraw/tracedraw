@@ -67,6 +67,8 @@ struct Actions {
     collapse_all: Option<bool>,
     /// Layers Start Collapsed turned on or off (#4640).
     start_collapsed: Option<bool>,
+    /// Objects: Layers Only turned on or off (#5800).
+    layers_only: Option<bool>,
     pick: Option<LayerId>,
     select: Option<ShapeId>,
     /// An object's eye or padlock was clicked (#832).
@@ -1197,7 +1199,7 @@ fn layer_rows(
     active: Option<LayerId>,
     act: &mut Actions,
 ) {
-    let open = !app.objects_collapsed.contains(&layer.id);
+    let open = !app.objects_collapsed.contains(&layer.id) && !app.settings.objects_layers_only;
     let is_active = active == Some(layer.id);
     let is_selected = app.selected_layers.contains(&layer.id);
     act.layer_order.push(layer.id);
@@ -1400,6 +1402,7 @@ fn layer_rows(
             "docker.collapse_layers",
             "docker.expand_layers",
             "docker.layers_start_collapsed",
+            "docker.layers_only",
             "docker.delete_layer",
         ])
         .iter()
@@ -1692,6 +1695,14 @@ fn layer_rows(
                     let mut on = app.settings.objects_layers_start_collapsed;
                     if show_item(ui, key) && ui.itoggle(&mut on, key).clicked() {
                         act.start_collapsed = Some(on);
+                        ui.close();
+                    }
+                }
+                // Only the layers listed, back and forth (#5800).
+                "docker.layers_only" => {
+                    let mut on = app.settings.objects_layers_only;
+                    if show_item(ui, key) && ui.itoggle(&mut on, key).clicked() {
+                        act.layers_only = Some(on);
                         ui.close();
                     }
                 }
@@ -3995,6 +4006,8 @@ pub struct LayerProps {
     pub use_page_range: bool,
     pub page_range: String,
     pub in_front: bool,
+    /// The layer's own colour, for Wireframe (#5799).
+    pub color: Option<tracedraw_core::Color>,
 }
 
 impl LayerProps {
@@ -4019,6 +4032,7 @@ impl LayerProps {
                 .map(ToString::to_string)
                 .unwrap_or_else(|| (app.page_index() + 1).to_string()),
             in_front: l.in_front,
+            color: doc.layer_color(layer),
         })
     }
 
@@ -4079,6 +4093,12 @@ impl LayerProps {
                 });
             }
         }
+        if self.color != now.color {
+            cmds.push(Command::SetLayerColor {
+                layer,
+                color: self.color,
+            });
+        }
         if now.master && self.in_front != now.in_front {
             cmds.push(Command::SetLayerInFront {
                 layer,
@@ -4110,6 +4130,20 @@ pub fn layer_properties_fields(ui: &mut Ui, st: &mut LayerProps, page_count: usi
         .rich_tip(tr("docker.print_layer"));
     ui.checkbox(&mut st.locked, tr("docker.lock_layer"))
         .rich_tip(tr("docker.lock_layer"));
+    // The layer's colour, which Wireframe can draw it in (#5799).
+    ui.horizontal(|ui| {
+        let mut on = st.color.is_some();
+        if ui
+            .checkbox(&mut on, tr("docker.layer_color"))
+            .rich_tip(crate::ui::tips::pair("docker.layer_color", "docker.layer_color_tip"))
+            .changed()
+        {
+            st.color = on.then(|| st.color.unwrap_or(tracedraw_core::Color::rgb8(0, 0, 255)));
+        }
+        if let Some(c) = st.color.as_mut() {
+            crate::ui::color_picker::color_button(ui, c);
+        }
+    });
     if st.master {
         ui.separator();
         ui.horizontal_wrapped(|ui| {
@@ -5099,6 +5133,9 @@ fn apply(app: &mut App, ui: &Ui, mut act: Actions) {
     }
     if let Some(takes) = act.desktop_takes {
         app.settings.desktop_takes_objects_beside_page = takes;
+    }
+    if let Some(on) = act.layers_only {
+        app.settings.objects_layers_only = on;
     }
     if let Some(on) = act.start_collapsed {
         app.settings.objects_layers_start_collapsed = on;

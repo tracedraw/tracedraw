@@ -9,7 +9,7 @@ use tracedraw_core::document::text_outline::{merge_stretch, TextRequest};
 use tracedraw_core::geometry::{Affine, Point, Rect};
 use tracedraw_core::{
     merge_equal_spans, spans_apply, spans_char_count, spans_delete, spans_insert, spans_text,
-    split_spans_at, Color, Command, Fill, ShapeId, ShapeKind, Stroke, TextSpan,
+    split_spans_at, Color, Command, Fill, Shape, ShapeId, ShapeKind, Stroke, TextSpan,
 };
 use tracedraw_text::TextLayout;
 
@@ -1728,13 +1728,60 @@ impl App {
         let Some(te) = self.text_edit.as_ref() else {
             return Vec::new();
         };
-        let text = self.edit_text();
+        self.misspelled_marks_of(te.shape, &self.edit_text())
+    }
+
+    /// Options > Text > Spelling > Underline in every text (#5822): the
+    /// underlines of the misspelled words of every text on the page in
+    /// view, whatever tool is in use, the text being typed left out (it
+    /// has its own). Worked out once per drawing revision and page; only
+    /// drawn on screen, never printed or exported.
+    pub fn page_misspelled_marks(&self) -> std::rc::Rc<Vec<(Point, Point, f64)>> {
+        let prefs = &self.settings.spelling;
+        if !prefs.underline_misspelled || !prefs.underline_every_text {
+            return Default::default();
+        }
+        let editing = self.text_edit.as_ref().map(|t| t.shape);
+        let key = (self.engine.instance(), self.engine.revision(), self.page, editing);
+        if let Some((k, marks)) = self.page_spelling_marks.borrow().as_ref() {
+            if *k == key {
+                return marks.clone();
+            }
+        }
+        fn texts(s: &Shape, out: &mut Vec<(ShapeId, String)>) {
+            if !s.visible {
+                return;
+            }
+            match &s.kind {
+                ShapeKind::Text { spans, .. } => out.push((s.id, spans_text(spans))),
+                ShapeKind::Group { children } => children.iter().for_each(|c| texts(c, out)),
+                ShapeKind::ClipFrame { contents, .. } => contents.iter().for_each(|c| texts(c, out)),
+                _ => {}
+            }
+        }
+        let mut found = Vec::new();
+        for l in self.page_layers().into_iter().filter(|l| l.visible) {
+            l.shapes.iter().for_each(|s| texts(s, &mut found));
+        }
+        let mut marks = Vec::new();
+        for (id, text) in found.into_iter().filter(|(id, _)| Some(*id) != editing).take(2000) {
+            marks.extend(self.misspelled_marks_of(id, &text));
+        }
+        let marks = std::rc::Rc::new(marks);
+        *self.page_spelling_marks.borrow_mut() = Some((key, marks.clone()));
+        marks
+    }
+
+    /// The underlines of the misspelled words of the text object `id`
+    /// whose characters are `text` (#4539, #5822).
+    fn misspelled_marks_of(&self, id: ShapeId, text: &str) -> Vec<(Point, Point, f64)> {
+        let prefs = &self.settings.spelling;
         let ranges =
-            crate::spell::misspelled_ranges(&text, prefs.ignore_digits, prefs.ignore_capitals);
+            crate::spell::misspelled_ranges(text, prefs.ignore_digits, prefs.ignore_capitals);
         if ranges.is_empty() {
             return Vec::new();
         }
-        let Some((layout, to_page)) = self.text_layout_of(te.shape) else {
+        let Some((layout, to_page)) = self.text_layout_of(id) else {
             return Vec::new();
         };
         let mut out = Vec::new();

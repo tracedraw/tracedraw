@@ -1187,6 +1187,13 @@ fn object_menu_for(app: &mut App, ui: &mut Ui, close: &mut bool, source: Option<
                 app.extract_selected_from_clip();
             }
         }
+        // The contents of a clip frame copied into every selected
+        // object at once (#5752, D#4221).
+        "menu.object.clip_frame_copy_from" => {
+            if ci(ui, close, "menu.object.clip_frame_copy_from", "", true) {
+                app.start_copy_clip_contents();
+            }
+        }
         "menu.object.clip_frame_finish" => {
             finish_clip_edit_row(app, ui, close);
         }
@@ -1223,6 +1230,13 @@ fn object_menu_for(app: &mut App, ui: &mut Ui, close: &mut bool, source: Option<
             sep(ui);
             if ci(ui, close, "menu.object.symmetry_create", "Alt+S", true) {
                 app.create_symmetry();
+            }
+        }
+        // The selection's layers folded in the Objects panel, from the
+        // drawing window (#5800).
+        "context.collapse_layer" => {
+            if ci(ui, close, "context.collapse_layer", "", true) {
+                app.collapse_selection_layers();
             }
         }
         "context.create_symbol" => {

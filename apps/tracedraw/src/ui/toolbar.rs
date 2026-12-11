@@ -1811,6 +1811,21 @@ pub fn property_bar(app: &mut App, ui: &mut Ui) {
                 if !many {
                     crate::ui::propbar::arrange_part(app, ui);
                 }
+                // One clip frame: show or hide the dashed outline of its
+                // contents, also in Options > Display (#5775).
+                if shapes.len() == 1
+                    && shapes.first().is_some_and(|s| matches!(s.kind, ShapeKind::ClipFrame { .. }))
+                {
+                    crate::ui::propbar::sep(ui);
+                    ui.itoggle(
+                        &mut app.settings.clip_contents_outline,
+                        "toolbar.clip_contents_outline",
+                    )
+                    .rich_tip(crate::ui::tips::pair(
+                        "toolbar.clip_contents_outline",
+                        "toolbar.clip_contents_outline_desc",
+                    ));
+                }
             }
             Tool::Zoom | Tool::Pan => crate::ui::propbar::zoom_bar(app, ui),
             Tool::Rectangle | Tool::ThreePointRectangle => {
@@ -2460,6 +2475,16 @@ fn curve_tool_properties(app: &mut App, ui: &mut Ui) {
         .rich_tip(crate::ui::tips::pair(
             "toolbar.freehand_edit_selected",
             "toolbar.freehand_edit_selected_desc",
+        ));
+        // A line of clicks ends at the second click (#3848, #5787), also
+        // in Options > Tools > Curve tools.
+        ui.itoggle(
+            &mut app.settings.curves.freehand_click_ends,
+            "toolbar.freehand_click_ends",
+        )
+        .rich_tip(crate::ui::tips::pair(
+            "toolbar.freehand_click_ends",
+            "options.freehand_click_ends_tip",
         ));
     }
     if app.tool == Tool::Pen {
