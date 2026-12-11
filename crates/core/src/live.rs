@@ -4971,7 +4971,7 @@ pub fn symmetry_back_to_turned(
 /// The most mirror lines a symmetry takes (#4272).
 pub const SYMMETRY_MAX_LINES: u8 = 32;
 
-fn symmetry_mirrors(center: Point, angle: f64, lines: u8, rotate: bool) -> Vec<Affine> {
+pub fn symmetry_mirrors(center: Point, angle: f64, lines: u8, rotate: bool) -> Vec<Affine> {
     let n = lines.clamp(1, SYMMETRY_MAX_LINES) as usize;
     let mut out = Vec::with_capacity(2 * n);
     let to_center = Affine::translate(center.to_vec2());

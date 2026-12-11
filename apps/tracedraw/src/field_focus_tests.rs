@@ -395,6 +395,24 @@ fn zoom_1to1_takes_a_key_and_shows_the_real_size() {
     );
 }
 
+/// With Options > Tools > Zoom/Pan "Zoom In and Out by a fixed step" on,
+/// Ctrl++ and Ctrl+- change the zoom by that percent each time instead
+/// of going to the next level of the list (#5886); off, the list.
+#[test]
+fn ctrl_plus_zooms_by_the_fixed_step_when_asked() {
+    let (ctx, mut app, _) = setup();
+    app.set_zoom_percent(100.0);
+    tap(&ctx, &mut app, egui::Key::Plus, Modifiers::COMMAND);
+    assert!((app.zoom_percent() - 150.0).abs() < 0.01, "{}", app.zoom_percent());
+    app.settings.key_zoom_fixed = true;
+    app.settings.key_zoom_step = 10.0;
+    app.set_zoom_percent(100.0);
+    tap(&ctx, &mut app, egui::Key::Plus, Modifiers::COMMAND);
+    assert!((app.zoom_percent() - 110.0).abs() < 0.01, "{}", app.zoom_percent());
+    tap(&ctx, &mut app, egui::Key::Minus, Modifiers::COMMAND);
+    assert!((app.zoom_percent() - 100.0).abs() < 0.01, "{}", app.zoom_percent());
+}
+
 /// Edit > Find and Replace: a word copied elsewhere and pasted with
 /// Ctrl+V goes into the Find field (and the Replace field), not on the
 /// drawing (#3331).

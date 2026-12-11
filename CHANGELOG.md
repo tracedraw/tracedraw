@@ -6,6 +6,12 @@ full, row-by-row status.
 
 ## Unreleased
 
+- Interface: Korean is a new interface language (Options > Global > Language, also offered by the Windows installer and picked on a Korean system), a machine translation of every text for a first version; Korean text uses a Korean system font (#5895).
+- Color palette: Options > Customization > Color Palette has "Alt+click sets the outline colour", off at first; on, a click on a swatch with Alt held colours the outline of the selection as a right click does and leaves the fill (#5906).
+- Zoom: Options > Tools > Zoom/Pan has "Zoom In and Zoom Out (Ctrl++ and Ctrl+-) by a fixed step", off at first, with its percent (25 by default); on, each Zoom In multiplies the zoom by that much more and each Zoom Out divides by it, instead of going to the next level of the list (#5886).
+- Snapping: Options > Snapping has "Snap to the copies of a symmetry", off at first; on, the mirrored or turned copies a symmetry draws are snapped to as objects (their nodes, midpoints, edges and centres), so an object meets another's mirror image or its own exactly (#5901).
+- Exports: Options > Display has "Fine picture resampling in exports", off at first; on, picture exports draw a picture shown smaller than its pixels from a copy made at that size with a Lanczos filter and smooth an enlarged one bicubically, for sharper detail and less moiré (#5924).
+- Exports: Options > Display has "Supersample exported pictures" (Off, 2x, 4x), off at first; on, PNG, JPEG and the other picture exports draw the page that many times larger each way and reduce it back, so shapes that meet edge to edge leave no pale seam (#5925).
 - Break Apart Keeping Holes: a curve nested three levels or more (a ring around a disc, letters cut out of a rectangle) keeps every hole it shows again, the parts inside a hole coming out as pieces of their own, instead of the outer part coming out filled (#5933).
 - Speed: the dots grid keeps the shape it drew and draws it again while the view, the dots and their colour stay the same, instead of building every dot again on each repaint, such as when only the pointer moves (#5914).
 - SVG and PDF import: an object with a blend mode such as Screen keeps its colour where it lies over the empty page, as in the file, instead of turning white: the page's objects up to the last blended one come in as one group drawn as one, so the blends mix with those objects only, as SVG and PDF draw them on a clear page, while TraceDraw's own merge modes keep mixing with the white paper (#5887).

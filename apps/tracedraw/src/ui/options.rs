@@ -1612,6 +1612,36 @@ fn display_page(app: &mut App, ui: &mut Ui) {
                 "options.smooth_bitmaps",
                 "options.smooth_bitmaps_tip",
             ));
+        // Exports: pictures resampled finely (#5924), and drawn larger
+        // and reduced back (#5925).
+        ui.checkbox(&mut app.settings.fine_resampling, tr("options.fine_resampling"))
+            .rich_tip(crate::ui::tips::pair(
+                "options.fine_resampling",
+                "options.fine_resampling_tip",
+            ));
+        ui.horizontal(|ui| {
+            let label = ui.label(tr("options.export_supersample"));
+            let shown = |k: u8| {
+                if k <= 1 {
+                    tr("options.export_supersample_off")
+                } else {
+                    format!("{k}x")
+                }
+            };
+            egui::ComboBox::from_id_salt("export_supersample")
+                .selected_text(shown(app.settings.export_supersample))
+                .show_ui(ui, |ui| {
+                    for k in [1u8, 2, 4] {
+                        ui.selectable_value(&mut app.settings.export_supersample, k, shown(k));
+                    }
+                })
+                .response
+                .labelled_by(label.id)
+                .rich_tip(crate::ui::tips::pair(
+                    "options.export_supersample",
+                    "options.export_supersample_tip",
+                ));
+        });
         ui.checkbox(
             &mut app.settings.clip_contents_outline,
             tr("options.clip_contents_outline"),
@@ -2517,6 +2547,15 @@ fn snapping_page(app: &mut App, ui: &mut Ui) {
             "options.snap_to_objects",
             "options.snap_to_objects_tip",
         ));
+    // The copies a symmetry draws are objects to snap to too (#5901).
+    ui.checkbox(
+        &mut app.settings.snap.symmetry_copies,
+        tr("options.snap_symmetry_copies"),
+    )
+    .rich_tip(crate::ui::tips::pair(
+        "options.snap_symmetry_copies",
+        "options.snap_symmetry_copies_tip",
+    ));
     ui.checkbox(
         &mut app.settings.grid_along_constrained,
         tr("options.grid_along_constrained"),
@@ -4305,6 +4344,12 @@ fn color_palette_page(app: &mut App, ui: &mut Ui) {
             );
         });
     }
+    // Alt held with a left click sets the outline too (#5906).
+    ui.checkbox(&mut p.alt_click_outline, tr("options.palette_alt_outline"))
+        .rich_tip(crate::ui::tips::pair(
+            "options.palette_alt_outline",
+            "options.palette_alt_outline_tip",
+        ));
 }
 
 /// The default palette's place, rows and swatch size on the Color
@@ -6050,6 +6095,21 @@ fn zoom_pan_page(app: &mut App, ui: &mut Ui) {
             "options.wheel_zoom_step",
             "options.wheel_zoom_step_tip",
         ));
+    });
+    // Zoom In and Zoom Out by a fixed percent (#5886).
+    ui.horizontal(|ui| {
+        ui.checkbox(&mut app.settings.key_zoom_fixed, tr("options.key_zoom_fixed"))
+            .rich_tip(crate::ui::tips::pair(
+                "options.key_zoom_fixed",
+                "options.key_zoom_fixed_tip",
+            ));
+        ui.add_enabled(
+            app.settings.key_zoom_fixed,
+            crate::ui::field::NumField::new(&mut app.settings.key_zoom_step)
+                .range(1.0..=100.0)
+                .speed(0.5)
+                .suffix(" %"),
+        );
     });
     ui.separator();
     ui.label(tr("options.wheel_action"));

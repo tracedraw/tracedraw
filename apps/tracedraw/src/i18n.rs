@@ -11,7 +11,7 @@ use std::collections::{HashMap, HashSet};
 use std::sync::{OnceLock, RwLock};
 
 /// Languages shipped with the app, in display order.
-pub const LANGUAGES: [(&str, &str); 22] = [
+pub const LANGUAGES: [(&str, &str); 23] = [
     ("en", "English"),
     ("zh-CN", "中文（简体）"),
     ("hi", "हिन्दी"),
@@ -34,12 +34,13 @@ pub const LANGUAGES: [(&str, &str); 22] = [
     ("vi", "Tiếng Việt"),
     ("eo", "Esperanto"),
     ("uk", "Українська"),
+    ("ko", "한국어"),
 ];
 
 /// The language files built into the program: all of them on the
 /// desktop.
 #[cfg(not(target_arch = "wasm32"))]
-const FILES: [(&str, &str); 22] = [
+const FILES: [(&str, &str); 23] = [
     ("en", include_str!("../lang/en.toml")),
     ("zh-CN", include_str!("../lang/zh-CN.toml")),
     ("hi", include_str!("../lang/hi.toml")),
@@ -62,6 +63,7 @@ const FILES: [(&str, &str); 22] = [
     ("vi", include_str!("../lang/vi.toml")),
     ("eo", include_str!("../lang/eo.toml")),
     ("uk", include_str!("../lang/uk.toml")),
+    ("ko", include_str!("../lang/ko.toml")),
 ];
 
 /// The browser build embeds English only; the other languages are
@@ -556,6 +558,7 @@ pub fn language_for_langid(id: u16) -> Option<&'static str> {
         0x54 => "lo",
         0x2a => "vi",
         0x22 => "uk",
+        0x12 => "ko",
         _ => return None,
     })
 }
@@ -732,6 +735,10 @@ mod tests {
     #[test]
     fn locales_choose_the_interface_language() {
         assert_eq!(language_for_locale("zh_TW.UTF-8"), "zh-TW");
+        // Korean (#5895): the POSIX and BCP 47 forms.
+        assert_eq!(language_for_locale("ko_KR.UTF-8"), "ko");
+        assert_eq!(match_locale("ko-KR"), Some("ko"));
+        assert_eq!(match_locale("ko"), Some("ko"));
         assert_eq!(language_for_locale("zh_HK.UTF-8"), "zh-TW");
         assert_eq!(language_for_locale("zh_CN.UTF-8"), "zh-CN");
         assert_eq!(language_for_locale("zh_SG"), "zh-CN");
@@ -802,6 +809,7 @@ mod tests {
         assert_eq!(language_for_langid(0x041d), None); // Swedish
         assert_eq!(language_for_langid(0x0454), Some("lo"));
         assert_eq!(language_for_langid(0x042a), Some("vi"));
+        assert_eq!(language_for_langid(0x0412), Some("ko"));
         // Every shipped language has an id, but Esperanto, which Windows
         // has none for (it is picked in Options instead).
         for (code, _) in LANGUAGES.iter().filter(|(c, _)| *c != "eo") {

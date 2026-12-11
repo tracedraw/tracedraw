@@ -7052,6 +7052,12 @@ impl App {
     }
 
     pub fn zoom_step(&mut self, zoom_in: bool) {
+        // Options > Tools > Zoom/Pan: by a fixed percent each time (#5886).
+        if let Some(f) = self.settings.key_zoom_factor() {
+            let cur = self.zoom_percent();
+            self.set_zoom_percent(if zoom_in { cur * f } else { cur / f });
+            return;
+        }
         let levels = [
             10.0, 25.0, 50.0, 75.0, 100.0, 150.0, 200.0, 300.0, 400.0, 800.0, 1600.0,
         ];

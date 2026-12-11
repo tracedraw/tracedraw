@@ -14,7 +14,10 @@ mod text_strips;
 pub use text_strips::{set_tiny_text_strips, tiny_text_strips, with_tiny_text_strips_here};
 mod quick_curves;
 pub use quick_curves::{quick_curves, set_quick_curves, with_quick_curves_here};
-pub use image_cache::{set_sharpen_reduced, set_smooth_bitmaps, sharpen_reduced, smooth_bitmaps};
+pub use image_cache::{
+    fine_resampling, set_fine_resampling, set_sharpen_reduced, set_smooth_bitmaps, sharpen_reduced,
+    smooth_bitmaps,
+};
 
 /// Cached system/process memory headroom after outstanding large render
 /// plans, in bytes. Not a graphics memory reading. `None` on platforms
@@ -1308,6 +1311,19 @@ fn rows_with_lenses(y0: u32, y1: u32, h: u32, margin: u32, boxes: &[(u32, u32)])
 /// pixels to the screen: each level halves its sides, and the one
 /// chosen is drawn at between half and the whole of its pixels' size
 /// (level 0 when the picture is drawn at half its size or more).
+/// The size in screen pixels of a `w` x `h` picture drawn with its
+/// pixels-to-screen map `m`, when it is drawn smaller than its pixels on
+/// both sides (for [`image_cache::decode_resampled`]); `None` otherwise.
+fn reduced_size(m: Affine, w: f64, h: f64) -> Option<(u32, u32)> {
+    let c = m.as_coeffs();
+    let (sx, sy) = (c[0].hypot(c[1]), c[2].hypot(c[3]));
+    if !(sx.is_finite() && sy.is_finite()) || sx >= 1.0 || sy >= 1.0 || sx <= 0.0 || sy <= 0.0 {
+        return None;
+    }
+    let side = |n: f64| (n.round().max(1.0)).min(u32::MAX as f64) as u32;
+    Some((side(w * sx), side(h * sy)))
+}
+
 fn bitmap_level(m: Affine) -> u32 {
     let c = m.as_coeffs();
     let scale = c[0].hypot(c[1]).max(c[2].hypot(c[3]));
@@ -3238,8 +3254,18 @@ impl Renderer<'_> {
                 // Drawn much smaller than its pixels: from a reduced level
                 // of the picture near the size drawn (#853).
                 let level = bitmap_level(full);
-                if let Some(img) = image_cache::decode_level_shown(png, level, self.flags.draft) {
-                    let m = if level == 0 {
+                // Fine picture resampling on (#5924), in a final render: a
+                // reduced picture from a copy made at the size drawn.
+                let fine = !self.flags.draft && image_cache::fine_resampling();
+                let resampled = fine
+                    .then(|| reduced_size(full, w0, h0))
+                    .flatten()
+                    .and_then(|(w, h)| image_cache::decode_resampled(png, level, w, h));
+                let shown = resampled
+                    .clone()
+                    .or_else(|| image_cache::decode_level_shown(png, level, self.flags.draft));
+                if let Some(img) = shown {
+                    let m = if level == 0 && resampled.is_none() {
                         full.as_coeffs()
                     } else {
                         let (lw, lh) = (img.width().max(1) as f64, img.height().max(1) as f64);
@@ -3283,6 +3309,9 @@ impl Renderer<'_> {
                         && (png_is_black_white(png) || !self.flags.smooth_bitmaps)
                     {
                         tiny_skia::FilterQuality::Nearest
+                    } else if fine && enlarged && resampled.is_none() {
+                        // Enlarged: bicubic, smoother than bilinear (#5924).
+                        tiny_skia::FilterQuality::Bicubic
                     } else {
                         tiny_skia::FilterQuality::Bilinear
                     };
@@ -9214,6 +9243,139 @@ pub fn render_page_export_image_aa(
     )
 }
 
+/// Options > Display > Supersample exported pictures (#5925): 1 (off) at
+/// first, or 2 or 4. Raster exports draw the page that many times larger
+/// each way and reduce it back ([`render_page_export_image_ss`]).
+static EXPORT_SUPERSAMPLE: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(1);
+
+/// Set how many times larger each way raster exports are drawn (1, 2 or
+/// 4; anything else counts as the nearest of them).
+pub fn set_export_supersample(k: u32) {
+    let k = match k {
+        0 | 1 => 1,
+        2 | 3 => 2,
+        _ => 4,
+    };
+    EXPORT_SUPERSAMPLE.store(k, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// How many times larger each way raster exports are drawn.
+pub fn export_supersample() -> u32 {
+    EXPORT_SUPERSAMPLE.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+/// [`render_page`] through `opts`, drawn `k` times larger each way and
+/// reduced back to `opts`' size (supersampling, #5925); the usual way
+/// for a `k` of 1 or a picture too large to enlarge.
+pub fn render_page_ss(
+    doc: &Document,
+    page: PageId,
+    opts: &RenderOptions,
+    k: u32,
+) -> Option<Pixmap> {
+    match supersampled_fit((opts.width, opts.height, opts.view), k) {
+        Some((w, h, view)) => reduce_by(
+            &render_page(
+                doc,
+                page,
+                &RenderOptions {
+                    width: w,
+                    height: h,
+                    view,
+                    ..opts.clone()
+                },
+            )?,
+            k,
+        ),
+        None => render_page(doc, page, opts),
+    }
+}
+
+/// `fit` (a picture's width, height and view) drawn `k` times larger
+/// each way, for supersampling (#5925): `None` when that is past
+/// [`MAX_PIXELS`] or `k` is 1 or less.
+pub fn supersampled_fit(
+    (w, h, view): (u32, u32, ViewTransform),
+    k: u32,
+) -> Option<(u32, u32, ViewTransform)> {
+    if k <= 1 {
+        return None;
+    }
+    let (kw, kh) = (w.checked_mul(k)?, h.checked_mul(k)?);
+    if u64::from(kw) * u64::from(kh) > MAX_PIXELS {
+        return None;
+    }
+    let kf = f64::from(k);
+    Some((
+        kw,
+        kh,
+        ViewTransform {
+            zoom: view.zoom * kf,
+            origin_x: view.origin_x * kf,
+            origin_y: view.origin_y * kf,
+            stretch_y: view.stretch_y,
+        },
+    ))
+}
+
+/// `big` made `k` times smaller each way, each pixel the mean of the
+/// `k` x `k` it covers (premultiplied, so edges blend as coverage does):
+/// the last step of supersampling (#5925). `None` for a `k` of nothing
+/// or a picture smaller than `k`.
+pub fn reduce_by(big: &Pixmap, k: u32) -> Option<Pixmap> {
+    if k == 0 {
+        return None;
+    }
+    let (w, h) = (big.width() / k, big.height() / k);
+    let mut out = Pixmap::new(w, h)?;
+    let (bw, k) = (big.width() as usize, k as usize);
+    let from = big.data();
+    let n = (k * k) as u32;
+    let to = out.data_mut();
+    for y in 0..h as usize {
+        for x in 0..w as usize {
+            let mut acc = [0u32; 4];
+            for dy in 0..k {
+                let row = (y * k + dy) * bw;
+                for dx in 0..k {
+                    let at = (row + x * k + dx) * 4;
+                    for c in 0..4 {
+                        acc[c] += u32::from(from[at + c]);
+                    }
+                }
+            }
+            let px = &mut to[(y * w as usize + x) * 4..(y * w as usize + x) * 4 + 4];
+            for c in 0..4 {
+                px[c] = ((acc[c] + n / 2) / n) as u8;
+            }
+        }
+    }
+    Some(out)
+}
+
+/// [`render_page_export_image_aa`] drawn `k` times larger each way and
+/// reduced back (supersampling, #5925): objects that meet edge to edge
+/// leave no pale seam, each edge pixel the true share of what covers it.
+/// The usual way for a `k` of 1 or a picture too large to enlarge.
+pub fn render_page_export_image_ss(
+    doc: &Document,
+    page: PageId,
+    dpi: f64,
+    anti_alias: bool,
+    k: u32,
+) -> Option<Pixmap> {
+    let p = doc.page(page).ok()?;
+    let fit = ViewTransform::whole_page(p.size.width, p.size.height, dpi / 25.4);
+    let opts = RenderOptions {
+        anti_alias,
+        ..RenderOptions::default()
+    };
+    match supersampled_fit(fit, k) {
+        Some(big) => reduce_by(&page_image_in(doc, page, big, &opts)?, k),
+        None => page_image_in(doc, page, fit, &opts),
+    }
+}
+
 /// `page` drawn `w` by `h` pixels through `view`, on white.
 fn page_image_in(
     doc: &Document,
@@ -9567,6 +9729,19 @@ mod tests {
     }
 
     use super::*;
+
+    /// The size a picture is resampled to when fine resampling is on
+    /// (#5924): only drawn smaller than its pixels on both sides.
+    #[test]
+    fn a_reduced_picture_is_resampled_to_its_size_drawn() {
+        let m = Affine::new([0.25, 0.0, 0.0, -0.5, 10.0, 10.0]);
+        assert_eq!(reduced_size(m, 400.0, 100.0), Some((100, 50)));
+        let turned = Affine::rotate(0.5) * Affine::scale(0.5);
+        assert_eq!(reduced_size(turned, 100.0, 100.0), Some((50, 50)));
+        assert_eq!(reduced_size(Affine::scale(2.0), 10.0, 10.0), None);
+        assert_eq!(reduced_size(Affine::scale_non_uniform(0.5, 1.5), 10.0, 10.0), None);
+        assert_eq!(reduced_size(Affine::scale(0.001), 10.0, 10.0), Some((1, 1)));
+    }
     use tracedraw_core::document::{Shape, ShapeKind};
     use tracedraw_core::{
         Fountain, FountainKind, Pattern, PatternTile, Stop, Texture, TextureKind,
@@ -9859,6 +10034,49 @@ mod tests {
                 assert!(outside.alpha() < 50, "outside: {outside:?}");
             }
         }
+    }
+
+    /// Supersampled exports (#5925): two black rectangles meeting in the
+    /// middle of a pixel leave a grey seam there when drawn once (each
+    /// covers half of it, and half over half lets white through); drawn
+    /// four times larger and reduced back, the pixel is black.
+    #[test]
+    fn supersampling_closes_the_seam_between_shapes_that_meet() {
+        let rect = |id: u64, x0: f64, x1: f64| {
+            let mut s = Shape::new(
+                ShapeId(id),
+                ShapeKind::Rect {
+                    rect: Rect::new(x0, 10.0, x1, 90.0),
+                    radius: 0.0,
+                    corners: None,
+                },
+            );
+            s.fill = Fill::Solid(Color::rgb8(0, 0, 0));
+            s.stroke = None;
+            s
+        };
+        let (doc, page) = doc_with(vec![rect(1, 10.0, 50.5), rect(2, 50.5, 90.0)]);
+        let once = render_page_export_image_ss(&doc, page, 25.4, true, 1).expect("page");
+        let four = render_page_export_image_ss(&doc, page, 25.4, true, 4).expect("page");
+        assert_eq!((once.width(), once.height()), (four.width(), four.height()));
+        let seam = |pm: &Pixmap| px(pm, 50, 50).0;
+        assert!(seam(&once) > 30, "{}", seam(&once));
+        assert!(seam(&four) < 10, "{}", seam(&four));
+        // Inside and outside alike either way.
+        assert_eq!(px(&four, 30, 50), (0, 0, 0));
+        assert_eq!(px(&four, 95, 50), (255, 255, 255));
+        // The fit made four times larger, and its reduction back.
+        let fit = ViewTransform::whole_page(100.0, 100.0, 1.0);
+        let (w, h, v) = supersampled_fit(fit, 4).expect("larger");
+        assert_eq!((w, h), (400, 400));
+        assert!((v.zoom - 4.0 * fit.2.zoom).abs() < 1e-9);
+        assert!(supersampled_fit(fit, 1).is_none());
+        assert!(supersampled_fit((1 << 16, 1 << 16, fit.2), 2).is_none());
+        let mut big = Pixmap::new(4, 2).expect("pixmap");
+        big.data_mut()[..8].copy_from_slice(&[255, 255, 255, 255, 0, 0, 0, 255]);
+        let small = reduce_by(&big, 2).expect("reduced");
+        assert_eq!((small.width(), small.height()), (2, 1));
+        assert_eq!(&small.data()[..4], &[64, 64, 64, 128]);
     }
 
     fn doc_with(shapes: Vec<Shape>) -> (Document, PageId) {

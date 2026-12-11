@@ -1223,6 +1223,10 @@ fn draw_page(app: &App, painter: &Painter, rect: ERect, preview: Option<Affine>)
         tracedraw_render::set_smooth_bitmaps(app.settings.smooth_bitmaps);
         app.raster.borrow_mut().invalidate();
     }
+    // Final renders and exports: fine picture resampling (#5924) and
+    // supersampling (#5925); the drawing window draws as before.
+    tracedraw_render::set_fine_resampling(app.settings.fine_resampling);
+    tracedraw_render::set_export_supersample(u32::from(app.settings.export_supersample));
     // Tiny text drawn as lines while the view moves (#4949).
     if tracedraw_render::tiny_text_strips() != app.settings.tiny_text_strips {
         tracedraw_render::set_tiny_text_strips(app.settings.tiny_text_strips);

@@ -10132,6 +10132,39 @@ fn a_node_dragged_inside_a_symmetry_snaps_to_what_it_reaches() {
     assert!((node(&app) - Point::new(20.0, 100.0)).hypot() < 1e-6, "{:?}", node(&app));
 }
 
+/// Options > Snapping "Snap to the copies of a symmetry" (#5901): the
+/// mirror image a symmetry draws is an object to snap to, its corner as
+/// a node; off (the default), only the object itself is.
+#[test]
+fn the_copies_of_a_symmetry_are_snapped_to_when_asked() {
+    let (ctx, mut app, a) = setup();
+    // Mirrored on its right edge: the copy runs from 60 to 110 mm.
+    app.create_symmetry();
+    app.finish_symmetry_edit();
+    app.snap.off = false;
+    app.snap.objects = true;
+    app.snap.guides = false;
+    app.snap.grid = false;
+    app.snap.page = false;
+    app.select(vec![]);
+    frame(&ctx, &mut app, Vec::new(), Modifiers::NONE);
+    let near = Point::new(110.3, 39.8);
+    let corner = Point::new(110.0, 40.0);
+    assert!(
+        app.doc().find_shape(a).is_some_and(|s| !s.effects.is_empty()),
+        "the rectangle has its symmetry"
+    );
+    assert!((app.snap_point(near) - corner).hypot() > 0.1, "off: the copy is not snapped to");
+    app.settings.snap.symmetry_copies = true;
+    assert!(
+        (app.snap_point(near) - corner).hypot() < 1e-6,
+        "{:?}",
+        app.snap_point(near)
+    );
+    // The object's own corner still snaps.
+    assert!((app.snap_point(Point::new(10.2, 9.8)) - Point::new(10.0, 10.0)).hypot() < 1e-6);
+}
+
 #[test]
 fn symmetry_editing_picks_members_and_drags_lines() {
     use tracedraw_core::live::Effect;

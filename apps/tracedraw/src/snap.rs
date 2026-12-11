@@ -996,6 +996,11 @@ impl App {
     /// carried by, only the middle of that box by its lower left corner.
     /// Every other object is read as it is.
     pub(crate) fn snap_shape<'a>(&self, s: &'a Shape) -> std::borrow::Cow<'a, Shape> {
+        if self.settings.snap.symmetry_copies {
+            if let Some(all) = with_symmetry_copies(s) {
+                return std::borrow::Cow::Owned(all);
+            }
+        }
         if !matches!(s.kind, ShapeKind::SymbolInstance { .. }) {
             return std::borrow::Cow::Borrowed(s);
         }
@@ -1016,6 +1021,11 @@ impl App {
     /// every pointer move, so the box is measured once per change of the
     /// drawing and kept with the other measured boxes (#3559).
     fn snap_bounds(&self, s: &Shape) -> Rect {
+        // The copies of a symmetry snapped to (#5901): the box of all it
+        // draws, also while the symmetry is edited.
+        if self.settings.snap.symmetry_copies && symmetry_of(s).is_some() {
+            return s.visual_bounds();
+        }
         if let Some(b) = self.plain_bounds_cached(s) {
             return b;
         }
@@ -3874,5 +3884,55 @@ mod tests {
         let b = Rect::new(170.0, 121.0, 190.3, 131.0);
         let d = app.snap_move(b, Vec2::new(-8.8, 0.0));
         assert!((b.x0 + d.x - 160.0).abs() < 1e-9, "lined up: {d:?}");
+    }
+}
+
+/// The first symmetry of `s`: its centre, angle, lines and whether it
+/// turns instead of mirroring.
+fn symmetry_of(s: &Shape) -> Option<(tracedraw_core::Point, f64, u8, bool)> {
+    s.effects.iter().find_map(|e| match e {
+        tracedraw_core::live::Effect::Symmetry {
+            center,
+            angle,
+            lines,
+            rotate,
+        } => Some((*center, *angle, *lines, *rotate)),
+        _ => None,
+    })
+}
+
+/// For Options > Snapping "Snap to the copies of a symmetry" (#5901): a
+/// symmetry `s` (an object of the page) as a group of itself and the
+/// copies it draws, placed as the drawing places them. The copies and
+/// what they hold take an id no object has, so a node dragged inside the
+/// symmetry snaps to its own mirror image while its own curve is left
+/// out. `None` for an object without a symmetry.
+fn with_symmetry_copies(s: &Shape) -> Option<Shape> {
+    let (center, angle, lines, rotate) = symmetry_of(s)?;
+    let mut own = s.clone();
+    own.effects
+        .retain(|e| !matches!(e, tracedraw_core::live::Effect::Symmetry { .. }));
+    let mut children = vec![own.clone()];
+    for m in tracedraw_core::live::symmetry_mirrors(center, angle, lines, rotate) {
+        let mut copy = own.clone();
+        copy.transform = m * copy.transform;
+        no_id(&mut copy);
+        children.push(copy);
+    }
+    let mut all = Shape::new(s.id, ShapeKind::Group { children });
+    all.visible = s.visible;
+    Some(all)
+}
+
+/// `s` and everything in it given an id no object has.
+fn no_id(s: &mut Shape) {
+    s.id = ShapeId(u64::MAX);
+    match &mut s.kind {
+        ShapeKind::Group { children } => children.iter_mut().for_each(no_id),
+        ShapeKind::ClipFrame { frame, contents } => {
+            no_id(frame);
+            contents.iter_mut().for_each(no_id);
+        }
+        _ => {}
     }
 }

@@ -1297,6 +1297,7 @@ fn swatch(
             app.doc_palette_current = color_index;
         }
         match entry {
+            _ if alt_click_outline(app, ui.ctx()) => right_click_outline(app, ui, entry),
             _ if app.area_fill_swatch(entry.map(|(_, c)| *c), false) => {}
             None if app.pixel_edit.is_some() => {}
             None => app.apply_fill(Fill::None),
@@ -1392,6 +1393,13 @@ fn swatch(
             crate::ui::menus::body(ui, |ui| swatch_menu(app, ui, which, color_index));
         });
     }
+}
+
+/// With Options > Color Palette "Alt+click sets the outline" on (#5906),
+/// a click on a swatch with Alt held colours the outline, as a right
+/// click does. Off at first: the click colours the fill.
+fn alt_click_outline(app: &App, ctx: &egui::Context) -> bool {
+    app.settings.palette.alt_click_outline && ctx.input(|i| i.modifiers.alt)
 }
 
 /// A right click on a swatch that sets the outline: Ctrl held mixes a
@@ -2118,7 +2126,8 @@ pub fn popups(app: &mut App, ctx: &egui::Context) {
                     }
                 }
             });
-        if let Some((c, outline)) = picked {
+        let alt = alt_click_outline(app, ctx);
+        if let Some((c, outline)) = picked.map(|(c, o)| (c, o || alt)) {
             app.palette_shades = None;
             if outline {
                 app.apply_outline_color(Some(c));
@@ -2272,7 +2281,8 @@ pub fn popups(app: &mut App, ctx: &egui::Context) {
                     }
                 });
             });
-        if let Some((c, outline)) = picked {
+        let alt = alt_click_outline(app, ctx);
+        if let Some((c, outline)) = picked.map(|(c, o)| (c, o || alt)) {
             app.palette_expanded = None;
             if outline {
                 app.apply_outline_color(Some(c));
@@ -2901,6 +2911,97 @@ mod tests {
             fill: Fill::Solid(other),
         });
         assert_eq!(app.doc().palette.len(), 3);
+    }
+
+    /// With Options > Color Palette "Alt+click sets the outline" on, a
+    /// click on a swatch with Alt held colours the outline, as a right
+    /// click does, and leaves the fill alone; off (the default) the click
+    /// colours the fill as before (#5906).
+    #[test]
+    fn alt_click_sets_the_outline_when_asked() {
+        use tracedraw_core::{geometry::Rect as R, ShapeKind, Stroke};
+        let mut app = App::headless();
+        let id = app
+            .new_shape(ShapeKind::Rect {
+                rect: R::new(0.0, 0.0, 10.0, 10.0),
+                radius: 0.0,
+                corners: None,
+            })
+            .expect("shape");
+        let white = Color::rgb8(255, 255, 255);
+        app.run(tracedraw_core::Command::SetStroke {
+            shapes: vec![id],
+            stroke: Some(Stroke::new(white, 0.5)),
+        });
+        app.run(tracedraw_core::Command::SetFill {
+            shapes: vec![id],
+            fill: Fill::Solid(white),
+        });
+        app.select(vec![id]);
+        let ctx = crate::theme::ui_context();
+        let clock = std::cell::Cell::new(0.0);
+        let click = |app: &mut App, x: f32, modifiers: egui::Modifiers| {
+            clock.set(clock.get() + 1.0);
+            for (i, pressed) in [(0, false), (1, true), (2, false), (3, false)] {
+                let mut events = vec![
+                    egui::Event::ModifiersChanged(modifiers),
+                    egui::Event::PointerMoved(egui::pos2(x, 10.0)),
+                ];
+                if i == 1 || i == 2 {
+                    events.push(egui::Event::PointerButton {
+                        pos: egui::pos2(x, 10.0),
+                        button: egui::PointerButton::Primary,
+                        pressed,
+                        modifiers,
+                    });
+                }
+                let input = egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(800.0, 100.0),
+                    )),
+                    events,
+                    time: Some({
+                        clock.set(clock.get() + 0.05);
+                        clock.get()
+                    }),
+                    ..Default::default()
+                };
+                let mut out = ctx.run_ui(input, |ui| palette_row(app, ui));
+                out.textures_delta.clear();
+            }
+        };
+        let paint = |app: &App| {
+            let s = app.doc().find_shape(id).expect("shape");
+            (s.fill.clone(), s.stroke.as_ref().map(|s| s.color))
+        };
+        // A swatch whose click fills with a colour.
+        let (x, swatch) = (0..30)
+            .map(|k| 30.0 + k as f32 * 21.0)
+            .find_map(|x| {
+                click(&mut app, x, egui::Modifiers::NONE);
+                let now = paint(&app).0;
+                if now != Fill::Solid(white) {
+                    app.undo();
+                }
+                match now {
+                    Fill::Solid(c) if c != white => Some((x, c)),
+                    _ => None,
+                }
+            })
+            .expect("a coloured swatch");
+        // Off: Alt+click fills, as a click does.
+        click(&mut app, x, egui::Modifiers::ALT);
+        assert_eq!(paint(&app), (Fill::Solid(swatch), Some(white)));
+        app.undo();
+        // On: Alt+click sets the outline only.
+        app.settings.palette.alt_click_outline = true;
+        click(&mut app, x, egui::Modifiers::ALT);
+        assert_eq!(paint(&app), (Fill::Solid(white), Some(swatch)));
+        app.undo();
+        // A click without Alt still fills.
+        click(&mut app, x, egui::Modifiers::NONE);
+        assert_eq!(paint(&app), (Fill::Solid(swatch), Some(white)));
     }
 
     /// A right click with Ctrl held on a palette colour mixes a tenth of
