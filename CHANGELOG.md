@@ -7,6 +7,11 @@ full, row-by-row status.
 ## Unreleased
 
 ## 0.60.1 (2026-12-11)
+- .cdr save: a linear fountain whose colours fade to clear holds each colour's transparency in its fill record as well, so the clear end opens clear in other programs instead of solid until it is clicked (#5852).
+- .cdr save: text fitted to a path opens in TraceDraw again as text on its path, still editable, from version 14 on (other programs still get the outline of its letters) (#6036).
+- Knife: a straight cut cuts only as far as it is drawn; a line that stops inside an object no longer runs on across all of it (#5748).
+- Objects panel: Collapse All Layers also closes the guidelines rows, the master page's included (#5800).
+- Pattern folder (Edit Fill and the Properties panel): a click on a picture's thumbnail chooses it, as a click on its name does (#5966).
 
 - Color Styles: New from selection makes a style for each fill and outline colour of the selected objects, also inside groups, and New gradient shows the harmony it made (#6020, #6021).
 - Color Styles: changing a harmony together with the wheel or the Hue, Saturation and Brightness sliders keeps the colours apart and gives them back exactly when dragged back; harmony rules apply to the harmony picked whole and keep its extra colours as shades; objects held over the panel no longer scroll the drawing (#6022, #6023, #6024).

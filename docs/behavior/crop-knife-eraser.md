@@ -63,10 +63,12 @@
 
 ## Knife
 
-- Two-point line (first choice): drag a straight cut; it runs on past
-  both ends across each object the drawn line reaches, and an object the
-  line never came to stays whole (#5748,
-  `knife::tests::a_straight_cut_leaves_the_objects_it_never_reached`).
+- Two-point line (first choice): drag a straight cut; it cuts only as
+  far as it is drawn (run on by 0.05 mm at each end, so a point put on
+  an edge still cuts through). A line that stops inside a closed object
+  leaves it whole, an object the line never came to stays whole, and an
+  open curve is split only where the drawn line crosses it (#5748,
+  `knife::tests::a_straight_cut_reaches_only_as_far_as_it_is_drawn`).
   With the constrain key (Ctrl at first) or Shift held the line keeps to
   steps of the constrain angle, so level and upright cuts are exact
   (`tools2::tests::a_held_key_keeps_the_knife_line_level_or_upright`).
