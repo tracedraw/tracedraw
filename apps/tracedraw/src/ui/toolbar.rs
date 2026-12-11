@@ -1006,6 +1006,22 @@ fn launch_button(app: &mut App, ui: &mut Ui, bar: &str) {
                 app.open_tracecut();
                 ui.close();
             }
+            // The image editor on the selected picture, as a double click
+            // on it opens it; greyed out with no picture selected.
+            let picture = app.selected_bitmap();
+            if ui
+                .add_enabled(
+                    picture.is_some(),
+                    crate::ui::btn_icons::Ib::new("menu.tools.image_editor"),
+                )
+                .on_disabled_hover_text(tr("menu.tools.image_editor_no_picture"))
+                .clicked()
+            {
+                if let Some(id) = picture {
+                    app.edit_bitmap_inside(id);
+                }
+                ui.close();
+            }
             if ui.ibutton("menu.window.welcome_screen").clicked() {
                 app.show_welcome = true;
                 ui.close();
@@ -5864,6 +5880,7 @@ mod tests {
         assert!(has("menu.tools.font_manager"));
         assert!(has("menu.tools.tracecut"));
         assert!(has("menu.window.welcome_screen"));
+        assert!(has("menu.tools.image_editor"));
         assert!(
             !has("menu.tools.color_management"),
             "not in the Launch list"
@@ -5886,6 +5903,65 @@ mod tests {
             frame(&ctx, &mut app, Vec::new());
         }
         assert!(matches!(app.dialog, Dialog::FontManager(_)));
+    }
+
+    /// The Launch list opens the image editor on the selected picture,
+    /// and greys the entry out with no picture selected.
+    #[test]
+    fn the_launch_list_opens_the_image_editor_on_the_picture() {
+        let ctx = crate::theme::ui_context();
+        let mut app = App::headless();
+        app.show_welcome = false;
+        let img = image::RgbaImage::from_pixel(8, 6, image::Rgba([200, 60, 60, 255]));
+        let png = crate::bitmap_fx::encode(&img).expect("png");
+        let id = app
+            .new_shape(ShapeKind::Bitmap {
+                rect: Rect::new(10.0, 10.0, 18.0, 16.0),
+                width_px: 8,
+                height_px: 6,
+                png: png.into(),
+                fx: None,
+            })
+            .expect("a layer");
+        app.select(vec![]);
+        let open = |app: &mut App| {
+            for _ in 0..3 {
+                frame(&ctx, app, Vec::new());
+            }
+            egui::Popup::open_id(&ctx, egui::Id::new(("launch_menu", "standard")));
+            let mut texts = Vec::new();
+            for _ in 0..3 {
+                texts = frame(&ctx, app, Vec::new());
+            }
+            texts
+                .iter()
+                .find(|(t, _)| *t == tr("menu.tools.image_editor"))
+                .map(|(_, r)| r.center())
+                .expect("Image Editor in the list")
+        };
+        let click = |app: &mut App, at: egui::Pos2| {
+            let button = |pressed| egui::Event::PointerButton {
+                pos: at,
+                button: egui::PointerButton::Primary,
+                pressed,
+                modifiers: egui::Modifiers::NONE,
+            };
+            frame(&ctx, app, vec![egui::Event::PointerMoved(at)]);
+            frame(&ctx, app, vec![button(true)]);
+            frame(&ctx, app, vec![button(false)]);
+            for _ in 0..3 {
+                frame(&ctx, app, Vec::new());
+            }
+        };
+        // Nothing selected: the entry does nothing.
+        let at = open(&mut app);
+        click(&mut app, at);
+        assert!(app.pixel_edit.is_none(), "greyed out with no picture");
+        // The picture selected: it opens in the image editor.
+        app.select(vec![id]);
+        let at = open(&mut app);
+        click(&mut app, at);
+        assert!(app.pixel_edit.is_some(), "the image editor is open");
     }
 
     /// Wrap Paragraph Text is on the bar with paragraph text alone or a
