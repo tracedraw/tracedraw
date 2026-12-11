@@ -7051,7 +7051,15 @@ impl App {
         self.select(ids);
     }
 
+    /// Zoom In or Out: to the next fixed level, or with the option on by
+    /// as much as a wheel notch (#5886).
     pub fn zoom_step(&mut self, zoom_in: bool) {
+        if self.settings.zoom_commands_step {
+            let factor = self.settings.wheel_zoom_factor();
+            let cur = self.zoom_percent();
+            self.set_zoom_percent(if zoom_in { cur * factor } else { cur / factor });
+            return;
+        }
         let levels = [
             10.0, 25.0, 50.0, 75.0, 100.0, 150.0, 200.0, 300.0, 400.0, 800.0, 1600.0,
         ];

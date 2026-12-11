@@ -6051,6 +6051,14 @@ fn zoom_pan_page(app: &mut App, ui: &mut Ui) {
             "options.wheel_zoom_step_tip",
         ));
     });
+    ui.checkbox(
+        &mut app.settings.zoom_commands_step,
+        tr("options.zoom_commands_step"),
+    )
+    .rich_tip(crate::ui::tips::pair(
+        "options.zoom_commands_step",
+        "options.zoom_commands_step_tip",
+    ));
     ui.separator();
     ui.label(tr("options.wheel_action"));
     ui.indent("wa", |ui| {

@@ -1411,6 +1411,10 @@ pub struct Settings {
     /// changed.
     #[serde(default)]
     pub quick_curves: bool,
+    /// Zoom In and Zoom Out zoom by the wheel zoom step instead of going
+    /// through the fixed levels (#5886).
+    #[serde(default)]
+    pub zoom_commands_step: bool,
     /// The last Help > Benchmark results, one with hardware acceleration
     /// on and one with it off, to compare them.
     #[serde(default)]
@@ -3708,6 +3712,7 @@ impl Default for Settings {
             sharpen_reduced: false,
             tiny_text_strips: false,
             quick_curves: false,
+            zoom_commands_step: false,
             benchmarks: Vec::new(),
             benchmark_resume: None,
             wheel_zoom_step: default_wheel_zoom_step(),
