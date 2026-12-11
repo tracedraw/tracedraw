@@ -420,11 +420,20 @@ impl Level {
 #[cfg(not(target_arch = "wasm32"))]
 const DRAG_PART_SECONDS: f64 = 0.008;
 
+/// The most one kept zoom may take while the system is short of memory:
+/// a 3840 x 2160 window's picture (33 177 600 RGBA bytes) and a little.
+/// Dropping every kept zoom then made a return to the zoom just left
+/// render and upload it all again, which needs more memory than keeping
+/// it (#6015).
+const CRITICAL_LEVEL_BYTES: usize = 36 << 20;
+
 /// Estimated RGBA bytes of retained zooms, not a reading of free video
 /// memory. Keep a separate hard texture cap even with plenty of RAM.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
 enum LevelCapacity {
-    Empty,
+    /// The system is short of memory: only the zoom shown last is kept,
+    /// and only when it is no larger than a 4K window's picture (#6015).
+    Critical,
     Reduced,
     #[default]
     Standard,
@@ -434,7 +443,7 @@ enum LevelCapacity {
 impl LevelCapacity {
     fn limits(self) -> (usize, usize) {
         match self {
-            Self::Empty => (0, 0),
+            Self::Critical => (1, CRITICAL_LEVEL_BYTES),
             Self::Reduced => (3, 48 << 20),
             Self::Standard => (6, 96 << 20),
             Self::Expanded => (12, 192 << 20),
@@ -454,10 +463,10 @@ impl LevelBudget {
     /// Increase it only after consecutive samples agree. Unknown memory
     /// never grants extra retention or reverses a recent reduction.
     fn sample(&mut self, headroom: Option<usize>, expand: bool) -> bool {
-        use LevelCapacity::{Empty, Expanded, Reduced, Standard};
+        use LevelCapacity::{Critical, Expanded, Reduced, Standard};
         let next = match headroom {
             None => self.capacity.min(Standard),
-            Some(bytes) if bytes < 256 << 20 => Empty,
+            Some(bytes) if bytes < 256 << 20 => Critical,
             Some(bytes) if bytes < 512 << 20 => self.capacity.min(Reduced),
             Some(bytes) if bytes < 1 << 30 => self.capacity.min(Standard),
             Some(bytes) if expand && (bytes >= 2 << 30 || self.capacity == Expanded) => Expanded,
@@ -3419,7 +3428,7 @@ mod tests {
         assert!(budget.sample(Some(400 << 20), true));
         assert_eq!(budget.capacity.limits(), (3, 48 << 20));
         assert!(budget.sample(Some(100 << 20), true));
-        assert_eq!(budget.capacity.limits(), (0, 0));
+        assert_eq!(budget.capacity.limits(), (1, CRITICAL_LEVEL_BYTES));
         assert!(!budget.sample(plenty, true));
         assert!(!budget.sample(None, true));
         assert!(!budget.sample(plenty, true));
@@ -3476,10 +3485,49 @@ mod tests {
         let zooms: Vec<_> = raster.levels.iter().map(|level| level.key.zoom).collect();
         assert_eq!(zooms, [4.0, 5.0, 6.0]);
 
+        // Short of memory: the zoom shown last stays (#6015).
         assert!(raster.level_budget.sample(Some(100 << 20), true));
         raster.trim_levels();
-        assert!(raster.levels.is_empty());
+        let zooms: Vec<_> = raster.levels.iter().map(|level| level.key.zoom).collect();
+        assert_eq!(zooms, [6.0]);
         assert_eq!(raster.texture.as_ref().map(TextureHandle::id), current);
+    }
+
+    /// #6015: short of memory, the zoom just left is still kept, so going
+    /// back to it shows its picture again with nothing drawn or uploaded.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn short_of_memory_the_zoom_just_left_comes_back_at_once() {
+        let ctx = Context::default();
+        let doc = Document::new("zoom", tracedraw_core::geometry::Size::new(10.0, 10.0));
+        let key = |zoom: f32, side: usize| Key {
+            page: doc.pages[0].id,
+            revision: 1,
+            zoom,
+            offset: egui::Vec2::ZERO,
+            size: (side as u32, side as u32),
+            preview: None,
+            wireframe: false,
+            simulate_overprints: false,
+            complex_effects: false,
+            proof: false,
+            focus: None,
+            pixels: None,
+        };
+        let area = tracedraw_core::geometry::Rect::new(0.0, 0.0, 16.0, 16.0);
+        let back_and_forth = |side: usize| {
+            let mut raster = Raster::default();
+            raster.level_budget.sample(Some(100 << 20), true);
+            assert_eq!(raster.level_budget.capacity, LevelCapacity::Critical);
+            let picture = || ColorImage::filled([side, side], egui::Color32::WHITE);
+            raster.take_picture(&ctx, picture(), TextureOptions::LINEAR, key(1.0, side), Some(area));
+            let a = raster.texture.as_ref().map(TextureHandle::id);
+            raster.take_picture(&ctx, picture(), TextureOptions::LINEAR, key(2.0, side), Some(area));
+            let back = raster.back_to_level(&key(1.0, side));
+            (back, back && raster.texture.as_ref().map(TextureHandle::id) == a, raster.levels.len())
+        };
+        assert_eq!(back_and_forth(64), (true, true, 1), "kept, and the zoom left kept in turn");
+        assert_eq!(back_and_forth(2048), (true, true, 1), "a 16 MB picture too");
     }
 
     #[cfg(not(target_arch = "wasm32"))]

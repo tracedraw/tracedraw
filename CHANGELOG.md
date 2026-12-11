@@ -6,6 +6,7 @@ full, row-by-row status.
 
 ## Unreleased
 
+- Speed: when the system is short of memory, the zoom just left is still kept (one picture, up to a 4K window's size), so going back to it shows it again at once instead of drawing and uploading the whole view again; the other kept zooms are still let go (#6015).
 - The export dialog lets you choose only one of Selected only and All objects, also off the page, at a time (#5998).
 - Interface languages: the Undo and Redo lists and the History panel show translated action names for common drawing operations (#5994).
 - Recolor: with many colours in the selection, the list of colours wraps into rows inside the dialog instead of running on in one row that pushed the dialog past the edge of the screen (#6006).
