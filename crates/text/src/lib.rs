@@ -1213,6 +1213,7 @@ fn set_axes(
     target: u16,
     italic: bool,
     own: &[tracedraw_core::FontVariation],
+    size_pt: Option<f64>,
 ) -> Instance {
     let upright_face = !(face.is_italic() || face.is_oblique());
     let mut weight = face.weight().to_number();
@@ -1276,6 +1277,19 @@ fn set_axes(
                     value: lo.max(-12.0),
                 });
                 slanted = true;
+            }
+            // Optical size follows the text's size in points, kept within
+            // the axis (#5858): left at the font's default, small text
+            // was drawn with the letters made for its default size, and a
+            // line at 9 pt of a font whose default is 12 came out 7 %
+            // narrower than it was laid out elsewhere.
+            b"opsz" => {
+                if let Some(pt) = size_pt.filter(|v| v.is_finite() && *v > 0.0) {
+                    set.push(rustybuzz::Variation {
+                        tag: axis.tag,
+                        value: (pt as f32).clamp(lo, hi),
+                    });
+                }
             }
             _ => {}
         }
@@ -4003,7 +4017,7 @@ impl FontSystem {
                 catalog::name(&face, a.name_id).unwrap_or(tag)
             })
             .collect();
-        let auto = set_axes(&mut face, &mut hb, target, italic, &[]).coords;
+        let auto = set_axes(&mut face, &mut hb, target, italic, &[], None).coords;
         axes.iter()
             .zip(names)
             .map(|(a, name)| {
@@ -5065,7 +5079,14 @@ impl FontSystem {
             coords,
             own_weight,
             own_slant,
-        } = set_axes(&mut face, &mut hb, target, span.italic, &span.variations);
+        } = set_axes(
+            &mut face,
+            &mut hb,
+            target,
+            span.italic,
+            &span.variations,
+            Some(span.size_pt * size_scale),
+        );
         // The axis values the glyphs are drawn at, for the glyph cache.
         let axes = {
             use std::hash::{Hash, Hasher};
@@ -14408,6 +14429,44 @@ mod many_tuples {
             width(&narrow),
             width(&plain)
         );
+    }
+}
+
+#[cfg(test)]
+mod optical_size {
+    use super::*;
+
+    /// #5858: a variable font's optical size follows the text's size in
+    /// points (kept within the axis) when the text sets none; one the
+    /// text sets still wins. It stayed at the font's default at every
+    /// size, so small text came out wider or narrower than laid out
+    /// elsewhere.
+    #[test]
+    fn the_optical_size_follows_the_text_size() {
+        const ROBOTO_FLEX: &[u8] = include_bytes!("../testdata/RobotoFlex-subset.ttf");
+        let mut db = fontdb::Database::new();
+        db.load_font_data(ROBOTO_FLEX.to_vec());
+        let f = FontSystem::from_db(db);
+        let axes = f.variation_axes("Roboto Flex", false, false);
+        let opsz = axes.iter().find(|a| a.tag == "opsz").expect("an opsz axis");
+        assert!(opsz.min <= 9.0 && opsz.default > 9.0, "{opsz:?}");
+        let width = |size: f64, opsz: Option<f64>| {
+            let mut s = TextSpan::new("Hello", "Roboto Flex", size);
+            s.set_variation("opsz", opsz);
+            let l = f.outline(&[s]);
+            l.lines[0].edges.last().copied().unwrap_or(0.0)
+        };
+        let default = opsz.default;
+        // At 9 pt: drawn at optical size 9, not the default.
+        assert!((width(9.0, None) - width(9.0, Some(9.0))).abs() < 1e-6);
+        assert!(
+            (width(9.0, None) - width(9.0, Some(default))).abs() > 1e-3,
+            "{} {}",
+            width(9.0, None),
+            width(9.0, Some(default))
+        );
+        // A size past the axis keeps to its end.
+        assert!((width(400.0, None) - width(400.0, Some(opsz.max))).abs() < 1e-6);
     }
 }
 

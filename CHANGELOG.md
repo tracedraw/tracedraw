@@ -6,6 +6,7 @@ full, row-by-row status.
 
 ## Unreleased
 
+- Text: a variable font with an optical size axis draws at the optical size of the text's size in points (kept within the axis) when the text sets none; it stayed at the font's default size, so small or large text came out wider or narrower than the same text laid out elsewhere and could break into other lines. An optical size set on the text still wins (#5858).
 - Pen, Freehand, Bezier and 3-point curve: with Options > Tools > Curve tools > "Shift keeps segments straight" (off at first), Shift holds the next segment level, upright or at 45 degrees from the last node, and the constrain key steps the angle only once a base line exists (#5774).
 - Spelling: with Options > Text > Spelling > "Underline in every text, with any tool" (off at first), misspelled words get the red underline in every text on the page, also with the Pick tool, not only while the text is typed; on screen only, never printed or exported (#5822).
 - Freehand: "Second click ends the line" is also a button on the Freehand tool's property bar, where only Options had it (#5787).
