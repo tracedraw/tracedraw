@@ -2870,7 +2870,7 @@ impl FontSystem {
         #[cfg(not(target_arch = "wasm32"))]
         load_code_page_named_in(&mut db, &system_font_roots());
         #[cfg(windows)]
-        installed::drop_unregistered(&mut db);
+        installed::match_registry(&mut db);
         // Type 1 fonts (.pfb with its .pfm) in the system's font folders,
         // as older Windows systems installed many (#193).
         #[cfg(not(target_arch = "wasm32"))]
@@ -3232,7 +3232,7 @@ impl FontSystem {
             fresh.load_fonts_dir(dir);
         }
         #[cfg(windows)]
-        installed::drop_unregistered(&mut fresh);
+        installed::match_registry(&mut fresh);
         let fresh_files: Vec<std::path::PathBuf> = fresh.faces().filter_map(face_file).collect();
         let (new_files, gone) = {
             let db = self.db();
