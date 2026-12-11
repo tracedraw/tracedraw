@@ -3698,6 +3698,47 @@ mod tests {
         assert!(app.selection.is_empty());
     }
 
+    /// A picture imported is one undo step, Import: Ctrl+Z takes it away
+    /// at once and Ctrl+Shift+Z brings it back (#5882: its link to the
+    /// file was a step of its own, so the first Ctrl+Z seemed to do
+    /// nothing).
+    #[test]
+    fn a_picture_imported_goes_and_comes_back_with_one_key_each() {
+        use egui::{Key, Modifiers};
+        let ctx = crate::theme::ui_context();
+        let mut app = mixed_app();
+        app.show_welcome = false;
+        frame(&ctx, &mut app);
+        let dir = std::env::temp_dir().join("td-import-undo-5882");
+        std::fs::create_dir_all(&dir).expect("dir");
+        let png = dir.join("picture.png");
+        image::RgbaImage::from_pixel(40, 30, image::Rgba([200, 30, 30, 255]))
+            .save(&png)
+            .expect("png");
+        let n0 = shape_count(&app);
+        app.import_picked_many(vec![png]);
+        frame(&ctx, &mut app);
+        let at = app.canvas_rect.center();
+        click(&ctx, &mut app, at, egui::PointerButton::Primary);
+        assert_eq!(shape_count(&app), n0 + 1, "placed");
+        let id = app.selection[0];
+        assert!(app.bitmap_link(id).is_some(), "linked to its file");
+        assert_eq!(app.engine.undo_label(), Some("Import"));
+        key(&ctx, &mut app, Key::Z, Modifiers::COMMAND);
+        assert_eq!(shape_count(&app), n0, "one Ctrl+Z takes it away");
+        assert_eq!(app.engine.redo_label(), Some("Import"));
+        key(
+            &ctx,
+            &mut app,
+            Key::Z,
+            Modifiers::COMMAND | Modifiers::SHIFT,
+        );
+        assert_eq!(shape_count(&app), n0 + 1, "one Ctrl+Shift+Z brings it back");
+        assert!(app.bitmap_link(id).is_some(), "with its link");
+        assert_eq!(app.engine.redo_label(), None);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     /// The browser reports its dark mode as the system theme: the
     /// interface keeps the chosen theme (Light at first) all the same.
     #[test]

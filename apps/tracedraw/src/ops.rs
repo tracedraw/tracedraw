@@ -1883,7 +1883,17 @@ impl App {
     }
 
     /// Import a raster image as a bitmap object at the page centre (96 dpi).
+    /// One undo step, named Import: the picture, its inks, its link to the
+    /// file and the pages of a TIFF's other pictures come and go together
+    /// (#5882: the link was a step of its own, so the first Ctrl+Z seemed
+    /// to do nothing and Ctrl+Shift+Z had two steps to bring back).
     pub fn import_bitmap(&mut self, path: &std::path::Path) {
+        let mark = self.engine.begin_group();
+        self.import_bitmap_steps(path);
+        self.engine.end_group(mark, "Import");
+    }
+
+    fn import_bitmap_steps(&mut self, path: &std::path::Path) {
         let bytes = match crate::files::read(path) {
             Ok(b) => b,
             Err(e) => {

@@ -6,6 +6,7 @@ full, row-by-row status.
 
 ## Unreleased
 
+- Import: a picture imported is one undo step, named Import, so one Ctrl+Z takes it away and one Ctrl+Shift+Z brings it back; its link to the file was a step of its own, so the first Ctrl+Z seemed to do nothing and redo had two steps to go through (#5882).
 - .cdr: a version 16+ file whose pictures and data unpack to more than the free memory stops with a message saying how much it needs and how much is free, before anything is unpacked, instead of running the machine out of memory while opening; the sizes come from the package's own directory, so the check costs no reading (#5865).
 - Image editing: Smart Resize finds its seams many times faster (a photo that took minutes, and froze a tablet meanwhile, takes a moment), with the same result: taking a seam away now measures again only the pixels beside it, instead of measuring and copying the whole picture, every layer included, for each seam (#5864).
 - .cdr versions 13 to 15: an object with a linear graded transparency that is scaled (drawn larger and made smaller, or the reverse) writes its transparency's box in the object's own space, as its two points; written as the page box, the run fell outside it, and such objects opened opaque in other programs while radial ones kept their transparency (#5873).
