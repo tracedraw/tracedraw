@@ -5864,10 +5864,18 @@ impl<'a> Ctx<'a> {
                 - b.atan2(a).to_degrees()
                 - fill_angle.unwrap_or(f64::NAN))
             .rem_euclid(360.0);
+            // Points whose run lies away from the object are not its
+            // run (#5942: letters whose outline lies 50 mm from their
+            // own origin held points by that origin, angle agreeing;
+            // placed there, the fill showed one colour all over, while
+            // the angle, edge pad and middle of the fill record give the
+            // colours where the program that saved the file shows them).
+            let near = pb.inflate(pb.width() / 2.0, pb.height() / 2.0);
             let plain = shape.effects.is_empty()
                 && pb.width() > 1e-9
                 && pb.height() > 1e-9
                 && (e - s).hypot() > 1e-9
+                && near.contains(s.midpoint(e))
                 && (!(0.5..=359.5).contains(&turn) || !(0.5..=359.5).contains(&page_turn));
             if let Fill::Fountain(f) = &mut shape.fill {
                 if f.kind == FountainKind::Linear && f.handles.is_none() && plain {
@@ -11684,6 +11692,16 @@ pub(crate) mod tests {
             panic!("a fountain");
         };
         assert!(f.handles.is_some(), "the run of a stretched, turned object is placed");
+        // #5942: points that agree with the angle but lie far below the
+        // square (its whole height and more) are not its run: the
+        // angle and the edge pad place the fill.
+        let (doc, _) =
+            fountain_square_v13_with(fild(), plain, Some([127_000, -508_000, 127_000, -457_200]));
+        let Fill::Fountain(f) = &first_shape(&doc).fill else {
+            panic!("a fountain");
+        };
+        assert!(f.handles.is_none(), "{:?}", f.handles);
+        assert!((f.edge_pad - 0.4).abs() < 1e-9);
     }
 
     /// A fountain fill's angle is measured from its object's own x axis:
