@@ -445,6 +445,47 @@ pub fn reading_of(
     }
 }
 
+/// How far (mm) the drop shadow, blurs, glows and feathers of `s` and
+/// of the objects in it spread past their outlines.
+fn spread_of(s: &tracedraw_core::Shape, depth: u32) -> f64 {
+    use tracedraw_core::live::Effect;
+    let mut r: f64 = 0.0;
+    if let Some(sh) = &s.shadow {
+        r = r.max(sh.blur.abs() + sh.offset.x.abs().max(sh.offset.y.abs()));
+    }
+    for e in &s.effects {
+        r = r.max(match e {
+            Effect::OuterShadow { offset, blur, .. } => blur.abs() + offset.hypot(),
+            Effect::Glow { blur, .. } => blur.abs(),
+            Effect::GaussianBlur { radius, pins } => {
+                tracedraw_core::live::blur_reach(*radius, pins)
+            }
+            Effect::Feather { radius } => radius.abs(),
+            _ => 0.0,
+        });
+    }
+    if depth < 16 {
+        match &s.kind {
+            ShapeKind::Group { children } => {
+                for c in children {
+                    r = r.max(spread_of(c, depth + 1));
+                }
+            }
+            ShapeKind::ClipFrame { contents, .. } => {
+                for c in contents {
+                    r = r.max(spread_of(c, depth + 1));
+                }
+            }
+            _ => {}
+        }
+    }
+    if r.is_finite() {
+        r.min(1000.0)
+    } else {
+        0.0
+    }
+}
+
 impl App {
     /// The colour eyedropper's readout, while a colour eyedropper waits
     /// to sample: the Colour Eyedropper in Select mode, or a colour
@@ -689,20 +730,49 @@ impl App {
         } else {
             96.0 / 25.4
         };
-        let n = f64::from(self.eyedropper_sample.max(1));
-        let half = n / px_per_mm / 2.0;
-        let area = tracedraw_core::geometry::Rect::new(p.x - half, p.y - half, p.x + half, p.y + half);
-        let pm = tracedraw_render::render_area_image(self.doc(), self.page, area, px_per_mm * 25.4)?;
+        let n = self.eyedropper_sample.max(1);
+        let half = f64::from(n) / px_per_mm / 2.0;
+        // Drawn with a margin of what blurs, glows and shadows spread
+        // over around `p`: drawn alone, the few pixels read had nothing
+        // round them to blur, so a blurred object's soft edge read as
+        // the paper and its middle as the sharp fill (#5849).
+        let margin = ((self.effect_reach_at(p) * px_per_mm).ceil()).clamp(0.0, 256.0) as u32;
+        let grow = half + f64::from(margin) / px_per_mm;
+        let area =
+            tracedraw_core::geometry::Rect::new(p.x - grow, p.y - grow, p.x + grow, p.y + grow);
+        let pm =
+            tracedraw_render::render_area_image(self.doc(), self.page, area, px_per_mm * 25.4)?;
         let (mut r, mut g, mut b, mut cnt) = (0u64, 0u64, 0u64, 0u64);
-        for px in pm.pixels() {
-            let c = px.demultiply();
-            r += u64::from(c.red());
-            g += u64::from(c.green());
-            b += u64::from(c.blue());
-            cnt += 1;
+        for y in margin..(margin + n).min(pm.height()) {
+            for x in margin..(margin + n).min(pm.width()) {
+                let Some(px) = pm.pixel(x, y) else { continue };
+                let c = px.demultiply();
+                r += u64::from(c.red());
+                g += u64::from(c.green());
+                b += u64::from(c.blue());
+                cnt += 1;
+            }
         }
         let ch = |v: u64| v.checked_div(cnt).map(|v| v.min(255) as u8);
         Some(Color::rgb8(ch(r)?, ch(g)?, ch(b)?))
+    }
+
+    /// How far (mm) the blurs, glows, feathers and drop shadows of the
+    /// objects reaching `p` spread past their own outline: what must be
+    /// drawn round `p` for the colour shown there to be right.
+    fn effect_reach_at(&self, p: Point) -> f64 {
+        let mut reach: f64 = 0.0;
+        for l in self.page_layers().into_iter().filter(|l| l.visible) {
+            for s in l.shapes.iter().filter(|s| s.visible) {
+                // A blur of three box passes spreads three times its
+                // radius.
+                let r = 3.0 * spread_of(s, 0);
+                if r > 0.0 && self.visual_bounds(s).inflate(r, r).contains(p) {
+                    reach = reach.max(r);
+                }
+            }
+        }
+        reach.clamp(0.0, 100.0)
     }
 
     /// [`App::sample_color_at`] with the pictures decoded by `decode`
@@ -828,7 +898,7 @@ impl App {
                 walk(s, p, &mut out);
                 if let Some(sh) = s.shadow.as_ref().filter(|_| s.visible) {
                     if self.shadow_reaches(s, sh, p) {
-                        out.push(sh.color);
+                        out.push(self.shadow_color(sh));
                     }
                 }
             }
@@ -880,9 +950,39 @@ impl App {
                     .union(b)
                     .inflate(reach, reach)
                     .contains(p)
-                    .then(|| shared_model([sh.color]))
+                    .then(|| shared_model([self.shadow_color(sh)]))
             })
             .flatten()
+    }
+
+    /// The colour a drop shadow is read in: its own, but the plain RGB
+    /// black every new shadow starts with is the document's black, 100 %
+    /// K in a CMYK document, so the shadow reads in CMYK there (#5849).
+    fn shadow_color(&self, sh: &tracedraw_core::Shadow) -> Color {
+        if sh.color == Color::BLACK {
+            self.doc().metadata.primary_color_mode.black()
+        } else {
+            sh.color
+        }
+    }
+
+    /// The colour model of the fill of the topmost object with an effect
+    /// (a blur, a glow, a feather…) whose drawing reaches `p` beyond its
+    /// outline, when not RGB: a blurred CMYK object's soft edge reads in
+    /// CMYK, not in the screen's RGB (#5849).
+    fn effect_model_at(&self, p: Point) -> Option<&'static str> {
+        self.page_layers()
+            .into_iter()
+            .rev()
+            .filter(|l| l.visible)
+            .flat_map(|l| l.shapes.iter().rev())
+            .filter(|s| s.visible)
+            .find(|s| {
+                let r = 3.0 * spread_of(s, 0);
+                (shows_other_than_its_fill(s) || s.raster_fx.is_some())
+                    && self.visual_bounds(s).inflate(r, r).contains(p)
+            })
+            .and_then(|s| shared_model(fill_colors(&s.fill)))
     }
 
     /// [`App::sample_color_with`] reading `leaf` (page space) when given,
@@ -907,8 +1007,10 @@ impl App {
                 // shown (#4051).
                 None => {
                     let c = self.shown_color_at(p).filter(|c| *c != Color::WHITE)?;
-                    // A drop shadow reads in its colour's model (#4438).
-                    return Some(match self.shadow_model_at(p) {
+                    // A drop shadow reads in its colour's model (#4438),
+                    // a blur's or a glow's edge in its object's (#5849).
+                    let model = self.shadow_model_at(p).or_else(|| self.effect_model_at(p));
+                    return Some(match model {
                         Some(m) => self.shown_in_model(c, m, p),
                         None => c,
                     });
@@ -1083,7 +1185,12 @@ impl App {
                     let py = (fx.rect.y1 - lp.y) / fx.rect.height() * fx.height_px as f64;
                     painted_average(&img, px, py, self.eyedropper_sample)
                 }) {
-                    return Some(c);
+                    // In the model its fill was made in: a CMYK object
+                    // blurred reads in CMYK (#5849).
+                    return Some(match shared_model(fill_colors(&s.fill)) {
+                        Some(m) => self.shown_in_model(c, m, p),
+                        None => c,
+                    });
                 }
             }
         }
@@ -1902,6 +2009,78 @@ mod tests {
         app.eyedropper_click(Point::new(45.0, 5.0), false, false, false);
         let sb = app.doc().find_shape(b).expect("b");
         assert_eq!(sb.fill, Fill::Solid(Color::rgb8(r, g, b8)));
+    }
+
+    /// #5849: in a CMYK document, a CMYK object with a Gaussian Blur, a
+    /// drop shadow of the black every shadow starts with and an object
+    /// with a bitmap blur read in CMYK, inside and on the soft edge
+    /// beyond the outline; they read in RGB.
+    #[test]
+    fn effects_read_in_cmyk_in_a_cmyk_document() {
+        use tracedraw_core::document::PrimaryColorMode;
+        let mut app = App::headless();
+        let mode = |app: &mut App, m: PrimaryColorMode| {
+            let mut md = app.doc().metadata.clone();
+            md.primary_color_mode = m;
+            app.run(Command::SetMetadata { metadata: md });
+        };
+        mode(&mut app, PrimaryColorMode::Cmyk);
+        let magenta = Color::Cmyk { c: 0.0, m: 1.0, y: 0.0, k: 0.0 };
+        let blurred = rect(&mut app, Rect::new(0.0, 0.0, 40.0, 40.0));
+        app.run(Command::SetFill {
+            shapes: vec![blurred],
+            fill: Fill::Solid(magenta),
+        });
+        app.run(Command::SetEffects {
+            shape: blurred,
+            effects: vec![tracedraw_core::live::Effect::GaussianBlur {
+                radius: 4.0,
+                pins: Vec::new(),
+            }],
+        });
+        let shadowed = rect(&mut app, Rect::new(100.0, 0.0, 120.0, 20.0));
+        app.run(Command::SetFill {
+            shapes: vec![shadowed],
+            fill: Fill::Solid(Color::Cmyk { c: 0.0, m: 0.0, y: 1.0, k: 0.0 }),
+        });
+        app.run(Command::SetShadow {
+            shapes: vec![shadowed],
+            shadow: Some(tracedraw_core::Shadow {
+                offset: tracedraw_core::geometry::Vec2::new(6.0, -6.0),
+                opacity: 1.0,
+                blur: 0.0,
+                ..Default::default()
+            }),
+        });
+        let fx = rect(&mut app, Rect::new(0.0, 100.0, 20.0, 120.0));
+        app.run(Command::SetFill {
+            shapes: vec![fx],
+            fill: Fill::Solid(Color::Cmyk { c: 1.0, m: 0.0, y: 0.0, k: 0.0 }),
+        });
+        let mut blur = crate::fx::new_effect("gaussian_blur");
+        blur.params.insert("radius".into(), 3.0);
+        app.select(vec![fx]);
+        app.add_bitmap_effect(blur);
+        assert!(app.doc().find_shape(fx).expect("fx").raster_fx.is_some(), "{}", app.status);
+        app.select(Vec::new());
+        let model = |app: &App, p: Point| app.sample_color_at(p, false).map(|c| c.model_name());
+        assert_eq!(model(&app, Point::new(20.0, 20.0)), Some("CMYK"), "blur inside");
+        assert_eq!(model(&app, Point::new(41.5, 20.0)), Some("CMYK"), "blur edge");
+        // Just inside the outline the blur fades the magenta: it read
+        // the sharp fill, drawn with nothing round it to blur.
+        assert_ne!(app.sample_color_at(Point::new(39.0, 20.0), false), Some(magenta));
+        assert_eq!(model(&app, Point::new(123.0, -3.0)), Some("CMYK"), "shadow");
+        assert_eq!(model(&app, Point::new(10.0, 110.0)), Some("CMYK"), "bitmap blur");
+        // The shadow alone reads its black ink.
+        match app.sample_color_at(Point::new(123.0, -3.0), false) {
+            Some(Color::Cmyk { c, m, y, k }) => {
+                assert!(c < 0.05 && m < 0.05 && y < 0.05 && k > 0.9, "{c} {m} {y} {k}")
+            }
+            other => panic!("not CMYK: {other:?}"),
+        }
+        // In an RGB document the starting black stays RGB.
+        mode(&mut app, PrimaryColorMode::Rgb);
+        assert_eq!(model(&app, Point::new(123.0, -3.0)), Some("RGB"), "rgb document");
     }
 
     /// A colour the Color Eyedropper samples shows in the Colour panel
