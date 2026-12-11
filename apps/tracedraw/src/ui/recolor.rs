@@ -716,6 +716,21 @@ impl App {
     }
 }
 
+/// The space between a colour of the selection, the ">" and the colour
+/// it becomes, in the Recolor dialog's list.
+const PAIR_GAP: f32 = 2.0;
+
+/// The size of one entry of the Recolor dialog's list of colours: the
+/// colour's swatch ([`color_chip`]), ">" and the colour button it becomes
+/// (#6006).
+fn recolor_pair_size(ui: &egui::Ui) -> egui::Vec2 {
+    let arrow = egui::WidgetText::from(">")
+        .into_galley(ui, Some(egui::TextWrapMode::Extend), f32::INFINITY, egui::TextStyle::Body)
+        .size();
+    let h = ui.spacing().interact_size.y.max(arrow.y).max(18.0);
+    egui::vec2(18.0 + PAIR_GAP + arrow.x + PAIR_GAP + 40.0, h)
+}
+
 /// A swatch of `c` (not clickable), with its values as the tip.
 fn color_chip(ui: &mut egui::Ui, c: Color) -> egui::Response {
     let (rect, resp) = ui.allocate_exact_size(egui::Vec2::new(18.0, 18.0), egui::Sense::click());
@@ -850,11 +865,17 @@ pub fn dialog(app: &mut App, ctx: &Context, st: &mut RecolorState, close: &mut b
             egui::ScrollArea::vertical()
                 .max_height(150.0)
                 .show(ui, |ui| {
+                    // Each pair laid out at its known size, so that the
+                    // row wraps at the dialog's width: a pair placed as a
+                    // row of its own size unknown beforehand never
+                    // wrapped, and many colours pushed the dialog past
+                    // the screen's edge (#6006).
+                    let pair = recolor_pair_size(ui);
                     ui.horizontal_wrapped(|ui| {
                         for (i, (from, to)) in st.colors.iter_mut().enumerate() {
-                            ui.push_id(("recolor_swap", i), |ui| {
-                                ui.horizontal(|ui| {
-                                    ui.spacing_mut().item_spacing.x = 2.0;
+                            ui.allocate_ui_with_layout(pair, egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                                ui.push_id(("recolor_swap", i), |ui| {
+                                    ui.spacing_mut().item_spacing.x = PAIR_GAP;
                                     // A click on the colour picks it to
                                     // change with others (D#4203).
                                     let picked = &mut st.picked[i];
@@ -1054,6 +1075,42 @@ mod tests {
 
     fn fill_of(app: &App, id: ShapeId) -> Option<Fill> {
         app.doc().find_shape(id).map(|s| s.fill.clone())
+    }
+
+    /// The width of the Recolor dialog opened on `n` objects of as many
+    /// colours, on a 1920 x 1040 window.
+    fn dialog_width(n: usize) -> f32 {
+        let ctx = crate::theme::ui_context();
+        let mut app = App::headless();
+        app.show_welcome = false;
+        let ids: Vec<ShapeId> = (0..n)
+            .map(|i| rect(&mut app, Color::rgb8((i * 4) as u8, (255 - i * 3) as u8, (i * 7 % 255) as u8)))
+            .collect();
+        app.select(ids);
+        app.recolor_dialog();
+        let id = egui::Id::new(("chrome_dialog", tr("recolor.title")));
+        let mut width = 0.0;
+        for _ in 0..3 {
+            let input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1920.0, 1040.0))),
+                ..Default::default()
+            };
+            let mut out = ctx.run_ui(input, |ui| crate::ui::root(&mut app, ui));
+            out.textures_delta.clear();
+            width = ctx.memory(|m| m.area_rect(id)).expect("the dialog").width();
+        }
+        width
+    }
+
+    /// #6006: many colours in the selection wrap into rows; the dialog
+    /// keeps the width it has with two (a row that never wrapped made it
+    /// 4800 px wide with 60 colours, past the screen).
+    #[test]
+    fn many_colours_wrap_and_keep_the_dialog_on_the_screen() {
+        let two = dialog_width(2);
+        let many = dialog_width(60);
+        assert!(many <= two + 1.0, "{many} vs {two}");
+        assert!(many < 1000.0, "{many}");
     }
 
     /// The dialog shows the change while open, Cancel takes it back with
