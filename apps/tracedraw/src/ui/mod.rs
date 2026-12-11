@@ -1379,11 +1379,16 @@ pub(crate) fn drawing_window(app: &mut App, ui: &mut Ui, full: egui::Rect) {
             };
             let anchor = if app.settings.wheel_zoom_centers && zoom_delta == 1.0 && wheel_zooms {
                 let center = canvas_rect.center();
-                if notches != 0.0 && h != center {
-                    app.view.pan(center - h);
+                // Where the pointer is, a pointer the last notch sent to
+                // the middle and the system has not moved yet included
+                // (#5839).
+                let at = crate::view_motion::pointer_after_warp(h, &mut app.wheel_warp);
+                if notches != 0.0 && at != center {
+                    app.view.pan(center - at);
                     if !crate::files::WEB {
                         ui.ctx()
                             .send_viewport_cmd(egui::ViewportCommand::CursorPosition(center));
+                        app.wheel_warp = Some((h, center));
                     }
                 }
                 center

@@ -7,6 +7,7 @@ full, row-by-row status.
 ## Unreleased
 
 - Macros: `Palette.RemoveColor` and `Palette.AddColor` change the document palette, and `Document.AddColorsToDocPalette` adds the colours the drawing uses (with `AddBitmapColors`, also the main colours of its pictures), so a macro can rebuild the document palette from the page; they stopped with a compatibility error (#5835).
+- Zoom: with "Center mouse when zooming with the mouse wheel" on, a fast turn of the wheel keeps the spot first pointed at in the middle; a notch that came before the system had moved the pointer to the middle panned the drawing a second time, so the zoom often landed beside the object pointed at (#5839).
 
 ## 0.60.0 (2026-12-10)
 

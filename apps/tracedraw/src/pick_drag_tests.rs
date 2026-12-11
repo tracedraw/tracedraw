@@ -25137,6 +25137,57 @@ fn a_wheel_zoom_can_bring_the_pointed_spot_to_the_middle() {
     }
 }
 
+/// #5839: with "Center mouse when zooming with the mouse wheel" on, a
+/// second notch that comes before the system has moved the pointer to the
+/// middle (the pointer still reads where it was) does not pan the drawing
+/// again: the spot first pointed at stays in the middle.
+#[test]
+fn quick_notches_keep_the_centred_spot_before_the_pointer_moves() {
+    let (ctx, mut app, _) = setup();
+    app.settings.wheel_zoom_centers = true;
+    let center = app.canvas_rect.center();
+    let at = center + egui::vec2(-150.0, -100.0);
+    let spot = app.view.to_page(at);
+    let notch = Event::MouseWheel {
+        unit: egui::MouseWheelUnit::Line,
+        delta: egui::vec2(0.0, 1.0),
+        modifiers: Modifiers::NONE,
+        phase: egui::TouchPhase::Move,
+    };
+    frame(
+        &ctx,
+        &mut app,
+        vec![Event::PointerMoved(at)],
+        Modifiers::NONE,
+    );
+    // Two notches a frame apart, the pointer not moved by the system yet.
+    frame(&ctx, &mut app, vec![notch.clone()], Modifiers::NONE);
+    frame(&ctx, &mut app, vec![notch.clone()], Modifiers::NONE);
+    for _ in 0..30 {
+        frame(&ctx, &mut app, Vec::new(), Modifiers::NONE);
+    }
+    let now = app.view.to_page(center);
+    assert!(
+        close(now.x, spot.x) && close(now.y, spot.y),
+        "{spot:?} is now at {now:?}"
+    );
+    // The system moves the pointer to the middle: a notch there zooms
+    // about the same spot.
+    frame(
+        &ctx,
+        &mut app,
+        vec![Event::PointerMoved(center)],
+        Modifiers::NONE,
+    );
+    frame(&ctx, &mut app, vec![notch], Modifiers::NONE);
+    for _ in 0..30 {
+        frame(&ctx, &mut app, Vec::new(), Modifiers::NONE);
+    }
+    let now = app.view.to_page(center);
+    assert!(close(now.x, spot.x) && close(now.y, spot.y), "{now:?}");
+    assert!(app.wheel_warp.is_none());
+}
+
 /// Options > Tools > Zoom/Pan, Pan tool: a right click opens the context
 /// menu at first, or zooms out.
 #[test]

@@ -2057,6 +2057,9 @@ pub struct App {
     pub spread_adopted: Vec<crate::multipage::Adopted>,
     /// The wheel zoom still gliding (#1648).
     pub zoom_glide: crate::view_motion::ZoomGlide,
+    /// "Center mouse when zooming with the mouse wheel": where the pointer
+    /// was and where it was sent, until the system has moved it (#5839).
+    pub wheel_warp: Option<(Pos2, Pos2)>,
     /// Help > Benchmark: the run going on or just finished.
     pub benchmark: crate::ui::benchmark::Bench,
     /// The pan's slide after a flick (#831).
@@ -4140,6 +4143,7 @@ impl App {
             multipage: false,
             spread_adopted: Vec::new(),
             zoom_glide: Default::default(),
+            wheel_warp: None,
             benchmark: Default::default(),
             pan_inertia: Default::default(),
             font_sampler: Default::default(),
