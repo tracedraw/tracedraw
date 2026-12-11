@@ -114,6 +114,9 @@ pub type PickKey = (u64, usize, bool, (u32, u32));
 /// the turning handle stands over the box, in screen points.
 pub const BOX_GRAB: f32 = 7.0;
 pub const BOX_KNOB: f32 = 22.0;
+/// How much of what the Move tool drags stays on the canvas, in points
+/// of the screen (#5872).
+pub const KEEP_ON_CANVAS: f32 = 32.0;
 
 /// A picture being edited in place.
 pub struct PixelEdit {
@@ -2415,6 +2418,13 @@ fn move_input(
                 lock != mods.shift,
                 mods.shift,
             );
+            // A strip a finger wide stays on the canvas to grab again:
+            // what goes past its edges is not kept (#5872).
+            if d.handle == BoxHandle::Move {
+                let (w, h) = pe.pi.img.dimensions();
+                pe.placement =
+                    pixel_ops::kept_on_canvas(d.b, &pe.placement, w, h, KEEP_ON_CANVAS / spp);
+            }
             if pe.live_move.is_none() && pe.placement != d.start && pe.live_move_ok() {
                 pe.start_live_move();
             }
