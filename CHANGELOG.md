@@ -6,6 +6,7 @@ full, row-by-row status.
 
 ## Unreleased
 
+- The export dialog lets you choose only one of Selected only and All objects, also off the page, at a time (#5998).
 - Interface languages: the Undo and Redo lists and the History panel show translated action names for common drawing operations (#5994).
 - Page border: while zooming, the parts covered by artwork stay behind it when Page Border Above Drawing is off. The exposed border stays visible while the page redraws (#5981).
 - Fills: a mesh fill zoomed in so close that one of its cells is far larger than the window is cut finely only where it shows, its parts off the window left out before any of their points are worked out, so its curved sides and colours stay smooth instead of showing long straight facets (pieces near 200 pixels long on a cell 50 000 pixels across) (#5923).
