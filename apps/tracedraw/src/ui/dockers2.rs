@@ -5622,6 +5622,77 @@ mod object_data_copy_tests {
         let data = app.doc().find_shape(b).expect("b").data.clone();
         assert_eq!(data.len(), 2);
     }
+
+    /// #5492: Copy to Selection and Clear All Fields are picture buttons
+    /// in Data Sheet's row, there to be clicked above the fields.
+    #[test]
+    fn copy_and_clear_sit_beside_data_sheet() {
+        let mut app = App::headless();
+        let ids: Vec<_> = [0.0, 20.0]
+            .into_iter()
+            .map(|x| {
+                app.new_shape(ShapeKind::Rect {
+                    rect: Rect::new(x, 0.0, x + 10.0, 10.0),
+                    radius: 0.0,
+                    corners: None,
+                })
+                .expect("rect")
+            })
+            .collect();
+        app.run(Command::SetObjectData {
+            shape: ids[0],
+            data: vec![("Name".into(), "Bolt".into())],
+        });
+        app.select(ids.clone());
+        // A click `x` along the panel's first row.
+        let click = |app: &mut App, x: f32| {
+            let ctx = crate::theme::ui_context();
+            let pos = egui::pos2(x, 18.0);
+            for (frame, button) in [None, Some(true), Some(false), None].into_iter().enumerate() {
+                let mut events = vec![egui::Event::PointerMoved(pos)];
+                if let Some(pressed) = button {
+                    events.push(egui::Event::PointerButton {
+                        pos,
+                        button: egui::PointerButton::Primary,
+                        pressed,
+                        modifiers: egui::Modifiers::NONE,
+                    });
+                }
+                let input = egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(400.0, 600.0),
+                    )),
+                    events,
+                    time: Some(frame as f64 * 0.05),
+                    ..Default::default()
+                };
+                let mut out = ctx.run_ui(input, |ui| object_data(app, ui));
+                out.textures_delta.clear();
+            }
+        };
+        let data = |app: &App, i: usize| app.doc().find_shape(ids[i]).expect("shape").data.clone();
+        let named = |v: &str| vec![("Name".to_string(), v.to_string())];
+        let steps = app.engine.history_labels().0.len();
+        let copy = (1..80)
+            .map(|k| k as f32 * 5.0)
+            .find(|x| {
+                click(&mut app, *x);
+                app.engine.history_labels().0.len() > steps
+            })
+            .expect("a button of the row that changes the drawing");
+        assert_eq!(data(&app, 1), named("Bolt"), "Copy to Selection");
+        let steps = app.engine.history_labels().0.len();
+        (1..20)
+            .map(|k| copy + k as f32 * 5.0)
+            .find(|x| {
+                click(&mut app, *x);
+                app.engine.history_labels().0.len() > steps
+            })
+            .expect("a second button to its right");
+        assert_eq!(data(&app, 0), named(""), "Clear All Fields");
+        assert_eq!(data(&app, 1), named(""));
+    }
 }
 
 #[cfg(test)]
