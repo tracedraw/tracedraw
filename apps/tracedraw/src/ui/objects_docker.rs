@@ -5562,6 +5562,63 @@ fn select_row(
 pub(crate) mod tests {
     use super::*;
 
+    /// #5825: Delete Empty Layers takes the layers with no objects from
+    /// every page in one step, keeps locked and master layers, and leaves
+    /// a page its bottom layer when all of them are empty.
+    #[test]
+    fn delete_empty_layers_keeps_the_filled_and_locked_ones() {
+        let mut app = App::headless();
+        let page = app.doc().pages[0].id;
+        app.new_shape(tracedraw_core::ShapeKind::Rect {
+            rect: tracedraw_core::geometry::Rect::new(0.0, 0.0, 10.0, 10.0),
+            radius: 0.0,
+            corners: None,
+        })
+        .expect("shape");
+        for name in ["empty", "kept locked", "another empty"] {
+            app.run(Command::AddLayer {
+                page,
+                name: name.into(),
+            });
+        }
+        let locked = app.doc().pages[0].layers[2].id;
+        app.run(Command::SetLayerLocked {
+            layer: locked,
+            locked: true,
+        });
+        app.run(Command::AddPage {
+            name: None,
+            size: app.doc().pages[0].size,
+            layer: Some("bottom".into()),
+        });
+        let second = app.doc().pages[1].id;
+        app.run(Command::AddLayer {
+            page: second,
+            name: "top".into(),
+        });
+        let names = |app: &App, page: usize| -> Vec<String> {
+            app.doc().pages[page]
+                .layers
+                .iter()
+                .map(|l| l.name.clone())
+                .collect()
+        };
+        let first_layer = app.doc().pages[0].layers[0].name.clone();
+        let before = (names(&app, 0), names(&app, 1), app.doc().master.len());
+        let steps = app.engine.history_labels().0.len();
+
+        let empty = empty_layers(app.doc());
+        delete_layers(&mut app, empty);
+
+        assert_eq!(names(&app, 0), vec![first_layer, "kept locked".to_string()]);
+        assert_eq!(names(&app, 1), vec!["bottom".to_string()]);
+        assert_eq!(app.doc().master.len(), before.2);
+        assert_eq!(app.engine.history_labels().0.len(), steps + 1, "one step");
+        assert!(empty_layers(app.doc()).is_empty());
+        app.undo();
+        assert_eq!((names(&app, 0), names(&app, 1)), (before.0, before.1));
+    }
+
     /// #5389: with the option on, Copy on a layer keeps the whole layer
     /// and Paste in another drawing brings it in as a new layer with its
     /// name, lock and objects, in one undo step.
