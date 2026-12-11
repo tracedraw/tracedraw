@@ -226,6 +226,46 @@ pub(crate) fn closed_subpaths(
     out
 }
 
+/// SVG and PDF draw on a clear page: a blend mode (Screen, Lighten...)
+/// over nothing leaves the object as it is. TraceDraw's page is white
+/// paper that merge modes mix with (#4787), where Screen over the empty
+/// page turns white. So the objects of an imported page up to the last
+/// one with a merge mode go into one group drawn as one, whose members
+/// mix only with each other, as they did in the file (#5887). A page
+/// with no merge mode is left as it is.
+pub(crate) fn isolate_blends(
+    shapes: &mut Vec<tracedraw_core::Shape>,
+    ids: &mut tracedraw_core::id::IdSource,
+) {
+    use tracedraw_core::live::{Effect, MergeMode};
+    use tracedraw_core::{Shape, ShapeKind};
+    fn blends(s: &Shape) -> bool {
+        let own = s.effects.iter().any(|e| {
+            matches!(e, Effect::Transparency { merge, .. }
+                if !matches!(merge, MergeMode::Normal | MergeMode::Multiply))
+        });
+        own || match &s.kind {
+            ShapeKind::Group { children } if !s.group_look.is_some_and(|l| l.as_one) => {
+                children.iter().any(blends)
+            }
+            _ => false,
+        }
+    }
+    let Some(last) = shapes.iter().rposition(blends) else {
+        return;
+    };
+    let children: Vec<Shape> = shapes.drain(..=last).collect();
+    let mut group = Shape::new(
+        tracedraw_core::ShapeId(ids.shape().0),
+        ShapeKind::Group { children },
+    );
+    group.group_look = Some(tracedraw_core::document::GroupLook {
+        as_one: true,
+        knockout: false,
+    });
+    shapes.insert(0, group);
+}
+
 /// Whether the nonzero fill rule can fill `path` differently from
 /// even-odd: when it has more than one subpath, or one subpath that
 /// crosses itself (a glyph drawn as one outline looping over itself, such

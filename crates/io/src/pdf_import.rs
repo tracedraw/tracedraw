@@ -201,7 +201,8 @@ pub fn parse_with_options(
             char_xs: std::mem::take(&mut char_xs),
             clip_texts: Vec::new(),
         };
-        let page = imp.import_page(*page_id, index);
+        let mut page = imp.import_page(*page_id, index);
+        crate::isolate_blends(&mut page.shapes, imp.ids);
         line_widths = std::mem::take(&mut imp.line_widths);
         char_xs = std::mem::take(&mut imp.char_xs);
         out.inks = std::mem::take(&mut imp.inks);
@@ -8312,15 +8313,22 @@ mod tests {
         let mut ids = IdSource::default();
         let imp = parse(&bytes, &mut ids).expect("parse");
         let p = &imp.pages[0];
-        assert_eq!(p.shapes.len(), 3, "{:?}", imp.warnings);
-        assert_eq!(merge_of(&p.shapes[0]), Some(MergeMode::Multiply));
-        let g = &p.shapes[1];
+        // What lies up to the last blended object is one group drawn as
+        // one, so the blends mix with the page's objects only (#5887).
+        assert_eq!(p.shapes.len(), 2, "{:?}", imp.warnings);
+        assert!(p.shapes[0].group_look.is_some_and(|l| l.as_one));
+        let ShapeKind::Group { children: page } = &p.shapes[0].kind else {
+            panic!("{:?}", p.shapes[0].kind);
+        };
+        assert_eq!(page.len(), 2);
+        assert_eq!(merge_of(&page[0]), Some(MergeMode::Multiply));
+        let g = &page[1];
         assert_eq!(merge_of(g), Some(MergeMode::Difference));
         let ShapeKind::Group { children } = &g.kind else {
             panic!("{:?}", g.kind);
         };
         assert!(children.iter().all(|c| merge_of(c).is_none()));
-        assert_eq!(merge_of(&p.shapes[2]), None, "Normal again");
+        assert_eq!(merge_of(&p.shapes[1]), None, "Normal again");
     }
 
     #[test]

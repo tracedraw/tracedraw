@@ -183,6 +183,7 @@ fn parse_here(svg: &str, ids: &mut IdSource) -> std::result::Result<Imported, St
             shapes.push(s);
         }
     });
+    crate::isolate_blends(&mut shapes, ids);
     Ok(Imported {
         shapes,
         size: Size::new(size.width() as f64 * PX_TO_MM, height_px * PX_TO_MM),
@@ -2675,6 +2676,31 @@ mod paint_tests {
         assert!(bar.y0.abs() < 1e-6 && (bar.y1 - 8.0 * PX_TO_MM).abs() < 1e-6, "{bar:?}");
     }
 
+    /// Screen over the empty page leaves the object as it is, as SVG
+    /// draws on a clear page: the page's objects up to the blended one
+    /// come in as one group drawn as one, and the objects above it stay
+    /// apart; a page with no blend mode is left as it is (#5887: the
+    /// part over the empty page came out white).
+    #[test]
+    fn a_screen_object_over_the_empty_page_keeps_its_colour() {
+        let svg = r##"<svg xmlns="http://www.w3.org/2000/svg" width="200" height="200"><rect x="20" y="20" width="100" height="100" fill="#ff0000"/><rect x="80" y="80" width="100" height="100" fill="#0000ff" style="mix-blend-mode:screen"/><circle cx="20" cy="20" r="5"/></svg>"##;
+        let mut ids = IdSource::default();
+        let out = parse(svg, &mut ids).expect("parses");
+        assert_eq!(out.shapes.len(), 2);
+        assert!(out.shapes[0].group_look.is_some_and(|l| l.as_one));
+        let ShapeKind::Group { children } = &out.shapes[0].kind else {
+            panic!("{:?}", out.shapes[0].kind);
+        };
+        assert_eq!(children.len(), 2);
+        assert!(matches!(
+            out.shapes[1].kind,
+            ShapeKind::Ellipse { .. } | ShapeKind::Path { .. }
+        ));
+        let plain = r##"<svg xmlns="http://www.w3.org/2000/svg" width="200" height="200"><rect width="10" height="10"/><rect x="20" width="10" height="10" style="mix-blend-mode:multiply"/></svg>"##;
+        let out = parse(plain, &mut ids).expect("parses");
+        assert_eq!(out.shapes.len(), 2, "Multiply over white: as it is");
+    }
+
     /// `mix-blend-mode` goes in as the merge of a transparency that keeps
     /// the object whole, on a group too; it was left out.
     #[test]
@@ -2693,7 +2719,13 @@ mod paint_tests {
                 _ => None,
             })
         };
-        let s = &out.shapes;
+        // The page up to its last blended object is one group drawn as
+        // one: the blends mix with what lies beneath only (#5887).
+        assert_eq!(out.shapes.len(), 1);
+        assert!(out.shapes[0].group_look.is_some_and(|l| l.as_one));
+        let ShapeKind::Group { children: s } = &out.shapes[0].kind else {
+            panic!("{:?}", out.shapes[0].kind);
+        };
         assert_eq!(s.len(), 3, "{s:?}");
         assert_eq!(merge_of(&s[0]), None);
         assert_eq!(merge_of(&s[1]), Some(MergeMode::Multiply));
