@@ -1287,7 +1287,7 @@ pub(crate) fn drawing_window(app: &mut App, ui: &mut Ui, full: egui::Rect) {
         // (point units) pan while the wheel's notches zoom. Off at first.
         let pixel_pans = app.settings.wheel_zooms && app.settings.smooth_scroll_pans;
         let mut pixel_pan = egui::Vec2::ZERO;
-        let (scroll, notches, any_notches, zoom_delta, mods) = ui.input(|i| {
+        let (scroll, notches, any_notches, zoom_delta, mods, fingers) = ui.input(|i| {
             // Wheel notches this frame (the smoothed delta is spread
             // over several frames, so the zoom steps come from the
             // raw events).
@@ -1349,6 +1349,7 @@ pub(crate) fn drawing_window(app: &mut App, ui: &mut Ui, full: egui::Rect) {
                 any_notches,
                 i.zoom_delta(),
                 i.modifiers,
+                i.multi_touch().is_some(),
             )
         });
         let hover = response.hover_pos().or_else(|| {
@@ -1413,6 +1414,24 @@ pub(crate) fn drawing_window(app: &mut App, ui: &mut Ui, full: egui::Rect) {
                     .ctx()
                     .data(|d| d.get_temp::<bool>(pan_id))
                     .unwrap_or(false);
+            // Ctrl+wheel turned in notches (a mouse wheel): egui makes it
+            // a zoom of its own size, spread over a few frames, and one
+            // notch at a 1 % step zoomed from 38 % to 214 %. A notch
+            // zooms by Zoom per wheel notch, as a plain notch does
+            // (#5855); a pinch and a touchpad's fine steps keep egui's
+            // even zoom.
+            let notch_id = egui::Id::new("ctrl_wheel_notched");
+            if (mods.ctrl || mods.command) && wheel_points != egui::Vec2::ZERO {
+                ui.ctx()
+                    .data_mut(|d| d.insert_temp(notch_id, wheel_notched));
+            }
+            let ctrl_notches = zoom_delta != 1.0
+                && !pinched
+                && !fingers
+                && ui
+                    .ctx()
+                    .data(|d| d.get_temp::<bool>(notch_id))
+                    .unwrap_or(false);
             if pixel_pan != egui::Vec2::ZERO && zoom_delta == 1.0 {
                 app.view.pan(pixel_pan);
             } else if ctrl_pans {
@@ -1422,6 +1441,17 @@ pub(crate) fn drawing_window(app: &mut App, ui: &mut Ui, full: egui::Rect) {
                     } else {
                         wheel_points
                     });
+                }
+            } else if ctrl_notches {
+                if notches != 0.0 {
+                    if app.settings.smooth_zoom && !app.settings.light_zoom {
+                        let now = ui.input(|i| i.time);
+                        app.zoom_glide.set_eased(app.settings.eased_zoom);
+                        app.zoom_glide.add(notches, step, anchor, now, &app.view);
+                    } else {
+                        app.zoom_glide.stop();
+                        app.view.zoom_at(anchor, zoom_factor);
+                    }
                 }
             } else if zoom_delta != 1.0 {
                 app.view.zoom_at(h, zoom_delta);

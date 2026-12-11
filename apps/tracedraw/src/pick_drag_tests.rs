@@ -33132,6 +33132,63 @@ fn ctrl_wheel_zooms_when_the_option_is_ticked() {
     );
 }
 
+/// #5855: with Ctrl+wheel zooms ticked, one Ctrl+wheel notch zooms by
+/// Zoom per wheel notch, as a plain notch does; at a 1 % step one notch
+/// took the view from 38 % to 214 %. A pinch still zooms by its own
+/// size.
+#[test]
+fn a_ctrl_wheel_notch_zooms_by_the_notch_step() {
+    for (percent, smooth) in [(1.0f32, true), (1.0, false), (50.0, true)] {
+        let (ctx, mut app, _) = setup();
+        app.settings.ctrl_wheel_zooms = true;
+        app.settings.wheel_zoom_step = percent;
+        app.settings.smooth_zoom = smooth;
+        app.settings.zoom_wheel_speed = false;
+        let at = Pos2::new(700.0, 500.0);
+        let mut t = 10.0;
+        let mut step = |app: &mut App, events: Vec<Event>, modifiers: Modifiers| {
+            t += 1.0 / 60.0;
+            let input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    Pos2::ZERO,
+                    egui::vec2(1600.0, 1000.0),
+                )),
+                events: std::iter::once(Event::ModifiersChanged(modifiers))
+                    .chain(events)
+                    .collect(),
+                time: Some(t),
+                ..Default::default()
+            };
+            let mut out = ctx.run_ui(input, |ui| crate::ui::root(app, ui));
+            out.textures_delta.clear();
+        };
+        step(&mut app, vec![Event::PointerMoved(at)], Modifiers::NONE);
+        step(&mut app, vec![Event::PointerMoved(at)], Modifiers::NONE);
+        let zoom = app.view.zoom;
+        let wheel = Event::MouseWheel {
+            unit: egui::MouseWheelUnit::Line,
+            delta: egui::vec2(0.0, 1.0),
+            phase: egui::TouchPhase::Move,
+            modifiers: Modifiers::CTRL,
+        };
+        step(&mut app, vec![wheel], Modifiers::CTRL);
+        for _ in 0..60 {
+            step(&mut app, Vec::new(), Modifiers::CTRL);
+        }
+        let got = app.view.zoom / zoom;
+        let want = 1.0 + percent / 100.0;
+        assert!(
+            (got - want).abs() < 0.002,
+            "{percent} % smooth {smooth}: one notch zoomed by {got}, not {want}"
+        );
+        // A pinch zooms by its own size.
+        let zoom = app.view.zoom;
+        step(&mut app, vec![Event::Zoom(1.25)], Modifiers::CTRL);
+        let got = app.view.zoom / zoom;
+        assert!((got - 1.25).abs() < 0.01, "pinch {got}");
+    }
+}
+
 /// The steps of #3349 with the mouse and keys: Ctrl+D, the copy moved,
 /// turned or scaled by dragging (or nudged with the arrows), then Ctrl+D
 /// again and again: each new copy takes the same step from the last,
