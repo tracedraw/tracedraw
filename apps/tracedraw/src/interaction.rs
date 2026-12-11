@@ -7089,8 +7089,11 @@ impl App {
             }
         }
         // With guidelines selected and no object, C, E and P put them on
-        // the middle of the page (#5594).
-        if self.selection.is_empty()
+        // the middle of the page (#5594). Only with the Pick tool, the
+        // one that selects and edits guidelines: with another tool the
+        // keys stay its shortcuts, whatever guideline was selected last.
+        if matches!(self.tool, Tool::Pick | Tool::FreeformPick)
+            && self.selection.is_empty()
             && !self.selected_guides.is_empty()
             && !nodes_chosen
             && self.curve.is_none()
