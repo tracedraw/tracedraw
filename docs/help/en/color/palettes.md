@@ -9,7 +9,7 @@ uses. You can open more palettes, make your own and edit them.
 | Action | Result |
 |---|---|
 | Click a color | fills the selection (with nothing selected, sets the fill of new objects) |
-| Right-click a color | colors the outline of the selection |
+| Right-click a color, or <kbd>Alt</kbd>+click it | colors the outline of the selection |
 | Hold the right button on a color for a second (or right-click it, when right-click is set to open the menu), then **Delete Color** | takes that color out of a palette of yours or the document palette |
 | Double-click the palette outside the colors | opens the palette editor on that palette |
 | Double-click a color | fills the selection and opens the palette editor with that color selected, to rename it, change it or make it a spot color |
