@@ -78,6 +78,7 @@ pub fn show(app: &mut App, ui: &mut Ui, tab: DockerTab) {
         DockerTab::Effects => crate::ui::effects_docker::effects_docker(app, ui),
         DockerTab::Macros => crate::ui::macros_ui::manager(app, ui),
         DockerTab::PrintMerge => crate::ui::print_merge_docker::print_merge(app, ui),
+        DockerTab::TraceCut => crate::ui::tracecut::docker(app, ui),
         DockerTab::PixelLayers
         | DockerTab::PixelSelection
         | DockerTab::PixelRetouch

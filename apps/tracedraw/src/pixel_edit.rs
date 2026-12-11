@@ -11,6 +11,18 @@
 use image::{GrayImage, Luma, Rgba, RgbaImage};
 pub use tracedraw_core::live::MergeMode;
 
+/// Mixer Brush: how much of the colour under a dab the paint on the
+/// brush takes in, and how much it is topped up with the brush colour
+/// (#5813).
+const MIXER_WET: f32 = 0.35;
+const MIXER_LOAD: f32 = 0.12;
+
+/// Whether `a` is within `tol` of `b` on every colour channel
+/// (Background Eraser, #5813).
+fn color_near(a: &Rgba<u8>, b: &Rgba<u8>, tol: u8) -> bool {
+    (0..3).all(|i| a[i].abs_diff(b[i]) <= tol)
+}
+
 /// The tools of the picture editing bar.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum PixelTool {
@@ -97,10 +109,18 @@ pub enum PixelTool {
     /// A box with handles over the part of the picture to keep: sized,
     /// turned or in perspective; Enter crops.
     Crop,
+    /// Paints with paint that mixes with the colours already there: the
+    /// brush carries the colours it passes over into the next dabs
+    /// (#5813).
+    MixerBrush,
+    /// Erases only the colour under the brush's centre (and colours near
+    /// it, by the tolerance), sampled again at each dab, so a background
+    /// goes and the edge of what stands on it stays (#5813).
+    BackgroundEraser,
 }
 
 impl PixelTool {
-    pub const ALL: [PixelTool; 45] = [
+    pub const ALL: [PixelTool; 47] = [
         PixelTool::RectSelect,
         PixelTool::EllipseSelect,
         PixelTool::Lasso,
@@ -146,6 +166,8 @@ impl PixelTool {
         PixelTool::Text,
         PixelTool::Transform,
         PixelTool::Crop,
+        PixelTool::MixerBrush,
+        PixelTool::BackgroundEraser,
     ];
 
     /// The tool's i18n key (`pixel.tool.<name>`).
@@ -196,6 +218,8 @@ impl PixelTool {
             PixelTool::Text => "pixel.tool.text",
             PixelTool::Transform => "pixel.tool.transform",
             PixelTool::Crop => "pixel.tool.crop",
+            PixelTool::MixerBrush => "pixel.tool.mixer_brush",
+            PixelTool::BackgroundEraser => "pixel.tool.background_eraser",
         }
     }
 
@@ -255,6 +279,8 @@ impl PixelTool {
                 | PixelTool::Tint
                 | PixelTool::ReplaceColor
                 | PixelTool::TransparencyBrush
+                | PixelTool::MixerBrush
+                | PixelTool::BackgroundEraser
         )
     }
 
@@ -2208,6 +2234,41 @@ impl Stroke {
             let (tx, ty) = (cx.floor().max(0.0) as u32, cy.floor().max(0.0) as u32);
             self.target = self.base.get_pixel_checked(tx, ty).copied();
         }
+        if self.tool == PixelTool::BackgroundEraser {
+            // The colour to erase, taken again under each dab's centre
+            // from the picture as the stroke found it.
+            let (tx, ty) = (cx.floor().max(0.0) as u32, cy.floor().max(0.0) as u32);
+            if let Some(c) = self.base.get_pixel_checked(tx, ty).copied() {
+                if c[3] > 0 {
+                    self.target = Some(c);
+                }
+            }
+        }
+        if self.tool == PixelTool::MixerBrush {
+            // The paint on the brush: it takes in the colour under the
+            // dab and is topped up with the brush colour a little at
+            // each dab (#5813).
+            let (tx, ty) = (cx.floor().max(0.0) as u32, cy.floor().max(0.0) as u32);
+            // The picture as it was before the stroke, so the brush does
+            // not just pick up its own paint again.
+            let under = self.base.get_pixel_checked(tx, ty).copied();
+            let paint = self.opts.color.map(f32::from);
+            if self.carried.len() != 1 {
+                self.carried = vec![paint];
+            }
+            if let (Some(u), Some(load)) = (under, self.carried.first_mut()) {
+                if u[3] > 0 {
+                    let a = f32::from(u[3]) / 255.0 * MIXER_WET;
+                    for i in 0..3 {
+                        load[i] += (f32::from(u[i]) - load[i]) * a;
+                    }
+                }
+                for i in 0..4 {
+                    load[i] += (paint[i] - load[i]) * MIXER_LOAD;
+                }
+                self.target = Some(Rgba(load.map(|v| v.round().clamp(0.0, 255.0) as u8)));
+            }
+        }
         let flow = (self.opts.flow * pressure_scale(self.opts.pressure_flow, p)).clamp(0.01, 1.0);
         let opacity =
             (self.opts.opacity * pressure_scale(self.opts.pressure_opacity, p)).clamp(0.0, 1.0);
@@ -2381,6 +2442,19 @@ impl Shade<'_> {
                 base[2],
                 (base[3] as f32 * (1.0 - t)).round() as u8,
             ]),
+            PixelTool::BackgroundEraser => match self.target {
+                Some(c) if color_near(base, &c, self.opts.tolerance) => Rgba([
+                    base[0],
+                    base[1],
+                    base[2],
+                    (base[3] as f32 * (1.0 - t)).round() as u8,
+                ]),
+                _ => *base,
+            },
+            PixelTool::MixerBrush => match self.target {
+                Some(c) => over(base, c.0, t),
+                None => over(base, self.opts.color, t),
+            },
             PixelTool::TransparencyBrush => {
                 let k = self.opts.transparency.clamp(0.0, 1.0);
                 Rgba([

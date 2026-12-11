@@ -2057,6 +2057,9 @@ pub struct App {
     pub print_range_applied: Option<(usize, String, usize, u32)>,
     pub preview_selected_only: bool,
     pub page_sorter: bool,
+    /// Page Overview: the pages picked with Ctrl+click to move or copy
+    /// together (#5721).
+    pub overview_picked: Vec<tracedraw_core::PageId>,
     /// View > Multipage View: every page laid out beside the current one.
     pub multipage: bool,
     /// Objects of the facing page brought onto the current page to be
@@ -3090,6 +3093,8 @@ pub enum DockerTab {
     Effects,
     Macros,
     PrintMerge,
+    /// The TraceCut tools, each opening its own window (#5823).
+    TraceCut,
     /// The image editing mode's panels (Bitmaps > Edit Inside): kept out
     /// of [`DockerTab::ALL`], shown only in that mode.
     PixelLayers,
@@ -3129,7 +3134,7 @@ impl DockerTab {
         DockerTab::PixelHistory,
     ];
 
-    pub const ALL: [DockerTab; 56] = [
+    pub const ALL: [DockerTab; 57] = [
         DockerTab::Properties,
         DockerTab::Objects,
         DockerTab::Hints,
@@ -3186,6 +3191,7 @@ impl DockerTab {
         DockerTab::Effects,
         DockerTab::Macros,
         DockerTab::PrintMerge,
+        DockerTab::TraceCut,
     ];
 
     /// Window > Panels, in groups divided by separators (the object
@@ -3234,7 +3240,7 @@ impl DockerTab {
             DockerTab::ColorStyles,
             DockerTab::FillGallery,
         ],
-        &[DockerTab::Shelf, DockerTab::Links],
+        &[DockerTab::Shelf, DockerTab::Links, DockerTab::TraceCut],
         &[
             DockerTab::Undo,
             DockerTab::Hints,
@@ -3322,6 +3328,7 @@ impl DockerTab {
             DockerTab::Macros => "docker.macros",
             DockerTab::Effects => "docker.effects",
             DockerTab::PrintMerge => "docker.print_merge",
+            DockerTab::TraceCut => "docker.tracecut",
             DockerTab::PixelLayers => "pixel.section.layers",
             DockerTab::PixelSelection => "pixel.section.selection",
             DockerTab::PixelRetouch => "pixel.section.retouch",
@@ -4151,6 +4158,7 @@ impl App {
             print_range_applied: None,
             preview_selected_only: false,
             page_sorter: false,
+            overview_picked: Vec::new(),
             multipage: false,
             spread_adopted: Vec::new(),
             zoom_glide: Default::default(),

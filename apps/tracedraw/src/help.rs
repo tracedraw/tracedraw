@@ -249,6 +249,7 @@ pub fn docker_topic(t: DockerTab) -> &'static str {
         DockerTab::Scripts | DockerTab::External => "customize/scripts",
         DockerTab::Macros => "customize/scripts#macros",
         DockerTab::PrintMerge => "printing/print-merge#docker",
+        DockerTab::TraceCut => "objects/tracecut",
         DockerTab::PixelLayers
         | DockerTab::PixelSelection
         | DockerTab::PixelRetouch

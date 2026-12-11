@@ -263,6 +263,21 @@ pub fn draw(painter: &Painter, r: Rect, tool: PixelTool, color: Color32) {
                 pen.circle(x, y, r, acc, 0.0, clear);
             }
         }
+        PixelTool::MixerBrush => {
+            // A brush with two paints running into each other (#5813).
+            brush(&pen);
+            pen.circle(5.0, 6.0, 2.6, acc, 0.0, clear);
+            pen.circle(9.0, 4.0, 2.0, Pen::alpha(ink, 0.55), 0.0, clear);
+        }
+        PixelTool::BackgroundEraser => {
+            // An eraser over a see-through checkerboard (#5813).
+            for (k, (x, y)) in [(3.0, 13.0), (9.0, 19.0), (9.0, 13.0), (3.0, 19.0)].iter().enumerate() {
+                let fill = if k < 2 { Pen::alpha(ink, 0.55) } else { clear };
+                pen.rect(*x, *y, 6.0, 4.0, 0.0, fill, 0.0, clear);
+            }
+            pen.stroke("M11 12l7-7 4 4-7 7z", LINE, ink);
+            pen.line("M14 9l4 4", acc);
+        }
         PixelTool::ColorToClear | PixelTool::TransparencyBrush => {
             // A see-through checkerboard.
             for (k, (x, y)) in [(3.0, 3.0), (9.0, 9.0), (9.0, 3.0), (3.0, 9.0)].iter().enumerate() {

@@ -474,7 +474,9 @@ fn exact(key: &str) -> Option<Src> {
         "guides.move_to" => Src::B(B::MoveTo),
         "guides.modify" => Src::B(B::Pencil),
         "guides.duplicate" => Src::Glyph(Glyph::Duplicate),
-        "guides.clear" | "docker.data_clear_all" => Src::B(B::Clear),
+        "guides.clear" | "docker.data_clear_all" | "tracecut.weed_click_clear" => {
+            Src::B(B::Clear)
+        }
         "docker.data_format" => Src::B(B::Field),
         "fill_gallery.add" => Src::B(B::Plus),
         "qr.logo_pick" => Src::B(B::Picture),

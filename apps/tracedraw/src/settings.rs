@@ -401,6 +401,14 @@ pub struct Settings {
     /// if every layer were collapsed (#5800). Off at first.
     #[serde(default)]
     pub objects_layers_only: bool,
+    /// Page Overview: how the pages are laid out (#5721). A grid at
+    /// first, as before.
+    #[serde(default)]
+    pub page_overview_layout: PageOverviewLayout,
+    /// Page Overview: the space between the pages, interface points
+    /// (#5721).
+    #[serde(default = "default_page_overview_gap")]
+    pub page_overview_gap: f32,
     /// Nudge distances kept in the list beside the Nudge field, mm (#4797).
     pub nudge_presets_mm: Vec<f64>,
     pub duplicate_offset_mm: [f64; 2],
@@ -1172,11 +1180,12 @@ pub struct Settings {
     /// (#5373). Off by default.
     #[serde(default)]
     pub curves_with_copies: bool,
-    /// Options > Display: the Crop tool's pointer over a handle of the
-    /// crop area shows the resize arrows of the way it drags. Off by
-    /// default (#4918).
+    /// Options > Display: the Crop tool's pointer keeps its crosshair over
+    /// a handle of the crop area. Off by default: the handles show the
+    /// resize arrows of the way they drag, as the Pick tool's do (#5833;
+    /// the arrows were an option before, #4918).
     #[serde(default)]
-    pub crop_handle_arrows: bool,
+    pub crop_handle_crosshair: bool,
     /// Options > Display: the Shape Builder's pointer shows a minus in
     /// place of its plus while a drag would take the parts away (Alt, or
     /// the Delete mode). Off by default (#4934).
@@ -3512,6 +3521,8 @@ impl Default for Settings {
             nudge_presets_mm: Vec::new(),
             objects_layers_start_collapsed: false,
             objects_layers_only: false,
+            page_overview_layout: PageOverviewLayout::Grid,
+            page_overview_gap: default_page_overview_gap(),
             font_list_grow: [0.0, 0.0],
             font_list_show_text: false,
             micro_nudge_mm: default_micro_nudge(),
@@ -3635,7 +3646,7 @@ impl Default for Settings {
             text_fields_first: false,
             pattern_brush: false,
             curves_with_copies: false,
-            crop_handle_arrows: false,
+            crop_handle_crosshair: false,
             builder_minus_cursor: false,
             one_transparency_tool: false,
             live_draw_size: false,
@@ -5488,4 +5499,36 @@ pub struct ResampleLast {
 
 fn default_new_miter_limit() -> f64 {
     5.0
+}
+
+/// How Page Overview lays out the pages (#5721).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum PageOverviewLayout {
+    /// Rows that wrap at the window's edge, as before.
+    #[default]
+    Grid,
+    /// One page under the other.
+    Vertical,
+    /// One page beside the other, in one row.
+    Horizontal,
+}
+
+impl PageOverviewLayout {
+    pub const ALL: [PageOverviewLayout; 3] = [
+        PageOverviewLayout::Grid,
+        PageOverviewLayout::Vertical,
+        PageOverviewLayout::Horizontal,
+    ];
+
+    pub fn key(self) -> &'static str {
+        match self {
+            PageOverviewLayout::Grid => "page_overview.grid",
+            PageOverviewLayout::Vertical => "page_overview.vertical",
+            PageOverviewLayout::Horizontal => "page_overview.horizontal",
+        }
+    }
+}
+
+fn default_page_overview_gap() -> f32 {
+    12.0
 }

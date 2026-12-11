@@ -64,11 +64,12 @@ pub const GROUPS: [&[PixelTool]; 15] = [
     ],
     &[
         PixelTool::Brush,
+        PixelTool::MixerBrush,
         PixelTool::Sprayer,
         PixelTool::Restore,
         PixelTool::ReplaceColor,
     ],
-    &[PixelTool::Eraser],
+    &[PixelTool::Eraser, PixelTool::BackgroundEraser],
     &[PixelTool::Shape],
     &[PixelTool::Text],
     &[
@@ -86,7 +87,7 @@ const BREAKS: [usize; 4] = [2, 3, 6, 10];
 
 /// Each tool's key (with Shift when the flag is on), shown in its
 /// flyout and its tip.
-pub const SHORTCUTS: [(PixelTool, egui::Key, bool); 45] = {
+pub const SHORTCUTS: [(PixelTool, egui::Key, bool); 47] = {
     use egui::Key as K;
     use PixelTool as T;
     [
@@ -135,6 +136,8 @@ pub const SHORTCUTS: [(PixelTool, egui::Key, bool); 45] = {
         (T::Text, K::T, false),
         (T::Transform, K::V, true),
         (T::Crop, K::M, false),
+        (T::MixerBrush, K::I, true),
+        (T::BackgroundEraser, K::E, true),
     ]
 };
 

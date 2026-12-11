@@ -130,6 +130,10 @@ pub(crate) fn tool_options(
     if t == PixelTool::TransparencyBrush {
         percent(ui, "pixel.opt.transparency", &mut o.transparency);
     }
+    if t == PixelTool::BackgroundEraser {
+        // How near a colour must be to the one sampled to go (#5813).
+        ui.add(egui::Slider::new(&mut o.tolerance, 0..=255).text(tr("pixel.opt.tolerance")));
+    }
     if t == PixelTool::LayerFade {
         percent(ui, "pixel.opt.fade_from", &mut o.fade_from);
         percent(ui, "pixel.opt.fade_to", &mut o.fade_to);

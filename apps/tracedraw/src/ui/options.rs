@@ -1558,12 +1558,12 @@ fn display_page(app: &mut App, ui: &mut Ui) {
                 "options.node_tracking_tip",
             ));
         ui.checkbox(
-            &mut app.settings.crop_handle_arrows,
-            tr("options.crop_handle_arrows"),
+            &mut app.settings.crop_handle_crosshair,
+            tr("options.crop_handle_crosshair"),
         )
         .rich_tip(crate::ui::tips::pair(
-            "options.crop_handle_arrows",
-            "options.crop_handle_arrows_tip",
+            "options.crop_handle_crosshair",
+            "options.crop_handle_crosshair_tip",
         ));
         ui.checkbox(
             &mut app.settings.builder_minus_cursor,
