@@ -235,8 +235,9 @@ scale is the whole drawing's (#3450,
   guideline only follows up and down, a vertical one only sideways, and a
   press that moves none of them adds no step (#781,
   `pick_drag_tests::arrow_keys_nudge_the_selected_guidelines`).
-- With guidelines selected and no object, the align keys put the ones
-  that are not locked on the middle of the page, as they do for objects:
+- With the Pick tool, guidelines selected and no object, the align keys
+  put the ones that are not locked on the middle of the page, as they do
+  for objects (with another tool they stay its shortcuts):
   <kbd>C</kbd> moves vertical and slanted guidelines to the page's
   vertical middle line, <kbd>E</kbd> moves horizontal and slanted ones to
   its horizontal middle line, <kbd>P</kbd> centres each on the page. One
