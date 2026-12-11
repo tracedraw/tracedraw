@@ -1310,9 +1310,11 @@ impl Raster {
             (w as f64 - vt.origin_x) / vt.zoom,
             vt.origin_y / vt.zoom,
         );
+        // The texture upload and the pan cache share the pixels: a deep
+        // copy was a second full picture, 33 MB at 4K (#5915).
         let image = std::sync::Arc::new(image);
         let texture = self.texture.as_mut()?;
-        texture.set(image.as_ref().clone(), TextureOptions::LINEAR);
+        texture.set(image.clone(), TextureOptions::LINEAR);
         let id = texture.id();
         self.pan_pixels = Some((key.clone(), image));
         #[cfg(test)]
@@ -2998,10 +3000,12 @@ impl Raster {
         if keep || !self.levels.is_empty() {
             self.refresh_level_budget();
         }
+        // Shared with the texture upload below rather than copied (#5915).
+        let image = std::sync::Arc::new(image);
         #[cfg(not(target_arch = "wasm32"))]
         {
             self.pan_pixels = (self.pan_reuse && page_rect.is_some() && !self.follows_zoom)
-                .then(|| (key.clone(), std::sync::Arc::new(image.clone())));
+                .then(|| (key.clone(), image.clone()));
         }
         let (_, budget) = self.level_budget.capacity.limits();
         if keep
