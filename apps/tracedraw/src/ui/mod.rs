@@ -2930,6 +2930,8 @@ mod tests {
     fn ctrl_from_the_keys_on_the_drawing_keeps_the_pen_to_the_constrain_angle() {
         let ctx = crate::theme::ui_context();
         let mut app = App::headless();
+        // Ctrl chosen as the constrain key (Options > Tools; Shift at first, #5655).
+        app.settings.curves.constrain_key = crate::prefs::ConstrainKey::Ctrl;
         app.settings.autocorrect.enabled = false;
         app.show_welcome = false;
         app.set_workspace(crate::app::Workspace::Touch);

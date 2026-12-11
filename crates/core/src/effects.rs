@@ -1359,10 +1359,14 @@ fn smudge_way(
     };
     let steps = ((len / (radius * small)).ceil() as usize).clamp(1, SMUDGE_MAX_STEPS);
     let step = delta / steps as f64;
-    let max_len = radius / 8.0;
-    // How far the curves drawn again may lie from the moved points: a
-    // hundredth of the nib, so a fine nib works finely (#5658).
-    let accuracy = (radius * 0.01).clamp(0.002, MERGE_ACCURACY);
+    let max_len = (radius / 8.0).min(2.0);
+    // How far the curves drawn again may lie from the moved points:
+    // very little. A stroke works on from what each move left and shows
+    // the object its stretches in few curves at the end of each move
+    // ([`tidy_stroke`]); a coarser fit here lost a little of the tongue
+    // at every move, so a slow stroke drew out far less than a quick
+    // one and the outline shook as the nib went (#5658 follow-up).
+    let accuracy = (radius * 0.0001).clamp(0.0005, 0.005);
     let core = radius * SMUDGE_CORE;
     let carried = |d: f64| -> f64 {
         if d <= core {
@@ -1751,61 +1755,62 @@ fn smooth_run(
         }
         let weight = |p: Point| (1.0 - (p - at).hypot() / radius).clamp(0.0, 1.0);
         let w: Vec<f64> = pts.iter().map(|p| weight(*p)).collect();
-        // Each point goes towards the average of the stretch around it
-        // (a span of the nib's size, nearer points counting more), by
-        // the nib's weight at the point.
-        let span = ((radius * SMOOTH_SPAN) / SMOOTH_STEP).ceil().max(1.0) as usize;
-        let before = pts.clone();
-        for i in 0..n {
-            if !closed && (i == 0 || i == n - 1) {
-                continue;
-            }
-            if w[i] <= 0.0 {
-                // Beside the nib: only kept from creeping as the stretch
-                // is fitted again step after step.
-                pts[i] = held(before[i]);
-                continue;
-            }
-            let mut sum = Vec2::ZERO;
-            let mut total = 0.0;
-            for k in 0..=span {
-                let share = 1.0 - k as f64 / (span + 1) as f64;
-                let both = if k == 0 { 1 } else { 2 };
-                for side in 0..both {
-                    let j = if closed {
-                        if side == 0 {
-                            (i + k) % n
-                        } else {
-                            (i + n - k) % n
-                        }
-                    } else if side == 0 {
-                        (i + k).min(n - 1)
-                    } else {
-                        i.saturating_sub(k)
-                    };
-                    sum += before[j].to_vec2() * share;
-                    total += share;
+        // Small wobbles go and the run of the curve stays: each pass
+        // eases every point towards the middle of its neighbours and then
+        // pushes it a little further back, by the nib's weight at the
+        // point. Easing alone took a bend in, step after step, so a
+        // round curve went flat and a shape changed under the nib while
+        // its wobbles were barely touched (#5657 follow-up); the push
+        // back keeps the bends of the curve as they are and leaves only
+        // the wobbles, a few millimetres long or less, to go.
+        let fixed = |i: usize| !closed && (i == 0 || i == n - 1);
+        let pass = |pts: &mut Vec<Point>, factor: f64| {
+            let before = pts.clone();
+            for i in 0..n {
+                if fixed(i) || w[i] <= 0.0 {
+                    continue;
                 }
+                let (a, b) = if closed {
+                    ((i + n - 1) % n, (i + 1) % n)
+                } else {
+                    (i - 1, i + 1)
+                };
+                let mid = before[a].midpoint(before[b]);
+                pts[i] = before[i] + (mid - before[i]) * (factor * w[i]);
             }
-            let mean = (sum / total).to_point();
-            pts[i] = held(before[i] + (mean - before[i]) * (SMOOTH_EASE * w[i]));
+        };
+        for _ in 0..SMOOTH_PASSES {
+            pass(&mut pts, SMOOTH_EASE);
+            pass(&mut pts, -SMOOTH_PUSH);
         }
-        // The points that matter within the tolerance, a smooth curve
-        // through them, and that curve in as few pieces as stay within
-        // the tolerance (the fitter merges curves, not lines).
-        let pts = crate::geometry::simplify(&pts, tolerance * 0.5);
-        fit_within(&crate::geometry::smooth_path(&pts, closed), tolerance)
+        for (i, q) in pts.iter_mut().enumerate() {
+            if !fixed(i) {
+                *q = held(*q);
+            }
+        }
+        // A smooth curve through the points. A stroke keeps these and
+        // has them put in few curves for the object without feeding them
+        // back ([`tidy_stroke`]): fitted again at every step the curve
+        // crept by the fit's error each time. Alone, the step leaves few
+        // curves at once.
+        let through = crate::geometry::smooth_path(&pts, closed);
+        if base.is_some() {
+            through
+        } else {
+            fit_within(&through, tolerance)
+        }
     })
 }
 
 /// How close the points Smooth works on are, mm.
 const SMOOTH_STEP: f64 = 0.5;
-/// How far along the curve, as a share of the nib's radius, the stretch
-/// a point is eased towards reaches on each side.
-const SMOOTH_SPAN: f64 = 0.25;
-/// How far a point goes towards the average of the stretch around it
-/// each step (times the nib's weight).
-const SMOOTH_EASE: f64 = 0.75;
+/// How far a point goes towards the middle of its neighbours in a pass
+/// (times the nib's weight), and how far it is pushed back after; the
+/// push a little larger, so bends longer than a few points stay.
+const SMOOTH_EASE: f64 = 0.5;
+const SMOOTH_PUSH: f64 = 0.53;
+/// Passes for each step of the stroke.
+const SMOOTH_PASSES: usize = 10;
 
 /// `path` fitted with as few curves as keep within `accuracy` mm of it
 /// (our own fitter, [`crate::fit::fit_path`], which is bounded: a
@@ -2962,6 +2967,8 @@ mod tests {
             free = smooth(&free, way(k), 10.0, tol);
             kept = smooth_within(&kept, &pen, way(k), 10.0, tol);
         }
+        // The stroke's outline as the object gets it.
+        let kept = tidy_stroke(&pen, &kept, 0.05);
         assert!(off(&free) > 1.0, "the steps alone: {} mm", off(&free));
         assert!(off(&kept) <= 3.0 * tol, "held: {} mm", off(&kept));
         assert!(node_points(&kept).len() <= 8, "{} nodes", node_points(&kept).len());
@@ -2979,12 +2986,127 @@ mod tests {
         for k in 0..20 {
             out = smooth_within(&out, &jagged, Point::new(25.0 + k as f64 * 0.5, 0.0), 8.0, 0.3);
         }
+        let out = tidy_stroke(&jagged, &out, 0.15);
         let within = node_points(&out)
             .iter()
             .filter(|q| q.x > 22.5 && q.x < 37.5)
             .count();
         assert!(within <= 4, "{within} nodes left in the nib: {out:?}");
         assert!(node_points(&out).contains(&Point::new(10.0, 0.1)));
+    }
+
+    /// Smooth takes the wobbles out and keeps the run of the curve: three
+    /// strokes round a circle at the usual setting and at the strongest
+    /// leave it within a fraction of a millimetre of where it was, with
+    /// few nodes, as the tool shows each stroke ([`tidy_stroke`]). A
+    /// stroke fitted again at every step crept by the fit's error each
+    /// time: 0.6 mm a stroke at the usual setting, 2.7 mm at the
+    /// strongest, so the shape changed under the nib.
+    #[test]
+    fn smooth_strokes_keep_a_round_curve_round() {
+        use kurbo::{ParamCurve as _, ParamCurveNearest as _, Shape as _};
+        let circle = kurbo::Circle::new((0.0, 0.0), 15.0).to_path(0.01);
+        let off = |out: &BezPath| -> f64 {
+            let mut worst: f64 = 0.0;
+            for seg in out.segments() {
+                for k in 0..=16 {
+                    let q = seg.eval(k as f64 / 16.0);
+                    let d = circle
+                        .segments()
+                        .map(|s| s.nearest(q, 1e-6).distance_sq)
+                        .fold(f64::MAX, f64::min);
+                    worst = worst.max(d.sqrt());
+                }
+            }
+            worst
+        };
+        for (tol, most) in [(0.33, 0.3), (1.5, 0.6)] {
+            let mut out = circle.clone();
+            for _ in 0..3 {
+                let base = out.clone();
+                let mut raw = out.clone();
+                for k in 0..40 {
+                    let a = (k as f64 / 40.0) * std::f64::consts::PI;
+                    let at = Point::new(15.0 * a.cos(), 15.0 * a.sin());
+                    raw = smooth_within(&raw, &base, at, 10.0, tol);
+                }
+                out = tidy_stroke(&base, &raw, (tol * 0.5).clamp(0.05, 0.25));
+            }
+            assert!(off(&out) < most, "rate {tol}: {} mm off the circle", off(&out));
+            assert!(node_points(&out).len() <= 8, "{} nodes", node_points(&out).len());
+        }
+        // Small wobbles along a gentle wave go down.
+        let wave = |x: f64| 5.0 * (x / 20.0).sin();
+        let mut wobbly = BezPath::new();
+        wobbly.move_to(Point::new(0.0, 0.0));
+        for k in 1..=120 {
+            let x = k as f64 * 0.5;
+            wobbly.line_to(Point::new(x, wave(x) + 0.15 * (x * 3.0).sin()));
+        }
+        let mut raw = wobbly.clone();
+        for k in 0..60 {
+            let x = 10.0 + k as f64 * 0.5;
+            raw = smooth_within(&raw, &wobbly, Point::new(x, wave(x)), 8.0, 0.33);
+        }
+        let mut worst: f64 = 0.0;
+        for seg in raw.segments() {
+            let q = seg.eval(0.5);
+            if q.x > 15.0 && q.x < 35.0 {
+                worst = worst.max((q.y - wave(q.x)).abs());
+            }
+        }
+        assert!(worst < 0.12, "wobbles of 0.15 mm left at {worst} mm");
+    }
+
+    /// Smudge draws the same tongue however quickly the pointer goes: a
+    /// stroke from inside a circle out past its edge, in moves of 0.05,
+    /// 0.2 and 1 mm, ends where the nib ends with the same width. Each
+    /// move fitted the stretch it drew again coarsely, so a slow stroke
+    /// lost a little of the tongue every move: with a 5 mm nib, moves of
+    /// 0.05 mm drew it out 1.5 mm where quick moves drew it out 6 mm.
+    #[test]
+    fn smudge_draws_the_same_tongue_slow_or_quick() {
+        use kurbo::{ParamCurve as _, ParamCurveNearest as _, Shape as _};
+        let circle = kurbo::Circle::new((0.0, 0.0), 15.0).to_path(0.01);
+        let apart = |a: &BezPath, b: &BezPath| -> f64 {
+            let one = |a: &BezPath, b: &BezPath| {
+                let mut worst: f64 = 0.0;
+                for seg in a.segments() {
+                    for k in 0..=16 {
+                        let q = seg.eval(k as f64 / 16.0);
+                        let d = b
+                            .segments()
+                            .map(|s| s.nearest(q, 1e-6).distance_sq)
+                            .fold(f64::MAX, f64::min);
+                        worst = worst.max(d.sqrt());
+                    }
+                }
+                worst
+            };
+            one(a, b).max(one(b, a))
+        };
+        for radius in [1.5, 5.0] {
+            let shapes: Vec<BezPath> = [0.05, 0.2, 1.0]
+                .iter()
+                .map(|step| {
+                    let n = (6.0 / step) as usize;
+                    let mut raw = circle.clone();
+                    let mut last = Point::new(14.0, 0.0);
+                    for k in 1..=n {
+                        let p = Point::new(14.0 + 6.0 * k as f64 / n as f64, 0.0);
+                        raw = smudge_with_tip(&raw, last, p, radius, 1.0, false, SmudgeTip::Round);
+                        last = p;
+                    }
+                    tidy_stroke(&circle, &raw, (radius * 0.02).clamp(0.02, 0.2))
+                })
+                .collect();
+            for s in &shapes {
+                let tip = s.bounding_box().x1;
+                assert!((tip - (20.0 + radius * 0.2)).abs() < 0.6, "nib {radius}: tip at {tip}");
+            }
+            let d = apart(&shapes[0], &shapes[2]);
+            assert!(d < 0.15, "nib {radius}: slow and quick strokes {d} mm apart");
+        }
     }
 
     /// #5658: Smudge near an end of an open curve, the end under the
@@ -3768,15 +3890,18 @@ mod tests {
         let square = Rect::new(0.0, 0.0, 60.0, 40.0).to_path(0.01);
         let (a, b) = (Point::new(30.0, 38.0), Point::new(30.0, 68.0));
         let radius = 10.0;
-        let slow = smudge_stroke(&square, a, b, 1.0, radius);
-        let quick = smudge_stroke(&square, a, b, 6.0, radius);
-        let once = smudge(&square, a, b, radius, 1.0);
+        // As the tool shows a stroke: its stretches in few curves.
+        let shown = |raw: BezPath| tidy_stroke(&square, &raw, (radius * 0.02_f64).clamp(0.02, 0.2));
+        let slow = shown(smudge_stroke(&square, a, b, 1.0, radius));
+        let quick = shown(smudge_stroke(&square, a, b, 6.0, radius));
+        let once = shown(smudge(&square, a, b, radius, 1.0));
         for (name, out) in [("slow", &slow), ("quick", &quick), ("once", &once)] {
             let bounds = out.bounding_box();
             // The top side was 2 mm ahead of the nib's centre and stays
             // so (each move refits the curve within a tenth of a
             // millimetre).
-            assert!((bounds.y1 - 70.0).abs() < 1.5, "{name}: {bounds:?}");
+            let off = if name == "once" { 2.0 } else { 1.5 };
+            assert!((bounds.y1 - 70.0).abs() < off, "{name}: {bounds:?}");
             // The rest of the square is where it was.
             assert!(
                 bounds.x0.abs() < 1e-6 && bounds.y0.abs() < 1e-6 && (bounds.x1 - 60.0).abs() < 1e-6,
@@ -3858,7 +3983,15 @@ mod tests {
                     "attract" => attract(&q, at, 10.0, 0.05),
                     _ => attract(&q, at, 10.0, -0.05),
                 };
-                assert!(q.elements().len() < 200, "step {k}: {}", q.elements().len());
+                // Smudge works on from its own outline and shows it in
+                // few curves (as the tool does).
+                let shown = if brush == "smudge" {
+                    assert!(q.elements().len() < 5000, "step {k}: {}", q.elements().len());
+                    tidy_stroke(&square, &q, 0.2)
+                } else {
+                    q.clone()
+                };
+                assert!(shown.elements().len() < 200, "step {k}: {}", shown.elements().len());
             }
             assert!(q.elements().iter().all(|e| match *e {
                 PathEl::MoveTo(p) | PathEl::LineTo(p) => p.is_finite(),

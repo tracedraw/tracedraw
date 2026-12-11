@@ -1432,8 +1432,8 @@ impl ParallelLines {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum ConstrainKey {
-    #[default]
     Ctrl,
+    #[default]
     Shift,
     Alt,
 }
@@ -1468,7 +1468,7 @@ impl Default for CurvePrefs {
             pen_auto_add_delete: true,
             three_point_join_any_end: false,
             three_point_round: false,
-            constrain_key: ConstrainKey::Ctrl,
+            constrain_key: ConstrainKey::Shift,
             shift_straight: false,
             pen_pressure: true,
             pen_ignores_hand: true,

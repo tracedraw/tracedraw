@@ -859,8 +859,9 @@ pub struct Settings {
     #[serde(default = "default_true")]
     pub transform_outline_over_objects: bool,
     /// Options > Display: a selected clip frame shows the dashed outlines
-    /// of what it holds, past its edge too (#3804). Off hides them.
-    #[serde(default = "default_true")]
+    /// of what it holds, past its edge too (#3804). Off at first: only
+    /// what the frame shows is seen (#5656).
+    #[serde(default)]
     pub clip_contents_outline: bool,
     /// Options > Display: Wireframe draws each layer's objects in the
     /// colour given to the layer in Layer Properties (#5799). Off at
@@ -1959,7 +1960,7 @@ fn default_desktop() -> [u8; 3] {
 }
 
 /// How many one-time upgrades `Settings::upgrade` knows.
-const UPGRADES: u32 = 11;
+const UPGRADES: u32 = 13;
 
 fn default_outline_units() -> String {
     "pt".into()
@@ -3647,7 +3648,7 @@ impl Default for Settings {
             node_tracking: false,
             live_transform_preview: false,
             transform_outline_over_objects: true,
-            clip_contents_outline: true,
+            clip_contents_outline: false,
             wire_layer_colors: false,
             guides_grouped: false,
             progress_every_file: false,
@@ -4052,7 +4053,9 @@ impl Settings {
     ///    As shows TraceDraw's Save Drawing dialog, with the type and the
     ///    version, again (#3811); 10. the PDF/X output condition left at
     ///    "FOGRA39", the old default, follows the drawing's CMYK profile
-    ///    (#3829).
+    ///    (#3829); 11. the same view on every page; 12. Shift, not
+    ///    Ctrl, keeps lines being drawn to the constrain angle; 13. a
+    ///    clip frame's contents show no dashed outlines.
     pub fn upgrade(mut self) -> Settings {
         self.autocorrect.upgrade();
         self.quick_export_folders
@@ -4139,6 +4142,21 @@ impl Settings {
         // switched off afterwards it stays off.
         if self.upgrades < 11 {
             self.same_view_on_every_page = true;
+        }
+        // Shift keeps a line being drawn to steps of the constrain angle,
+        // and so straight; Ctrl is for a line already drawn (its nodes
+        // and segments). Ctrl was the drawing key at first (#5655). Once;
+        // Ctrl or Alt chosen afterwards in Options > Tools stays.
+        if self.upgrades < 12
+            && self.curves.constrain_key == crate::prefs::ConstrainKey::Ctrl
+        {
+            self.curves.constrain_key = crate::prefs::ConstrainKey::Shift;
+        }
+        // A selected clip frame showed the dashed outlines of what it
+        // holds by default, past its edge too (#3804); they are hidden at
+        // first now (#5656). Off once; turned on afterwards they stay.
+        if self.upgrades < 13 {
+            self.clip_contents_outline = false;
         }
         self.upgrades = self.upgrades.max(UPGRADES);
         self.migrate_ai();
@@ -5181,6 +5199,21 @@ mod tests {
         assert!(!app.snap.objects);
         app.apply_settings(on);
         assert!(app.snap.objects);
+    }
+
+    /// Lines being drawn keep to the constrain angle with Shift (#5655):
+    /// new preferences start so, and Ctrl saved by an older version
+    /// becomes Shift once; a key chosen afterwards stays.
+    #[test]
+    fn shift_is_the_key_that_constrains_lines_being_drawn() {
+        use crate::prefs::ConstrainKey;
+        assert_eq!(Settings::default().curves.constrain_key, ConstrainKey::Shift);
+        let old = migrated(r#"{"upgrades": 11, "curves": {"constrain_key": "ctrl"}}"#);
+        assert_eq!(old.curves.constrain_key, ConstrainKey::Shift);
+        let chosen = migrated(r#"{"upgrades": 12, "curves": {"constrain_key": "ctrl"}}"#);
+        assert_eq!(chosen.curves.constrain_key, ConstrainKey::Ctrl);
+        let alt = migrated(r#"{"upgrades": 11, "curves": {"constrain_key": "alt"}}"#);
+        assert_eq!(alt.curves.constrain_key, ConstrainKey::Alt);
     }
 
     fn migrated(json: &str) -> Settings {

@@ -2114,6 +2114,8 @@ fn ctrl_keeps_lines_to_the_constrain_angle() {
     // Freehand: two clicks make a straight line (ended by hand, as a
     // double-click or Enter would, #2339); with Ctrl a level one.
     let (ctx, mut app, _id) = setup();
+    // Ctrl chosen as the constrain key (Options > Tools; Shift at first, #5655).
+    app.settings.curves.constrain_key = crate::prefs::ConstrainKey::Ctrl;
     app.set_tool(Tool::Freehand);
     let a = app.view.to_screen(Point::new(100.0, 100.0));
     let b = app.view.to_screen(Point::new(160.0, 104.0));
@@ -6935,6 +6937,8 @@ fn smoother_three_point_curves_pass_through_the_third_point() {
 #[test]
 fn ctrl_keeps_the_three_point_base_to_the_constrain_angle() {
     let (ctx, mut app, first) = setup();
+    // Ctrl chosen as the constrain key (Options > Tools; Shift at first, #5655).
+    app.settings.curves.constrain_key = crate::prefs::ConstrainKey::Ctrl;
     app.select(vec![first]);
     app.delete_selection();
     app.set_tool(Tool::ThreePointCurve);
@@ -7105,6 +7109,8 @@ fn ctrl_at_the_third_click_draws_the_circle_on_the_three_point_line() {
 #[test]
 fn ctrl_at_the_third_click_draws_a_bow() {
     let (ctx, mut app, first) = setup();
+    // Ctrl chosen as the constrain key (Options > Tools; Shift at first, #5655).
+    app.settings.curves.constrain_key = crate::prefs::ConstrainKey::Ctrl;
     app.select(vec![first]);
     app.delete_selection();
     app.set_tool(Tool::ThreePointCurve);
@@ -9724,6 +9730,42 @@ fn the_constrain_key_can_be_shift_or_alt() {
     }
 }
 
+/// Shift keeps a line being drawn to steps of the constrain angle, so a
+/// line drawn with Shift held comes out level; Ctrl does not while
+/// drawing, Ctrl is for a line already drawn (#5655). This is the
+/// default for good: do not change it back.
+#[test]
+fn shift_keeps_a_line_being_drawn_to_the_constrain_angle_by_default() {
+    assert_eq!(
+        crate::prefs::CurvePrefs::default().constrain_key,
+        crate::prefs::ConstrainKey::Shift
+    );
+    let level = |app: &App| {
+        let pts: Vec<Point> = last_path(app)
+            .elements()
+            .iter()
+            .filter_map(|e| match e {
+                tracedraw_core::geometry::PathEl::MoveTo(p)
+                | tracedraw_core::geometry::PathEl::LineTo(p) => Some(*p),
+                _ => None,
+            })
+            .collect();
+        pts.len() == 2 && (pts[0].y - pts[1].y).abs() < 1e-6
+    };
+    for tool in [Tool::Freehand, Tool::Bezier, Tool::Polyline] {
+        for (mods, want) in [(Modifiers::SHIFT, true), (Modifiers::CTRL, false)] {
+            let (ctx, mut app, _id) = setup();
+            app.set_tool(tool);
+            let a = app.view.to_screen(Point::new(100.0, 100.0));
+            let b = app.view.to_screen(Point::new(160.0, 104.0));
+            click_at(&ctx, &mut app, a, Modifiers::NONE);
+            click_at(&ctx, &mut app, b, mods);
+            app.finish_curve();
+            assert_eq!(level(&app), want, "{tool:?} with {mods:?}");
+        }
+    }
+}
+
 /// Shift with a marquee turns over the selection of the objects it takes
 /// (#401): one picked, a Shift marquee round all three leaves the other
 /// two picked.
@@ -10617,6 +10659,8 @@ fn ctrl_or_shift_keeps_a_handle_to_the_constrain_angle() {
 #[test]
 fn ctrl_keeps_the_closing_handle_to_the_constrain_angle() {
     let (ctx, mut app, _) = setup();
+    // Ctrl chosen as the constrain key (Options > Tools; Shift at first, #5655).
+    app.settings.curves.constrain_key = crate::prefs::ConstrainKey::Ctrl;
     app.select(Vec::new());
     app.set_tool(Tool::Pen);
     let a = Point::new(100.0, 150.0);

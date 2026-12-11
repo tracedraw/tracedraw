@@ -8,6 +8,8 @@ use tracedraw_core::geometry::Point;
 #[test]
 fn shift_keeps_segments_straight_and_ctrl_waits_for_a_base_line() {
     let mut app = App::headless();
+    // Ctrl chosen as the constrain key (Options > Tools; Shift at first, #5655).
+    app.settings.curves.constrain_key = crate::prefs::ConstrainKey::Ctrl;
     let shift = egui::Modifiers { shift: true, ..Default::default() };
     let ctrl = egui::Modifiers { ctrl: true, ..Default::default() };
     app.curve = Some(CurveInProgress {

@@ -6859,12 +6859,20 @@ mod tests {
             out.textures_delta.clear();
             out.shapes.len()
         };
-        assert!(app.settings.clip_contents_outline);
-        assert!(drawn(&app) > 0, "dashes drawn by default");
+        // Hidden at first (#5656), dashes when turned on.
+        assert!(!app.settings.clip_contents_outline);
+        assert_eq!(drawn(&app), 0, "nothing drawn by default");
+        app.settings.clip_contents_outline = true;
+        assert!(drawn(&app) > 0, "dashes drawn when on");
         app.settings.clip_contents_outline = false;
-        assert_eq!(drawn(&app), 0, "nothing drawn when off");
-        let old: crate::settings::Settings = serde_json::from_str("{}").expect("old settings");
-        assert!(old.clip_contents_outline, "on for settings saved before");
+        let old: crate::settings::Settings =
+            serde_json::from_str(r#"{"upgrades": 12, "clip_contents_outline": true}"#)
+                .expect("old settings");
+        assert!(!old.upgrade().clip_contents_outline, "off once for settings saved before");
+        let kept: crate::settings::Settings =
+            serde_json::from_str(r#"{"upgrades": 13, "clip_contents_outline": true}"#)
+                .expect("settings");
+        assert!(kept.upgrade().clip_contents_outline, "turned on afterwards it stays");
         // The frame's own outline (#3804): off by default, a line when on.
         let frame_drawn = |app: &App| {
             let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {

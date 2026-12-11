@@ -71,10 +71,17 @@ pub struct StrokeBase {
 }
 
 /// How far the few curves Smudge leaves may lie from the outline its
-/// steps made, mm: a fiftieth of the nib, so a fine nib keeps fine
+/// steps made, mm: about a sixtieth of the nib, so a fine nib keeps fine
 /// detail.
 pub fn smudge_accuracy(radius: f64) -> f64 {
-    (radius * 0.02).clamp(0.02, 0.2)
+    (radius * 0.015).clamp(0.02, 0.15)
+}
+
+/// How far the few curves Smooth leaves may lie from the outline its
+/// steps made, mm: half the Rate's reach, so a light setting keeps the
+/// nodes' places and a strong one leaves few nodes.
+pub fn smooth_accuracy(tolerance: f64) -> f64 {
+    (tolerance * 0.5).clamp(0.05, 0.25)
 }
 
 /// The smallest and the largest nib radius (mm), as the property bar
@@ -376,8 +383,23 @@ impl App {
                     b.roughen_spacing(),
                     b.roughen_edge,
                 ),
-                (Tool::Smooth, Some(from)) => {
-                    effects::smooth_within(&page_path, from, p, radius, b.smooth_tolerance())
+                (Tool::Smooth, Some(began)) => {
+                    // As Smudge does: the stroke works on from its own
+                    // outline, smooth curves through close points, and
+                    // the object gets the changed stretches in few
+                    // curves. Fitted again at every step, the curve
+                    // crept by the fit's error each time, so a round
+                    // shape changed under the nib instead of only
+                    // losing its wobbles (#5657 follow-up).
+                    let from = raws
+                        .iter()
+                        .find(|(id, _)| *id == s.id)
+                        .map_or(&page_path, |(_, raw)| raw);
+                    let tolerance = b.smooth_tolerance();
+                    let raw = effects::smooth_within(from, began, p, radius, tolerance);
+                    let shown = effects::tidy_stroke(began, &raw, smooth_accuracy(tolerance));
+                    new_raws.push((s.id, raw));
+                    shown
                 }
                 (Tool::Smooth, None) => {
                     effects::smooth(&page_path, p, radius, b.smooth_tolerance())
