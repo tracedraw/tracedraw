@@ -2482,6 +2482,24 @@ fn clip_frame_page(app: &mut App, ui: &mut Ui) {
             "options.clip_grouped_frames",
             "options.clip_grouped_frames_tip",
         ));
+    // The two outlines of a selected clip frame, the same settings as
+    // on the Display page (#5854), shown here too.
+    ui.checkbox(
+        &mut app.settings.clip_contents_outline,
+        tr("options.clip_contents_outline"),
+    )
+    .rich_tip(crate::ui::tips::pair(
+        "options.clip_contents_outline",
+        "options.clip_contents_outline_tip",
+    ));
+    ui.checkbox(
+        &mut app.settings.clip_frame_outline,
+        tr("options.clip_frame_outline"),
+    )
+    .rich_tip(crate::ui::tips::pair(
+        "options.clip_frame_outline",
+        "options.clip_frame_outline_tip",
+    ));
     // Shaping a picture makes a new picture, not a clip frame (#4493).
     ui.checkbox(
         &mut app.settings.shaping_frees_pictures,
@@ -4252,6 +4270,12 @@ fn color_palette_page(app: &mut App, ui: &mut Ui) {
             "options.palette_no_color",
             "options.palette_no_color_tip",
         ));
+    // The Area Fill tool takes its colours from the swatches (#5881).
+    ui.checkbox(&mut p.area_fill_colors, tr("options.palette_area_fill"))
+        .rich_tip(crate::ui::tips::pair(
+            "options.palette_area_fill",
+            "options.palette_area_fill_tip",
+        ));
     palette_layout_grid(app, ui);
     let p = &mut app.settings.palette;
     crate::ui::chrome::section(ui, &tr("options.palette_right_button"));
@@ -4822,8 +4846,32 @@ fn commands_page(app: &mut App, ui: &mut Ui) {
         std::mem::swap(&mut app.settings.shortcuts, &mut own);
         *app.settings.shortcut_table_mut(table) = own;
     } else {
+        // Ctrl+W closes the drawing and Ctrl+Q exits (#5853), off at
+        // first; the browser keeps both keys for itself.
+        if !crate::shortcuts::web_keys() {
+            let mut on = app.settings.close_quit_keys;
+            if ui
+                .checkbox(&mut on, tr("options.close_quit_keys"))
+                .rich_tip(crate::ui::tips::pair(
+                    "options.close_quit_keys",
+                    "options.close_quit_keys_tip",
+                ))
+                .changed()
+            {
+                set_close_quit_keys(app, on);
+            }
+        }
         commands_page_body(app, ui);
     }
+}
+
+/// Options > Customization > Commands > Ctrl+W closes the drawing, Ctrl+Q
+/// exits (#5853): the setting and the keys it gives among the user's.
+pub(crate) fn set_close_quit_keys(app: &mut App, on: bool) {
+    app.settings.close_quit_keys = on;
+    crate::shortcuts::set_close_quit_keys(&mut app.settings.shortcuts, on);
+    app.shortcut_editor.capture = None;
+    app.shortcut_editor.note = None;
 }
 
 /// The Commands page for the table shown, which is `Settings::shortcuts`

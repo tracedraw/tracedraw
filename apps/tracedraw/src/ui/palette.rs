@@ -1297,6 +1297,7 @@ fn swatch(
             app.doc_palette_current = color_index;
         }
         match entry {
+            _ if app.area_fill_swatch(entry.map(|(_, c)| *c), false) => {}
             None if app.pixel_edit.is_some() => {}
             None => app.apply_fill(Fill::None),
             Some((_, c)) => {
@@ -1397,6 +1398,9 @@ fn swatch(
 /// tenth of the colour into the outline, as Ctrl+click mixes into the
 /// fill; otherwise the outline takes the colour (#2132).
 fn right_click_outline(app: &mut App, ui: &Ui, entry: Option<&(String, Color)>) {
+    if app.area_fill_swatch(entry.map(|(_, c)| *c), true) {
+        return;
+    }
     // The image editing mode: the outline colour of the shapes.
     if let Some(pe) = app.pixel_edit.as_mut() {
         if let Some((_, c)) = entry {
