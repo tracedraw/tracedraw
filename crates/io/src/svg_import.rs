@@ -1377,7 +1377,7 @@ fn convert_path(p: &usvg::Path, to_page: Affine, ids: &mut IdSource) -> Option<S
     // filled pin shapes so, which came in with no fill (#3322). With an
     // outline the open ends stay open, the outline not drawn across them.
     if p.fill().is_some() && p.stroke().is_none() {
-        path = closed_subpaths(&path);
+        path = crate::closed_subpaths(&path);
     }
     let closed = path
         .elements()
@@ -1424,30 +1424,6 @@ fn convert_path(p: &usvg::Path, to_page: Affine, ids: &mut IdSource) -> Option<S
         (None, None) => {}
     }
     Some(shape)
-}
-
-/// `path` with every shape in it closed.
-fn closed_subpaths(path: &BezPath) -> BezPath {
-    let mut out = BezPath::new();
-    let mut open = false;
-    for el in path.elements() {
-        match el {
-            PathEl::MoveTo(_) if open => {
-                out.close_path();
-                open = false;
-            }
-            PathEl::ClosePath => open = false,
-            _ => {}
-        }
-        out.push(*el);
-        if !matches!(el, PathEl::ClosePath) {
-            open = true;
-        }
-    }
-    if open {
-        out.close_path();
-    }
-    out
 }
 
 fn bbox(path: &BezPath) -> Rect {

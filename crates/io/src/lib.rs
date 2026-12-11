@@ -198,6 +198,34 @@ pub(crate) fn dash_from_offset(dash: &[f64], offset: f64, flat_ends: bool) -> Ve
     out
 }
 
+/// `path` with every shape in it closed: what a fill alone paints of
+/// shapes left open (SVG #3322, PDF #5890).
+pub(crate) fn closed_subpaths(
+    path: &tracedraw_core::geometry::BezPath,
+) -> tracedraw_core::geometry::BezPath {
+    use tracedraw_core::geometry::{BezPath, PathEl};
+    let mut out = BezPath::new();
+    let mut open = false;
+    for el in path.elements() {
+        match el {
+            PathEl::MoveTo(_) if open => {
+                out.close_path();
+                open = false;
+            }
+            PathEl::ClosePath => open = false,
+            _ => {}
+        }
+        out.push(*el);
+        if !matches!(el, PathEl::ClosePath) {
+            open = true;
+        }
+    }
+    if open {
+        out.close_path();
+    }
+    out
+}
+
 /// Whether the nonzero fill rule can fill `path` differently from
 /// even-odd: when it has more than one subpath, or one subpath that
 /// crosses itself (a glyph drawn as one outline looping over itself, such
