@@ -8082,6 +8082,18 @@ fn mesh_cell_subdivisions(cell: Rect, size: f64, w: usize, h: usize) -> Option<u
     Some(((size / MESH_CHORD).ceil() as usize).clamp(1, MESH_MAX_SUBDIVISIONS))
 }
 
+/// The pieces a part of a cell cut adaptively is laid out in at most,
+/// each way, before it is cut in four instead (#5923).
+const MESH_LEAF_SUBDIVISIONS: usize = 64;
+
+/// Whether a cell `size` pixels across is cut adaptively (#5923): one
+/// grid of [`MESH_MAX_SUBDIVISIONS`] would leave pieces longer than
+/// [`MESH_CHORD`] pixels, which show as facets along curved sides when
+/// zoomed in close.
+fn mesh_cell_adaptive(size: f64) -> bool {
+    size / MESH_CHORD > MESH_MAX_SUBDIVISIONS as f64
+}
+
 /// The triangles of the mesh `m` (its nodes taken through `to_raster`,
 /// which maps them to the pixels of a picture `w` x `h`), handed to
 /// `paint` in batches of at most `MESH_TRIANGLE_BATCH`: every cell as a
@@ -8186,6 +8198,23 @@ fn mesh_triangles(
             let Some(k) = mesh_cell_subdivisions(cell, size, w, h) else {
                 continue;
             };
+            let colour_at = |u: f64, v: f64| {
+                if m.smooth {
+                    smooth_at(r as usize, c as usize, u, v)
+                } else {
+                    bilinear(r as usize, c as usize, u, v)
+                }
+            };
+            // A cell far larger than one grid can cut finely enough: its
+            // parameter square is cut in four again and again, the parts
+            // off the picture left out before any of their points are
+            // worked out, until each part is fine enough for a grid of
+            // its own (#5923).
+            if mesh_cell_adaptive(size) {
+                let patch = CoonsPatch { top, bottom, left, right };
+                mesh_cell_parts(&patch, &colour_at, w, h, &mut grid, &mut tris, &mut paint);
+                continue;
+            }
             // The sides evaluated once each; the Coons patch mixes them.
             let steps = |curve: tracedraw_core::geometry::CubicBez, out: &mut Vec<Point>| {
                 out.clear();
@@ -8202,11 +8231,7 @@ fn mesh_triangles(
                 let v = j as f64 / k as f64;
                 for i in 0..=k {
                     let u = i as f64 / k as f64;
-                    let colour = if m.smooth {
-                        smooth_at(r as usize, c as usize, u, v)
-                    } else {
-                        bilinear(r as usize, c as usize, u, v)
-                    };
+                    let colour = colour_at(u, v);
                     let (Some(rgba), Some(&t), Some(&bo), Some(&l), Some(&ri)) = (
                         colour,
                         tops.get(i),
@@ -8264,6 +8289,127 @@ fn mesh_triangles(
     }
     if !tris.is_empty() {
         paint(&tris);
+    }
+}
+
+/// A mesh cell's four sides in pixels: the Coons patch between them.
+struct CoonsPatch {
+    top: tracedraw_core::geometry::CubicBez,
+    bottom: tracedraw_core::geometry::CubicBez,
+    left: tracedraw_core::geometry::CubicBez,
+    right: tracedraw_core::geometry::CubicBez,
+}
+
+impl CoonsPatch {
+    /// The point of the patch at `(u, v)`, both 0 to 1.
+    fn at(&self, u: f64, v: f64) -> Point {
+        use tracedraw_core::geometry::ParamCurve;
+        let (a, b, d, e) = (self.top.p0, self.top.p3, self.bottom.p0, self.bottom.p3);
+        let p = self.top.eval(u).to_vec2() * (1.0 - v)
+            + self.bottom.eval(u).to_vec2() * v
+            + self.left.eval(v).to_vec2() * (1.0 - u)
+            + self.right.eval(v).to_vec2() * u
+            - a.to_vec2() * ((1.0 - u) * (1.0 - v))
+            - b.to_vec2() * (u * (1.0 - v))
+            - d.to_vec2() * ((1.0 - u) * v)
+            - e.to_vec2() * (u * v);
+        p.to_point()
+    }
+}
+
+/// The triangles of one large mesh cell cut adaptively (#5923): its
+/// parameter square is cut in four, each part looked at through a 3 x 3
+/// set of its points, a part off the `w` x `h` picture (with a margin for
+/// the patch bulging between those points) left out, a part small enough
+/// laid out as a grid of pieces [`MESH_CHORD`] pixels long, a larger one
+/// cut in four again. The pieces stay that short at any zoom, and only
+/// the parts that show are worked out.
+fn mesh_cell_parts(
+    patch: &CoonsPatch,
+    colour_at: &dyn Fn(f64, f64) -> Option<[f32; 4]>,
+    w: usize,
+    h: usize,
+    grid: &mut Vec<MeshVertex>,
+    tris: &mut Vec<[MeshVertex; 3]>,
+    paint: &mut dyn FnMut(&[[MeshVertex; 3]]),
+) {
+    let mut parts = vec![(0.0f64, 1.0f64, 0.0f64, 1.0f64)];
+    while let Some((u0, u1, v0, v1)) = parts.pop() {
+        let (um, vm) = ((u0 + u1) / 2.0, (v0 + v1) / 2.0);
+        let mut pts = [Point::ZERO; 9];
+        for (j, v) in [v0, vm, v1].into_iter().enumerate() {
+            for (i, u) in [u0, um, u1].into_iter().enumerate() {
+                pts[j * 3 + i] = patch.at(u, v);
+            }
+        }
+        if pts.iter().any(|p| !p.x.is_finite() || !p.y.is_finite()) {
+            continue;
+        }
+        // The part's size: its longest run of points across, each way.
+        let run = |a: usize, b: usize, c: usize| (pts[a] - pts[b]).hypot() + (pts[b] - pts[c]).hypot();
+        let size = [run(0, 1, 2), run(3, 4, 5), run(6, 7, 8), run(0, 3, 6), run(1, 4, 7), run(2, 5, 8)]
+            .into_iter()
+            .fold(0.0f64, f64::max);
+        let (mut x0, mut y0, mut x1, mut y1) = (f64::MAX, f64::MAX, f64::MIN, f64::MIN);
+        for p in &pts {
+            x0 = x0.min(p.x);
+            y0 = y0.min(p.y);
+            x1 = x1.max(p.x);
+            y1 = y1.max(p.y);
+        }
+        let grow = size * 0.25 + MESH_CHORD;
+        if x1 + grow < -1.0 || y1 + grow < -1.0 || x0 - grow > w as f64 + 1.0 || y0 - grow > h as f64 + 1.0 {
+            continue;
+        }
+        let k = (size / MESH_CHORD).ceil().max(1.0);
+        // Cut in four while finer than a grid can be, and while the part
+        // is still more than a hair of the cell (a degenerate patch).
+        if k > MESH_LEAF_SUBDIVISIONS as f64 && u1 - u0 > 1e-9 && v1 - v0 > 1e-9 {
+            parts.extend([(u0, um, v0, vm), (um, u1, v0, vm), (u0, um, vm, v1), (um, u1, vm, v1)]);
+            continue;
+        }
+        let k = (k as usize).min(MESH_LEAF_SUBDIVISIONS);
+        grid.clear();
+        let mut ok = true;
+        'part: for j in 0..=k {
+            let v = v0 + (v1 - v0) * j as f64 / k as f64;
+            for i in 0..=k {
+                let u = u0 + (u1 - u0) * i as f64 / k as f64;
+                let Some(rgba) = colour_at(u, v) else {
+                    ok = false;
+                    break 'part;
+                };
+                let p = patch.at(u, v);
+                grid.push(MeshVertex { x: p.x, y: p.y, rgba });
+            }
+        }
+        if !ok {
+            continue;
+        }
+        for j in 0..k {
+            for i in 0..k {
+                let at = |ii: usize, jj: usize| grid.get(jj * (k + 1) + ii).copied();
+                let (Some(v00), Some(v10), Some(v01), Some(v11)) =
+                    (at(i, j), at(i + 1, j), at(i, j + 1), at(i + 1, j + 1))
+                else {
+                    continue;
+                };
+                let q = [v00, v10, v01, v11];
+                if q.iter().all(|p| p.x < -1.0)
+                    || q.iter().all(|p| p.x > w as f64 + 1.0)
+                    || q.iter().all(|p| p.y < -1.0)
+                    || q.iter().all(|p| p.y > h as f64 + 1.0)
+                {
+                    continue;
+                }
+                tris.push([v00, v10, v11]);
+                tris.push([v00, v11, v01]);
+                if tris.len() >= MESH_TRIANGLE_BATCH {
+                    paint(tris);
+                    tris.clear();
+                }
+            }
+        }
     }
 }
 
@@ -13924,6 +14070,29 @@ mod tests {
         };
         let pm = render_page(&doc, page, &opts).unwrap();
         assert!(px(&pm, 960, 540).0 < 40);
+    }
+
+    #[test]
+    fn a_huge_mesh_cell_is_cut_finely_where_it_shows() {
+        // One cell 50 000 pixels across, the picture a corner of it: one
+        // grid of 256 left pieces near 200 pixels long (#5923).
+        let m = tracedraw_core::Mesh::new(Rect::new(0.0, 0.0, 10.0, 10.0), 1, 1, Color::BLACK);
+        let (w, h) = (1920usize, 1080usize);
+        let to_raster = Affine::translate((-20_000.0, -20_000.0)) * Affine::scale(5000.0);
+        let (mut total, mut longest, mut biggest) = (0usize, 0.0f64, 0usize);
+        mesh_triangles(&m, to_raster, w, h, |t| {
+            total += t.len();
+            biggest = biggest.max(t.len());
+            for tri in t {
+                for (a, b) in [(0, 1), (1, 2), (2, 0)] {
+                    let d = ((tri[a].x - tri[b].x).powi(2) + (tri[a].y - tri[b].y).powi(2)).sqrt();
+                    longest = longest.max(d);
+                }
+            }
+        });
+        assert!(longest <= 3.0 * MESH_CHORD, "{longest}");
+        assert!(total > 50_000 && total < 1_000_000, "{total}");
+        assert!(biggest <= MESH_TRIANGLE_BATCH + 2, "{biggest}");
     }
 
     /// Peak memory and time of the zoomed 30 x 30 and 10 x 10 meshes
