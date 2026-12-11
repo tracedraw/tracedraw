@@ -22,7 +22,7 @@ use tracedraw_core::{geometry::Affine, Document, PageId, ShapeId};
 use tracedraw_render::{render_page, Preview, RenderOptions, ViewTransform};
 #[cfg(not(target_arch = "wasm32"))]
 use tracedraw_render::{
-    render_page_cancellable, render_page_on_one_thread_cancellable, render_page_progressive_prepared,
+    render_page_cancellable, render_page_on_one_thread_cancellable, render_page_progressive_visited,
 };
 
 /// How long the view must rest, seconds, before a moved view is
@@ -2610,9 +2610,23 @@ impl Raster {
                                 band_wake.request_repaint();
                             }
                         };
-                        let pm = render_page_progressive_prepared(&doc, page, &opts, &gives_up, first, &band, prepared.as_deref());
+                        // The picture is put together here from the bands,
+                        // not also in a whole picture of the render's own
+                        // (#5916).
+                        let drawn = render_page_progressive_visited(&doc, page, &opts, &gives_up, first, &band, prepared.as_deref());
                         let whole = whole.into_inner().ok().and_then(Converted::finished);
-                        pm.and_then(|pm| whole.or_else(|| try_to_image(&pm, lut)))
+                        match drawn {
+                            Some(tracedraw_render::Progressive::Whole(pm)) => {
+                                whole.or_else(|| try_to_image(&pm, lut))
+                            }
+                            // A band that could not be converted (too
+                            // little memory): the picture drawn whole.
+                            Some(tracedraw_render::Progressive::Bands) => whole.or_else(|| {
+                                render_page_cancellable(&doc, page, &opts, &gives_up)
+                                    .and_then(|pm| try_to_image(&pm, lut))
+                            }),
+                            None => None,
+                        }
                     }
                     None => render_page_cancellable(&doc, page, &opts, &gives_up)
                         .and_then(|pm| try_to_image(&pm, lut.as_deref())),

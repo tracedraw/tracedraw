@@ -961,6 +961,55 @@ pub fn render_page_progressive_prepared(
     band: &(dyn Fn(u32, &Pixmap) + Sync),
     prepared: Option<&ProgressivePage>,
 ) -> Option<Pixmap> {
+    match progressive(doc, page, opts, cancel, first, band, prepared, true)? {
+        Progressive::Whole(pm) => Some(pm),
+        Progressive::Bands => None,
+    }
+}
+
+/// What [`render_page_progressive_visited`] gives back (#5916).
+#[cfg(not(target_arch = "wasm32"))]
+pub enum Progressive {
+    /// Every band of the picture was handed to the visitor, which puts
+    /// the picture together itself: no whole picture was made here.
+    Bands,
+    /// The picture drawn whole, where bands could not be used (a small
+    /// picture, one core, a lens, blurs too wide, too little memory).
+    Whole(Pixmap),
+}
+
+/// [`render_page_progressive_prepared`] for a visitor that puts the
+/// picture together from the bands it is handed (#5916): the bands are
+/// not also copied into a whole picture of their own, which at 3840 x
+/// 2160 is 33 MB more to allocate and write for every view. `None` when
+/// the render gave up or failed.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn render_page_progressive_visited(
+    doc: &Document,
+    page: PageId,
+    opts: &RenderOptions,
+    cancel: &std::sync::atomic::AtomicBool,
+    first: u32,
+    band: &(dyn Fn(u32, &Pixmap) + Sync),
+    prepared: Option<&ProgressivePage>,
+) -> Option<Progressive> {
+    progressive(doc, page, opts, cancel, first, band, prepared, false)
+}
+
+/// The bands of [`render_page_progressive_prepared`], also put together
+/// into a whole picture when `assemble`.
+#[cfg(not(target_arch = "wasm32"))]
+#[allow(clippy::too_many_arguments)]
+fn progressive(
+    doc: &Document,
+    page: PageId,
+    opts: &RenderOptions,
+    cancel: &std::sync::atomic::AtomicBool,
+    first: u32,
+    band: &(dyn Fn(u32, &Pixmap) + Sync),
+    prepared: Option<&ProgressivePage>,
+    assemble: bool,
+) -> Option<Progressive> {
     use std::sync::atomic::{AtomicUsize, Ordering};
     let (w, h) = (opts.width.max(1), opts.height.max(1));
     if (w as u64) * (h as u64) > MAX_PIXELS {
@@ -977,7 +1026,7 @@ pub fn render_page_progressive_prepared(
     let prepared = prepared.filter(|p| p.matches(doc, page) && opts.preview.is_none() && opts.focus.is_none());
     // The page's layers resolved once for every band of this view (#4594).
     let Ok(layers) = doc.layers_drawn_for_page(page) else {
-        return render_page_cancellable(doc, page, opts, cancel);
+        return render_page_cancellable(doc, page, opts, cancel).map(Progressive::Whole);
     };
     let (lens, blur_mm) = prepared.map_or_else(
         || page_reach_in(doc, &layers),
@@ -991,13 +1040,13 @@ pub fn render_page_progressive_prepared(
         band_layout(h, count, blur_margin(blur_mm, opts.view.zoom))
     };
     let Some(mut bands) = bands.filter(|b| b.len() > 1) else {
-        return render_page_cancellable(doc, page, opts, cancel);
+        return render_page_cancellable(doc, page, opts, cancel).map(Progressive::Whole);
     };
     let workers = cores.min(bands.len() as u32);
     let Some(scratch) = render_memory::band_peak_bytes(w, h, &bands, Some(workers))
         .and_then(render_memory::reserve)
     else {
-        return render_page_on_one_thread_cancellable(doc, page, opts, cancel);
+        return render_page_on_one_thread_cancellable(doc, page, opts, cancel).map(Progressive::Whole);
     };
     let middle = |b: &(u32, u32, u32, u32)| (b.0 + b.1) / 2;
     bands.sort_by_key(|b| middle(b).abs_diff(first));
@@ -1014,11 +1063,17 @@ pub fn render_page_progressive_prepared(
     // Assemble each band as it finishes instead of keeping a whole
     // picture of bands beside a second whole picture at the end. Only
     // the workers' current bands and their blur margins stay live.
-    let Some(out) = render_memory::pixmap(w, h) else {
-        drop(scratch);
-        return render_page_on_one_thread_cancellable(doc, page, opts, cancel);
+    // Without `assemble` the visitor puts the picture together and no
+    // whole picture is made here (#5916).
+    let out = if assemble {
+        let Some(out) = render_memory::pixmap(w, h) else {
+            drop(scratch);
+            return render_page_on_one_thread_cancellable(doc, page, opts, cancel).map(Progressive::Whole);
+        };
+        Some(std::sync::Mutex::new(out))
+    } else {
+        None
     };
-    let out = std::sync::Mutex::new(out);
     let done = AtomicUsize::new(0);
     std::thread::scope(|sc| {
         for _ in 0..workers {
@@ -1052,7 +1107,7 @@ pub fn render_page_progressive_prepared(
                 };
                 rows.data_mut().copy_from_slice(src);
                 drop(part);
-                {
+                if let Some(out) = &out {
                     let Ok(mut out) = out.lock() else {
                         return;
                     };
@@ -1072,7 +1127,10 @@ pub fn render_page_progressive_prepared(
     if cancelled() || done.load(Ordering::Relaxed) != bands.len() {
         return None;
     }
-    out.into_inner().ok()
+    match out {
+        Some(out) => out.into_inner().ok().map(Progressive::Whole),
+        None => Some(Progressive::Bands),
+    }
 }
 
 /// How many bands for each core a picture handed over a band at a time
@@ -18366,6 +18424,59 @@ mod band_tests {
             .max()
             .unwrap_or(0);
         assert!(worst <= 2, "bands differ by {worst}");
+    }
+
+    /// #5916: a visitor that puts the picture together from its bands
+    /// gets every row once and no whole picture is made beside it; what
+    /// it puts together is exactly the picture the assembling render
+    /// gives back. A render told to give up gives nothing.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn a_visitor_puts_the_bands_together_without_a_second_picture() {
+        let (doc, page) = heavy(60);
+        let opts = RenderOptions {
+            width: 900,
+            height: 700,
+            view: ViewTransform {
+                zoom: 3.0,
+                origin_x: 20.0,
+                origin_y: 650.0,
+                stretch_y: 1.0,
+            },
+            anti_alias: true,
+            ..RenderOptions::default()
+        };
+        let cancel = std::sync::atomic::AtomicBool::new(false);
+        let assembled =
+            render_page_progressive(&doc, page, &opts, &cancel, 350, &|_, _| ()).expect("drawn");
+        let row = 900 * 4;
+        let mine = std::sync::Mutex::new((vec![0u8; row * 700], vec![0u32; 700]));
+        let band = |y0: u32, rows: &Pixmap| {
+            let mut m = mine.lock().unwrap();
+            let start = y0 as usize * row;
+            m.0[start..start + rows.data().len()].copy_from_slice(rows.data());
+            for y in y0..y0 + rows.height() {
+                m.1[y as usize] += 1;
+            }
+        };
+        let drawn = render_page_progressive_visited(&doc, page, &opts, &cancel, 350, &band, None)
+            .expect("drawn");
+        let (pixels, seen) = mine.into_inner().unwrap();
+        let cores = std::thread::available_parallelism().map_or(1, |n| n.get());
+        match drawn {
+            Progressive::Bands => {
+                assert!(cores >= 2);
+                assert!(seen.iter().all(|&n| n == 1), "every row once");
+                assert!(pixels == assembled.data(), "the same picture");
+            }
+            Progressive::Whole(pm) => {
+                assert!(cores < 2, "bands are used with several cores");
+                assert!(pm.data() == assembled.data());
+            }
+        }
+        cancel.store(true, std::sync::atomic::Ordering::Relaxed);
+        assert!(render_page_progressive_visited(&doc, page, &opts, &cancel, 0, &|_, _| (), None)
+            .is_none());
     }
 
     /// A picture handed over a band at a time (#2389): the bands cover
