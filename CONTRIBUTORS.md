@@ -29,7 +29,7 @@ contributor's own GitHub identity.
 | [@SnakyWarrior](https://github.com/SnakyWarrior) | Ctrl+Shift+V on Windows with no text on the clipboard (PR #4382); another program's window docked as a panel (PR #4286) |
 | [@vegegoku](https://github.com/vegegoku) | File and folder dialogs that no longer block the window (#3941); dimensions in an opened .cdr keep their anchors (#4429) |
 | Ogi | Extrude: wall outlines stay behind nearer walls on vanishing-point bodies, and checks of the order of overlapping sides (PR #5035) |
-| [@davifontesm](https://github.com/davifontesm) | An open B-spline taken up again from one of its ends shows only the live curve, without its old outline and selection handles behind it (PR #5871, for #5869); while zooming, the page border stays behind artwork that crosses the page edge (PR #5983, for #5981); the Undo and Redo lists and the History panel in the interface language (PR #5996, for #5994) |
+| [@davifontesm](https://github.com/davifontesm) | An open B-spline taken up again from one of its ends shows only the live curve, without its old outline and selection handles behind it (PR #5871, for #5869); while zooming, the page border stays behind artwork that crosses the page edge (PR #5983, for #5981); the Undo and Redo lists and the History panel in the interface language (PR #5996, for #5994); Selected only and All objects in the Export dialog clear each other (PR #6001, for #5998) |
 
 ## Other pull requests
 
