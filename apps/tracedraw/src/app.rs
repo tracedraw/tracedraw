@@ -2740,6 +2740,10 @@ pub struct App {
     /// The document revision connectors were last checked at (see
     /// [`App::refresh_connectors`]).
     pub connectors_checked: u64,
+    /// The drawing state (engine instance, revision) whose bitmap effects
+    /// on vector objects were last checked against their sources: the
+    /// check walks every object, and ran on every frame (#5910).
+    pub raster_fx_checked: (u64, u64),
     /// The revision and selection of the last connector radius change,
     /// so a drag of the field is one undo step.
     pub connector_radius_step: Option<(u64, Vec<ShapeId>)>,
@@ -4451,6 +4455,7 @@ impl App {
             text_follow_checked: 0,
             connector_radius: 3.0,
             connectors_checked: u64::MAX,
+            raster_fx_checked: (u64::MAX, u64::MAX),
             connector_radius_step: None,
             recognize: Default::default(),
             sketch: Default::default(),

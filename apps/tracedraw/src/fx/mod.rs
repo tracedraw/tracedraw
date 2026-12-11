@@ -876,6 +876,13 @@ impl crate::app::App {
         if !self.has_document() {
             return;
         }
+        // What the check reads (the objects, their sources, the drawing's
+        // resolution and auto-inflate setting) changes only with a new
+        // revision, an undo or redo included, or another drawing.
+        let state = (self.engine.instance(), self.engine.revision());
+        if state == self.raster_fx_checked {
+            return;
+        }
         let dpi = vector_fx_dpi(&self.doc().metadata);
         let mut stale = Vec::new();
         for layer in self.doc().all_layers() {
@@ -908,6 +915,8 @@ impl crate::app::App {
                 self.status = e.to_string();
             }
         }
+        // The pictures just made are what the check would find next.
+        self.raster_fx_checked = (self.engine.instance(), self.engine.revision());
     }
 }
 
@@ -1526,6 +1535,52 @@ mod tests {
         app.sync_raster_fx();
         let s = app.doc().find_shape(sq).expect("square");
         assert_eq!(s.raster_fx.as_ref().unwrap().source, s.raster_source());
+    }
+
+    /// The bitmap effects check runs once per drawing state, not on
+    /// every frame, and still follows an edit and its undo (#5910).
+    #[test]
+    fn the_bitmap_effects_check_runs_once_per_drawing_state() {
+        use tracedraw_core::document::ShapeKind;
+        use tracedraw_core::Rect;
+        let mut app = crate::app::App::headless();
+        let sq = app
+            .new_shape(ShapeKind::Rect {
+                rect: Rect::new(40.0, 40.0, 60.0, 60.0),
+                radius: 0.0,
+                corners: None,
+            })
+            .expect("square");
+        let cmd = app
+            .bitmap_fx_command(sq, |v| {
+                let mut blur = new_effect("gaussian_blur");
+                blur.params.insert("radius".into(), 10.0);
+                v.push(blur);
+            })
+            .expect("blur");
+        app.run(cmd);
+        app.sync_raster_fx();
+        let state = (app.engine.instance(), app.engine.revision());
+        assert_eq!(app.raster_fx_checked, state);
+        // An unchanged frame leaves the drawing alone.
+        app.sync_raster_fx();
+        assert_eq!(app.engine.revision(), state.1);
+        let fresh = |app: &crate::app::App| {
+            let s = app.doc().find_shape(sq).expect("square");
+            s.raster_fx.as_ref().unwrap().source == s.raster_source()
+        };
+        assert!(fresh(&app));
+        let mut moved = app.doc().find_shape(sq).expect("square").clone();
+        moved.transform = tracedraw_core::geometry::Affine::scale(0.5);
+        app.run(tracedraw_core::Command::ReplaceShapes {
+            replacements: vec![(sq, moved)],
+        });
+        assert!(!fresh(&app));
+        app.sync_raster_fx();
+        assert!(fresh(&app));
+        app.undo();
+        app.sync_raster_fx();
+        assert!(fresh(&app));
     }
 
     /// A Gaussian blur on a vector object spreads past the object's box
