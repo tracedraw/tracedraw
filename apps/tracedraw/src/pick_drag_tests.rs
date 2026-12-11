@@ -35201,3 +35201,20 @@ fn a_press_on_selected_characters_without_a_drag_places_the_caret() {
     app.text_move_chars((4, 8), 0);
     assert_eq!(app.edit_text(), "two one three");
 }
+
+/// Zoom In and Zoom Out go through the fixed levels, and with the option
+/// on zoom by the wheel zoom step (#5886).
+#[test]
+fn zoom_commands_can_use_the_wheel_step() {
+    let (_ctx, mut app, _id) = setup();
+    app.set_zoom_percent(200.0);
+    app.zoom_step(true);
+    assert!((app.zoom_percent() - 300.0).abs() < 0.01, "fixed levels");
+    app.settings.zoom_commands_step = true;
+    app.settings.wheel_zoom_step = 10.0;
+    app.set_zoom_percent(200.0);
+    app.zoom_step(true);
+    assert!((app.zoom_percent() - 220.0).abs() < 0.01, "a step in");
+    app.zoom_step(false);
+    assert!((app.zoom_percent() - 200.0).abs() < 0.01, "and back");
+}
