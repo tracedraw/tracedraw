@@ -6,6 +6,8 @@ full, row-by-row status.
 
 ## Unreleased
 
+## 0.60.1 (2026-12-11)
+
 - Color Styles: New from selection makes a style for each fill and outline colour of the selected objects, also inside groups, and New gradient shows the harmony it made (#6020, #6021).
 - Color Styles: changing a harmony together with the wheel or the Hue, Saturation and Brightness sliders keeps the colours apart and gives them back exactly when dragged back; harmony rules apply to the harmony picked whole and keep its extra colours as shades; objects held over the panel no longer scroll the drawing (#6022, #6023, #6024).
 - .cdr import: extrusions are read and drawn (they opened flat), perspective shadows hanging from an object's left or right edge open upright where they belong instead of mirrored under it, and a clip frame bent by an envelope shows its contents only inside its letters as bent, with an envelope that keeps the frame of the letters it was first put on (#5999).
@@ -14,9 +16,9 @@ full, row-by-row status.
 - Interface languages: the Undo and Redo lists and the History panel show translated action names for common drawing operations (#5994).
 - Recolor: with many colours in the selection, the list of colours wraps into rows inside the dialog instead of running on in one row that pushed the dialog past the edge of the screen (#6006).
 - Fonts (Windows): fonts installed as shortcuts, whose files stay in another folder and that only the system's list of installed fonts names, show in the font lists; only the font folders were read before (#6004).
-- Shape Builder: a shape made from parts cut by open curves, guidelines or the grid together with curved objects has a node only where something cuts it, instead of dozens of tiny curves going back and forth along each arc; corners where a curve meets a straight side stay sharp (#6003).
-- Dockers: a page longer than its docker leaves its scroll bar a strip of its own on the right, so the bar no longer covers the ends of the rows, such as the font list's arrow in Properties; the underline list there takes the room the row leaves (#5995).
-- Shape Builder: open curves that meet only at their ends, such as a curve drawn with Symmetry and its mirror image after the link is broken, close in the room between them as a part (#6002).
+- Merging overlapping parts with a drag: a shape made from parts cut by open curves, guidelines or the grid together with curved objects has a node only where something cuts it, instead of dozens of tiny curves going back and forth along each arc; corners where a curve meets a straight side stay sharp (#6003).
+- Dockers: a page longer than its panel leaves its scroll bar a strip of its own on the right, so the bar no longer covers the ends of the rows, such as the font list's arrow in Properties; the underline list there takes the room the row leaves (#5995).
+- Merging overlapping parts with a drag: open curves that meet only at their ends, such as a curve drawn with Symmetry and its mirror image after the link is broken, close in the room between them as a part (#6002).
 - Page border: while zooming, the parts covered by artwork stay behind it when Page Border Above Drawing is off. The exposed border stays visible while the page redraws (#5981).
 - macOS: the Dock shows TraceDraw's icon at the same size while TraceDraw is open as when it is closed; the program run from its app no longer replaces the app's own icon with its window icon, which drawn edge to edge looked bigger (#5985).
 - Fills: a mesh fill zoomed in so close that one of its cells is far larger than the window is cut finely only where it shows, its parts off the window left out before any of their points are worked out, so its curved sides and colours stay smooth instead of showing long straight facets (pieces near 200 pixels long on a cell 50 000 pixels across) (#5923).
@@ -75,7 +77,7 @@ full, row-by-row status.
 - Clip frames: with one clip frame selected, the property bar has a button to show or hide the dashed outline of its contents, the setting of Options > Display (#5775).
 - Right-button drop menu: Copy All Transformations Here gives the object under the pointer the rotation, scale, slant and mirroring of the dragged one, about its own centre; the object's right-click menu also has Copy Contents From, which copies a clip frame's contents into every selected object at once (#5752).
 - Wireframe: with Options > Display > "Wireframe in layer colours" (off at first), wireframe and simple wireframe draw each layer's objects in that layer's colour; a layer's Properties set the colour, saved with the drawing (#5799).
-- Objects docker: the object's right-click menu has Collapse Layer, and the Window menu has Collapse Layer in Objects, which can take a shortcut in Options > Commands, to fold the layers of the selection; Objects: Layers Only (also in the layer menu of the docker) lists the layers without their objects (#5800).
+- Objects panel: the object's right-click menu has Collapse Layer, and the Window menu has Collapse Layer in Objects, which can take a shortcut in Options > Commands, to fold the layers of the selection; Objects: Layers Only (also in the layer menu of the panel) lists the layers without their objects (#5800).
 - Guidelines panel: with Options > Display > "Guidelines panel listed by type" (off at first), the guide types are buttons side by side and the list shows every guide under a heading for its type (#5838).
 - Saving and opening: with Options > General > "Show a progress bar for every save and open" (off at first), the progress bar shows at once for every file, small ones too, not only when a file takes a while (#5781).
 - Zoom: with "Ctrl+wheel zooms" ticked, one Ctrl+wheel notch of a mouse zooms by "Zoom per wheel notch", as a plain notch does (smoothly with Smooth zoom on); it zoomed by a fixed size of its own, so at a 1 % step one notch took the view from 38 % to 214 %. A pinch and a touchpad's fine steps still zoom evenly (#5855).
