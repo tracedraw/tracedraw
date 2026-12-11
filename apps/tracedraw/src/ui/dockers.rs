@@ -1676,17 +1676,42 @@ fn docker_page(app: &mut App, ui: &mut Ui, tab: DockerTab) {
         crate::ui::objects_docker::objects_docker(app, ui);
         return;
     }
-    egui::ScrollArea::vertical()
-        .id_salt(("docker_scroll", tab.key()))
-        .show(ui, |ui| {
-            // The page is as wide as the panel: sizes taken from the room
-            // left (previews, fields) fit it, rather than the widest row
-            // widening the page past the panel's edge (#4323).
-            ui.set_max_width(ui.available_width());
-            crate::ui::docker_form::begin_page(ui);
-            docker_page_body(app, ui, tab);
-            crate::ui::docker_form::end_page(ui);
-        });
+    docker_scroll(ui, ("docker_scroll", tab.key()), |ui| {
+        // The page is as wide as the panel: sizes taken from the room
+        // left (previews, fields) fit it, rather than the widest row
+        // widening the page past the panel's edge (#4323).
+        ui.set_max_width(ui.available_width());
+        crate::ui::docker_form::begin_page(ui);
+        docker_page_body(app, ui, tab);
+        crate::ui::docker_form::end_page(ui);
+    });
+}
+
+/// A docker page's scroll area. The bar floats over the page, as
+/// everywhere else, but the page leaves it a strip of its own: the
+/// right-hand ends of the rows (the font list's arrow, the spin buttons)
+/// stay clear of it (#5995).
+fn docker_scroll(ui: &mut Ui, salt: impl egui::AsIdSalt, page: impl FnOnce(&mut Ui)) {
+    let scroll = ui.spacing().scroll;
+    ui.spacing_mut().scroll.floating_allocated_width = docker_bar_room(&scroll);
+    egui::ScrollArea::vertical().id_salt(salt).show(ui, |ui| {
+        // Scroll areas inside the page keep the usual style.
+        ui.spacing_mut().scroll = scroll;
+        page(ui);
+    });
+    ui.spacing_mut().scroll = scroll;
+}
+
+/// The strip a docker page leaves on its right for the scroll bar that
+/// floats there: the bar at its widest.
+fn docker_bar_room(scroll: &egui::style::ScrollStyle) -> f32 {
+    if scroll.floating {
+        scroll
+            .floating_allocated_width
+            .max(scroll.bar_width + scroll.bar_outer_margin)
+    } else {
+        scroll.floating_allocated_width
+    }
 }
 
 /// The page of `tab` inside its scroll area.
@@ -9027,6 +9052,49 @@ pub(crate) mod tests {
         );
         // 100 px of finger: egui's drag-to-scroll has no tap distance.
         assert!(offset() > 50.0, "the contents scrolled up: {}", offset());
+    }
+
+    /// #5995: a page longer than its docker leaves the floating scroll
+    /// bar a strip on its right, so the ends of its rows (the font list's
+    /// arrow) are not under the bar; a page that fits keeps the whole
+    /// width.
+    #[test]
+    fn a_long_docker_page_leaves_the_scroll_bar_its_strip() {
+        let ctx = crate::theme::ui_context();
+        let page_gap = |rows: usize| {
+            let right = std::cell::Cell::new(0.0f32);
+            let outer = std::cell::Cell::new(0.0f32);
+            let style = std::cell::Cell::new(egui::style::ScrollStyle::default());
+            for _ in 0..3 {
+                let input = egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(240.0, 160.0),
+                    )),
+                    ..Default::default()
+                };
+                let mut out = ctx.run_ui(input, |ui| {
+                    outer.set(ui.max_rect().right());
+                    style.set(ui.spacing().scroll);
+                    docker_scroll(ui, ("docker_scroll_test", rows), |ui| {
+                        for k in 0..rows {
+                            ui.label(format!("row {k}"));
+                        }
+                        right.set(ui.max_rect().right());
+                    });
+                });
+                out.textures_delta.clear();
+            }
+            (outer.get() - right.get(), style.get())
+        };
+        let (gap, scroll) = page_gap(100);
+        assert!(scroll.floating, "the bar floats over the page");
+        assert!(
+            gap >= scroll.bar_width + scroll.bar_outer_margin - 0.5,
+            "the page stops {gap} short of the edge"
+        );
+        let (gap, _) = page_gap(1);
+        assert!(gap < 1.0, "a page that fits keeps its width: {gap}");
     }
 
     /// #2599: the area of one closed object, holes out; none for an open

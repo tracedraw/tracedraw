@@ -800,6 +800,9 @@ pub(crate) fn char_width_icon(ui: &mut Ui) -> egui::Response {
 /// The character widths a field takes (#2190), percent.
 pub(crate) const CHAR_WIDTH_RANGE: std::ops::RangeInclusive<f64> = 1.0..=1000.0;
 
+/// The underline and strikethrough style lists' usual width.
+const LINE_STYLE_LIST_W: f32 = 150.0;
+
 pub(crate) fn character_panel(
     app: &mut App,
     ui: &mut Ui,
@@ -864,9 +867,25 @@ pub(crate) fn character_panel(
                 "toolbar.underline",
                 "toolbar.underline_desc",
             ));
-        if let Some(picked) =
-            line_style_list(ui, &format!("{salt}_underline"), style, "toolbar.underline")
-        {
+        // The list takes what the row leaves after Strikethrough (and
+        // its tick), up to its usual width, so the row keeps to a docker
+        // that leaves its scroll bar a strip (#5995).
+        let after = 26.0
+            + ui.spacing().item_spacing.x
+            + if show_checks && app.settings.text_docker_checks {
+                CHECK_W + 6.0
+            } else {
+                0.0
+            };
+        let list_w = (ui.available_width() - after - ui.spacing().item_spacing.x)
+            .clamp(110.0, LINE_STYLE_LIST_W);
+        if let Some(picked) = line_style_list(
+            ui,
+            &format!("{salt}_underline"),
+            style,
+            "toolbar.underline",
+            list_w,
+        ) {
             app.text_underline = picked.is_on();
             if span.is_some() {
                 edit_spans(app, move |sp| sp.underline = picked);
@@ -1369,10 +1388,16 @@ pub(crate) fn line_style_name(s: LineStyle) -> String {
 
 /// A list of the line styles (#1209) showing `current`, with the tip of
 /// `tip_key`; the style picked, if one was.
-fn line_style_list(ui: &mut Ui, id: &str, current: LineStyle, tip_key: &str) -> Option<LineStyle> {
+fn line_style_list(
+    ui: &mut Ui,
+    id: &str,
+    current: LineStyle,
+    tip_key: &str,
+    width: f32,
+) -> Option<LineStyle> {
     let mut picked = None;
     egui::ComboBox::from_id_salt(id)
-        .width(150.0)
+        .width(width)
         .selected_text(line_style_name(current))
         .show_ui(ui, |ui| {
             for s in LineStyle::ALL {
@@ -1423,6 +1448,7 @@ fn character_styles(app: &mut App, ui: &mut Ui, sp: &TextSpan, first: Option<&Sh
             &format!("{salt}_strikethrough"),
             sp.strikethrough,
             "docker.strikethrough",
+            LINE_STYLE_LIST_W,
         ) {
             edit_spans(app, move |s| s.strikethrough = picked);
         }
