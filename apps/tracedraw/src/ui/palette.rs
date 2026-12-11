@@ -142,7 +142,8 @@ fn name_list(
                 );
                 let resp = resp.rich_tip(swatch_tip(name, *c));
                 if resp.clicked() {
-                    picked = Some((*c, false));
+                    // Alt held: the outline (#5906).
+                    picked = Some((*c, ui.input(|i| i.modifiers.alt)));
                 }
                 if resp.secondary_clicked() {
                     picked = Some((*c, true));
@@ -1297,6 +1298,9 @@ fn swatch(
             app.doc_palette_current = color_index;
         }
         match entry {
+            // Alt held: the colour goes to the outline, as a right click
+            // gives it (#5906).
+            _ if ui.input(|i| i.modifiers.alt) => right_click_outline(app, ui, entry),
             _ if app.area_fill_swatch(entry.map(|(_, c)| *c), false) => {}
             None if app.pixel_edit.is_some() => {}
             None => app.apply_fill(Fill::None),
@@ -2111,7 +2115,8 @@ pub fn popups(app: &mut App, ctx: &egui::Context) {
                         );
                     }
                     if resp.clicked() {
-                        picked = Some((*c, false));
+                        // Alt held: the outline (#5906).
+                        picked = Some((*c, ui.input(|i| i.modifiers.alt)));
                     }
                     if resp.secondary_clicked() {
                         picked = Some((*c, true));
@@ -2220,7 +2225,8 @@ pub fn popups(app: &mut App, ctx: &egui::Context) {
                             );
                         }
                         if resp.clicked() {
-                            picked = Some((*c, false));
+                            // Alt held: the outline (#5906).
+                            picked = Some((*c, ui.input(|i| i.modifiers.alt)));
                         }
                         if resp.secondary_clicked() {
                             picked = Some((*c, true));
