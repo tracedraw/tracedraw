@@ -425,6 +425,8 @@ pub fn root(app: &mut App, ui: &mut Ui) {
     app.finish_waiting_import_placement();
     // The next of several files picked with File > Import (#2695).
     app.advance_import_queue();
+    // The next file dropped while an import was asking (#5883).
+    app.advance_drop_queue();
     keynav::end_frame(ui.ctx());
     tab_focus::end(ui.ctx());
     // The steps a number field made one after another are one undo step.

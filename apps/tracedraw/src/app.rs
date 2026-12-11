@@ -1400,6 +1400,10 @@ pub struct App {
     /// The point the last files were dropped at and where the next file
     /// of that drop starts, when Options lines dropped files up (#5261).
     pub drop_row: Option<(Point, f64)>,
+    /// Files dropped with one that asks a question first (how to read a
+    /// PDF's text, which pages): each waits its turn, so the answer does
+    /// not lose the others (#5883).
+    pub drop_queue: std::collections::VecDeque<(PathBuf, crate::drop_files::DropOn, Option<Point>)>,
     /// A file drag over the window, to tell a drop or a leave that never
     /// reached the program on Windows (#2686).
     pub file_drag: crate::drop_files::FileDrag,
@@ -3887,6 +3891,7 @@ impl App {
             clipboard: None,
             drop_question: Vec::new(),
             drop_row: None,
+            drop_queue: std::collections::VecDeque::new(),
             file_drag: Default::default(),
             // Duplicate leaves the copy in place, ready to be moved,
             // scaled or turned; the next one repeats that (#1494).
