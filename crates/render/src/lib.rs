@@ -5971,6 +5971,9 @@ impl Renderer<'_> {
             placement.place()
         };
         let unit_to_screen = self.screen * to_page * placement.cell(tile);
+        if self.fill_pattern_direct(p, &placement, tile, unit_to_screen, sk, rule) {
+            return;
+        }
         let Some((pm, px_to_unit)) = self.pattern_cell(p, &placement, tile, unit_to_screen) else {
             return;
         };
@@ -5999,6 +6002,153 @@ impl Renderer<'_> {
         paint.anti_alias = self.flags.anti_alias;
         paint.shader =
             tiny_skia::Pattern::new(pm.as_ref().as_ref(), SpreadMode::Repeat, quality, 1.0, t);
+        self.pixmap
+            .fill_path(sk, &paint, rule, Transform::identity(), None);
+    }
+
+    /// A two-colour or vector pattern whose block of tiles would be
+    /// larger on screen than its picture may be (1024 and 2048 pixels a
+    /// side) painted straight onto the part of the target the object
+    /// covers, every tile copy there at full resolution, instead of the
+    /// block baked at the cap and stretched soft (#5918: a 120 mm tile
+    /// exported at 600 dpi spans 2835 pixels). False when the block fits
+    /// its picture, or would need too many copies: the block is used.
+    fn fill_pattern_direct(
+        &mut self,
+        p: &tracedraw_core::Pattern,
+        placement: &tracedraw_core::style::PatternPlacement,
+        tile: tracedraw_core::geometry::Size,
+        unit_to_screen: Affine,
+        sk: &SkPath,
+        rule: FillRule,
+    ) -> bool {
+        let cap = match p {
+            tracedraw_core::Pattern::TwoColor { .. } => PATTERN_TWO_COLOR_SIDE,
+            tracedraw_core::Pattern::Vector { .. } => PATTERN_VECTOR_SIDE,
+            tracedraw_core::Pattern::Bitmap { .. } => return false,
+        };
+        if !direct_patterns_on() {
+            return false;
+        }
+        let o = unit_to_screen * Point::new(0.0, 0.0);
+        let ex = ((unit_to_screen * Point::new(1.0, 0.0)) - o).hypot();
+        let ey = ((unit_to_screen * Point::new(0.0, 1.0)) - o).hypot();
+        if !(ex.is_finite() && ey.is_finite()) || (ex.round() <= cap && ey.round() <= cap) {
+            return false;
+        }
+        let Some((ax, ay, aw, ah)) = self.direct_area(sk) else {
+            return true;
+        };
+        if unit_to_screen.determinant().abs() < 1e-12 {
+            return false;
+        }
+        let to_unit = unit_to_screen.inverse();
+        let area = Rect::new(
+            f64::from(ax),
+            f64::from(ay),
+            f64::from(ax) + f64::from(aw),
+            f64::from(ay) + f64::from(ah),
+        );
+        let reach = (to_unit * area.to_path(0.01)).bounding_box();
+        let cell = placement.cell(tile);
+        let cell_inv = cell.inverse();
+        let Some(mut pm) = Pixmap::new(aw, ah) else {
+            return false;
+        };
+        match p {
+            tracedraw_core::Pattern::TwoColor {
+                tile: kind,
+                front,
+                back,
+                ..
+            } => {
+                let [fr, fg, fb] = front.to_rgb8();
+                let [br, bg, bb] = back.to_rgb8();
+                let fc = tiny_skia::ColorU8::from_rgba(fr, fg, fb, 255).premultiply();
+                let bc = tiny_skia::ColorU8::from_rgba(br, bg, bb, 255).premultiply();
+                let data = pm.pixels_mut();
+                for y in 0..ah {
+                    for x in 0..aw {
+                        let at = Point::new(
+                            f64::from(ax) + f64::from(x) + 0.5,
+                            f64::from(ay) + f64::from(y) + 0.5,
+                        );
+                        let u = to_unit * at;
+                        let unit = Point::new(u.x - u.x.floor(), u.y - u.y.floor());
+                        let (tu, tv) = placement.tile_uv(cell * unit, tile);
+                        if let Some(px) = data.get_mut((y * aw + x) as usize) {
+                            *px = if kind.front(tu, tv) { fc } else { bc };
+                        }
+                    }
+                }
+            }
+            tracedraw_core::Pattern::Vector {
+                shapes, tile: own, ..
+            } => {
+                let content = Affine::scale_non_uniform(
+                    tile.width / own.width.max(1e-9),
+                    tile.height / own.height.max(1e-9),
+                );
+                // The blocks the area reaches, one more round them for
+                // the copies of a shifted or mirrored placement that lie
+                // past their block's edge.
+                let (i0, i1) = (reach.x0.floor() as i64 - 1, reach.x1.ceil() as i64 + 1);
+                let (j0, j1) = (reach.y0.floor() as i64 - 1, reach.y1.ceil() as i64 + 1);
+                let tiles = placement.tile_copies(tile);
+                let blocks = (i1 - i0 + 1).saturating_mul(j1 - j0 + 1);
+                if blocks.saturating_mul(tiles.len() as i64) > PATTERN_DIRECT_COPIES {
+                    return false;
+                }
+                let to_area = Affine::translate((-f64::from(ax), -f64::from(ay)));
+                let mut copies = Vec::new();
+                for j in j0..=j1 {
+                    for i in i0..=i1 {
+                        let block = Affine::translate((i as f64, j as f64));
+                        for copy in &tiles {
+                            copies.push(to_area * unit_to_screen * block * cell_inv * *copy * content);
+                        }
+                    }
+                }
+                let Some(drawn) = self.render_vector_cell(
+                    shapes,
+                    Rect::new(0.0, 0.0, own.width, own.height),
+                    &copies,
+                    aw,
+                    ah,
+                ) else {
+                    return false;
+                };
+                pm = drawn;
+            }
+            tracedraw_core::Pattern::Bitmap { .. } => return false,
+        }
+        self.fill_with_area(&pm, ax, ay, sk, rule);
+        true
+    }
+
+    /// The part of the target `sk` covers, in whole pixels: (x, y,
+    /// width, height). None when it covers none of it.
+    fn direct_area(&self, sk: &SkPath) -> Option<(i32, i32, u32, u32)> {
+        let b = sk.bounds();
+        let x0 = (b.left().floor() as i64).max(0);
+        let y0 = (b.top().floor() as i64).max(0);
+        let x1 = (b.right().ceil() as i64).min(i64::from(self.pixmap.width()));
+        let y1 = (b.bottom().ceil() as i64).min(i64::from(self.pixmap.height()));
+        (x1 > x0 && y1 > y0).then(|| (x0 as i32, y0 as i32, (x1 - x0) as u32, (y1 - y0) as u32))
+    }
+
+    /// Fill `sk` with the pixels of `pm`, which lie on the target at
+    /// (`x`, `y`), pixel for pixel.
+    fn fill_with_area(&mut self, pm: &Pixmap, x: i32, y: i32, sk: &SkPath, rule: FillRule) {
+        let mut paint = Paint::default();
+        paint.anti_alias = self.flags.anti_alias;
+        paint.shader = tiny_skia::Pattern::new(
+            pm.as_ref(),
+            SpreadMode::Pad,
+            tiny_skia::FilterQuality::Nearest,
+            1.0,
+            Transform::from_translate(x as f32, y as f32),
+        );
         self.pixmap
             .fill_path(sk, &paint, rule, Transform::identity(), None);
     }
@@ -6049,7 +6199,7 @@ impl Renderer<'_> {
                 back,
                 ..
             } => {
-                let (tw, th) = size(1024);
+                let (tw, th) = size(PATTERN_TWO_COLOR_SIDE as u32);
                 let key =
                     format!("pat2|{kind:?}|{front:?}|{back:?}|{placement:?}|{tile:?}|{tw}x{th}");
                 if let Some(pm) = procedural_cache_get(&key) {
@@ -6140,7 +6290,7 @@ impl Renderer<'_> {
             tracedraw_core::Pattern::Vector {
                 shapes, tile: own, ..
             } => {
-                let (tw, th) = size(2048);
+                let (tw, th) = size(PATTERN_VECTOR_SIDE as u32);
                 // The tile's content stretched to the tile size placed.
                 let content = Affine::scale_non_uniform(
                     tile.width / own.width.max(1e-9),
@@ -6181,8 +6331,11 @@ impl Renderer<'_> {
         if !(tw_mm.is_finite() && th_mm.is_finite()) || tw_mm <= 0.0 || th_mm <= 0.0 {
             return;
         }
-        let tw = ((tw_mm * self.zoom).round() as u32).clamp(1, 2048);
-        let th = ((th_mm * self.zoom).round() as u32).clamp(1, 2048);
+        if self.fill_procedural_tile_direct(p, &tile, sk, rule) {
+            return;
+        }
+        let tw = ((tw_mm * self.zoom).round() as u32).clamp(1, PATTERN_VECTOR_SIDE as u32);
+        let th = ((th_mm * self.zoom).round() as u32).clamp(1, PATTERN_VECTOR_SIDE as u32);
         let key = format!("procedural|{p:?}|{tw}x{th}|{}", self.flags.anti_alias);
         let pm = match procedural_cache_get(&key) {
             Some(pm) => pm,
@@ -6232,6 +6385,76 @@ impl Renderer<'_> {
         );
         self.pixmap
             .fill_path(sk, &paint, rule, Transform::identity(), None);
+    }
+
+    /// A procedural fill whose tile would be larger on screen than its
+    /// picture may be (2048 pixels a side): every copy of the tile on
+    /// the part of the target the object covers painted straight there
+    /// at full resolution, from the page origin as the repeated tile is,
+    /// instead of the tile baked at the cap and stretched soft (#5918).
+    /// False when the tile fits its picture or would need too many
+    /// copies.
+    fn fill_procedural_tile_direct(
+        &mut self,
+        p: &tracedraw_core::Procedural,
+        tile: &tracedraw_core::procedural::ProceduralTile,
+        sk: &SkPath,
+        rule: FillRule,
+    ) -> bool {
+        let (tw_mm, th_mm) = (tile.size.width, tile.size.height);
+        let (fw, fh) = (tw_mm * self.zoom, th_mm * self.zoom);
+        if !direct_patterns_on()
+            || !(fw.is_finite() && fh.is_finite())
+            || (fw.round() <= PATTERN_VECTOR_SIDE && fh.round() <= PATTERN_VECTOR_SIDE)
+            || fw <= 0.0
+            || fh <= 0.0
+        {
+            return false;
+        }
+        let Some((ax, ay, aw, ah)) = self.direct_area(sk) else {
+            return true;
+        };
+        let o = self.screen * Point::new(0.0, 0.0);
+        let (x0, y0) = (f64::from(ax), f64::from(ay));
+        let (x1, y1) = (x0 + f64::from(aw), y0 + f64::from(ah));
+        let k0 = ((x0 - o.x) / fw).floor() as i64;
+        let k1 = ((x1 - o.x) / fw).ceil() as i64;
+        let l0 = ((y0 - o.y) / fh).floor() as i64;
+        let l1 = ((y1 - o.y) / fh).ceil() as i64;
+        if (k1 - k0 + 1).saturating_mul(l1 - l0 + 1) > PATTERN_DIRECT_COPIES {
+            return false;
+        }
+        let Some(mut pm) = Pixmap::new(aw, ah) else {
+            return false;
+        };
+        if let Some(bg) = p.background {
+            pm.fill(sk_color(bg));
+        }
+        let mut paint = Paint::default();
+        paint.anti_alias = self.flags.anti_alias;
+        paint.set_color(sk_color(p.foreground));
+        for l in l0..=l1 {
+            for k in k0..=k1 {
+                // Tile space (mm, Y up, origin bottom-left) to the area's
+                // pixels, the tile's top left corner where the repeated
+                // tile puts it.
+                let to_px = Affine::new([
+                    self.zoom,
+                    0.0,
+                    0.0,
+                    -self.zoom,
+                    o.x + k as f64 * fw - x0,
+                    o.y + l as f64 * fh + fh - y0,
+                ]);
+                for path in &tile.paths {
+                    if let Some(sp) = to_sk_path_in(to_px, path) {
+                        pm.fill_path(&sp, &paint, FillRule::Winding, Transform::identity(), None);
+                    }
+                }
+            }
+        }
+        self.fill_with_area(&pm, ax, ay, sk, rule);
+        true
     }
 
     /// Rasterise a vector pattern's block of tiles: the tile's shapes
@@ -9068,6 +9291,35 @@ pub fn render_fill_image_in(fill: &Fill, path: &BezPath, dpi: f64) -> Option<Pix
     };
     r.fill_shaped(f, &mask, &rect, FillRule::EvenOdd);
     Some(pixmap)
+}
+
+/// The largest side, in pixels, of the block a two-colour pattern bakes
+/// and repeats; a larger block is painted straight onto the target
+/// (#5918).
+const PATTERN_TWO_COLOR_SIDE: f64 = 1024.0;
+/// The same for a vector pattern's block and a procedural fill's tile.
+const PATTERN_VECTOR_SIDE: f64 = 2048.0;
+/// The most tile copies painted straight onto the target for one
+/// object; past it the baked block is used.
+const PATTERN_DIRECT_COPIES: i64 = 4096;
+
+#[cfg(test)]
+thread_local! {
+    /// Tests turn the straight painting of large tiles off to compare
+    /// it with the baked block.
+    static DIRECT_PATTERNS: std::cell::Cell<bool> = const { std::cell::Cell::new(true) };
+}
+
+/// Whether large tiles are painted straight onto the target (#5918).
+fn direct_patterns_on() -> bool {
+    #[cfg(test)]
+    {
+        DIRECT_PATTERNS.with(|c| c.get())
+    }
+    #[cfg(not(test))]
+    {
+        true
+    }
 }
 
 /// Whether a tile copy drawn with `t` (tile mm to block pixels) reaches a
@@ -14762,6 +15014,107 @@ mod tests {
         )));
         let (edge, mid) = (img.pixel(50, 7).unwrap(), img.pixel(50, 10).unwrap());
         assert!(mid.red() > edge.red() + 60, "{edge:?} {mid:?}");
+    }
+
+    /// #5918: tiles larger on screen than their baked picture may be
+    /// (a vector tile of 60 mm at 35 pixels a millimetre: 2100 pixels,
+    /// past 2048; a two-colour block of 30 mm, past 1024) are painted
+    /// straight onto the target. The picture is the baked block's,
+    /// placed the same, but sharp: the baked block, stretched from its
+    /// cap, smeared every edge over a grey pixel or two.
+    #[test]
+    fn tiles_past_their_picture_cap_are_painted_sharp_in_place() {
+        let area = Rect::new(3.0, 3.0, 33.0, 33.0);
+        let dpi = 35.0 * 25.4;
+        // A vector tile of 60 mm: a black square on its lower left
+        // quarter, its edges inside the area.
+        let tile_square = rect(7, Rect::new(0.0, 0.0, 29.37, 29.37), Color::rgb8(0, 0, 0));
+        let mut paper = rect(8, Rect::new(0.0, 0.0, 60.0, 60.0), Color::WHITE);
+        paper.stroke = None;
+        let vector = Fill::Pattern(Pattern::Vector {
+            shapes: vec![paper, tile_square],
+            tile: tracedraw_core::geometry::Size::new(60.0, 60.0),
+            placement: Default::default(),
+        });
+        // A checker turned 15 degrees: a block of 30 mm, 1050 pixels.
+        let turned = tracedraw_core::style::PatternPlacement {
+            rotation: 15.0,
+            ..Default::default()
+        };
+        for fill in [vector, checker(30.0, turned)] {
+            let sharp = render_fill_image(&fill, area, dpi).expect("painted straight");
+            DIRECT_PATTERNS.with(|c| c.set(false));
+            let baked = render_fill_image(&fill, area, dpi).expect("baked");
+            DIRECT_PATTERNS.with(|c| c.set(true));
+            assert_eq!((sharp.width(), sharp.height()), (baked.width(), baked.height()));
+            // The same picture, in the same place.
+            let off = sharp
+                .pixels()
+                .iter()
+                .zip(baked.pixels())
+                .filter(|(a, b)| a.demultiply().red().abs_diff(b.demultiply().red()) > 128)
+                .count();
+            let all = sharp.pixels().len();
+            assert!(off * 200 < all, "{off} of {all} pixels differ: {fill:?}");
+            // Sharper: fewer half-covered pixels on the edges.
+            let (g_sharp, g_baked) = (grey_pixels(&sharp), grey_pixels(&baked));
+            assert!(g_sharp < g_baked, "{g_sharp} grey pixels, baked {g_baked}");
+        }
+    }
+
+    /// Pixels neither near black nor near white.
+    fn grey_pixels(pm: &Pixmap) -> usize {
+        pm.pixels()
+            .iter()
+            .filter(|c| {
+                let r = c.demultiply().red();
+                r > 24 && r < 232
+            })
+            .count()
+    }
+
+    /// #5918: a procedural tile past 2048 pixels on screen is painted
+    /// straight onto the target, from the page origin, at its true size:
+    /// bricks of 60 mm at 35 pixels a millimetre are those baked at half
+    /// that, twice as large. Baked at 35, the tile was held to 2048
+    /// pixels (58.5 mm) and repeated at that size, soft and off place.
+    #[test]
+    fn a_procedural_tile_past_its_picture_cap_keeps_its_size() {
+        use tracedraw_core::{Procedural, ProceduralPattern};
+        let bricks = |size: f64, width: f64| -> Fill {
+            let mut p = Procedural::new(ProceduralPattern::Bricks, Color::rgb8(0, 0, 0));
+            p.params.size_mm = size;
+            p.params.line_width_mm = width;
+            p.background = Some(Color::rgb8(255, 255, 255));
+            Fill::Procedural(p)
+        };
+        let big = render_fill_image(
+            &bricks(60.0, 2.0),
+            Rect::new(3.0, 3.0, 63.0, 35.0),
+            35.0 * 25.4,
+        )
+        .expect("painted straight");
+        let small = render_fill_image(
+            &bricks(60.0, 2.0),
+            Rect::new(3.0, 3.0, 63.0, 35.0),
+            17.5 * 25.4,
+        )
+        .expect("baked, 1050 pixels");
+        assert_eq!((big.width(), big.height()), (2 * small.width(), 2 * small.height()));
+        let mut off = 0usize;
+        for y in 0..small.height() {
+            for x in 0..small.width() {
+                let quad: u32 = [(0, 0), (1, 0), (0, 1), (1, 1)]
+                    .iter()
+                    .map(|(dx, dy)| u32::from(px(&big, 2 * x + dx, 2 * y + dy).0))
+                    .sum();
+                if (quad / 4).abs_diff(u32::from(px(&small, x, y).0)) > 128 {
+                    off += 1;
+                }
+            }
+        }
+        let all = (small.width() * small.height()) as usize;
+        assert!(off * 200 < all, "{off} of {all} pixels differ");
     }
 
     #[test]
