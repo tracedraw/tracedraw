@@ -6,6 +6,8 @@ full, row-by-row status.
 
 ## Unreleased
 
+- Macros: `Palette.RemoveColor` and `Palette.AddColor` change the document palette, and `Document.AddColorsToDocPalette` adds the colours the drawing uses (with `AddBitmapColors`, also the main colours of its pictures), so a macro can rebuild the document palette from the page; they stopped with a compatibility error (#5835).
+
 ## 0.60.0 (2026-12-10)
 
 - Snapping: with Pixels ticked in Snap To, drawing tools and moved objects snap to the edges of objects again, with their mark; whole pixels now come last, where they took the pointer first and left the edges out of reach (#5653).
