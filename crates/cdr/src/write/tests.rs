@@ -11665,6 +11665,64 @@ fn a_scaled_objects_run_lies_in_its_records_box_from_13_to_15() {
     }
 }
 
+/// #6053: from version 16 a uniform transparency record names a black
+/// uniform fill of its own at 105, with 0 before the percent, as the
+/// version 27 file of the issue holds them: the object's own fill was
+/// written there, and the program reading the file showed it opaque.
+#[test]
+fn a_uniform_transparency_names_a_black_fill_from_16() {
+    let mut doc = Document::new("w", Size::new(210.0, 297.0));
+    let mut ids = doc.ids().clone();
+    let mut s = Shape::new(
+        ids.shape(),
+        ShapeKind::Rect {
+            rect: Rect::new(20.0, 20.0, 80.0, 60.0),
+            radius: 0.0,
+            corners: None,
+        },
+    );
+    s.fill = Fill::Solid(Color::WHITE);
+    s.opacity = 0.4;
+    doc.pages[0].layers[0].shapes = vec![s];
+    doc.set_ids(ids);
+    let u32_at =
+        |r: &[u8], at: usize| u32::from_le_bytes(r[8 + at..8 + at + 4].try_into().expect("u32"));
+    for v in [16u16, 23, 27] {
+        let bytes = without_own_members(&document_to_cdr_version(&doc, v));
+        let (_, tree, riff) = chunk_ids(&bytes);
+        let mut records = Vec::new();
+        let mut fills = Vec::new();
+        tree.root.walk(&mut |c, _| {
+            if c.is(b"loda") {
+                for (ty, body) in loda_args(tree.data(&riff, c)) {
+                    if ty == 8000 {
+                        records.push(body.to_vec());
+                    }
+                }
+            } else if c.is(b"fild") {
+                fills.push(tree.data(&riff, c).to_vec());
+            }
+        });
+        assert_eq!(records.len(), 1, "{v}");
+        let r = &records[0];
+        assert_eq!(u32_at(r, 57), 0, "{v}");
+        let id = u32_at(r, 105);
+        let fill = fills
+            .iter()
+            .find(|f| u32::from_le_bytes(f[..4].try_into().expect("id")) == id)
+            .expect("the record's fill is written");
+        // Model 5 (RGB), palette 5, then the colour: black.
+        let black = [5u8, 0, 5, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+        assert!(
+            fill.windows(black.len()).any(|w| w == black),
+            "{v}: fill {id} {fill:02x?}"
+        );
+        let (back, _) = crate::open_bytes(&bytes, "back").expect("reads back");
+        let o = back.pages[0].layers[0].shapes[0].opacity;
+        assert!((o - 0.4).abs() < 1e-3, "{v}: {o}");
+    }
+}
+
 /// #5778: a version 13 to 15 transparency record's merge mode reads in
 /// the codes of the style string's, Invert (code 6) as well as Multiply:
 /// every code but 9 opened as Normal, so a black object merged as Invert

@@ -6756,8 +6756,19 @@ impl<'a> Writer<'a> {
                 let uniform_mark = u32::from(self.v.style_strings());
                 rec.zeros(16).u32(uniform_mark).u32(u32::MAX);
                 rec.u16(0).u16(0).zeros(16);
-                rec.u32(u32::MAX).f64(percent).f64(0.0).u32(merge).u32(2).zeros(20);
-                rec.u32(fill_id).zeros(8);
+                // Version 16+: 0 before the percent and, at 105, a black
+                // uniform fill of its own, as every uniform transparency
+                // of the version 27 file of #6053 holds them. The object's
+                // own fill was written there, and the program that reads
+                // the files saved showed the object opaque (#6053).
+                // Versions 13 to 15 keep -1 and the object's fill.
+                let (at_65, at_105) = if self.v.style_strings() {
+                    (0, self.fill_id(&Fill::Solid(Color::BLACK)))
+                } else {
+                    (u32::MAX, fill_id)
+                };
+                rec.u32(at_65).f64(percent).f64(0.0).u32(merge).u32(2).zeros(20);
+                rec.u32(at_105).zeros(8);
             }
         }
         Some(rec.done())
