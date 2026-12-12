@@ -8,6 +8,7 @@ full, row-by-row status.
 
 - .cdr save (version 16 and later): an object's uniform transparency stays transparent in other programs that open the file; its record named the object's own fill, so they showed the object opaque (#6053).
 - Page curl effect: only the picture's own pixels curl; on a picture turned or cut out inside its box, or an image layer smaller than the image, the curl was painted opaque over the clear corner as well (#5980).
+- Calligraphic outlines (a nib stretched or turned) follow a small curve closely: round a circle 10 mm across they showed as a polygon of about two dozen sides when zoomed in (#6057).
 - Shape Builder: two open curves crossing each other close in their room whichever order they were picked in; picked on the canvas, the room between two curves crossing twice was no part, while picked in the Objects panel it was (#6047).
 - GitHub stars thank-you: the pointer stays a hand over OK while the stars fall, instead of flickering back to the arrow, and a click on OK closes it (#6045).
 - Color docker: a Color wheel viewer (a ring of hues round a saturation and brightness triangle) and a Color harmonies row (complementary, split complementary, analogous, triadic, tetradic and more, a click takes the colour, "+" adds them to the document palette), both in the gear menu and off at first; the square and strip stay the default (#5664).

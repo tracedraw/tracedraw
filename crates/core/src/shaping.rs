@@ -2337,8 +2337,11 @@ pub fn calligraphic_band_capped(
     let ang = nib_angle_deg.to_radians();
     let e1 = [ang.cos(), ang.sin()];
     let e2 = [-ang.sin(), ang.cos()];
-    // Polylines of every subpath, closed ones with the first point repeated.
-    let lines = polylines(path, 0.05);
+    // Polylines of every subpath, closed ones with the first point
+    // repeated: within 0.05 mm, finer on a small path. A ring 10 mm
+    // across came out a polygon of two dozen sides when zoomed in
+    // (#6057).
+    let lines = polylines(path, band_tolerance(path));
     let ellipse = |c: Point| -> Vec<[f64; 2]> {
         (0..48)
             .map(|i| {
@@ -2420,6 +2423,19 @@ pub fn calligraphic_band_capped(
     }
     let empty: Vec<Vec<[f64; 2]>> = Vec::new();
     from_shapes(polys.overlay(&empty, OverlayRule::Subject, IFill::NonZero))
+}
+
+/// How closely [`calligraphic_band`] follows `path`: 0.05 mm, or one
+/// five-thousandth of the path's size when that is finer (down to
+/// 0.0005 mm).
+fn band_tolerance(path: &BezPath) -> f64 {
+    use kurbo::Shape as _;
+    let b = path.bounding_box();
+    let size = b.width().max(b.height());
+    if !size.is_finite() {
+        return 0.05;
+    }
+    (size / 5000.0).clamp(0.0005, 0.05)
 }
 
 /// The polylines of every subpath (flattened to `tol`), closed ones with
@@ -5824,6 +5840,35 @@ mod tests {
         ring.close_path();
         let closed = calligraphic_band_capped(&ring, 2.0, 0.5, 0.0, LineCap::Butt).bounding_box();
         assert!((closed.x0 + 1.0).abs() < 0.01, "{closed:?}");
+    }
+
+    /// #6057: a calligraphic outline round a small circle (10 mm across)
+    /// is round when zoomed in: its outer edge keeps within a few
+    /// thousandths of a millimetre of the circle it follows, where it was
+    /// a polygon of about two dozen sides, sagging 0.05 mm between them.
+    #[test]
+    fn calligraphic_band_round_a_small_circle_stays_round() {
+        use super::calligraphic_band;
+        use crate::geometry::{Circle, PathEl, Point, Shape as _};
+        let ring = Circle::new(Point::new(0.0, 0.0), 4.0).to_path(1e-6);
+        // Nearly round nib, 1.7 mm: the outer edge at about 4.85 mm.
+        let band = calligraphic_band(&ring, 1.7, 0.99, 0.0);
+        let mut corners = Vec::new();
+        for el in band.elements() {
+            match *el {
+                PathEl::MoveTo(p) | PathEl::LineTo(p) => corners.push(p),
+                _ => {}
+            }
+        }
+        let outer: Vec<Point> = corners.iter().copied().filter(|p| p.to_vec2().hypot() > 4.5).collect();
+        assert!(outer.len() > 40, "{}", outer.len());
+        let least = outer
+            .iter()
+            .zip(outer.iter().skip(1))
+            .filter(|(p, q)| (**p - **q).hypot() < 3.0)
+            .map(|(p, q)| p.midpoint(*q).to_vec2().hypot())
+            .fold(f64::MAX, f64::min);
+        assert!(least > 4.835, "an edge sags to {least}");
     }
 
     #[test]
