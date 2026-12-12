@@ -8,15 +8,16 @@ full, row-by-row status.
 
 - Color docker: a Color wheel viewer (a ring of hues round a saturation and brightness triangle) and a Color harmonies row (complementary, split complementary, analogous, triadic, tetradic and more, a click takes the colour, "+" adds them to the document palette), both in the gear menu and off at first; the square and strip stay the default (#5664).
 - Options > Edit: "Color Eyedropper: click gives the selection the clicked object's colors" (plain click takes fill and outline, Shift+click the colour for the fill or outline, Alt the other one) and "X, Shift+X and D for fill and outline" (choose fill or outline, swap their colours, default colours), both off at first; the eyedropper and the X and D keys stay as they were unless turned on (#5666).
-## 0.60.1 (2026-12-11)
-- .cdr save: a linear fountain whose colours fade to clear holds each colour's transparency in its fill record as well, so the clear end opens clear in other programs instead of solid until it is clicked (#5852).
-- .cdr save: text fitted to a path opens in TraceDraw again as text on its path, still editable, from version 14 on (other programs still get the outline of its letters) (#6036).
+- .cdr save (version 16+): an object's outline goes out with every setting files of that version hold for it, its place on the line included, so a dashed border is meant to open dashed with its own corners in other programs; a border saved by 0.60.0 still opened solid with rounded corners (#5944).
+- Variable outlines: a mitred corner on a width node comes to the point where its two slanted edges meet, so the edges no longer bend at the corner, and the outline round tight curves stays smooth when zoomed in close instead of showing straight pieces (#5065).
 - Knife: a straight cut cuts only as far as it is drawn; a line that stops inside an object no longer runs on across all of it (#5748).
 - Objects panel: Collapse All Layers also closes the guidelines rows, the master page's included (#5800).
 - Pattern folder (Edit Fill and the Properties panel): a click on a picture's thumbnail chooses it, as a click on its name does (#5966).
+- .cdr save: a linear fountain whose colours fade to clear holds each colour's transparency in its fill record as well, so the clear end opens clear in other programs instead of solid until it is clicked (#5852).
+- .cdr save: text fitted to a path opens in TraceDraw again as text on its path, still editable, from version 14 on (other programs still get the outline of its letters) (#6036).
 
-- Variable outlines: a mitred corner on a width node comes to the point where its two slanted edges meet, so the edges no longer bend at the corner, and the outline round tight curves stays smooth when zoomed in close instead of showing straight pieces (#5065).
-- .cdr save (version 16+): an object's outline goes out with every setting files of that version hold for it, its place on the line included, so a dashed border is meant to open dashed with its own corners in other programs; a border saved by 0.60.0 still opened solid with rounded corners (#5944).
+## 0.60.1 (2026-12-11)
+
 - Color Styles: New from selection makes a style for each fill and outline colour of the selected objects, also inside groups, and New gradient shows the harmony it made (#6020, #6021).
 - Color Styles: changing a harmony together with the wheel or the Hue, Saturation and Brightness sliders keeps the colours apart and gives them back exactly when dragged back; harmony rules apply to the harmony picked whole and keep its extra colours as shades; objects held over the panel no longer scroll the drawing (#6022, #6023, #6024).
 - .cdr import: extrusions are read and drawn (they opened flat), perspective shadows hanging from an object's left or right edge open upright where they belong instead of mirrored under it, and a clip frame bent by an envelope shows its contents only inside its letters as bent, with an envelope that keeps the frame of the letters it was first put on (#5999).
