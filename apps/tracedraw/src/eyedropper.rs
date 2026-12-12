@@ -1539,6 +1539,100 @@ impl App {
         }
     }
 
+    /// A click of the Color Eyedropper with Options > Edit > "Eyedropper
+    /// colours the selection" on and objects selected (#5666): a plain
+    /// click gives them the fill and outline of the object clicked, one
+    /// undo step; Shift+click gives them the colour clicked on as their
+    /// fill or outline, whichever X chose, Alt the other one. False when
+    /// the click is left to the eyedropper as usual: the option off,
+    /// nothing selected, a click on the selection itself or on nothing.
+    pub fn eyedropper_to_selection_click(&mut self, p: Point, shift: bool, alt: bool) -> bool {
+        if !self.settings.eyedropper_to_selection || self.selection.is_empty() || self.mask.picking
+        {
+            return false;
+        }
+        let Some(id) = self.hit_test_to_read(p) else {
+            return false;
+        };
+        if self.selection.contains(&id) {
+            return false;
+        }
+        let targets: Vec<tracedraw_core::Shape> =
+            self.selected_rc().as_ref().clone();
+        if targets.is_empty() {
+            return false;
+        }
+        if shift || alt {
+            let Some(c) = self.sample_color_at(p, false) else {
+                return false;
+            };
+            self.keep_sampled_color(c);
+            if self.color_target_outline != alt {
+                self.apply_outline_color(Some(c));
+            } else {
+                self.apply_fill(Fill::Solid(c));
+            }
+            return true;
+        }
+        let Some(a) = self.sample_attrs_at(p) else {
+            return false;
+        };
+        let src = a.fill_source.as_deref().cloned().unwrap_or_else(|| targets[0].clone());
+        let mut cmds = crate::copy_props::fill_commands(&a.fill, &src, &targets);
+        cmds.extend(crate::copy_props::clear_character_outlines(&targets));
+        cmds.push(Command::SetStroke {
+            shapes: targets.iter().map(|t| t.id).collect(),
+            stroke: a.stroke.clone(),
+        });
+        if let Err(e) = self.engine.run_batch("Copy Attributes", &cmds) {
+            self.status = e.to_string();
+            return false;
+        }
+        if let Fill::Solid(c) = a.fill {
+            self.keep_sampled_color(c);
+        }
+        self.eyedropper_apply = false;
+        true
+    }
+
+    /// X with Options > Edit > "X, Shift+X and D for fill and outline"
+    /// on (#5666): the Color Eyedropper's Shift+click colours the outline
+    /// instead of the fill, or the fill again.
+    pub fn toggle_color_target(&mut self) {
+        self.color_target_outline = !self.color_target_outline;
+        self.status = crate::i18n::tr(if self.color_target_outline {
+            "status.color_target_outline"
+        } else {
+            "status.color_target_fill"
+        });
+    }
+
+    /// D with the same option on (#5666): the selected objects take the
+    /// fill and outline new objects of their kind get (Default
+    /// Properties), one undo step.
+    pub fn default_fill_outline(&mut self) {
+        let targets: Vec<tracedraw_core::Shape> =
+            self.selected_rc().as_ref().clone();
+        let mut cmds = Vec::new();
+        for t in &targets {
+            let mut d = t.clone();
+            self.doc().defaults.apply_to(&mut d);
+            let one = std::slice::from_ref(t);
+            cmds.extend(crate::copy_props::fill_commands(&d.fill, &d, one));
+            cmds.extend(crate::copy_props::clear_character_outlines(one));
+            cmds.push(Command::SetStroke {
+                shapes: vec![t.id],
+                stroke: d.stroke.clone(),
+            });
+        }
+        if cmds.is_empty() {
+            return;
+        }
+        if let Err(e) = self.engine.run_batch("Copy Attributes", &cmds) {
+            self.status = e.to_string();
+        }
+    }
+
     /// The Color Eyedropper's sampled colour kept for Apply and shown in
     /// the Color docker, without going onto the selection.
     fn keep_sampled_color(&mut self, c: Color) {
@@ -3376,5 +3470,95 @@ mod tests {
         assert_eq!(app.doc().find_shape(b).expect("b").fill, Fill::Solid(red));
         assert_eq!(app.tool, crate::tools::Tool::Pick);
         assert_eq!(app.selection, vec![b]);
+    }
+
+    /// #5666: with Options > Edit > "Color Eyedropper: click gives the
+    /// selection the clicked object's colors" on, a plain click gives the
+    /// selection the fill and outline of the object clicked in one undo
+    /// step; Shift+click the colour as the fill, or the outline once X
+    /// chose it, and Alt the other one. Off, the outline stays as it was.
+    #[test]
+    fn the_eyedropper_option_colours_the_selection_from_the_object_clicked() {
+        let red = Color::rgb8(200, 0, 0);
+        let blue = Color::rgb8(0, 0, 200);
+        let setup = |on: bool| {
+            let mut app = App::headless();
+            app.settings.eyedropper_to_selection = on;
+            let a = rect(&mut app, Rect::new(0.0, 0.0, 20.0, 20.0));
+            let b = rect(&mut app, Rect::new(40.0, 0.0, 60.0, 20.0));
+            app.run(Command::SetFill {
+                shapes: vec![b],
+                fill: Fill::Solid(red),
+            });
+            app.run(Command::SetStroke {
+                shapes: vec![b],
+                stroke: Some(tracedraw_core::Stroke {
+                    color: blue,
+                    width: 2.0,
+                    ..Default::default()
+                }),
+            });
+            app.select(vec![a]);
+            (app, a)
+        };
+        let inside_b = Point::new(50.0, 10.0);
+        let (mut app, a) = setup(true);
+        let before = app.doc().find_shape(a).expect("a").clone();
+        assert!(app.eyedropper_to_selection_click(inside_b, false, false));
+        let sa = app.doc().find_shape(a).expect("a").clone();
+        assert_eq!(sa.fill, Fill::Solid(red));
+        let st = sa.stroke.clone().expect("outline");
+        assert_eq!((st.color, st.width), (blue, 2.0));
+        assert_eq!(app.selection, vec![a], "the selection stays");
+        app.undo();
+        let back = app.doc().find_shape(a).expect("a");
+        assert_eq!((&back.fill, &back.stroke), (&before.fill, &before.stroke), "one step");
+        // Shift: the colour clicked on, as the fill.
+        assert!(app.eyedropper_to_selection_click(inside_b, true, false));
+        let sa = app.doc().find_shape(a).expect("a").clone();
+        assert_eq!(sa.fill, Fill::Solid(red));
+        assert_eq!(sa.stroke, before.stroke);
+        // X chose the outline: Shift colours the outline, Alt the fill.
+        app.undo();
+        app.toggle_color_target();
+        assert!(app.color_target_outline);
+        assert!(app.eyedropper_to_selection_click(inside_b, true, false));
+        let sa = app.doc().find_shape(a).expect("a").clone();
+        assert_eq!(sa.stroke.as_ref().map(|s| s.color), Some(red));
+        assert_eq!(sa.fill, before.fill);
+        app.undo();
+        assert!(app.eyedropper_to_selection_click(inside_b, false, true));
+        assert_eq!(app.doc().find_shape(a).expect("a").fill, Fill::Solid(red));
+        // A click on the selection itself or on nothing is left as usual.
+        assert!(!app.eyedropper_to_selection_click(Point::new(10.0, 10.0), false, false));
+        assert!(!app.eyedropper_to_selection_click(Point::new(200.0, 200.0), false, false));
+        // Off: the eyedropper as it was; the outline is never taken.
+        let (mut app, a) = setup(false);
+        assert!(!app.eyedropper_to_selection_click(inside_b, false, false));
+        app.eyedropper_click(inside_b, false, false, false);
+        assert_eq!(app.doc().find_shape(a).expect("a").stroke, before.stroke);
+    }
+
+    /// #5666: D gives the selection the default fill and outline of its
+    /// kind, in one undo step.
+    #[test]
+    fn d_gives_the_selection_the_default_fill_and_outline() {
+        let mut app = App::headless();
+        let a = rect(&mut app, Rect::new(0.0, 0.0, 20.0, 20.0));
+        let first = app.doc().find_shape(a).expect("a").clone();
+        app.run(Command::SetFill {
+            shapes: vec![a],
+            fill: Fill::Solid(Color::rgb8(0, 150, 0)),
+        });
+        app.run(Command::SetStroke {
+            shapes: vec![a],
+            stroke: None,
+        });
+        app.select(vec![a]);
+        app.default_fill_outline();
+        let sa = app.doc().find_shape(a).expect("a");
+        assert_eq!((&sa.fill, &sa.stroke), (&first.fill, &first.stroke));
+        app.undo();
+        assert_eq!(app.doc().find_shape(a).expect("a").stroke, None);
     }
 }

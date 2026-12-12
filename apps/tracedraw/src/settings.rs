@@ -1735,6 +1735,20 @@ pub struct Settings {
     /// first.
     #[serde(default)]
     pub eyedropper_through_transparency: bool,
+    /// Options > Edit: with objects selected, a plain click of the Color
+    /// Eyedropper gives them the fill and outline of the object clicked;
+    /// Shift+click gives them the colour clicked on, as their fill or
+    /// outline, whichever is chosen (X with the keys below), and Alt the
+    /// other one (#5666). Off at first: the eyedropper as it was.
+    #[serde(default)]
+    pub eyedropper_to_selection: bool,
+    /// Options > Edit: X chooses the fill or the outline for the
+    /// eyedropper's Shift+click, Shift+X swaps the fill and outline
+    /// colours of the selection and D gives it the default fill and
+    /// outline (#5666), in place of the Eraser and Graph Paper keys. Off at
+    /// first: the keys as they were.
+    #[serde(default)]
+    pub fill_outline_keys: bool,
     /// Options > Edit: a new object takes the fill and outline of the
     /// object selected last instead of the default ones (#5665). Off at
     /// first.
@@ -3304,6 +3318,11 @@ pub struct PanelPrefs {
     /// on the next start (#5182).
     pub color_lock: bool,
     pub color_live: bool,
+    /// The Color docker's wheel viewer and harmonies row, and the rule of
+    /// the harmonies (#5664); off at first.
+    pub color_wheel: bool,
+    pub color_harmonies: bool,
+    pub color_harmony: crate::palette_gen::Rule,
     /// Align and Distribute: the target (`AlignTo::id`), Use Outline and
     /// where Distribute spreads (`DistributeTo::id`).
     pub align_to: String,
@@ -3327,6 +3346,9 @@ impl Default for PanelPrefs {
             color_views: [true, true, false],
             color_lock: false,
             color_live: true,
+            color_wheel: false,
+            color_harmonies: false,
+            color_harmony: crate::palette_gen::Rule::Complementary,
             align_to: "active".into(),
             align_use_outline: false,
             distribute_to: "selection".into(),
@@ -3914,6 +3936,8 @@ impl Default for Settings {
             eyedropper_sample_after_apply: false,
             eyedropper_outline_click: false,
             eyedropper_through_transparency: false,
+            eyedropper_to_selection: false,
+            fill_outline_keys: false,
             new_objects_take_last_style: false,
             enter_opens_tool_options: false,
             text_key_edits_selected_text: false,

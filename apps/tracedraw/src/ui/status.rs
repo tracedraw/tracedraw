@@ -764,6 +764,22 @@ pub fn status_bar(app: &mut App, ui: &mut Ui) {
     if outline_hit && doc {
         app.open_outline_pen();
     }
+    // The part X chose for the eyedropper's Shift+click, underlined
+    // while Options > Edit > "X, Shift+X and D" is on (#5666).
+    if doc && app.settings.fill_outline_keys {
+        let part = if app.color_target_outline {
+            outline_part
+        } else {
+            fill_part
+        };
+        painter.line_segment(
+            [
+                Pos2::new(part.left() + 2.0, part.bottom() - 1.5),
+                Pos2::new(part.right() - 2.0, part.bottom() - 1.5),
+            ],
+            egui::Stroke::new(2.0, Tokens::tool_active()),
+        );
+    }
 
     // Proof colours.
     let proof_resp = ui

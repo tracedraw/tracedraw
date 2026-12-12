@@ -249,3 +249,25 @@ fill, in the fill's own model. Off, both read as shown, mixed with what
 lies beneath, as before. Gradients, merge modes with effects, drop
 shadows and the see-through parts inside a picture still read as shown
 (`eyedropper::tests::see_through_objects_give_their_own_colour_when_asked`).
+
+Options > Edit > "Color Eyedropper: click gives the selection the
+clicked object's colors" (`eyedropper_to_selection`, off at first,
+#5666). On, with objects selected, a click of the Color Eyedropper on
+another object gives them its fill and outline in one undo step, and
+the selection stays. Shift+click gives them the colour under the
+pointer as their fill, or as their outline once X chose it (below);
+Alt+click (with or without Shift) gives it to the other one. Ctrl+click
+samples as usual, and a click on the selection itself, on nothing or
+with nothing selected works as before. Off, the eyedropper is unchanged
+(`eyedropper::tests::the_eyedropper_option_colours_the_selection_from_the_object_clicked`).
+
+Options > Edit > "X, Shift+X and D for fill and outline"
+(`fill_outline_keys`, off at first, #5666). On, X chooses whether the
+eyedropper's Shift+click colours the fill or the outline (the status
+bar underlines the fill or outline part chosen and says which), Shift+X
+swaps the fill and outline colours of the selection (Swap Colors) and D
+gives the selection the fill and outline its kind gets when drawn
+(Default Properties), one undo step. While on, X and D no longer pick
+the Eraser and Graph Paper tools; off, they do as before
+(`pick_drag_tests::x_shift_x_and_d_work_the_fill_and_outline_when_asked`,
+`eyedropper::tests::d_gives_the_selection_the_default_fill_and_outline`).

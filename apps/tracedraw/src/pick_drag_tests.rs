@@ -35278,3 +35278,43 @@ fn a_press_on_selected_characters_without_a_drag_places_the_caret() {
     app.text_move_chars((4, 8), 0);
     assert_eq!(app.edit_text(), "two one three");
 }
+
+/// #5666: with Options > Edit > "X, Shift+X and D for fill and outline"
+/// on, X chooses the outline for the eyedropper's Shift+click and back,
+/// Shift+X swaps the fill and outline colours and D puts the default
+/// fill and outline back; off (the start), X picks the Eraser as before.
+#[test]
+fn x_shift_x_and_d_work_the_fill_and_outline_when_asked() {
+    let (ctx, mut app, id) = setup();
+    let tap = |app: &mut App, k: egui::Key, m: Modifiers| {
+        frame(&ctx, app, vec![key(k, m)], m);
+        frame(&ctx, app, vec![key_up(k, m)], Modifiers::NONE);
+    };
+    tap(&mut app, egui::Key::X, Modifiers::NONE);
+    assert_eq!(app.tool, Tool::Eraser, "off: the Eraser as before");
+    assert!(!app.color_target_outline);
+    app.set_tool(Tool::Pick);
+    app.select(vec![id]);
+    app.settings.fill_outline_keys = true;
+    tap(&mut app, egui::Key::X, Modifiers::NONE);
+    assert_eq!(app.tool, Tool::Pick);
+    assert!(app.color_target_outline, "X chose the outline");
+    tap(&mut app, egui::Key::X, Modifiers::NONE);
+    assert!(!app.color_target_outline, "and the fill again");
+    let red = tracedraw_core::Color::rgb8(200, 30, 30);
+    let shape = |app: &App| app.doc().find_shape(id).expect("rect").clone();
+    let outline_before = shape(&app).stroke.map(|s| s.color);
+    tap(&mut app, egui::Key::X, Modifiers::SHIFT);
+    let s = shape(&app);
+    assert_eq!(s.stroke.as_ref().map(|s| s.color), Some(red), "Shift+X swapped");
+    assert_eq!(
+        s.fill,
+        outline_before.map_or(tracedraw_core::Fill::None, tracedraw_core::Fill::Solid)
+    );
+    tap(&mut app, egui::Key::D, Modifiers::NONE);
+    assert_eq!(app.tool, Tool::Pick, "D picks no tool while on");
+    let mut d = shape(&app);
+    app.doc().defaults.apply_to(&mut d);
+    let s = shape(&app);
+    assert_eq!((&s.fill, &s.stroke), (&d.fill, &d.stroke), "the defaults");
+}

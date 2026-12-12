@@ -2197,6 +2197,22 @@ fn edit_page(app: &mut App, ui: &mut Ui) {
         "options.eyedropper_through_transparency_tip",
     ));
     ui.checkbox(
+        &mut app.settings.eyedropper_to_selection,
+        tr("options.eyedropper_to_selection"),
+    )
+    .rich_tip(crate::ui::tips::pair(
+        "options.eyedropper_to_selection",
+        "options.eyedropper_to_selection_tip",
+    ));
+    ui.checkbox(
+        &mut app.settings.fill_outline_keys,
+        tr("options.fill_outline_keys"),
+    )
+    .rich_tip(crate::ui::tips::pair(
+        "options.fill_outline_keys",
+        "options.fill_outline_keys_tip",
+    ));
+    ui.checkbox(
         &mut app.settings.new_objects_take_last_style,
         tr("options.new_objects_take_last_style"),
     )

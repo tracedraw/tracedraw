@@ -1637,6 +1637,9 @@ pub struct App {
     /// The colour eyedropper started from the status bar's outline part
     /// (#4671): the colour goes to the outline without Shift.
     pub eyedropper_to_outline: bool,
+    /// The outline, not the fill, chosen with X for the Color
+    /// Eyedropper's Shift+click (Options > Edit, #5666).
+    pub color_target_outline: bool,
     /// The Shape tool's Bulge, percent: 100 bows a segment into a quarter
     /// circle, negative the other way (#3335).
     pub segment_bulge: f64,
@@ -4011,6 +4014,7 @@ impl App {
             eyedropper_sample: 1,
             eyedropper_screen: false,
             eyedropper_to_outline: false,
+            color_target_outline: false,
             segment_bulge: 50.0,
             screen_sample: None,
             screen_sample_frames: 0,
@@ -5522,6 +5526,9 @@ impl App {
             color_views: self.color_docker.shown,
             color_lock: self.color_docker.lock,
             color_live: self.color_docker.live,
+            color_wheel: self.color_docker.wheel,
+            color_harmonies: self.color_docker.harmonies,
+            color_harmony: self.color_docker.harmony_rule,
             align_to: self.align_to.id().into(),
             align_use_outline: self.align_use_outline,
             distribute_to: self.distribute_to.id().into(),
@@ -5549,6 +5556,9 @@ impl App {
         self.color_docker.shown = p.color_views;
         self.color_docker.lock = p.color_lock;
         self.color_docker.live = p.color_live;
+        self.color_docker.wheel = p.color_wheel;
+        self.color_docker.harmonies = p.color_harmonies;
+        self.color_docker.harmony_rule = p.color_harmony;
         self.align_to = crate::ops2::AlignTo::from_id(&p.align_to);
         self.align_use_outline = p.align_use_outline;
         self.distribute_to = crate::ops::DistributeTo::from_id(&p.distribute_to);

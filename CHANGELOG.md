@@ -6,6 +6,8 @@ full, row-by-row status.
 
 ## Unreleased
 
+- Color docker: a Color wheel viewer (a ring of hues round a saturation and brightness triangle) and a Color harmonies row (complementary, split complementary, analogous, triadic, tetradic and more, a click takes the colour, "+" adds them to the document palette), both in the gear menu and off at first; the square and strip stay the default (#5664).
+- Options > Edit: "Color Eyedropper: click gives the selection the clicked object's colors" (plain click takes fill and outline, Shift+click the colour for the fill or outline, Alt the other one) and "X, Shift+X and D for fill and outline" (choose fill or outline, swap their colours, default colours), both off at first; the eyedropper and the X and D keys stay as they were unless turned on (#5666).
 ## 0.60.1 (2026-12-11)
 - .cdr save: a linear fountain whose colours fade to clear holds each colour's transparency in its fill record as well, so the clear end opens clear in other programs instead of solid until it is clicked (#5852).
 - .cdr save: text fitted to a path opens in TraceDraw again as text on its path, still editable, from version 14 on (other programs still get the outline of its letters) (#6036).
