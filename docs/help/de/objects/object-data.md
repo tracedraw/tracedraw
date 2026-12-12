@@ -19,6 +19,11 @@ mit, wenn Sie es kopieren.
    CDRStaticID.
 4. Klicken Sie auf das **x** am Ende einer Zeile, um das Feld zu entfernen.
 
+Die beiden Schaltflächen neben [[docker.data_sheet]] wirken auf mehrere
+Objekte zugleich: [[docker.data_copy_to_selection]] gibt die Felder des ersten
+Objekts an die anderen ausgewählten Objekte weiter, und
+[[docker.data_clear_all]] leert alle Werte; die Feldnamen bleiben.
+
 Wenn die ausgewählten Objekte ein Feld Cost mit einer Zahl haben, zeigt das
 Andockfenster ihre Gesamtkosten an.
 

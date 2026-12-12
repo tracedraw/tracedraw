@@ -16,6 +16,11 @@ drawing and goes with the object when you copy it.
    common field: Name, Cost, Comments and CDRStaticID.
 4. Click the **x** at the end of a row to remove the field.
 
+The two buttons beside [[docker.data_sheet]] work on several objects at once:
+[[docker.data_copy_to_selection]] gives the first object's fields to the other
+selected objects, and [[docker.data_clear_all]] empties every value, keeping
+the field names.
+
 When the selected objects have a Cost field with a number, the panel shows
 their total cost.
 
