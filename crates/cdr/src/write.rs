@@ -6438,7 +6438,7 @@ impl<'a> Writer<'a> {
             Fill::Fountain(f) => {
                 let mut f = f.clone();
                 linear_handles_as_pad(&mut f, s.page_path().bounding_box());
-                crate::turn_fountain(&mut f, transform, -1.0);
+                crate::turn_fountain(&mut f, transform, -1.0, v.0 >= 16);
                 Fill::Fountain(f)
             }
             _ => fill.clone(),
@@ -6736,7 +6736,7 @@ impl<'a> Writer<'a> {
                     };
                     st.opacity = 1.0;
                 }
-                crate::turn_fountain(&mut grey, transform, -1.0);
+                crate::turn_fountain(&mut grey, transform, -1.0, self.v.0 >= 16);
                 let grey_id = self.fill_id(&Fill::Fountain(grey));
                 let at_33 = if self.v.style_strings() { fill_id } else { grey_id };
                 rec.u32(1).u32(at_33).u16(kind).u16(0);

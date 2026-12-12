@@ -11723,6 +11723,54 @@ fn a_uniform_transparency_names_a_black_fill_from_16() {
     }
 }
 
+/// #6055: from version 16 a fountain's angle is in its object's own
+/// space, mirror and all: on an object flipped upside down a fill
+/// running down the page is written running up (90 degrees), as the
+/// version 22 file of the issue holds it. Written as the page's -90, the
+/// program that saved that file drew the colours the other way round.
+#[test]
+fn a_mirrored_objects_fountain_angle_is_its_own_from_16() {
+    let mut doc = Document::new("w", Size::new(100.0, 100.0));
+    let mut ids = doc.ids().clone();
+    let mut s = Shape::new(
+        ids.shape(),
+        ShapeKind::Rect {
+            rect: Rect::new(-25.0, -25.0, 25.0, 25.0),
+            radius: 0.0,
+            corners: None,
+        },
+    );
+    s.fill = Fill::Fountain(tracedraw_core::Fountain::two(
+        tracedraw_core::FountainKind::Linear,
+        Color::rgb8(0, 122, 194),
+        Color::rgb8(0, 64, 152),
+        -90.0,
+    ));
+    s.transform = Affine::new([1.0, 0.0, 0.0, -1.0, 50.0, 50.0]);
+    doc.pages[0].layers[0].shapes = vec![s];
+    doc.set_ids(ids);
+    let up = 90_000_000i32.to_le_bytes();
+    let down = (-90_000_000i32).to_le_bytes();
+    for v in [16u16, 22, 27] {
+        let bytes = without_own_members(&document_to_cdr_version(&doc, v));
+        let (_, tree, riff) = chunk_ids(&bytes);
+        let mut fills = Vec::new();
+        tree.root.walk(&mut |c, _| {
+            if c.is(b"fild") {
+                fills.push(tree.data(&riff, c).to_vec());
+            }
+        });
+        let has = |b: &[u8; 4]| fills.iter().any(|f| f.windows(4).any(|w| w == b));
+        assert!(has(&up) && !has(&down), "{v}");
+        let (back, _) = crate::open_bytes(&bytes, "back").expect("reads back");
+        let Fill::Fountain(f) = &back.pages[0].layers[0].shapes[0].fill else {
+            panic!("{v}: no fountain");
+        };
+        let run = f.handles.unwrap_or_else(|| f.default_handles(Rect::new(0.0, 0.0, 2.0, 2.0)));
+        assert!(run.end.y < run.start.y, "{v}: {f:?}");
+    }
+}
+
 /// #5778: a version 13 to 15 transparency record's merge mode reads in
 /// the codes of the style string's, Invert (code 6) as well as Multiply:
 /// every code but 9 opened as Normal, so a black object merged as Invert

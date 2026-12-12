@@ -5793,7 +5793,7 @@ impl<'a> Ctx<'a> {
         };
         // The fill's angle is measured from the object's x axis (#1257).
         if let Fill::Fountain(f) = &mut fill {
-            crate::turn_fountain(f, fill_axes.unwrap_or(transform), 1.0);
+            crate::turn_fountain(f, fill_axes.unwrap_or(transform), 1.0, self.v >= 16);
         }
         let mut shape = Shape::new(id, kind);
         if matches!(shape.kind, ShapeKind::Path { .. }) {
