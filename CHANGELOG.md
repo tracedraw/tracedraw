@@ -6,6 +6,7 @@ full, row-by-row status.
 
 ## Unreleased
 
+- Speed: two parts of the app asking at once for the layout of a text not laid out yet share the one made first, instead of each laying the text out on its own (#6082).
 - Speed: the lines of a text asked for while drawing (the background behind characters, the caret's line) come from the layout the caret and the outline already share, instead of breaking the text's lines again each time (#6065).
 - Speed: typing new lines in a paragraph frame that grows with its text (Options > Text > Frames grow with their text) stays an edit of that text alone while nothing in the drawing wraps text and no other text follows the frame, so the page behind it is not drawn again for every line (#6066).
 - .cdr save (version 16 and later): a gradient on a mirrored object keeps its direction in other programs that open the file; its angle was written as on the page, so a fill on an object flipped upside down ran the other way there (#6055).
