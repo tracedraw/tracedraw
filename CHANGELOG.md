@@ -7,6 +7,7 @@ full, row-by-row status.
 ## Unreleased
 
 - Speed: two parts of the app asking at once for the layout of a text not laid out yet share the one made first, instead of each laying the text out on its own (#6082).
+- Speed: laying out text no longer copies each cached letter shape before moving it into place, and the key that finds a text's layout again is built from its numbers directly instead of writing them out as text first (#6083).
 - Speed: the lines of a text asked for while drawing (the background behind characters, the caret's line) come from the layout the caret and the outline already share, instead of breaking the text's lines again each time (#6065).
 - Speed: typing new lines in a paragraph frame that grows with its text (Options > Text > Frames grow with their text) stays an edit of that text alone while nothing in the drawing wraps text and no other text follows the frame, so the page behind it is not drawn again for every line (#6066).
 - .cdr open (version 27): a drop shadow stands off its object by its offset again; a shadow record whose edge is 0 was read as a perspective shadow standing straight up over the object (#6067).

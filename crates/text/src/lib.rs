@@ -309,16 +309,8 @@ impl KeyWriter {
         self.len = 0;
     }
 
-    fn finish(&mut self) -> TextKey {
-        use std::hash::Hasher;
-        self.flush();
-        (u128::from(self.a.finish()) << 64) | u128::from(self.b.finish())
-    }
-}
-
-impl std::fmt::Write for KeyWriter {
-    fn write_str(&mut self, s: &str) -> std::fmt::Result {
-        let mut bytes = s.as_bytes();
+    /// Raw bytes, gathered like formatted text.
+    fn bytes(&mut self, mut bytes: &[u8]) {
         while !bytes.is_empty() {
             if self.len == self.buf.len() {
                 self.flush();
@@ -328,6 +320,38 @@ impl std::fmt::Write for KeyWriter {
             self.len += n;
             bytes = &bytes[n..];
         }
+    }
+
+    /// A number as its eight bytes: no formatting, and every value,
+    /// fractions and the sign of zero included, keeps its own key (#6083).
+    fn num(&mut self, v: u64) {
+        self.bytes(&v.to_le_bytes());
+    }
+
+    fn real(&mut self, v: f64) {
+        self.num(v.to_bits());
+    }
+
+    fn flag(&mut self, v: bool) {
+        self.bytes(&[u8::from(v)]);
+    }
+
+    /// A string led by its length, so no two runs of strings share a key.
+    fn text(&mut self, s: &str) {
+        self.num(s.len() as u64);
+        self.bytes(s.as_bytes());
+    }
+
+    fn finish(&mut self) -> TextKey {
+        use std::hash::Hasher;
+        self.flush();
+        (u128::from(self.a.finish()) << 64) | u128::from(self.b.finish())
+    }
+}
+
+impl std::fmt::Write for KeyWriter {
+    fn write_str(&mut self, s: &str) -> std::fmt::Result {
+        self.bytes(s.as_bytes());
         Ok(())
     }
 }
@@ -4393,15 +4417,17 @@ impl FontSystem {
     fn key_of(req: &TextRequest, paint: bool) -> TextKey {
         use std::fmt::Write as _;
         let mut w = KeyWriter::new();
-        let _ = write!(
-            w,
-            "{:?}|{:?}|{:?}|{}|",
-            req.frame,
-            req.align,
-            req.para,
-            // The default tab spacing (Options) moves text after tabs.
-            tracedraw_core::default_tab_step().to_bits(),
-        );
+        match req.frame {
+            Some(f) => {
+                w.flag(true);
+                w.real(f.width);
+                w.real(f.height);
+            }
+            None => w.flag(false),
+        }
+        let _ = write!(w, "{:?}|{:?}|", req.align, req.para);
+        // The default tab spacing (Options) moves text after tabs.
+        w.real(tracedraw_core::default_tab_step());
         if let Some(p) = req.on_path {
             // The whole path, not just its size: two ellipses have the
             // same number of elements.
@@ -4441,33 +4467,41 @@ impl FontSystem {
             );
         }
         let _ = w.write_str("|");
-        for (k, s) in req.spans.iter().enumerate() {
-            if k > 0 {
-                let _ = w.write_str("\u{1}");
-            }
-            let _ = write!(
-                w,
-                "{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{:?}|{:?}|{}|{}|{:?}|{:?}|{:?}|{:?}|{}",
-                s.layout_only && paint,
-                s.font_family,
+        w.num(req.spans.len() as u64);
+        for s in req.spans {
+            w.flag(s.layout_only && paint);
+            w.text(&s.font_family);
+            for v in [
                 s.size_pt,
-                s.bold,
-                s.italic,
                 s.tracking_pct,
                 s.baseline_shift_pt,
                 s.offset_x_pct,
                 s.width_pct,
                 s.angle_deg,
-                s.underline,
-                s.strikethrough,
-                s.all_caps,
-                s.enclosed,
-                s.features,
-                s.position,
-                s.variations,
-                s.paragraph,
-                s.text
-            );
+            ] {
+                w.real(v);
+            }
+            w.flag(s.bold);
+            w.flag(s.italic);
+            w.flag(s.all_caps);
+            w.flag(s.enclosed);
+            let _ = write!(w, "{:?}|{:?}|{:?}|", s.underline, s.strikethrough, s.position);
+            w.num(s.features.len() as u64);
+            for f in &s.features {
+                w.text(f);
+            }
+            w.num(s.variations.len() as u64);
+            for v in &s.variations {
+                w.text(&v.tag);
+                w.real(v.value);
+            }
+            match &s.paragraph {
+                Some(p) => {
+                    let _ = write!(w, "+{p:?}|");
+                }
+                None => w.flag(false),
+            }
+            w.text(&s.text);
         }
         w.finish()
     }
@@ -6817,8 +6851,7 @@ impl FontSystem {
                     let a = orient(a, c, m.ascent * scale);
                     if span_drawn(c.span) {
                         place_glyph(collect, a, c, &mut line_glyphs);
-                        let gp = a * c.path.as_ref().clone();
-                        line_path.extend(gp.elements().iter().copied());
+                        extend_moved(&mut line_path, a, &c.path);
                     }
                     pen_x += c.advance;
                 }
@@ -6852,8 +6885,7 @@ impl FontSystem {
                             m.ascent,
                         );
                         place_glyph(collect, a, g, &mut line_glyphs);
-                        let gp = a * g.path.as_ref().clone();
-                        line_path.extend(gp.elements().iter().copied());
+                        extend_moved(&mut line_path, a, &g.path);
                         bpen += g.advance;
                     }
                 }
@@ -7072,8 +7104,7 @@ impl FontSystem {
                                     let a = Affine::translate((mx + d.x_offset, y + d.y_offset));
                                     let a = orient(a, d, metrics[g.span].ascent);
                                     place_glyph(collect, a, d, &mut line_glyphs);
-                                    let gp = a * d.path.as_ref().clone();
-                                    line_path.extend(gp.elements().iter().copied());
+                                    extend_moved(&mut line_path, a, &d.path);
                                     mx += d.advance;
                                 }
                                 lx += w;
@@ -7123,8 +7154,7 @@ impl FontSystem {
                                 metrics[g.span].ascent,
                             ) * Affine::scale_non_uniform(w / t.advance, 1.0);
                             place_glyph(collect, a, &stretched, &mut line_glyphs);
-                            let gp = a * t.path.as_ref().clone();
-                            line_path.extend(gp.elements().iter().copied());
+                            extend_moved(&mut line_path, a, &t.path);
                         }
                         pen += w;
                         w
@@ -7135,8 +7165,7 @@ impl FontSystem {
                     let a = Affine::translate((pen + g.x_offset, y + g.y_offset));
                     let a = orient(a, g, metrics[g.span].ascent);
                     place_glyph(collect, a, g, &mut line_glyphs);
-                    let gp = a * g.path.as_ref().clone();
-                    line_path.extend(gp.elements().iter().copied());
+                    extend_moved(&mut line_path, a, &g.path);
                 }
                 let adv = g.advance - g.grow + extras.get(gi).copied().unwrap_or(0.0);
                 let span = &spans[g.span];
@@ -8219,7 +8248,6 @@ fn place_glyph(collect: bool, a: Affine, g: &Glyph, out: &mut GlyphLayout) {
     if !collect {
         return;
     }
-    let path = a * g.path.as_ref().clone();
     match &g.src {
         Some(src) => out.glyphs.push(PlacedGlyph {
             font: src.font.clone(),
@@ -8228,11 +8256,17 @@ fn place_glyph(collect: bool, a: Affine, g: &Glyph, out: &mut GlyphLayout) {
             text: src.text.clone(),
             span: g.span,
             char_idx: g.char_idx,
-            path,
+            path: a * g.path.as_ref().clone(),
             exact: src.exact,
         }),
-        None => out.rest.extend(path.elements().iter().copied()),
+        None => extend_moved(&mut out.rest, a, &g.path),
     }
+}
+
+/// Add `path` moved by `a` to `out`, reading the cached glyph in place
+/// rather than copying it first (#6083).
+fn extend_moved(out: &mut BezPath, a: Affine, path: &BezPath) {
+    out.extend(path.elements().iter().map(|&el| a * el));
 }
 
 /// How a letter centred at the point `at` of the path with unit direction
@@ -11987,6 +12021,50 @@ mod tests {
         let key = FontSystem::cache_key(&req(&labels[0]));
         assert!(f.shard(key).read().expect("cache").outlines.contains_key(&key));
         assert_eq!(f.cached_points.load(Ordering::Relaxed), points);
+    }
+
+    /// #6083: the key, written as raw numbers rather than formatted
+    /// text, still tells apart texts that lay out differently: fractional
+    /// sizes and frames, where one span ends and the next begins, and
+    /// where one feature name ends and the next begins.
+    #[test]
+    fn cache_keys_keep_fractions_and_span_ends_apart() {
+        let para = ParagraphStyle::default();
+        let key = |spans: &[TextSpan], frame: Option<Size>| {
+            FontSystem::cache_key(&TextRequest { spans, frame, align: TextAlign::Left, para: &para, on_path: None })
+        };
+        let one = |t: &str, size: f64| TextSpan::new(t, "Sans", size);
+        let base = key(&[one("abc", 12.0)], None);
+        assert_eq!(base, key(&[one("abc", 12.0)], None));
+        assert_ne!(base, key(&[one("abc", 12.000_001)], None));
+        assert_ne!(base, key(&[one("abc", 12.0)], Some(Size::new(30.0, 40.0))));
+        assert_ne!(
+            key(&[one("abc", 12.0)], Some(Size::new(30.0, 40.0))),
+            key(&[one("abc", 12.0)], Some(Size::new(30.0, 40.000_001)))
+        );
+        assert_ne!(
+            key(&[one("ab", 12.0), one("c", 12.0)], None),
+            key(&[one("a", 12.0), one("bc", 12.0)], None)
+        );
+        assert_ne!(key(&[one("abc", 12.0)], None), key(&[one("ab", 12.0), one("c", 12.0)], None));
+        let mut a = one("abc", 12.0);
+        a.font_family = "Sans A".into();
+        let mut b = one("abc", 12.0);
+        b.font_family = "Sans".into();
+        b.text = " Aabc".into();
+        assert_ne!(key(&[a.clone()], None), key(&[b], None));
+        let mut f1 = a.clone();
+        f1.features = vec!["smcp".into(), "liga".into()];
+        let mut f2 = a.clone();
+        f2.features = vec!["smcpliga".into()];
+        assert_ne!(key(&[f1], None), key(&[f2], None));
+        let mut l = a.clone();
+        l.layout_only = true;
+        assert_ne!(key(&[a.clone()], None), key(&[l.clone()], None));
+        let unpainted = |spans: &[TextSpan]| {
+            FontSystem::key_of(&TextRequest { spans, frame: None, align: TextAlign::Left, para: &para, on_path: None }, false)
+        };
+        assert_eq!(unpainted(&[a]), unpainted(&[l]));
     }
 
     /// #4953: the parts of one text painted in different colours (the
