@@ -2684,27 +2684,28 @@ fn properties(app: &mut App, ui: &mut Ui) {
                         text_everyday_first(app, ui, &target);
                     } else {
                         ui.push_id("prop_char", |ui| {
+                            let framed = matches!(target.kind, ShapeKind::Text { frame: Some(_), .. });
+                            crate::ui::text_docker::set_everyday(ui.ctx(), framed);
                             crate::ui::text_docker::character_panel(
-                                app,
-                                ui,
-                                Some(&target),
-                                "prop_char",
-                                false,
-                                true,
+                                app, ui, Some(&target), "prop_char", false, true,
                             );
+                            crate::ui::text_docker::set_everyday(ui.ctx(), false);
                             ui.add_space(4.0);
-                            text_case_and_edit_row(app, ui, &target);
-                            ui.add_space(4.0);
-                            ui.collapsing(tr("docker.paragraph"), |ui| {
+                            properties_paragraph_header(framed).show_unindented(ui, |ui| {
                                 crate::ui::text_docker::paragraph_panel(
-                                    app,
-                                    ui,
-                                    Some(&target),
-                                    "prop_para",
-                                    false,
-                                    true,
+                                    app, ui, Some(&target), "prop_para", false, true,
                                 );
                             });
+                            ui.add_space(4.0);
+                            text_case_and_edit_row(app, ui, &target);
+                            if framed {
+                                ui.add_space(4.0);
+                                ui.collapsing(tr("docker.more_character"), |ui| {
+                                    crate::ui::text_docker::character_advanced(
+                                        app, ui, Some(&target), "prop_char",
+                                    );
+                                });
+                            }
                             text_frame_fold(app, ui, &target);
                         });
                     }
@@ -2715,6 +2716,12 @@ fn properties(app: &mut App, ui: &mut Ui) {
         }
         ui.add_space(6.0);
     }
+}
+
+fn properties_paragraph_header(framed: bool) -> egui::CollapsingHeader {
+    egui::CollapsingHeader::new(tr("docker.paragraph"))
+        .id_salt(("properties_paragraph", framed))
+        .default_open(framed)
 }
 
 /// A text's case list, Edit Text and the Text tool's button, on one
@@ -6244,6 +6251,18 @@ fn undo_docker(app: &mut App, ui: &mut Ui) {
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
+
+    #[test]
+    fn properties_paragraph_defaults_are_separate_for_frames_and_artistic_text() {
+        let ctx = crate::theme::ui_context();
+        let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
+            for framed in [false, true] {
+                let response = properties_paragraph_header(framed).show_unindented(ui, |_| ());
+                assert_eq!(response.body_returned.is_some(), framed);
+            }
+        });
+        output.textures_delta.clear();
+    }
 
     #[test]
     fn stacked_dockers_share_the_column_height() {
