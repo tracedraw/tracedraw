@@ -44,6 +44,79 @@ pub fn grown_frame(
     if !(frame.width > 0.0 && frame.height.is_finite()) || para.vertical {
         return None;
     }
+    // A plain frame the text fits in: its own layout, the one the outline
+    // and the caret share, gives the lines a taller frame would (#6077:
+    // every keystroke laid the text out again in a tall frame, uncached).
+    if let Some(need) = fitted_height(spans, frame, align, para) {
+        return grown_to(spans, origin, frame, need);
+    }
+    tall_frame(spans, origin, frame, align, para)
+}
+
+/// The height of a frame `frame` as tall as its lines, from the text's
+/// own shared layout: for a frame laid from the top in one column with
+/// nothing wrapping into it, no baseline grid and no fitting, that the
+/// text fits in. The lines are then those of any taller frame. None
+/// otherwise.
+fn fitted_height(
+    spans: &[TextSpan],
+    frame: Size,
+    align: tracedraw_core::TextAlign,
+    para: &tracedraw_core::ParagraphStyle,
+) -> Option<f64> {
+    let plain = para.vertical_align == tracedraw_core::document::VerticalAlign::Top
+        && para.columns <= 1
+        && para.column_widths.is_empty()
+        && !para.fit_to_frame
+        && !para.type_block
+        && para.baseline_grid_mm == 0.0
+        && para.inside.is_none()
+        && para.flow == Default::default();
+    if !plain {
+        return None;
+    }
+    let layout = tracedraw_text::fonts().layout_shared(&TextRequest {
+        spans,
+        frame: Some(frame),
+        align,
+        para,
+        on_path: None,
+    });
+    if layout.vertical || layout.overflow || layout.lines.is_empty() {
+        return None;
+    }
+    Some(lines_height(&layout.lines))
+}
+
+/// The depth below the frame's top of the bottom of its lowest line.
+fn lines_height(lines: &[tracedraw_text::LineBox]) -> f64 {
+    lines
+        .iter()
+        .map(|l| l.descent - l.baseline)
+        .fold(0.0f64, f64::max)
+}
+
+/// The frame `frame` made `need` tall (one line of the first size at
+/// least), its top edge kept; None when its height would not change.
+fn grown_to(spans: &[TextSpan], origin: Point, frame: Size, need: f64) -> Option<(Point, Size)> {
+    let size_mm = spans.first().map_or(12.0, |s| s.size_pt) * 25.4 / 72.0;
+    let need = need.max(size_mm * 1.2);
+    if !need.is_finite() || (need - frame.height).abs() < 1e-3 {
+        return None;
+    }
+    let top = origin.y + frame.height;
+    Some((Point::new(origin.x, top - need), Size::new(frame.width, need)))
+}
+
+/// [`grown_frame`] by laying the text out in a frame of the same width
+/// and room to spare.
+fn tall_frame(
+    spans: &[TextSpan],
+    origin: Point,
+    frame: Size,
+    align: tracedraw_core::TextAlign,
+    para: &tracedraw_core::ParagraphStyle,
+) -> Option<(Point, Size)> {
     let tall = Size::new(frame.width, frame.height.max(1.0) * 4.0 + 10_000.0);
     // Laid from the top, wherever the text sits in its frame.
     let para = tracedraw_core::ParagraphStyle {
@@ -61,18 +134,7 @@ pub fn grown_frame(
     if layout.vertical {
         return None;
     }
-    let size_mm = spans.first().map_or(12.0, |s| s.size_pt) * 25.4 / 72.0;
-    let need = layout
-        .lines
-        .iter()
-        .map(|l| l.descent - l.baseline)
-        .fold(0.0f64, f64::max)
-        .max(size_mm * 1.2);
-    if !need.is_finite() || (need - frame.height).abs() < 1e-3 {
-        return None;
-    }
-    let top = origin.y + frame.height;
-    Some((Point::new(origin.x, top - need), Size::new(frame.width, need)))
+    grown_to(spans, origin, frame, lines_height(&layout.lines))
 }
 
 impl App {
@@ -834,6 +896,44 @@ mod tests {
         app.finish_text();
         app.select(vec![id]);
         id
+    }
+
+    /// A frame the text fits in takes its height from the text's own
+    /// shared layout (#6077), the height laying it out in a tall frame
+    /// gives: growing, shrinking and staying, several widths, sizes and
+    /// alignments.
+    #[test]
+    fn a_fitted_frame_grows_as_a_tall_layout_says() {
+        tracedraw_text::install();
+        let words = "Some words to flow in the frame on many lines, then more";
+        let para = tracedraw_core::ParagraphStyle::default();
+        let mut checked = 0;
+        for (n, width) in [(8, 30.0), (20, 45.0), (40, 25.0), (57, 80.0)] {
+            for size in [9.0, 14.0] {
+                for align in [tracedraw_core::TextAlign::Left, tracedraw_core::TextAlign::Center] {
+                    let text: String = words.chars().take(n).collect();
+                    let spans = [TextSpan::new(text, "Sans", size)];
+                    for height in [4.0, 30.0, 200.0] {
+                        let origin = Point::new(10.0, 100.0);
+                        let frame = Size::new(width, height);
+                        let tall = tall_frame(&spans, origin, frame, align, &para);
+                        let got = grown_frame(&spans, origin, frame, align, &para);
+                        if fitted_height(&spans, frame, align, &para).is_some() {
+                            checked += 1;
+                        }
+                        match (got, tall) {
+                            (None, None) => {}
+                            (Some((o1, f1)), Some((o2, f2))) => {
+                                assert!((o1 - o2).hypot() < 1e-9 && (f1.height - f2.height).abs() < 1e-9,
+                                    "{n} {width} {size} {height}: {f1:?} {f2:?}");
+                            }
+                            other => panic!("{n} {width} {size} {height}: {other:?}"),
+                        }
+                    }
+                }
+            }
+        }
+        assert!(checked > 10, "the shared layout was used: {checked}");
     }
 
     /// Options > Text > Frames grow with their text (#5339): typing into
