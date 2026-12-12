@@ -1793,6 +1793,35 @@ fn graphics_refer_to_the_graphic_style_and_texts_are_numbered() {
     }
 }
 
+/// #5944: an outline record marks a dashed line 4 and a solid one 2 in
+/// its line type, as the program's own files of version 27 do (a dotted
+/// line of a version 27 sample of #5111 is marked 4); a dashed border
+/// marked 2 opened solid there, its dashes dropped when it saved again.
+#[test]
+fn a_dashed_outline_record_is_marked_dashed() {
+    let solid = Stroke::new(Color::BLACK, 0.5);
+    let mut dashed = solid.clone();
+    dashed.dash = vec![5.0, 1.0, 1.0, 1.0];
+    let mut behind = dashed.clone();
+    behind.behind_fill = true;
+    behind.scale_with_object = true;
+    for v in [11u16, 13, 14, 17, 22, 27] {
+        // The record proper: after the id before 13, else the 130 bytes
+        // before the 8 closing zeros.
+        let line_type = |s: &Stroke| {
+            let r = outl(Ver(v), 1, Some(s));
+            let at = if v < 13 { 4 } else { r.len() - 8 - 130 };
+            u16::from_le_bytes([r[at], r[at + 1]])
+        };
+        assert_eq!(line_type(&solid), 0x02, "{v}");
+        assert_eq!(line_type(&dashed), 0x04, "{v}");
+        assert_eq!(line_type(&behind), 0x34, "{v}");
+        let opened = outl(Ver(v), 1, None);
+        let at = if v < 13 { 4 } else { opened.len() - 8 - 130 };
+        assert_eq!(opened[at], 0x01, "{v}");
+    }
+}
+
 /// Fonts, style table, fill and outline records keep the sizes files of
 /// the version have.
 #[test]

@@ -2285,7 +2285,20 @@ fn outl(v: Ver, id: u32, s: Option<&Stroke>) -> Vec<u8> {
             Vec::new(),
         ),
         Some(s) => {
-            let mut t = 0x02u16;
+            let dash: Vec<u16> = s
+                .dash
+                .iter()
+                .take(10)
+                .map(|d| d.round().clamp(0.0, 65535.0) as u16)
+                .collect();
+            // 2 a solid line, 4 a dashed one: the program's own files of
+            // version 27 mark a dashed outline 4, and it drew a record
+            // marked 2 solid whatever dashes it held (#5944).
+            let mut t = if dash.iter().any(|d| *d > 0) {
+                0x04u16
+            } else {
+                0x02u16
+            };
             if s.scale_with_object {
                 t |= 0x20;
             }
@@ -2307,12 +2320,6 @@ fn outl(v: Ver, id: u32, s: Option<&Stroke>) -> Vec<u8> {
             } else {
                 units(s.width)
             };
-            let dash: Vec<u16> = s
-                .dash
-                .iter()
-                .take(10)
-                .map(|d| d.round().clamp(0.0, 65535.0) as u16)
-                .collect();
             (
                 t,
                 caps,
