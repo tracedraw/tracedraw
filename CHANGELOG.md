@@ -6,6 +6,7 @@ full, row-by-row status.
 
 ## Unreleased
 
+- Speed: the lines of a text asked for while drawing (the background behind characters, the caret's line) come from the layout the caret and the outline already share, instead of breaking the text's lines again each time (#6065).
 - .cdr save (version 16 and later): a gradient on a mirrored object keeps its direction in other programs that open the file; its angle was written as on the page, so a fill on an object flipped upside down ran the other way there (#6055).
 - Text: a double click on a text with the Pick tool goes into it with the caret where the click was, not at the end; while editing, a third click selects the paragraph and a fourth all the text, where they only put the caret down and the word the double click had selected went away (#5884).
 - .cdr save (version 16 and later): an object's uniform transparency stays transparent in other programs that open the file; its record named the object's own fill, so they showed the object opaque (#6053).
