@@ -6,6 +6,7 @@ full, row-by-row status.
 
 ## Unreleased
 
+- Shape Builder: two open curves crossing each other close in their room whichever order they were picked in; picked on the canvas, the room between two curves crossing twice was no part, while picked in the Objects panel it was (#6047).
 - GitHub stars thank-you: the pointer stays a hand over OK while the stars fall, instead of flickering back to the arrow, and a click on OK closes it (#6045).
 - Color docker: a Color wheel viewer (a ring of hues round a saturation and brightness triangle) and a Color harmonies row (complementary, split complementary, analogous, triadic, tetradic and more, a click takes the colour, "+" adds them to the document palette), both in the gear menu and off at first; the square and strip stay the default (#5664).
 - Options > Edit: "Color Eyedropper: click gives the selection the clicked object's colors" (plain click takes fill and outline, Shift+click the colour for the fill or outline, Alt the other one) and "X, Shift+X and D for fill and outline" (choose fill or outline, swap their colours, default colours), both off at first; the eyedropper and the X and D keys stay as they were unless turned on (#5666).

@@ -245,22 +245,38 @@ pub fn part_at(areas: &[BezPath], p: Point) -> Option<BezPath> {
 /// enough that a part reaches the curve, wide enough to cut.
 const OPEN_CUT: f64 = 0.002;
 
-/// The piece of `area` around `p` left once the open curves `open`,
-/// thickened to thin areas, are cut out of it one by one.
+/// The piece of `area` around `p` left once it is split along the open
+/// curves `open`.
 fn cut_by_open(area: BezPath, open: &[BezPath], p: Point) -> Option<BezPath> {
-    let style = kurbo::Stroke::new(OPEN_CUT);
+    // The area is split along the curves all at once. Cut out one after
+    // another as thin strips, the first left a slit in the area that the
+    // next one crossed, and two curves crossing twice made their room or
+    // not by the order they were picked in (#6047).
+    let runs: Vec<BezPath> = open_runs_chained(open)
+        .into_iter()
+        .filter(|o| {
+            let reach = o.bounding_box().inflate(OPEN_CUT, OPEN_CUT);
+            reach.intersect(area.bounding_box()).area() > 0.0
+        })
+        .collect();
+    // A chain that came back to its start is a ring: the place inside it
+    // or outside it, as `p` lies.
+    let (rings, runs): (Vec<BezPath>, Vec<BezPath>) = runs
+        .into_iter()
+        .partition(|r| r.elements().last() == Some(&kurbo::PathEl::ClosePath));
     let mut piece = area;
-    for o in &open_runs_chained(open) {
-        let reach = o.bounding_box().inflate(OPEN_CUT, OPEN_CUT);
-        if reach.intersect(piece.bounding_box()).area() <= 0.0 {
-            continue;
-        }
-        let cut = kurbo::stroke(o.iter(), &style, &kurbo::StrokeOpts::default(), 1e-4);
-        piece = overlay_parts(&piece, &cut, Op::Trim)
+    for ring in &rings {
+        let op = if inside(ring, p) { Op::Intersect } else { Op::Trim };
+        piece = overlay_parts(&piece, ring, op)
             .into_iter()
             .find(|q| inside(q, p))?;
     }
-    Some(piece)
+    if runs.is_empty() {
+        return Some(piece);
+    }
+    tracedraw_core::shaping::slice_open(&piece, &runs)
+        .into_iter()
+        .find(|q| inside(q, p))
 }
 
 /// The runs of the open curves `open`, those that meet end to end joined
@@ -2372,6 +2388,39 @@ mod tests {
         let low = closed_in(&[], &open, &[], Point::new(200.0, -8.0)).expect("low room");
         assert!((area(&left) - 200.0).abs() < 0.5, "{}", area(&left));
         assert!((area(&low) - 240.0).abs() < 0.5, "{}", area(&low));
+    }
+
+    /// #6047: two one-segment curves crossing twice, as drawn with the
+    /// 3-point curve tool. The room between them was a part only when
+    /// they were picked in one order (from the Objects panel), not in the
+    /// other (on the canvas).
+    #[test]
+    fn two_open_curves_crossing_twice_make_their_room_picked_either_way() {
+        let mut app = App::headless();
+        let layer = app.active_layer().unwrap();
+        let mut ids = Vec::new();
+        for pts in [
+            [(20.0, -66.0), (5.0, 5.0), (35.0, -5.0), (69.3, -31.8)],
+            [(6.8, -58.3), (60.0, -75.0), (70.0, -40.0), (58.0, -7.5)],
+        ] {
+            let mut path = BezPath::new();
+            path.move_to(pts[0]);
+            path.curve_to(pts[1], pts[2], pts[3]);
+            let id = app.engine.new_shape_id();
+            let shape = Shape::new(id, ShapeKind::Path { path, closed: false });
+            app.run(Command::AddShape { layer, shape });
+            ids.push(id);
+        }
+        app.tool = Tool::ShapeBuilder;
+        let p = Point::new(38.0, -37.0);
+        let mut areas = Vec::new();
+        for order in [vec![ids[0], ids[1]], vec![ids[1], ids[0]]] {
+            app.select(order);
+            let room = app.builder_part_at(p).expect("the room between the curves");
+            areas.push(area(&room));
+        }
+        assert!(areas[0] > 1000.0, "{areas:?}");
+        assert!((areas[0] - areas[1]).abs() < 1e-6, "{areas:?}");
     }
 
     /// #3814: a grid of 6 straight lines each way (open curves) makes
