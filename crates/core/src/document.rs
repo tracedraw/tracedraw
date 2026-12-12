@@ -372,8 +372,28 @@ pub fn text_backgrounds(kind: &ShapeKind) -> Vec<(Rect, Fill)> {
             Affine::IDENTITY
         };
     let mut out: Vec<(Rect, Fill)> = frame_bg.into_iter().collect();
+    span_backgrounds(spans, &lines, to_local, &mut out);
+    out
+}
+
+/// The rectangles behind the painted characters of `spans` laid out in
+/// `lines`, in local space by `to_local`, added to `out` in the order of
+/// the spans and lines.
+fn span_backgrounds(
+    spans: &[TextSpan],
+    lines: &[text_outline::Line],
+    to_local: Affine,
+    out: &mut Vec<(Rect, Fill)>,
+) {
     let mut stretches = Vec::new();
     let mut span_start = 0usize;
+    // Lines in order, each starting where none before it ends, let a span
+    // look only at the lines it can reach (#6081: every span checked
+    // every line, 5 million checks for 5,000 painted letters on 1,000
+    // lines); others are all looked at.
+    let ordered = lines
+        .windows(2)
+        .all(|w| w[0].start_char <= w[0].end_char && w[0].end_char <= w[1].start_char);
     for sp in spans {
         let n = sp.char_count();
         let (from, to) = (span_start, span_start + n);
@@ -381,7 +401,14 @@ pub fn text_backgrounds(kind: &ShapeKind) -> Vec<(Rect, Fill)> {
         let Some(fill) = &sp.background else {
             continue;
         };
-        for line in &lines {
+        let reach: &[text_outline::Line] = if ordered {
+            let first = lines.partition_point(|l| l.end_char <= from);
+            let last = first + lines[first..].partition_point(|l| l.start_char < to);
+            &lines[first..last]
+        } else {
+            lines
+        };
+        for line in reach {
             let a = from.max(line.start_char);
             let b = to.min(line.end_char);
             if b <= a {
@@ -397,11 +424,10 @@ pub fn text_backgrounds(kind: &ShapeKind) -> Vec<(Rect, Fill)> {
                     x1,
                     line.baseline + line.ascent,
                 );
-                out.push(((to_local * r.to_path(0.01)).bounding_box(), fill.clone()));
+                out.push((to_local.transform_rect_bbox(r), fill.clone()));
             }
         }
     }
-    out
 }
 
 /// Paragraph text as one artistic text a laid-out line, each placed where
@@ -10110,6 +10136,72 @@ mod index_keys {
 
 #[cfg(test)]
 mod tests {
+
+    /// Only the lines a painted span reaches are looked at (#6081), and
+    /// the rectangles are those every line looked at gave, in the same
+    /// order, lines out of order (all looked at) included.
+    #[test]
+    fn span_backgrounds_match_a_scan_of_every_line() {
+        use text_outline::Line;
+        let lines: Vec<Line> = (0..40)
+            .map(|i| {
+                let start = i * 11;
+                let xs: Vec<f64> = (0..=10).map(|c| c as f64 * 2.5 + 0.3 * i as f64).collect();
+                Line {
+                    start_char: start,
+                    end_char: start + 10,
+                    x: 0.0,
+                    baseline: -6.0 * i as f64,
+                    ascent: 4.0,
+                    descent: 1.0,
+                    edges: xs.clone(),
+                    starts: xs[..10].to_vec(),
+                    ends: xs[1..].iter().map(|x| x - 0.2).collect(),
+                    col_x: 0.0,
+                }
+            })
+            .collect();
+        let mut spans = Vec::new();
+        for k in 0..200 {
+            let mut sp = TextSpan::new(if k % 7 == 0 { "abcdefgh" } else { "a" }, "Sans", 12.0);
+            if k % 3 != 1 {
+                sp.background = Some(Fill::Solid(crate::Color::rgb8(k as u8, 40, 90)));
+            }
+            spans.push(sp);
+        }
+        let to_local = Affine::new([0.9, 0.1, -0.2, 1.1, 5.0, -3.0]);
+        let scan = |lines: &[Line]| {
+            let mut out = Vec::new();
+            let mut stretches = Vec::new();
+            let mut at = 0usize;
+            for sp in &spans {
+                let (from, to) = (at, at + sp.char_count());
+                at = to;
+                let Some(fill) = &sp.background else { continue };
+                for line in lines {
+                    let (a, b) = (from.max(line.start_char), to.min(line.end_char));
+                    if b <= a {
+                        continue;
+                    }
+                    line.stretches(a, b, &mut stretches);
+                    for &(x0, x1) in &stretches {
+                        let r = Rect::new(x0, line.baseline - line.descent, x1, line.baseline + line.ascent);
+                        out.push(((to_local * r.to_path(0.01)).bounding_box(), fill.clone()));
+                    }
+                }
+            }
+            out
+        };
+        let mut got = Vec::new();
+        span_backgrounds(&spans, &lines, to_local, &mut got);
+        assert!(got.len() > 100);
+        assert_eq!(got, scan(&lines));
+        let mut turned = lines.clone();
+        turned.reverse();
+        let mut got = Vec::new();
+        span_backgrounds(&spans, &turned, to_local, &mut got);
+        assert_eq!(got, scan(&turned));
+    }
 
     /// Discussion #1918: new texts count % of the character height from
     /// 1.2 times the size; older texts (and files without the flag) from
