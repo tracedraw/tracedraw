@@ -16153,6 +16153,16 @@ fn align_keys_centre_the_selected_guidelines_on_the_page() {
             angle: 30.0
         }
     );
+    // With another tool the keys stay that tool's shortcuts, even with a
+    // guideline still selected: E picks the Ellipse tool and moves nothing.
+    app.set_tool(crate::tools::Tool::Rectangle);
+    app.add_guide(Guide::horizontal(10.0));
+    app.selected_guides = vec![app.page_guides().len() - 1];
+    let before = app.page_guides();
+    let revision = app.engine.revision();
+    press(&mut app, egui::Key::E);
+    assert_eq!(app.page_guides(), before);
+    assert_eq!(app.engine.revision(), revision);
 }
 
 /// Ctrl+A with a guideline selected selects every guideline of the page,
