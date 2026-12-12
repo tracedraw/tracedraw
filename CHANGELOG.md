@@ -6,6 +6,7 @@ full, row-by-row status.
 
 ## Unreleased
 
+- GitHub stars thank-you: the pointer stays a hand over OK while the stars fall, instead of flickering back to the arrow, and a click on OK closes it (#6045).
 - Color docker: a Color wheel viewer (a ring of hues round a saturation and brightness triangle) and a Color harmonies row (complementary, split complementary, analogous, triadic, tetradic and more, a click takes the colour, "+" adds them to the document palette), both in the gear menu and off at first; the square and strip stay the default (#5664).
 - Options > Edit: "Color Eyedropper: click gives the selection the clicked object's colors" (plain click takes fill and outline, Shift+click the colour for the fill or outline, Alt the other one) and "X, Shift+X and D for fill and outline" (choose fill or outline, swap their colours, default colours), both off at first; the eyedropper and the X and D keys stay as they were unless turned on (#5666).
 - .cdr save (version 16+): an object's outline goes out with every setting files of that version hold for it, its place on the line included, so a dashed border is meant to open dashed with its own corners in other programs; a border saved by 0.60.0 still opened solid with rounded corners (#5944).
