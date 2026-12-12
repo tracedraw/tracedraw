@@ -1026,6 +1026,35 @@ mod tests {
         assert!(marked(&app).is_empty());
     }
 
+    /// #6076: typing in a paragraph frame keeps every object in its slot,
+    /// so the index of frames and empty clip frames is not built again
+    /// for each key; adding an object builds it again.
+    #[test]
+    fn typing_keeps_the_canvas_marker_index() {
+        let mut app = App::headless();
+        let id = paragraph(&mut app);
+        let marked = |app: &App| {
+            let mut ids = Vec::new();
+            app.for_canvas_marker(true, |shape| ids.push(shape.id));
+            ids
+        };
+        assert_eq!(marked(&app), vec![id]);
+        let builds = crate::canvas::MARKER_BUILDS.with(|n| n.get());
+        for ch in ["x", "y", "z"] {
+            let mut kind = app.doc().find_shape(id).expect("text").kind.clone();
+            let ShapeKind::Text { spans, .. } = &mut kind else {
+                panic!("text");
+            };
+            spans[0].text.push_str(ch);
+            app.run(tracedraw_core::Command::SetShapeKind { shape: id, kind });
+            assert_eq!(marked(&app), vec![id]);
+        }
+        assert_eq!(crate::canvas::MARKER_BUILDS.with(|n| n.get()), builds);
+        let more = paragraph(&mut app);
+        assert_eq!(marked(&app), vec![id, more]);
+        assert_eq!(crate::canvas::MARKER_BUILDS.with(|n| n.get()), builds + 1);
+    }
+
     /// An empty paragraph text frame shows a hint on screen, until it
     /// holds text or is being edited; a frame with text shows none
     /// (#2524).

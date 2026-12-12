@@ -4077,6 +4077,12 @@ pub(crate) struct CanvasMarkers {
     clips: Vec<(usize, usize)>,
 }
 
+#[cfg(test)]
+thread_local! {
+    /// How many times a canvas marker index was built on this thread.
+    pub(crate) static MARKER_BUILDS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 impl App {
     pub(crate) fn for_canvas_marker(&self, text: bool, mut visit: impl FnMut(&tracedraw_core::Shape)) {
         let Ok(page) = self.doc().page(self.page) else {
@@ -4084,8 +4090,17 @@ impl App {
         };
         let key = (self.engine.instance(), self.engine.revision(), self.page);
         let mut index = self.canvas_markers.borrow_mut();
+        // Typing in one text, dragging one curve's node or painting one
+        // object keeps every object in its slot: the index stands (#6076).
+        if let Some((instance, revision, page)) = index.key {
+            if instance == key.0 && page == key.2 && self.engine.slots_unchanged_since(revision) {
+                index.key = Some(key);
+            }
+        }
         if index.key != Some(key) {
             index.key = Some(key);
+            #[cfg(test)]
+            MARKER_BUILDS.with(|n| n.set(n.get() + 1));
             index.text.clear();
             index.clips.clear();
             for (layer, l) in page.layers.iter().enumerate().filter(|(_, l)| l.visible) {

@@ -3852,6 +3852,97 @@ mod tests {
         assert_eq!(app.raster.borrow().render_count(), renders, "no page drawn again");
     }
 
+    /// #6079: typing or erasing a letter in a long paragraph uploads only
+    /// the part of the overlay that changed, and the texture, patched
+    /// that way, holds the same pixels as a full render.
+    #[test]
+    fn typing_uploads_only_the_changed_part_of_the_overlay() {
+        if !fonts_available() {
+            return;
+        }
+        let mut app = App::headless();
+        tracedraw_text::install();
+        app.settings.autocorrect.enabled = false;
+        let ctx = crate::theme::ui_context();
+        app.zoom_to_page();
+        overlay_frame(&ctx, &mut app);
+        app.start_text(
+            Point::new(20.0, 200.0),
+            Some(tracedraw_core::geometry::Size::new(150.0, 80.0)),
+        );
+        app.text_insert("Lines of words to fill the frame.\nA second line here.\nAnd a third one");
+        let frame = |app: &mut App| {
+            let input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1000.0, 700.0))),
+                ..Default::default()
+            };
+            ctx.run_ui(input, |ui| crate::ui::root(app, ui)).textures_delta
+        };
+        frame(&mut app).clear();
+        frame(&mut app).clear();
+        let cached = |app: &App| {
+            let ov = app.text_edit_overlay.borrow();
+            let c = ov.cached.as_ref().expect("overlay");
+            (c.texture.id(), std::sync::Arc::clone(&c.image))
+        };
+        let (id, first) = cached(&app);
+        let mut mirror = (*first).clone();
+        let [w, h] = mirror.size;
+        let mut partial = 0;
+        for step in 0..4 {
+            if step < 2 {
+                app.text_insert("x");
+            } else {
+                app.text_delete_backward();
+            }
+            let mut delta = frame(&mut app);
+            for (tid, deltas) in &delta.set {
+                if *tid != id {
+                    continue;
+                }
+                for d in deltas {
+                    let egui::ImageData::Color(img) = &d.image;
+                    match d.pos {
+                        None => mirror = (**img).clone(),
+                        Some([x, y]) => {
+                            partial += 1;
+                            let [sw, sh] = img.size;
+                            assert!(sw * sh < w * h / 4, "a small part: {sw}x{sh} of {w}x{h}");
+                            for row in 0..sh {
+                                let at = (y + row) * w + x;
+                                mirror.pixels[at..at + sw].copy_from_slice(&img.pixels[row * sw..(row + 1) * sw]);
+                            }
+                        }
+                    }
+                }
+            }
+            delta.clear();
+            let (now_id, now) = cached(&app);
+            assert_eq!(now_id, id);
+            assert_eq!(mirror.size, now.size);
+            assert!(mirror.pixels == now.pixels, "step {step}: the patched texture matches the render");
+        }
+        assert!(partial >= 3, "typing and erasing sent parts, not whole images ({partial})");
+        // Two letters typed, two erased: back to the first picture.
+        assert!(mirror.pixels == first.pixels);
+    }
+
+    #[test]
+    fn changed_box_bounds_every_changed_pixel() {
+        let img = |px: &[(usize, usize)]| {
+            let mut i = egui::ColorImage::new([8, 6], vec![egui::Color32::TRANSPARENT; 48]);
+            for &(x, y) in px {
+                i.pixels[y * 8 + x] = egui::Color32::RED;
+            }
+            i
+        };
+        let a = img(&[]);
+        assert_eq!(changed_box(&a, &a), None);
+        assert_eq!(changed_box(&a, &img(&[(3, 2)])), Some([3, 2, 4, 3]));
+        assert_eq!(changed_box(&img(&[(1, 4)]), &img(&[(6, 1)])), Some([1, 1, 7, 5]));
+        assert_eq!(changed_box(&a, &img(&[(0, 0), (7, 5)])), Some([0, 0, 8, 6]));
+    }
+
     /// A window frame for the overlay tests.
     fn overlay_frame(ctx: &egui::Context, app: &mut App) {
         let input = egui::RawInput {
@@ -4126,9 +4217,45 @@ struct OverlayKey {
     interim: bool,
 }
 
+/// The smallest box `[x0, y0, x1, y1)` holding every pixel that differs
+/// between two images of the same size, `None` when none does (#6079).
+fn changed_box(old: &egui::ColorImage, new: &egui::ColorImage) -> Option<[usize; 4]> {
+    let [w, h] = new.size;
+    if old.size != new.size || w == 0 {
+        return (w > 0 && h > 0).then_some([0, 0, w, h]);
+    }
+    let rows = |y: usize| (&old.pixels[y * w..(y + 1) * w], &new.pixels[y * w..(y + 1) * w]);
+    let y0 = (0..h).find(|&y| rows(y).0 != rows(y).1)?;
+    let y1 = (y0..h).rev().find(|&y| rows(y).0 != rows(y).1)? + 1;
+    let (mut x0, mut x1) = (w, 0);
+    for y in y0..y1 {
+        let (a, b) = rows(y);
+        if let Some(first) = (0..x0).find(|&x| a[x] != b[x]) {
+            x0 = first;
+        }
+        if let Some(last) = (x1..w).rev().find(|&x| a[x] != b[x]) {
+            x1 = last + 1;
+        }
+    }
+    Some([x0, y0, x1.max(x0 + 1), y1])
+}
+
+/// The overlay's pixels kept to compare the next render with, up to
+/// 16 MiB; a larger overlay keeps none and is sent whole each time.
+fn kept_snapshot(image: std::sync::Arc<egui::ColorImage>) -> std::sync::Arc<egui::ColorImage> {
+    if image.pixels.len() * 4 <= 16 << 20 {
+        image
+    } else {
+        std::sync::Arc::new(egui::ColorImage::new([0, 0], Vec::new()))
+    }
+}
+
 struct CachedOverlay {
     key: OverlayKey,
     texture: egui::TextureHandle,
+    /// The pixels last sent to `texture`, so a new render uploads only
+    /// the part that changed (#6079).
+    image: std::sync::Arc<egui::ColorImage>,
     page_rect: Rect,
     bg_revision: u64,
 }
@@ -4626,9 +4753,27 @@ impl App {
         {
             ov.overlay_renders += 1;
         }
+        let image = std::sync::Arc::new(image);
         match &mut ov.cached {
             Some(c) => {
-                c.texture.set(image, egui::TextureOptions::LINEAR);
+                if c.image.size == image.size {
+                    // The same size: only the pixels that changed go up,
+                    // erased letters included; none when nothing did.
+                    if let Some([x0, y0, x1, y1]) = changed_box(&c.image, &image) {
+                        if [x1 - x0, y1 - y0] == image.size {
+                            c.texture.set(std::sync::Arc::clone(&image), egui::TextureOptions::LINEAR);
+                        } else {
+                            c.texture.set_partial(
+                                [x0, y0],
+                                image.region_by_pixels([x0, y0], [x1 - x0, y1 - y0]),
+                                egui::TextureOptions::LINEAR,
+                            );
+                        }
+                    }
+                } else {
+                    c.texture.set(std::sync::Arc::clone(&image), egui::TextureOptions::LINEAR);
+                }
+                c.image = kept_snapshot(image);
                 c.key = okey;
                 c.page_rect = sub_page_rect;
                 c.bg_revision = bg_revision;
@@ -4637,10 +4782,11 @@ impl App {
                 let texture =
                     painter
                         .ctx()
-                        .load_texture("edited-text", image, egui::TextureOptions::LINEAR);
+                        .load_texture("edited-text", std::sync::Arc::clone(&image), egui::TextureOptions::LINEAR);
                 ov.cached = Some(CachedOverlay {
                     key: okey,
                     texture,
+                    image: kept_snapshot(image),
                     page_rect: sub_page_rect,
                     bg_revision,
                 });

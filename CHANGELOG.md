@@ -10,6 +10,9 @@ full, row-by-row status.
 - Speed: laying out text no longer copies each cached letter shape before moving it into place, and the key that finds a text's layout again is built from its numbers directly instead of writing them out as text first (#6083).
 - Speed: a paragraph frame that grows with its text (Options > Text > Frames grow with their text) takes its new height from the layout of the text in the frame itself, shared with drawing it, instead of laying the text out again in a very tall frame on every key (#6077).
 - Speed: the background colour behind characters looks only at the lines each painted run of characters reaches, instead of every line of the text for each run (#6081).
+- Speed: typing in a paragraph frame keeps the index of the frames and empty clip frames shown on the canvas, as long as every object stays in its place, instead of looking through every visible layer again for each key (#6076).
+- Speed: the picture of a text being typed, drawn with everything else hidden, no longer resolves the page's layers or prepares bands for them (#6078).
+- Speed: typing or erasing a letter sends only the changed part of the text's picture to the graphics card, not the whole picture (#6079).
 - Speed: the lines of a text asked for while drawing (the background behind characters, the caret's line) come from the layout the caret and the outline already share, instead of breaking the text's lines again each time (#6065).
 - Speed: typing new lines in a paragraph frame that grows with its text (Options > Text > Frames grow with their text) stays an edit of that text alone while nothing in the drawing wraps text and no other text follows the frame, so the page behind it is not drawn again for every line (#6066).
 - .cdr open (version 27): a drop shadow stands off its object by its offset again; a shadow record whose edge is 0 was read as a perspective shadow standing straight up over the object (#6067).

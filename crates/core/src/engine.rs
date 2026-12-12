@@ -307,6 +307,19 @@ impl Engine {
             })
     }
 
+    /// True when every revision recorded since `since_revision` changed
+    /// one and the same object in its place: its characters or styles,
+    /// its outline, its paint or its link. No object came, went, moved to
+    /// another slot, was shown or hidden, or became another kind of
+    /// object, so an index of where objects of a kind sit still holds
+    /// (#6076).
+    pub fn slots_unchanged_since(&self, since_revision: u64) -> bool {
+        self.revision == since_revision
+            || self
+                .single_shape_run
+                .is_some_and(|(_, base, now)| base <= since_revision && now == self.revision)
+    }
+
     fn note_single_shape_edit(&mut self, shape: ShapeId, before_rev: u64) {
         let base = match self.single_shape_run {
             Some((id, base, prev)) if id == shape && prev == before_rev => base,
@@ -2287,6 +2300,8 @@ mod tests {
                 "unshared amend should not clone bystander paths"
             );
             assert!(e.unchanged_except(text_id, start_rev));
+            // #6076: every object is still in its slot.
+            assert!(e.slots_unchanged_since(start_rev));
         }
         // Editing another shape breaks the single-shape run.
         assert!(!e.unchanged_except(curve_id, start_rev));
@@ -2296,6 +2311,7 @@ mod tests {
         })
         .unwrap();
         assert!(!e.unchanged_except(text_id, start_rev));
+        assert!(!e.slots_unchanged_since(start_rev));
 
         // Undo the fill, then one Undo takes all four characters back.
         e.undo().unwrap();

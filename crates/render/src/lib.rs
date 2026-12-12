@@ -1808,6 +1808,12 @@ fn render_page_in_bands(
     if cores < 2 || (w as u64) * (h as u64) < 250_000 || h < BAND_ALIGN * 4 {
         return None;
     }
+    // Focus at 0 % visibility (the text being typed in) draws the objects
+    // in focus alone: the page's layers, their reach and boxes would be
+    // worked out for nothing (#6078).
+    if rest_hidden(opts) {
+        return None;
+    }
     // The page's layers resolved once for the reach, the boxes and every
     // band: resolving them looks through all their objects for fields to
     // fill in (#4594).
@@ -1993,6 +1999,8 @@ fn render_page_whole_layers(
     let resolved;
     let layers = match layers {
         Some(l) => l,
+        // Nothing of the layers is drawn: not resolved either (#6078).
+        None if rest_hidden => &[],
         None => {
             #[cfg(test)]
             PAINT_RESOLVES.with(|n| n.set(n.get() + 1));
@@ -17574,6 +17582,26 @@ mod culling_tests {
         assert!((120..=135).contains(&alpha(&faded, 20)));
         assert!((120..=135).contains(&alpha(&faded, 50)));
         assert_eq!(alpha(&faded, 80), 255);
+        // #6078: a large picture with the rest hidden is drawn whole,
+        // the page's layers not resolved at all.
+        let big = |v: f32| RenderOptions {
+            width: 800,
+            height: 800,
+            view: ViewTransform {
+                zoom: 8.0,
+                origin_x: 0.0,
+                origin_y: 800.0,
+                stretch_y: 1.0,
+            },
+            ..opts(v)
+        };
+        assert!(render_page_in_bands(&doc, page, &big(0.0), None).is_none());
+        PAINT_RESOLVES.with(|n| n.set(0));
+        let hidden = render_page(&doc, page, &big(0.0)).unwrap();
+        assert_eq!(PAINT_RESOLVES.with(|n| n.get()), 0, "no layers resolved");
+        let at = |pm: &Pixmap, x: u32| pm.pixel(x, 400).unwrap().alpha();
+        assert_eq!(at(&hidden, 160), 0);
+        assert_eq!(at(&hidden, 640), 255);
     }
 }
 
