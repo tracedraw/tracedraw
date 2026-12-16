@@ -557,6 +557,11 @@ Two options on the Edit page, off at first:
   arrow key scrolls the view as on the page, Alt+Shift four times as far,
   and the typing cursor stays where it is. Off, the keys move the cursor
   (`pick_drag_tests::alt_arrows_scroll_the_view_while_typing`).
+- **Macro Manager remembers collapsed projects** (off,
+  `macros_remember_collapsed`, #6471): a project left collapsed in the
+  Macro Manager is collapsed again the next time the app opens, also
+  after a rename. Off, every project starts open
+  (`ui::macros_ui::tests::collapsed_projects_are_remembered_when_asked`).
 
 ## Edit: scale effects with the object
 
