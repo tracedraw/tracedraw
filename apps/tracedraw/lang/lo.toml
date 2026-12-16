@@ -14514,3 +14514,5 @@ options.bitmap_size_in_mb = "ຂະໜາດບິດແມັບເປັນ MB
 options.bitmap_size_in_mb_tip = "ແປງເປັນບິດແມັບສະແດງຂະໜາດເປັນ MB ທົດສະນິຍົມສອງຕຳແໜ່ງ ຕັ້ງແຕ່ໜຶ່ງເມກະໄບຂຶ້ນໄປ. ປິດ: ເປັນ KB ສະເໝີ." # mt
 options.rgb_viewer_through_profile = "ຕົວເບິ່ງສີ RGB ຜ່ານໂປຣໄຟລ໌ສີ" # mt
 options.rgb_viewer_through_profile_tip = "ສີ່ຫຼ່ຽມ, ແຖບສີ ແລະ ວົງລໍ້ຂອງຕົວເບິ່ງສີສະແດງສີ RGB ຜ່ານໂປຣໄຟລ໌ RGB ທີ່ເລືອກໃນການຈັດການສີ ຄືກັບຕົວຢ່າງສີ. ປິດ: ສີໜ້າຈໍທຳມະດາ." # mt
+options.macros_remember_collapsed = "ຜູ້ຈັດການມາໂຄຈື່ໂຄງການທີ່ຫຍໍ້ໄວ້" # mt
+options.macros_remember_collapsed_tip = "ໂຄງການທີ່ຫຍໍ້ໄວ້ໃນຜູ້ຈັດການມາໂຄຈະຍັງຫຍໍ້ຢູ່ເມື່ອເປີດ TraceDraw ຄັ້ງຕໍ່ໄປ. ເມື່ອປິດ, ທຸກໂຄງການເລີ່ມແບບເປີດ." # mt

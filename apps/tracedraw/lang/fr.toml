@@ -14514,3 +14514,5 @@ options.bitmap_size_in_mb = "Taille du bitmap en Mo dès 1 Mo" # mt
 options.bitmap_size_in_mb_tip = "Convertir en bitmap indique la taille en Mo avec deux décimales à partir d'un mégaoctet. Désactivé, toujours en Ko." # mt
 options.rgb_viewer_through_profile = "Visionneuse RVB à travers le profil couleur" # mt
 options.rgb_viewer_through_profile_tip = "Le carré, la bande de teinte et la roue de la visionneuse affichent les couleurs RVB à travers le profil RVB choisi dans Gestion des couleurs, comme les nuanciers. Désactivé, couleurs d'écran simples." # mt
+options.macros_remember_collapsed = "Le Gestionnaire de macros retient les projets repliés" # mt
+options.macros_remember_collapsed_tip = "Les projets laissés repliés dans le Gestionnaire de macros le restent à la prochaine ouverture de TraceDraw. Désactivé, chaque projet commence déplié." # mt

@@ -14514,3 +14514,5 @@ options.bitmap_size_in_mb = "Rozmiar mapy bitowej w MB od 1 MB" # mt
 options.bitmap_size_in_mb_tip = "Konwertuj na mapę bitową podaje rozmiar w MB z dwoma miejscami po przecinku od jednego megabajta. Wyłączone: zawsze w KB." # mt
 options.rgb_viewer_through_profile = "Podgląd kolorów RGB przez profil kolorów" # mt
 options.rgb_viewer_through_profile_tip = "Kwadrat, pasek barwy i koło podglądu kolorów pokazują kolory RGB przez profil RGB wybrany w Zarządzaniu kolorami, jak próbki. Wyłączone: zwykłe kolory ekranu." # mt
+options.macros_remember_collapsed = "Menedżer makr pamięta zwinięte projekty" # mt
+options.macros_remember_collapsed_tip = "Projekty pozostawione w Menedżerze makr jako zwinięte pozostają zwinięte po następnym otwarciu TraceDraw. Po wyłączeniu każdy projekt zaczyna rozwinięty." # mt

@@ -14509,3 +14509,5 @@ options.bitmap_size_in_mb = "Kích thước bitmap tính bằng MB từ 1 MB" # 
 options.bitmap_size_in_mb_tip = "Chuyển thành bitmap hiển thị kích thước bằng MB với hai số thập phân từ một megabyte trở lên. Tắt: luôn bằng KB." # mt
 options.rgb_viewer_through_profile = "Trình xem màu RGB qua cấu hình màu" # mt
 options.rgb_viewer_through_profile_tip = "Ô vuông, dải sắc độ và bánh xe của trình xem màu hiển thị màu RGB qua cấu hình RGB chọn trong Quản lý màu, như các mẫu màu. Tắt: màu màn hình thông thường." # mt
+options.macros_remember_collapsed = "Trình quản lý macro nhớ các dự án đã thu gọn" # mt
+options.macros_remember_collapsed_tip = "Các dự án để thu gọn trong Trình quản lý macro vẫn thu gọn khi mở TraceDraw lần sau. Khi tắt, mọi dự án bắt đầu ở trạng thái mở." # mt

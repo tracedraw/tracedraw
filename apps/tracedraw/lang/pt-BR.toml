@@ -14514,3 +14514,5 @@ options.bitmap_size_in_mb = "Tamanho do bitmap em MB a partir de 1 MB" # mt
 options.bitmap_size_in_mb_tip = "Converter em bitmap mostra o tamanho do bitmap em MB com duas casas decimais a partir de um megabyte. Desligado, fica sempre em KB." # mt
 options.rgb_viewer_through_profile = "Visor de cor RGB pelo perfil de cor" # mt
 options.rgb_viewer_through_profile_tip = "O quadrado, a faixa de matiz e a roda do visor de cor mostram as cores RGB pelo perfil RGB escolhido em Gerenciamento de cores, como as amostras. Desligado, mostram as cores simples da tela." # mt
+options.macros_remember_collapsed = "O Gerenciador de macros lembra os projetos recolhidos" # mt
+options.macros_remember_collapsed_tip = "Os projetos deixados recolhidos no Gerenciador de macros continuam recolhidos na próxima vez que o TraceDraw abrir. Desativado, todos começam abertos." # mt

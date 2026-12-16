@@ -1863,6 +1863,14 @@ pub struct Settings {
     /// (#6064). Off at first: plain screen colours.
     #[serde(default)]
     pub rgb_viewer_through_profile: bool,
+    /// Options > Edit: the Macro Manager opens with the projects collapsed
+    /// that were left collapsed (#6471). Off at first: all open.
+    #[serde(default)]
+    pub macros_remember_collapsed: bool,
+    /// The collapsed projects, by the file of their copy, kept while
+    /// `macros_remember_collapsed` is on.
+    #[serde(default)]
+    pub macros_collapsed: std::collections::BTreeSet<String>,
     /// Options > Edit: Ctrl+A with objects selected first takes every
     /// object of the page of the same kinds; a second Ctrl+A takes all
     /// (#5441). Off at first.
@@ -4071,6 +4079,8 @@ impl Default for Settings {
             layer_menu_delete_empty: false,
             bitmap_size_in_mb: false,
             rgb_viewer_through_profile: false,
+            macros_remember_collapsed: false,
+            macros_collapsed: Default::default(),
             select_all_same_kind_first: false,
             rows_columns_live: false,
             status_area: false,

@@ -14515,3 +14515,5 @@ options.bitmap_size_in_mb_tip = "비트맵으로 변환에서 1메가바이트�
 options.rgb_viewer_through_profile = "RGB 색상 뷰어를 색상 프로필로 표시" # mt
 options.rgb_viewer_through_profile_tip = "색상 뷰어의 사각형, 색조 막대, 휠이 견본처럼 색상 관리에서 고른 RGB 프로필을 거쳐 RGB 색상을 표시합니다. 끄면 일반 화면 색상입니다." # mt
 docker.delete_empty_layers = "빈 레이어 삭제" # mt
+options.macros_remember_collapsed = "매크로 관리자가 접은 프로젝트를 기억" # mt
+options.macros_remember_collapsed_tip = "매크로 관리자에서 접어 둔 프로젝트는 TraceDraw를 다시 열어도 접힌 상태로 있습니다. 끄면 모든 프로젝트가 펼쳐진 채 시작합니다." # mt

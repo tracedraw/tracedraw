@@ -14516,3 +14516,5 @@ options.bitmap_size_in_mb_tip = "A Konvertálás bitképpé egy megabájttól MB
 options.rgb_viewer_through_profile = "RGB színnéző a színprofilon át" # mt
 options.rgb_viewer_through_profile_tip = "A színnéző négyzete, árnyalatsávja és köre az RGB színeket a Színkezelésben választott RGB-profilon át mutatja, ahogy a színminták. Kikapcsolva egyszerű képernyőszínek." # mt
 docker.delete_empty_layers = "Üres rétegek törlése" # mt
+options.macros_remember_collapsed = "A makrókezelő megjegyzi az összecsukott projekteket" # mt
+options.macros_remember_collapsed_tip = "A makrókezelőben összecsukva hagyott projektek a TraceDraw következő indításakor is összecsukva maradnak. Kikapcsolva minden projekt kinyitva indul." # mt

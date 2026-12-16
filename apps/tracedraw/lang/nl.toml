@@ -14514,3 +14514,5 @@ options.bitmap_size_in_mb = "Bitmapgrootte in MB vanaf 1 MB" # mt
 options.bitmap_size_in_mb_tip = "Omzetten naar bitmap toont de grootte vanaf een megabyte in MB met twee decimalen. Uit: altijd in KB." # mt
 options.rgb_viewer_through_profile = "RGB-kleurweergave via het kleurprofiel" # mt
 options.rgb_viewer_through_profile_tip = "Het vierkant, de tintstrook en het wiel van de kleurweergave tonen RGB-kleuren via het RGB-profiel uit Kleurbeheer, zoals de stalen. Uit: gewone schermkleuren." # mt
+options.macros_remember_collapsed = "Macrobeheer onthoudt ingeklapte projecten" # mt
+options.macros_remember_collapsed_tip = "Projecten die in Macrobeheer ingeklapt blijven, zijn de volgende keer dat TraceDraw opent nog ingeklapt. Uit: elk project begint uitgeklapt." # mt

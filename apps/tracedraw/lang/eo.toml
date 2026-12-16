@@ -14507,3 +14507,5 @@ options.bitmap_size_in_mb = "Bitbilda grando en MB ekde 1 MB" # mt
 options.bitmap_size_in_mb_tip = "Konverti al bitbildo donas la grandon en MB kun du decimaloj ekde unu megabajto. Malŝaltite, ĉiam en KB." # mt
 options.rgb_viewer_through_profile = "RGB-kolora montrilo tra la kolorprofilo" # mt
 options.rgb_viewer_through_profile_tip = "La kvadrato, nuanca strio kaj rado de la kolora montrilo montras RGB-kolorojn tra la RGB-profilo elektita en Koloradministrado, kiel la specimenoj. Malŝaltite, simplaj ekrankoloroj." # mt
+options.macros_remember_collapsed = "Makro-administrilo memoras faldajn projektojn" # mt
+options.macros_remember_collapsed_tip = "Projektoj lasitaj falditaj en la Makro-administrilo restas falditaj kiam TraceDraw denove malfermiĝas. Malŝaltite, ĉiu projekto komenciĝas malfaldita." # mt

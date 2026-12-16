@@ -14514,3 +14514,5 @@ options.bitmap_size_in_mb = "Velikost bitmapy v MB od 1 MB" # mt
 options.bitmap_size_in_mb_tip = "Převést na bitmapu uvádí velikost od jednoho megabajtu v MB se dvěma desetinnými místy. Vypnuto: vždy v KB." # mt
 options.rgb_viewer_through_profile = "Prohlížeč barev RGB přes barevný profil" # mt
 options.rgb_viewer_through_profile_tip = "Čtverec, pruh odstínů a kolo prohlížeče barev ukazují barvy RGB přes profil RGB zvolený ve Správě barev, jako vzorky. Vypnuto: prosté barvy obrazovky." # mt
+options.macros_remember_collapsed = "Správce maker si pamatuje sbalené projekty" # mt
+options.macros_remember_collapsed_tip = "Projekty ponechané sbalené ve Správci maker zůstanou sbalené i po příštím spuštění TraceDraw. Je-li volba vypnutá, všechny projekty začínají rozbalené." # mt

@@ -14514,3 +14514,5 @@ options.bitmap_size_in_mb = "1 MB 起以 MB 显示位图大小" # mt
 options.bitmap_size_in_mb_tip = "“转换为位图”从 1 MB 起以带两位小数的 MB 显示大小。关闭时始终为 KB。" # mt
 options.rgb_viewer_through_profile = "RGB 颜色查看器通过颜色配置文件显示" # mt
 options.rgb_viewer_through_profile_tip = "颜色查看器的方块、色相条和色轮像色样一样，通过“色彩管理”中选择的 RGB 配置文件显示 RGB 颜色。关闭时为普通屏幕颜色。" # mt
+options.macros_remember_collapsed = "宏管理器记住折叠的项目" # mt
+options.macros_remember_collapsed_tip = "在宏管理器中保持折叠的项目，下次打开 TraceDraw 时仍为折叠。关闭时，每个项目都以展开状态开始。" # mt

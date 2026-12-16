@@ -14514,3 +14514,5 @@ options.bitmap_size_in_mb = "1 MB'tan itibaren bitmap boyutu MB olarak" # mt
 options.bitmap_size_in_mb_tip = "Bitmap'e dönüştür, bir megabayttan itibaren boyutu iki ondalıkla MB olarak verir. Kapalıyken hep KB." # mt
 options.rgb_viewer_through_profile = "RGB renk görüntüleyici renk profiliyle" # mt
 options.rgb_viewer_through_profile_tip = "Renk görüntüleyicinin karesi, ton şeridi ve çarkı RGB renkleri, Renk Yönetimi'nde seçilen RGB profiliyle örnekler gibi gösterir. Kapalıyken düz ekran renkleri." # mt
+options.macros_remember_collapsed = "Makro Yöneticisi daraltılmış projeleri hatırlar" # mt
+options.macros_remember_collapsed_tip = "Makro Yöneticisi’nde daraltılmış bırakılan projeler TraceDraw bir sonraki açılışta da daraltılmış kalır. Kapalıyken her proje açık başlar." # mt

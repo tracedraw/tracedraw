@@ -1648,7 +1648,7 @@ pub fn manager(app: &mut App, ui: &mut Ui) {
             Some(true) => {
                 let name = text.clone();
                 app.macros.renaming = None;
-                if let Err(e) = app.macros.rename(i, &name) {
+                if let Err(e) = rename_project(app, i, &name) {
                     app.status = e;
                 }
                 app.shortcut_editor.entries.clear();
@@ -1710,15 +1710,26 @@ pub fn manager(app: &mut App, ui: &mut Ui) {
     }
     let mut pick: Option<(usize, Option<String>, Option<String>)> = None;
     let mut run = None;
+    let remember = app.settings.macros_remember_collapsed;
+    let mut folded = None;
     egui::ScrollArea::vertical()
         .id_salt("macro_tree")
         .show(ui, |ui| {
             for (pi, p) in app.macros.projects.iter().enumerate() {
                 let macros = p.macros();
+                // Remembered, the state follows the project rather than
+                // its place in the list.
+                let key = p.file_name();
+                let (id, open) = if remember {
+                    let open = !app.settings.macros_collapsed.contains(&key);
+                    (ui.id().with(("macro_project", &key)), open)
+                } else {
+                    (ui.id().with(("macro_project", pi)), true)
+                };
                 let head = egui::collapsing_header::CollapsingState::load_with_default_open(
                     ui.ctx(),
-                    ui.id().with(("macro_project", pi)),
-                    true,
+                    id,
+                    open,
                 );
                 let (toggle, _, _) = head
                     .show_header(ui, |ui| {
@@ -1823,8 +1834,22 @@ pub fn manager(app: &mut App, ui: &mut Ui) {
                         }
                     });
                 toggle.rich_tip_with(|| crate::ui::tips::keyed("docker.expand_row"));
+                if remember
+                    && egui::collapsing_header::CollapsingState::load(ui.ctx(), id)
+                        .is_some_and(|c| c.is_open() != open)
+                {
+                    folded = Some((key, open));
+                }
             }
         });
+    if let Some((key, was_open)) = folded {
+        if was_open {
+            app.settings.macros_collapsed.insert(key);
+        } else {
+            app.settings.macros_collapsed.remove(&key);
+        }
+        app.save_settings();
+    }
     if let Some(p) = pick {
         app.macros.chosen = Some(p);
     }
@@ -1880,6 +1905,20 @@ pub fn manager(app: &mut App, ui: &mut Ui) {
         }
         _ => {}
     }
+}
+
+/// Rename project `i`; a collapsed one stays collapsed under its new name
+/// (#6471).
+fn rename_project(app: &mut App, i: usize, name: &str) -> Result<(), String> {
+    let old = app.macros.projects.get(i).map(|p| p.file_name());
+    app.macros.rename(i, name)?;
+    if let (Some(old), Some(p)) = (old, app.macros.projects.get(i)) {
+        if app.settings.macros_collapsed.remove(&old) {
+            app.settings.macros_collapsed.insert(p.file_name());
+            app.save_settings();
+        }
+    }
+    Ok(())
 }
 
 /// Delete what the manager has chosen: a whole project (as Unload does),

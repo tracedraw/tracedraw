@@ -14514,3 +14514,5 @@ options.bitmap_size_in_mb = "1 MB 起以 MB 顯示點陣圖大小" # mt
 options.bitmap_size_in_mb_tip = "「轉換為點陣圖」從 1 MB 起以兩位小數的 MB 顯示大小。關閉時一律為 KB。" # mt
 options.rgb_viewer_through_profile = "RGB 色彩檢視器透過色彩描述檔顯示" # mt
 options.rgb_viewer_through_profile_tip = "色彩檢視器的方塊、色相條和色輪會像色票一樣，透過「色彩管理」中選擇的 RGB 描述檔顯示 RGB 色彩。關閉時為一般螢幕色彩。" # mt
+options.macros_remember_collapsed = "巨集管理員記住收合的專案" # mt
+options.macros_remember_collapsed_tip = "在巨集管理員中保持收合的專案，下次開啟 TraceDraw 時仍為收合。關閉時，每個專案都以展開狀態開始。" # mt

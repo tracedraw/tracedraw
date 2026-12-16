@@ -2529,6 +2529,14 @@ fn edit_page(app: &mut App, ui: &mut Ui) {
         ui.checkbox(&mut app.settings.rgb_viewer_through_profile, tr("options.rgb_viewer_through_profile"))
             .rich_tip(crate::ui::tips::pair("options.rgb_viewer_through_profile", "options.rgb_viewer_through_profile_tip"));
         ui.checkbox(
+            &mut app.settings.macros_remember_collapsed,
+            tr("options.macros_remember_collapsed"),
+        )
+        .rich_tip(crate::ui::tips::pair(
+            "options.macros_remember_collapsed",
+            "options.macros_remember_collapsed_tip",
+        ));
+        ui.checkbox(
             &mut app.settings.select_all_same_kind_first,
             tr("options.select_all_same_kind_first"),
         )

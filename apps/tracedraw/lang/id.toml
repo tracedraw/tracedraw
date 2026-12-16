@@ -14514,3 +14514,5 @@ options.bitmap_size_in_mb = "Ukuran bitmap dalam MB mulai 1 MB" # mt
 options.bitmap_size_in_mb_tip = "Konversi ke Bitmap memberi ukuran dalam MB dengan dua desimal mulai satu megabita. Nonaktif, selalu dalam KB." # mt
 options.rgb_viewer_through_profile = "Penampil warna RGB melalui profil warna" # mt
 options.rgb_viewer_through_profile_tip = "Kotak, strip rona, dan roda penampil warna menampilkan warna RGB melalui profil RGB yang dipilih di Manajemen Warna, seperti contoh warna. Nonaktif, warna layar biasa." # mt
+options.macros_remember_collapsed = "Pengelola Makro mengingat proyek yang diciutkan" # mt
+options.macros_remember_collapsed_tip = "Proyek yang dibiarkan diciutkan di Pengelola Makro tetap diciutkan saat TraceDraw dibuka lagi. Jika mati, setiap proyek mulai terbuka." # mt

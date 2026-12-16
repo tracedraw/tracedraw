@@ -14514,3 +14514,5 @@ options.bitmap_size_in_mb = "1 MB से बिटमैप आकार MB म�
 options.bitmap_size_in_mb_tip = "बिटमैप में बदलें एक मेगाबाइट से आकार दो दशमलव के साथ MB में दिखाता है। बंद होने पर हमेशा KB में।" # mt
 options.rgb_viewer_through_profile = "RGB रंग व्यूअर रंग प्रोफ़ाइल से" # mt
 options.rgb_viewer_through_profile_tip = "रंग व्यूअर का वर्ग, ह्यू पट्टी और चक्र RGB रंगों को रंग प्रबंधन में चुनी गई RGB प्रोफ़ाइल से दिखाते हैं, जैसे स्वैच। बंद होने पर सामान्य स्क्रीन रंग।" # mt
+options.macros_remember_collapsed = "मैक्रो प्रबंधक सिमटे प्रोजेक्ट याद रखता है" # mt
+options.macros_remember_collapsed_tip = "मैक्रो प्रबंधक में सिमटे छोड़े गए प्रोजेक्ट अगली बार TraceDraw खुलने पर भी सिमटे रहते हैं। बंद होने पर हर प्रोजेक्ट खुला शुरू होता है।" # mt

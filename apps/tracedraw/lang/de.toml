@@ -14514,3 +14514,5 @@ options.bitmap_size_in_mb = "Bitmapgröße ab 1 MB in MB" # mt
 options.bitmap_size_in_mb_tip = "In Bitmap umwandeln zeigt die Größe ab einem Megabyte in MB mit zwei Nachkommastellen. Aus: immer in KB." # mt
 options.rgb_viewer_through_profile = "RGB-Farbanzeige über das Farbprofil" # mt
 options.rgb_viewer_through_profile_tip = "Quadrat, Farbtonleiste und Rad der Farbanzeige zeigen RGB-Farben über das in der Farbverwaltung gewählte RGB-Profil, wie die Farbfelder. Aus: einfache Bildschirmfarben." # mt
+options.macros_remember_collapsed = "Makro-Manager merkt sich zugeklappte Projekte" # mt
+options.macros_remember_collapsed_tip = "Im Makro-Manager zugeklappt gelassene Projekte bleiben beim nächsten Start von TraceDraw zugeklappt. Ausgeschaltet ist zu Beginn jedes Projekt aufgeklappt." # mt

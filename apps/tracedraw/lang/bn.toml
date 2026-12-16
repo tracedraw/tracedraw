@@ -14514,3 +14514,5 @@ options.bitmap_size_in_mb = "১ MB থেকে বিটম্যাপের 
 options.bitmap_size_in_mb_tip = "বিটম্যাপে রূপান্তর এক মেগাবাইট থেকে আকার দুই দশমিক ঘরে MB-তে দেখায়। বন্ধ থাকলে সবসময় KB-তে।" # mt
 options.rgb_viewer_through_profile = "রঙ প্রোফাইলের মাধ্যমে RGB রঙ দর্শক" # mt
 options.rgb_viewer_through_profile_tip = "রঙ দর্শকের বর্গ, হিউ স্ট্রিপ ও চাকা রঙ ব্যবস্থাপনায় বেছে নেওয়া RGB প্রোফাইলের মাধ্যমে RGB রঙ দেখায়, সোয়াচের মতো। বন্ধ থাকলে সাধারণ পর্দার রঙ।" # mt
+options.macros_remember_collapsed = "ম্যাক্রো ম্যানেজার গুটিয়ে রাখা প্রকল্প মনে রাখে" # mt
+options.macros_remember_collapsed_tip = "ম্যাক্রো ম্যানেজারে গুটিয়ে রাখা প্রকল্পগুলি পরেরবার TraceDraw খুললেও গুটানো থাকে। বন্ধ থাকলে প্রতিটি প্রকল্প খোলা অবস্থায় শুরু হয়।" # mt

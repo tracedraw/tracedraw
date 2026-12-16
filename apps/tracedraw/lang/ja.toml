@@ -14514,3 +14514,5 @@ options.bitmap_size_in_mb = "1 MB以上のビットマップサイズをMBで表
 options.bitmap_size_in_mb_tip = "ビットマップに変換で、1メガバイト以上のサイズを小数点以下2桁のMBで表示します。オフでは常にKBです。" # mt
 options.rgb_viewer_through_profile = "RGBカラービューアーをカラープロファイル経由で表示" # mt
 options.rgb_viewer_through_profile_tip = "カラービューアーの四角形、色相バー、ホイールが、スウォッチと同様にカラー管理で選んだRGBプロファイルを通してRGBカラーを表示します。オフでは通常の画面色です。" # mt
+options.macros_remember_collapsed = "マクロマネージャーが折りたたんだプロジェクトを記憶する" # mt
+options.macros_remember_collapsed_tip = "マクロマネージャーで折りたたんだままのプロジェクトは、次に TraceDraw を開いたときも折りたたまれます。オフの場合はすべて開いた状態で始まります。" # mt
