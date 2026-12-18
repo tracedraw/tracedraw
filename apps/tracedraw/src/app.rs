@@ -17445,9 +17445,8 @@ mod tests {
         app.view.zoom = 1.0;
         let id = rect_shape(&mut app, Rect::new(10.0, 10.0, 60.0, 60.0), false);
         let inside = Point::new(35.0, 35.0);
-        // Treated as filled (off by default): a click inside takes it.
-        assert!(!crate::settings::Settings::default().treat_all_filled);
-        app.settings.treat_all_filled = true;
+        // Treated as filled (on by default): a click inside takes it.
+        assert!(crate::settings::Settings::default().treat_all_filled);
         assert_eq!(app.hit_test(inside), Some(id));
         app.settings.treat_all_filled = false;
         assert_eq!(app.hit_test(inside), None);
