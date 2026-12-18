@@ -7786,6 +7786,42 @@ fn tabbed_width(glyphs: &[Glyph], tabs: &[TabStop], step: f64, start: f64) -> f6
     x - start
 }
 
+/// [`tabbed_width`] as a line's fit is judged: the figures after the
+/// decimal point of text set at a decimal stop may run past the line's
+/// end (the stop lies inside it, the point and the decimals hang out),
+/// as prices set at a stop near a frame's right edge do; a price split
+/// from its decimals went to the next line (#6663).
+fn fitted_width(glyphs: &[Glyph], tabs: &[TabStop], step: f64, start: f64) -> f64 {
+    let mut x = start;
+    // Where the decimal point of the text at the last decimal stop
+    // stands, while the line goes on in that text.
+    let mut hang: Option<f64> = None;
+    for (i, g) in glyphs.iter().enumerate() {
+        if g.ch == '\t' {
+            let rest = glyphs.get(i + 1..).unwrap_or(&[]);
+            let (to, stop) = tab_to(x, tabs, step, rest);
+            x = to;
+            let seg = rest
+                .iter()
+                .position(|g| g.ch == '\t')
+                .map_or(rest, |n| rest.get(..n).unwrap_or(rest));
+            hang = match (stop.kind, seg.iter().position(|g| g.ch == '.' || g.ch == ',')) {
+                (TabKind::Decimal, Some(d)) => {
+                    let point = to + seg.iter().take(d).map(|g| g.advance).sum::<f64>();
+                    (point <= stop.pos + 1e-6).then_some(point)
+                }
+                _ => None,
+            };
+        } else {
+            x += g.advance;
+        }
+    }
+    match hang {
+        Some(point) => point.min(x) - start,
+        None => x - start,
+    }
+}
+
 /// The joins a justified line stretches with a kashida (#3827), as (the
 /// character that starts the cluster before the join, width), and so
 /// the share of `room` they take; the line's spaces take the rest.
@@ -8311,7 +8347,7 @@ impl<'a> Breaker<'a> {
                 Some(l) if l.ch == ' ' || l.ch == '\t' => gs.get(..gs.len() - 1).unwrap_or(gs),
                 _ => gs,
             };
-            tabbed_width(gs, tabs, self.tab_step, start)
+            fitted_width(gs, tabs, self.tab_step, start)
         };
         let mut line: Vec<Glyph> = Vec::new();
         loop {
@@ -10974,6 +11010,36 @@ mod tests {
             lines(&far, 10.0),
             vec!["ab\t".to_string(), "cd".to_string()]
         );
+    }
+
+    /// A price set at a decimal stop near the line's end stays on the
+    /// line, its decimals hanging past the end, as menus set prices at a
+    /// stop a hair inside the frame's right edge; split at its space, the
+    /// "$" stayed and the figures went to the next line (#6663). Text
+    /// that does not reach the stop's point still wraps.
+    #[test]
+    fn a_price_at_a_decimal_stop_by_the_line_end_stays_on_the_line() {
+        let metrics = [Metrics::default()];
+        let lines = |text: &str, avail: f64| {
+            let glyphs = cells(text);
+            let tabs = [TabStop::new(9.0, TabKind::Decimal)];
+            let mut br = Breaker::new(&glyphs, false, &tabs, 5.0, &metrics, 0, 0);
+            let mut out = Vec::new();
+            while !br.done() && out.len() < 10 {
+                let l = br.next(avail, 0.0);
+                out.push(l.glyphs.iter().map(|g| g.ch).collect::<String>());
+            }
+            out
+        };
+        // "$ 4" ends at the stop (9), ".75" hangs out to 12, past 10.
+        assert_eq!(lines("ab\t$ 4.75", 10.0), vec!["ab\t$ 4.75".to_string()]);
+        // The stop past the line's end: the price goes to the next line.
+        assert_eq!(
+            lines("ab\t$ 4.75", 8.0),
+            vec!["ab\t".to_string(), "$ 4.75".to_string()]
+        );
+        // No point: the text ends at the stop and must fit.
+        assert_eq!(lines("ab\t$ 475", 9.5), vec!["ab\t$ 475".to_string()]);
     }
 
     /// Kashida (#3827): each word stretches its best-ranked join, the

@@ -11251,7 +11251,15 @@ fn paragraph_spacing(style: &text::RunStyle, base: &ParagraphStyle) -> Paragraph
                 0 => (b - 1.0) * line_mm,
                 _ => to_mm(b) - baseline_mm,
             };
-            p.space_before = before.clamp(0.0, 1000.0);
+            // In points or the point size the space before is the whole
+            // distance from the paragraph before, also when it is less
+            // than the line spacing, which then parts only the lines
+            // inside the paragraph: a one-line paragraph of 5 mm before
+            // and 100 mm line spacing sits 5 mm below the one before; it
+            // dropped 100 mm, out of its frame with the text after it
+            // (#6663).
+            let least = if method == 0 { 0.0 } else { -baseline_mm.max(0.0) };
+            p.space_before = before.clamp(least, 1000.0);
             // In the character height, kept so: the room follows the
             // font's own line height and size, as in the reference
             // program, and the Text docker shows the percent (#2613).
@@ -11674,6 +11682,24 @@ pub(crate) mod tests {
             paragraph_spacing(&other, &ParagraphStyle::default()).space_before,
             0.0
         );
+    }
+
+    /// #6663: a menu's paragraph in points, 5.07 mm before it and 100 mm
+    /// between its lines (its one line): it sits 5.07 mm below the
+    /// paragraph before, the line spacing parting only its own lines. The
+    /// space before was floored at the line spacing, so the paragraph
+    /// dropped 100 mm and the rest of the text left its frame.
+    #[test]
+    fn space_before_less_than_the_line_spacing_in_points_is_the_distance() {
+        let st = text::parse_style_string(
+            r#"{"character":{"latin":{"size":"42333"}},"paragraph":{"afterParaSpacing":"2578","beforeParaSpacing":"50667","interLineSpacing":"1001984","spacingMethod":"1"}}"#,
+        );
+        let p = paragraph_spacing(&st, &ParagraphStyle::default());
+        let size_mm = st.size_pt.expect("size") * 25.4 / 72.0;
+        let step = p.line_step(size_mm * 1.15, size_mm);
+        assert!((step - 100.1984).abs() < 1e-6, "{p:?}");
+        let first = step + p.space_before_mm(size_mm * 1.15);
+        assert!((first - 5.0667).abs() < 1e-6, "{first} {p:?}");
     }
 
     /// #2370: a drink menu saved by CorelDRAW 27 with its spacing in
