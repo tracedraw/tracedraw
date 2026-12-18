@@ -6,6 +6,13 @@ full, row-by-row status.
 
 ## Unreleased
 
+- Options > Edit (Advanced mode), off by default: Duplicate Page names the copy of a page named by a number alone with the next number, 14 giving 15; other names keep the usual copy name (#6542).
+- Export panel: Add Current Page lists only the page being viewed, beside Add Pages (#6541).
+- Font Manager: Not in a Collection, under the collections once there is one, lists the fonts none of them holds yet, to sort newly installed fonts (#6529).
+- Macro Manager: Collapse All and Expand All close or open every project at once; and Options > Edit (Advanced mode), off by default: Macro Manager remembers collapsed projects, so the projects left collapsed stay so at the next start, also after a rename (#6471).
+- TraceCut Shape Nesting: Keep original position, off by default, puts the finished nest where the selection was, its top left corner on the selection's; the starting corner still decides how the pieces pack (#6560).
+- Options > Clip Frames (Advanced mode), off by default: Extract Contents gives back the plain shape the frame was made from instead of an empty frame (#6564).
+- File > Export: Embed colour profile, off by default, puts the RGB colour profile chosen in Color Management (else sRGB) into an RGB PNG, JPEG or TIFF, and a plain PDF carries it as its output intent (the CMYK profile when its colours go out as CMYK); CMYK JPEG and TIFF already carry theirs (#6566, #6064).
 - Linux AppImage: it carries the keyboard library for X11 windows (`libxkbcommon-x11`); on a system without it the AppImage closed at start, before any window showed, with "libxkbcommon-x11.so could not be loaded".
 - Android: the APKs are signed with the project's fixed key, the one the Play bundle is signed with, once the build has it; each build made a debug key of its own, so Android refused to install a newer APK over the one on the device and it had to be removed first (D#6540). Moving from an earlier APK still needs that one removal.
 - CIE Lab TIFF pictures stored in several strips that lie apart read each strip from its own place; the rows were read as one run from the first strip, so padding between strips came in as pixels. A Lab TIFF past the picture size limit is refused, as other TIFFs are (#6601).

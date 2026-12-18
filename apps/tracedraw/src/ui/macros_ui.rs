@@ -1704,6 +1704,26 @@ pub fn manager(app: &mut App, ui: &mut Ui) {
     {
         app.save_settings();
     }
+    // Collapse or open every project at once (#6471).
+    let mut set_all: Option<bool> = None;
+    if app.macros.projects.len() > 1 {
+        ui.horizontal(|ui| {
+            if ui
+                .small_button(tr("macros.collapse_all"))
+                .rich_tip(crate::ui::tips::keyed("macros.collapse_all"))
+                .clicked()
+            {
+                set_all = Some(false);
+            }
+            if ui
+                .small_button(tr("macros.expand_all"))
+                .rich_tip(crate::ui::tips::keyed("macros.expand_all"))
+                .clicked()
+            {
+                set_all = Some(true);
+            }
+        });
+    }
     ui.separator();
     if app.macros.projects.is_empty() {
         ui.label(RichText::new(tr("macros.empty")).color(Tokens::text_dim()));
@@ -1711,7 +1731,7 @@ pub fn manager(app: &mut App, ui: &mut Ui) {
     let mut pick: Option<(usize, Option<String>, Option<String>)> = None;
     let mut run = None;
     let remember = app.settings.macros_remember_collapsed;
-    let mut folded = None;
+    let mut folded = Vec::new();
     egui::ScrollArea::vertical()
         .id_salt("macro_tree")
         .show(ui, |ui| {
@@ -1726,11 +1746,14 @@ pub fn manager(app: &mut App, ui: &mut Ui) {
                 } else {
                     (ui.id().with(("macro_project", pi)), true)
                 };
-                let head = egui::collapsing_header::CollapsingState::load_with_default_open(
+                let mut head = egui::collapsing_header::CollapsingState::load_with_default_open(
                     ui.ctx(),
                     id,
                     open,
                 );
+                if let Some(all) = set_all {
+                    head.set_open(all);
+                }
                 let (toggle, _, _) = head
                     .show_header(ui, |ui| {
                         let on = chosen.as_ref().is_some_and(|c| c.0 == pi && c.1.is_none());
@@ -1838,15 +1861,17 @@ pub fn manager(app: &mut App, ui: &mut Ui) {
                     && egui::collapsing_header::CollapsingState::load(ui.ctx(), id)
                         .is_some_and(|c| c.is_open() != open)
                 {
-                    folded = Some((key, open));
+                    folded.push((key, open));
                 }
             }
         });
-    if let Some((key, was_open)) = folded {
-        if was_open {
-            app.settings.macros_collapsed.insert(key);
-        } else {
-            app.settings.macros_collapsed.remove(&key);
+    if !folded.is_empty() {
+        for (key, was_open) in folded {
+            if was_open {
+                app.settings.macros_collapsed.insert(key);
+            } else {
+                app.settings.macros_collapsed.remove(&key);
+            }
         }
         app.save_settings();
     }

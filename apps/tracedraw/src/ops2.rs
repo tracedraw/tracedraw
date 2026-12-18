@@ -1941,7 +1941,30 @@ impl App {
             .map(|s| s.id)
             .collect();
         for clip in clips {
-            self.extract_keeping_frame(clip);
+            if self.settings.extract_frees_frame {
+                self.extract_freeing_frame(clip);
+            } else {
+                self.extract_keeping_frame(clip);
+            }
+        }
+    }
+
+    /// Extract Contents with Options > Clip Frames "Extract Contents
+    /// gives back the plain shape" on (#6564): the contents come out and
+    /// the frame goes back to the plain object it was made from, in one
+    /// undo step.
+    pub fn extract_freeing_frame(&mut self, clip: ShapeId) {
+        if !matches!(
+            self.doc().find_shape(clip).map(|s| &s.kind),
+            Some(ShapeKind::ClipFrame { .. })
+        ) {
+            return;
+        }
+        if let Err(e) = self
+            .engine
+            .run_batch("Extract Contents", &[Command::ExtractContents { clip }])
+        {
+            self.status = e.to_string();
         }
     }
 
@@ -8178,6 +8201,18 @@ mod tests {
         app.extract_clip_contents();
         assert!(app.clip_frame_is_empty(clip), "still a clip frame, empty");
         assert_eq!(app.doc().top_level_of(inner), Some(inner), "out");
+        assert_eq!(app.engine.history_labels().0.len(), steps + 1);
+        // #6564: with the option on, the frame goes back to the plain
+        // shape it was, in one step.
+        app.settings.extract_frees_frame = true;
+        let inner2 = rect(&mut app, 50.0);
+        app.place_inside(vec![inner2], clip);
+        let steps = app.engine.history_labels().0.len();
+        app.select(vec![clip]);
+        app.extract_clip_contents();
+        let plain = app.doc().find_shape(clip).expect("the frame's shape");
+        assert!(matches!(plain.kind, ShapeKind::Rect { .. }), "{:?}", plain.kind);
+        assert_eq!(app.doc().top_level_of(inner2), Some(inner2), "out");
         assert_eq!(app.engine.history_labels().0.len(), steps + 1);
     }
 

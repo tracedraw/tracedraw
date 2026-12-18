@@ -1,5 +1,5 @@
-//! The Export docker (Window > Dockers > Export): Add Pages and Add
-//! Selection fill the list of assets; each row has a tick, its name, its
+//! The Export docker (Window > Dockers > Export): Add Pages, Add
+//! Current Page and Add Selection fill the list of assets; each row has a tick, its name, its
 //! file format, the resolution of raster formats and a remove button.
 //! Below, the folder the files go to and Export, which writes every
 //! ticked asset at once.
@@ -83,6 +83,13 @@ pub fn export_docker(app: &mut App, ui: &mut Ui) {
             .clicked()
         {
             app.add_page_assets();
+        }
+        if ui
+            .add_enabled(drawing, crate::ui::btn_icons::Ib::new("export_docker.add_current_page"))
+            .rich_tip(tr("export_docker.add_current_page_tip"))
+            .clicked()
+        {
+            app.add_current_page_asset();
         }
         if ui
             .add_enabled(

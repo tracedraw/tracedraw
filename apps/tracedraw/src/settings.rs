@@ -911,6 +911,16 @@ pub struct Settings {
     /// scaled in proportion. Off at first: the page as it was.
     #[serde(default)]
     pub size_by_measure: bool,
+    /// Options > Edit (Advanced): Duplicate Page names the copy of a page
+    /// named by a number with the next number (#6542). Off at first:
+    /// copies keep the usual copy name.
+    #[serde(default)]
+    pub page_copy_next_number: bool,
+    /// Options > Clip Frames: Extract Contents gives back the plain shape
+    /// the frame was made from instead of an empty frame (#6564). Off at
+    /// first: the frame stays, empty, as before.
+    #[serde(default)]
+    pub extract_frees_frame: bool,
     /// Options > Display: pictures drawn larger than their pixels are
     /// smoothed on screen (#4989). Off shows each pixel as a hard-edged
     /// square, for tracing low-resolution artwork; exports keep smoothing.
@@ -3802,6 +3812,8 @@ impl Default for Settings {
             progress_every_file: false,
             close_quit_keys: false,
             size_by_measure: false,
+            page_copy_next_number: false,
+            extract_frees_frame: false,
             smooth_bitmaps: true,
             fine_resampling: false,
             export_supersample: 1,

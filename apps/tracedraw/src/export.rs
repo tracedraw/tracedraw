@@ -316,6 +316,9 @@ pub struct ExportWork {
     condition: String,
     /// The profile a CMYK bitmap carries (#1763).
     icc: Option<Vec<u8>>,
+    /// The RGB profile an RGB PNG, JPEG or TIFF carries when the export
+    /// is to embed it (#6566).
+    rgb_icc: Option<Vec<u8>>,
     /// The number each page's file gets when there are several (#1382).
     numbers: Vec<usize>,
     /// Use the output pages' names as individual file stems.
@@ -359,8 +362,27 @@ pub(crate) fn prepare_export_document(
     let icc = (st.color_mode_for(ext) == ExportColorMode::Cmyk)
         .then(|| export_cmyk_profile(app))
         .flatten();
+    // The RGB profile the pixels are in, when the file is to carry it
+    // (#6566).
+    let rgb_icc = (st.embed_profile
+        && crate::icc_embed::holds_profile(ext)
+        && st.color_mode_for(ext) == ExportColorMode::Rgb)
+        .then(|| export_rgb_profile(app));
+    let standard = pdf_standard(ext, st);
+    let profile = if ext == "pdf"
+        && st.embed_profile
+        && standard == tracedraw_io::pdf::PdfStandard::None
+    {
+        if st.pdf_cmyk {
+            export_cmyk_profile(app)
+        } else {
+            Some(export_rgb_profile(app))
+        }
+    } else {
+        pdfx_profile(app, standard)
+    };
     ExportWork {
-        profile: pdfx_profile(app, pdf_standard(ext, st)),
+        profile,
         condition: output_condition(app, &st.output_condition),
         doc,
         ext,
@@ -369,6 +391,7 @@ pub(crate) fn prepare_export_document(
         keep_existing_files: false,
         title,
         icc,
+        rgb_icc,
         numbers,
         named_pages: false,
     }
@@ -433,7 +456,7 @@ impl ExportWork {
                     self.condition.clone(),
                 )?
             } else {
-                page_file(doc, k, ext, st, self.icc.as_deref())?
+                with_rgb_profile(page_file(doc, k, ext, st, self.icc.as_deref())?, ext, self.rgb_icc.as_deref())
             };
             let number = self.numbers.get(k).copied().unwrap_or(k + 1);
             let target = if many && st.page_names {
@@ -482,7 +505,9 @@ impl ExportWork {
             }
             let target = self.path.with_file_name(filename);
             self.doc.pages.push(page);
+            let rgb_icc = self.rgb_icc.as_deref();
             let result = page_file(&self.doc, 0, self.ext, &self.st, self.icc.as_deref())
+                .map(|bytes| with_rgb_profile(bytes, self.ext, rgb_icc))
                 .and_then(|bytes| write_export_file(&target, bytes, self.keep_existing_files));
             self.doc.pages.clear();
             match result {
@@ -690,6 +715,7 @@ fn document_file_with(
                     ..Default::default()
                 },
                 images: pdf_images(ext, st),
+                embed_profile: ext == "pdf" && st.embed_profile,
                 ..Default::default()
             };
             match pdf_target(ext, st) {
@@ -1350,6 +1376,29 @@ pub(crate) fn output_condition(app: &App, typed: &str) -> String {
 /// colour management converts its colours with, the drawing's own while
 /// it is used, else the one picked under Colour Management; none with
 /// the built-in conversions.
+/// The RGB profile an export carries when it is to embed one (#6566):
+/// the RGB profile chosen in Color Management, else sRGB.
+pub(crate) fn export_rgb_profile(app: &App) -> Vec<u8> {
+    let c = &app.settings.color;
+    let path = c.rgb_profile_path.trim();
+    (!c.builtin_engine && !path.is_empty())
+        .then(|| crate::files::read(std::path::Path::new(path)).ok())
+        .flatten()
+        .filter(|d| {
+            tracedraw_core::icc::Profile::parse(d)
+                .is_ok_and(|p| p.color_space() == tracedraw_core::icc::ColorSpace::Rgb)
+        })
+        .unwrap_or_else(tracedraw_core::icc::srgb_icc_bytes)
+}
+
+/// `bytes` with the RGB profile `icc` put in, when there is one (#6566).
+fn with_rgb_profile(bytes: Vec<u8>, ext: &str, icc: Option<&[u8]>) -> Vec<u8> {
+    match icc {
+        Some(icc) => crate::icc_embed::embed(bytes, ext, icc),
+        None => bytes,
+    }
+}
+
 pub(crate) fn export_cmyk_profile(app: &App) -> Option<Vec<u8>> {
     let c = &app.settings.color;
     if c.builtin_engine {
@@ -5544,6 +5593,61 @@ mod tests {
     }
 
     use super::*;
+
+    /// #6566: with Embed colour profile on, an RGB PNG, JPEG and TIFF
+    /// carry the RGB profile (sRGB when none is chosen) and a plain PDF
+    /// an output intent; off, none does.
+    #[test]
+    fn an_export_carries_the_rgb_profile_when_asked() {
+        use image::ImageDecoder;
+        let mut app = App::headless();
+        app.new_shape(tracedraw_core::ShapeKind::Rect {
+            rect: tracedraw_core::Rect::new(10.0, 10.0, 60.0, 40.0),
+            radius: 0.0,
+            corners: None,
+        });
+        let dir = std::env::temp_dir().join(format!("td-6566-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let srgb = tracedraw_core::icc::srgb_icc_bytes();
+        for (format, ext, f) in [
+            (2, "png", image::ImageFormat::Png),
+            (3, "jpg", image::ImageFormat::Jpeg),
+            (5, "tif", image::ImageFormat::Tiff),
+        ] {
+            for on in [false, true] {
+                let st = ExportState {
+                    format,
+                    dpi: 36.0,
+                    embed_profile: on,
+                    ..ExportState::default()
+                };
+                let path = dir.join(format!("p{on}.{ext}"));
+                export(&mut app, &path, &st).expect(ext);
+                let bytes = std::fs::read(&path).expect(ext);
+                let mut dec = image::ImageReader::with_format(std::io::Cursor::new(&bytes), f)
+                    .into_decoder()
+                    .expect(ext);
+                let icc = dec.icc_profile().expect(ext);
+                if on {
+                    assert_eq!(icc.as_deref(), Some(srgb.as_slice()), "{ext}");
+                } else {
+                    assert!(icc.is_none(), "{ext}");
+                }
+            }
+        }
+        for on in [false, true] {
+            let st = ExportState {
+                format: 1,
+                embed_profile: on,
+                ..ExportState::default()
+            };
+            let path = dir.join(format!("p{on}.pdf"));
+            export(&mut app, &path, &st).expect("pdf");
+            let text = String::from_utf8_lossy(&std::fs::read(&path).unwrap()).into_owned();
+            assert_eq!(text.contains("/GTS_PDFA1"), on);
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     /// #3832: a blend inside a clip frame (or a group) exported as the
     /// selection keeps its steps where the drawing shows them. The frame

@@ -133,6 +133,9 @@ pub struct ExportState {
     pub tags: String,
     /// WebP without loss (else lossy at the quality, #592).
     pub webp_lossless: bool,
+    /// PNG, JPEG and TIFF in RGB, and a plain PDF, carry the RGB colour
+    /// profile their colours are in (#6566). Off at first: no profile.
+    pub embed_profile: bool,
     /// TIFF: how the pixels are compressed, an index (0 none, 1 LZW,
     /// 2 ZIP; #4802).
     pub tiff_compression: usize,
@@ -225,6 +228,7 @@ impl Default for ExportState {
             title: String::new(),
             tags: String::new(),
             webp_lossless: false,
+            embed_profile: false,
             tiff_compression: 1,
             preset: String::new(),
             preset_name: None,
@@ -5781,6 +5785,7 @@ fn export_preview_key(app: &App, st: &ExportState) -> u64 {
     st.ico_size.hash(&mut h);
     st.scale_or_one().to_bits().hash(&mut h);
     st.webp_lossless.hash(&mut h);
+    st.embed_profile.hash(&mut h);
     st.tiff_compression.hash(&mut h);
     st.color_mode.hash(&mut h);
     format!("{:?}", st.plt_options()).hash(&mut h);
@@ -6604,6 +6609,13 @@ fn export_dialog(app: &mut App, ctx: &Context, st: &mut ExportState, close: &mut
                                 ));
                         });
                     }
+                    if crate::icc_embed::holds_profile(ext)
+                        && st.color_mode_for(ext) == ExportColorMode::Rgb
+                    {
+                        // The RGB profile goes into the file (#6566).
+                        ui.checkbox(&mut st.embed_profile, tr("dialog.embed_profile"))
+                            .rich_tip(crate::ui::tips::keyed("dialog.embed_profile"));
+                    }
                     let b = if st.selection_only {
                         app.selection_bounds().unwrap_or(app.page_rect())
                     } else {
@@ -6752,6 +6764,11 @@ fn export_dialog(app: &mut App, ctx: &Context, st: &mut ExportState, close: &mut
                         .rich_tip(crate::ui::tips::keyed("dialog.bleed"));
                     });
                     pdf_compression_rows(ui, st);
+                    if st.pdf_standard == 0 {
+                        // A plain PDF carries its colour profile (#6566).
+                        ui.checkbox(&mut st.embed_profile, tr("dialog.embed_profile"))
+                            .rich_tip(crate::ui::tips::keyed("dialog.embed_profile"));
+                    }
                     if st.pdf_standard > 0 {
                         ui.horizontal(|ui| {
                             ui.label(tr("dialog.output_condition"));

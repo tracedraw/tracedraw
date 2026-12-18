@@ -2546,6 +2546,8 @@ fn edit_page(app: &mut App, ui: &mut Ui) {
         ));
         ui.checkbox(&mut app.settings.fx_window, tr("options.fx_window"))
             .rich_tip(crate::ui::tips::pair("options.fx_window", "options.fx_window_tip"));
+        ui.checkbox(&mut app.settings.page_copy_next_number, tr("options.page_copy_next_number"))
+            .rich_tip(crate::ui::tips::pair("options.page_copy_next_number", "options.page_copy_next_number_tip"));
     }
 }
 
@@ -2865,6 +2867,12 @@ fn clip_frame_page(app: &mut App, ui: &mut Ui) {
             "options.shaping_frees_pictures",
             "options.shaping_frees_pictures_tip",
         ));
+        // Extract Contents leaves the plain shape (#6564).
+        ui.checkbox(&mut app.settings.extract_frees_frame, tr("options.extract_frees_frame"))
+            .rich_tip(crate::ui::tips::pair(
+                "options.extract_frees_frame",
+                "options.extract_frees_frame_tip",
+            ));
     }
 }
 

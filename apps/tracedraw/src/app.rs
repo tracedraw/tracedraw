@@ -14403,6 +14403,16 @@ impl App {
             contents,
         });
         let new = self.doc().pages.iter().position(|p| !old.contains(&p.id));
+        if let Some(i) = new.filter(|_| self.settings.page_copy_next_number) {
+            let from = self.doc().page(page).map(|p| p.name.clone()).unwrap_or_default();
+            if let Some(name) = next_page_number(&from) {
+                let id = self.doc().pages[i].id;
+                let cmd = Command::RenamePage { page: id, name };
+                if let Err(e) = self.engine.amend_batch("Duplicate Page", &[cmd]) {
+                    self.status = e.to_string();
+                }
+            }
+        }
         if let Some(i) = new.filter(|_| contents && self.engine.revision() != revision) {
             let id = self.doc().pages[i].id;
             let cmds = self.relink_page_copies(&originals, &self.page_shapes(id));
@@ -15435,9 +15445,49 @@ pub(crate) fn is_whole_turn(a: &tracedraw_core::EllipseArc) -> bool {
     sweep.min(360.0 - sweep) < 1e-9
 }
 
+/// The name for a copy of a page named `name` when Options > Edit >
+/// "Duplicate Page numbers the copy" is on (#6542): a name of digits
+/// alone gives the next number, its leading zeros kept ("09" -> "10",
+/// "007" -> "008"). Any other name gives None and the copy keeps the
+/// usual name.
+pub(crate) fn next_page_number(name: &str) -> Option<String> {
+    let t = name.trim();
+    if t.is_empty() || t.len() > 18 || !t.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    let n: u64 = t.parse().ok()?;
+    Some(format!("{:0width$}", n + 1, width = t.len()))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// #6542: with the option on, a copy of a page named by a number is
+    /// named by the next number; any other name keeps the usual copy
+    /// name, and with the option off nothing changes.
+    #[test]
+    fn a_numbered_page_copy_takes_the_next_number_when_asked() {
+        assert_eq!(next_page_number("14").as_deref(), Some("15"));
+        assert_eq!(next_page_number(" 09 ").as_deref(), Some("10"));
+        assert_eq!(next_page_number("99").as_deref(), Some("100"));
+        assert_eq!(next_page_number("Cover"), None);
+        assert_eq!(next_page_number("14 copy"), None);
+        assert_eq!(next_page_number(""), None);
+        let mut app = App::headless();
+        let page = app.page;
+        app.run(Command::RenamePage { page, name: "14".into() });
+        app.duplicate_page(false, true);
+        let plain = app.doc().pages[app.page_index()].name.clone();
+        assert_ne!(plain, "15");
+        app.settings.page_copy_next_number = true;
+        app.goto_page(0);
+        app.duplicate_page(false, true);
+        assert_eq!(app.doc().pages[app.page_index()].name, "15");
+        assert_eq!(app.doc().pages[0].name, "14");
+        app.engine.undo().unwrap();
+        assert_eq!(app.doc().pages.len(), 2);
+    }
 
     /// #5612: a copy of an object picked inside a clip frame (Duplicate,
     /// or a drag dropped as a copy) stays among the frame's contents,

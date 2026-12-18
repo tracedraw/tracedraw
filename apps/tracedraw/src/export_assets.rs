@@ -143,11 +143,24 @@ pub fn guide_cuts(
 impl App {
     /// Add every page as an asset (pages already listed are skipped).
     pub fn add_page_assets(&mut self) {
+        self.add_page_assets_where(None);
+    }
+
+    /// Add only the page being viewed as an asset (#6541), unless it is
+    /// listed already.
+    pub fn add_current_page_asset(&mut self) {
+        let page = self.page;
+        self.add_page_assets_where(Some(page));
+    }
+
+    /// Add the pages as assets, or only `only` when given.
+    fn add_page_assets_where(&mut self, only: Option<PageId>) {
         let pages: Vec<(PageId, String)> = self
             .doc()
             .pages
             .iter()
             .enumerate()
+            .filter(|(_, p)| only.is_none_or(|id| p.id == id))
             .map(|(i, p)| {
                 let name = if p.name.trim().is_empty() {
                     crate::i18n::trf("doc.page_n", &[("n", &(i + 1).to_string())])
@@ -542,6 +555,20 @@ mod tests {
             export_status(written, &errors),
             crate::i18n::trf("export_docker.done", &[("n", "1")])
         );
+    }
+
+    /// #6541: Add Current Page lists only the page being viewed, once.
+    #[test]
+    fn add_current_page_lists_only_the_page_in_view() {
+        let mut app = App::headless();
+        app.add_page();
+        let now = app.page;
+        app.add_current_page_asset();
+        app.add_current_page_asset();
+        assert_eq!(app.export_assets.assets.len(), 1);
+        assert_eq!(app.export_assets.assets[0].source, AssetSource::Page(now));
+        app.add_page_assets();
+        assert_eq!(app.export_assets.assets.len(), 2);
     }
 
     #[test]
