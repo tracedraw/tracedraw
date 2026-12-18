@@ -1,3 +1,6 @@
+> [!WARNING]
+> **Holiday break:** from **December 21, 2026** until **early January 2027** (around January 4), new releases and replies to issues and pull requests may be slower than usual. Thanks for your patience, and happy holidays!
+
 <p align="center">
   <img src="assets/icon/tracedraw-256.png" alt="TraceDraw" width="120">
 </p>
@@ -404,7 +407,7 @@ cargo run --release -p tracedraw -- drawing.cdr   # open a file
 cargo test --workspace                            # the test suite
 ```
 
-A recent stable Rust (1.89 or newer; CI builds with 1.97). On Linux the
+A recent stable Rust (1.95 or newer, as the window library the editor uses needs it; CI builds with 1.97). On Linux the
 editor needs X11 or Wayland, libxkbcommon and Mesa.
 
 ### What it runs on
@@ -494,9 +497,9 @@ For the newest fixes, take the installer below.
 |---|---|
 | Windows (x64) | [Microsoft Store](https://apps.microsoft.com/detail/9P50L12VHF33) (signed, may lag behind the latest release), `tracedraw-<version>-windows-x86_64-setup.exe` (installer), `tracedraw-<version>-windows-x86_64-portable.zip` (keeps its settings in the `tracedraw-settings` folder beside the program; not signed yet: if SmartScreen warns, More info > Run anyway); with Chocolatey, `choco install tracedraw` once the package is accepted in its community repository (the release carries `tracedraw.<version>.nupkg`) |
 | Windows 10 (32-bit) | `tracedraw-<version>-windows-x86-setup.exe` (for 32-bit Windows; on 64-bit Windows it asks first and the x64 files are better), `tracedraw-<version>-windows-x86-portable.zip`. Not in the Microsoft Store. A 32-bit program can use at most 2 GB of memory, so very large drawings are better opened on 64-bit Windows |
-| macOS (Apple silicon, Intel) | `tracedraw-<version>-macos-arm64.dmg`, `tracedraw-<version>-macos-x86_64.dmg` (unsigned for now: right-click, Open) |
+| macOS (Apple silicon, Intel) | `tracedraw-<version>-macos-arm64.dmg`, `tracedraw-<version>-macos-x86_64.dmg` (signed ad hoc, not notarized: the first time, right-click the app in Applications > Open; on macOS 15 or later open it once, then System Settings > Privacy & Security > Open Anyway. If macOS says the app is damaged, run `xattr -dr com.apple.quarantine /Applications/TraceDraw.app` in Terminal once) |
 | Linux (x86_64, arm64) | `.deb` (`_amd64` or `_arm64`), `.rpm` (`.x86_64` or `.aarch64`, for Fedora, openSUSE and RHEL: `sudo dnf install ./<file>` or `sudo zypper install ./<file>`), `tracedraw-<version>-linux-amd64.AppImage` or `-linux-arm64.AppImage`, `tracedraw-<version>-linux-x86_64.tar.gz` or `-linux-arm64.tar.gz`, `tracedraw-<version>-linux-x86_64.flatpak` (`flatpak install --user <file>`; the release also carries the Flathub manifest). The AppImage carries its update information, so AppImageUpdate and Gear Lever update it from the release's `.AppImage.zsync` file, downloading only what changed |
-| Android (64-bit ARM; x86_64 Chromebooks) | `tracedraw-<version>-android-arm64-v8a-debug.apk` (`-x86_64-` for Chromebooks) in the releases and the nightly, signed with a debug key (remove the installed one before installing a build of another run); `scripts/android/build.sh` builds debug-signed APKs and an App Bundle for Google Play, and CI keeps them with each run as the `android-apk` and `android-aab` artifacts after starting the app on Android emulators (see [`docs/behavior/android.md`](docs/behavior/android.md) and [`docs/android-play.md`](docs/android-play.md)) |
+| Android (64-bit ARM; x86_64 Chromebooks) | `tracedraw-<version>-android-arm64-v8a-debug.apk` (`-x86_64-` for Chromebooks) in the releases and the nightly, signed with the project's fixed key once it is set up, so a newer one installs over the last (before that: signed with a debug key, remove the installed one before installing a build of another run); `scripts/android/build.sh` builds debug-signed APKs and an App Bundle for Google Play, and CI keeps them with each run as the `android-apk` and `android-aab` artifacts after starting the app on Android emulators (see [`docs/behavior/android.md`](docs/behavior/android.md) and [`docs/android-play.md`](docs/android-play.md)) |
 | Web | no download: [open it in the browser](https://tracedraw.github.io/tracedraw/), nothing to install; on an Android tablet, an iPad or a desktop the browser can also install the page as an app that opens full screen and starts offline (see [`docs/behavior/web.md`](docs/behavior/web.md), Installing on a tablet) |
 
 Each download includes `tracedraw-cli` next to the editor. Packaging sources

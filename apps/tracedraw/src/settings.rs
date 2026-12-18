@@ -1323,6 +1323,11 @@ pub struct Settings {
     /// piece is closed along the cut and keeps its fill.
     #[serde(default)]
     pub knife_open_cut: bool,
+    /// Options > Edit: resizing an object resizes the measures of its
+    /// effects with it, as Scale with Object does for an outline (#6501).
+    /// Off at first: effects keep their measures.
+    #[serde(default)]
+    pub effects_scale_with_object: bool,
     /// Options > Edit: Copy on a layer in the Objects docker keeps the
     /// whole layer (name, settings and every object, hidden and locked
     /// ones too) and Paste brings it in as a new layer, in this drawing or
@@ -1741,6 +1746,12 @@ pub struct Settings {
     /// its own, so the first start makes no network connection unasked.
     #[serde(default)]
     pub update_check_asked: bool,
+    /// Options > Global > General, Android copies installed from the
+    /// release page's APK (#6577, off unless ticked): once a day ask GitHub
+    /// whether a newer release is out and show the update card, whose
+    /// button opens the release page. Google Play's copies never ask.
+    #[serde(default)]
+    pub apk_update_notice: bool,
     /// When that check last ran, seconds since 1970.
     #[serde(default)]
     pub last_update_check: u64,
@@ -3880,6 +3891,7 @@ impl Default for Settings {
             grid_along_constrained: false,
             copy_area_selection: false,
             knife_open_cut: false,
+            effects_scale_with_object: false,
             copy_whole_layers: false,
             more_envelope_presets: false,
             more_arrowheads: false,
@@ -4041,6 +4053,7 @@ impl Default for Settings {
             mcp_window: false,
             check_updates: true,
             update_check_asked: false,
+            apk_update_notice: false,
             last_update_check: 0,
             skipped_update: String::new(),
             pending_update: String::new(),

@@ -1,9 +1,9 @@
 #!/bin/sh
 # Build the Android app for 64-bit ARM tablets and phones into
 # ./dist-android (see docs/behavior/android.md and docs/android-play.md):
-# a debug-signed APK per ABI to install by hand, and an Android App
-# Bundle (.aab) with every ABI for Google Play, signed with the upload key
-# when the release signing variables are set and with the debug key
+# an APK per ABI to install by hand, and an Android App Bundle (.aab)
+# with every ABI for Google Play, all signed with the release (upload)
+# key when the release signing variables are set and with the debug key
 # otherwise.
 #
 # ANDROID_ABIS lists the ABIs: arm64-v8a (64-bit ARM, the default) and
@@ -23,8 +23,10 @@
 #   ANDROID_KEYSTORE_BASE64  the upload keystore (.jks or .p12), base64
 #   ANDROID_KEYSTORE_PASSWORD, ANDROID_KEY_ALIAS, ANDROID_KEY_PASSWORD
 # or ANDROID_KEYSTORE with the path of the keystore file instead of the
-# base64 text. Without them the bundle is signed with the debug key and
-# is for testing only (Play rejects it).
+# base64 text. The APKs are signed with the same key, so each newer one
+# installs over the last. Without them everything is signed with the
+# debug key: the bundle is for testing only (Play rejects it), and an APK
+# from another build machine does not install over it.
 set -e
 cd "$(dirname "$0")/../.."
 
@@ -125,7 +127,31 @@ link() {
         "$@" "$out/build/res.zip"
 }
 
-# ----- the APKs: resources, the code, one ABI's library; aligned; debug-signed -----
+# The release key from the environment (the upload key of Play App
+# Signing), else none. With it the APKs and the bundle are signed with
+# the same fixed key, so a newer APK installs over the one on the device;
+# a debug key made fresh on each build machine gave every build another
+# signature, and Android refused to install it over the last (D#6540).
+rks=""; rks_pass=""; rks_alias=""; rks_key_pass=""
+if [ -n "${ANDROID_KEYSTORE_BASE64:-}" ] || [ -n "${ANDROID_KEYSTORE:-}" ]; then
+    if [ -n "${ANDROID_KEYSTORE:-}" ]; then
+        rks="$ANDROID_KEYSTORE"
+    else
+        # Decoded for the signing only and removed however the script ends.
+        rks="$out/build/upload.keystore"
+        trap 'rm -f "$out/build/upload.keystore"' EXIT
+        echo "$ANDROID_KEYSTORE_BASE64" | base64 -d > "$rks"
+    fi
+    rks_pass="${ANDROID_KEYSTORE_PASSWORD:-}"
+    rks_alias="${ANDROID_KEY_ALIAS:-}"
+    rks_key_pass="${ANDROID_KEY_PASSWORD:-$rks_pass}"
+    if [ -z "$rks_pass" ] || [ -z "$rks_alias" ]; then
+        echo "scripts/android/build.sh: ANDROID_KEYSTORE_PASSWORD and ANDROID_KEY_ALIAS go with the keystore" >&2
+        exit 1
+    fi
+fi
+
+# ----- the APKs: resources, the code, one ABI's library; aligned; signed -----
 link "$out/build/resources.apk"
 
 # A debug key, as the Android tools make for development builds: the APK
@@ -143,8 +169,15 @@ for ABI in $ABIS; do
     (cd "$out/build" && zip -q -r unsigned.apk "lib/$ABI" classes.dex)
     "$ZIPALIGN" -f -p 4 "$out/build/unsigned.apk" "$out/build/aligned.apk"
     apk="$out/tracedraw-$version-android-$ABI-debug.apk"
-    "$APKSIGNER" sign --ks "$ks" --ks-pass pass:android --key-pass pass:android \
-        --ks-key-alias androiddebugkey --min-sdk-version "$API" --out "$apk" "$out/build/aligned.apk"
+    # (The name keeps "-debug" so links to it and the emulator check keep
+    # working; with the release key set it is signed with that key.)
+    if [ -n "$rks" ]; then
+        "$APKSIGNER" sign --ks "$rks" --ks-pass "pass:$rks_pass" --key-pass "pass:$rks_key_pass" \
+            --ks-key-alias "$rks_alias" --min-sdk-version "$API" --out "$apk" "$out/build/aligned.apk"
+    else
+        "$APKSIGNER" sign --ks "$ks" --ks-pass pass:android --key-pass pass:android \
+            --ks-key-alias androiddebugkey --min-sdk-version "$API" --out "$apk" "$out/build/aligned.apk"
+    fi
     "$APKSIGNER" verify --min-sdk-version "$API" "$apk"
     rm -f "$out/build/unsigned.apk" "$out/build/aligned.apk"
     echo "Built $apk; install it with: adb install -r $apk"
@@ -189,30 +222,15 @@ aab_unsigned="$out/build/unsigned.aab"
 rm -f "$aab_unsigned"
 run_bundletool build-bundle --modules="$out/build/base.zip" --output="$aab_unsigned"
 
-# The signature: the upload key from the environment (Play App Signing),
-# else the debug key (a bundle for local testing with bundletool
+# The bundle's signature: the release key (Play App Signing's upload
+# key), else the debug key (a bundle for local testing with bundletool
 # build-apks, not for the store).
-rks=""; rks_pass=""; rks_alias=""; rks_key_pass=""; signed_with="debug key"
-if [ -n "${ANDROID_KEYSTORE_BASE64:-}" ] || [ -n "${ANDROID_KEYSTORE:-}" ]; then
-    if [ -n "${ANDROID_KEYSTORE:-}" ]; then
-        rks="$ANDROID_KEYSTORE"
-    else
-        # Decoded for the signing only and removed however the script ends.
-        rks="$out/build/upload.keystore"
-        trap 'rm -f "$out/build/upload.keystore"' EXIT
-        echo "$ANDROID_KEYSTORE_BASE64" | base64 -d > "$rks"
-    fi
-    rks_pass="${ANDROID_KEYSTORE_PASSWORD:-}"
-    rks_alias="${ANDROID_KEY_ALIAS:-}"
-    rks_key_pass="${ANDROID_KEY_PASSWORD:-$rks_pass}"
-    if [ -z "$rks_pass" ] || [ -z "$rks_alias" ]; then
-        echo "scripts/android/build.sh: ANDROID_KEYSTORE_PASSWORD and ANDROID_KEY_ALIAS go with the keystore" >&2
-        exit 1
-    fi
+if [ -n "$rks" ]; then
     signed_with="upload key ($rks_alias)"
     aab="$out/tracedraw-$version-android-release.aab"
 else
     rks="$ks"; rks_pass=android; rks_alias=androiddebugkey; rks_key_pass=android
+    signed_with="debug key"
     aab="$out/tracedraw-$version-android-debug.aab"
 fi
 cp "$aab_unsigned" "$aab"

@@ -2696,7 +2696,9 @@ pub fn show(app: &mut App, ctx: &Context) {
             window(ctx, tr("dialog.rename_page")).show(ctx, |ui| {
                 ui.horizontal(|ui| {
                     ui.label(tr("dialog.page_name"));
-                    ui.text_edit_singleline(name)
+                    // Opens with the name selected, as Rename Layer does,
+                    // so a new name is typed straight over it (#6636).
+                    selected_name_field(ui, name)
                         .rich_tip(crate::ui::tips::keyed("dialog.page_name"));
                 });
                 if ok_cancel(ui, &mut close) {

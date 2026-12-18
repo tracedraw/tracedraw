@@ -147,7 +147,8 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y pkg-config libxkbcommon-dev libwayland-dev libgl1-mesa-dev \
-            libx11-dev libxcursor-dev libxrandr-dev libxi-dev libgtk-3-dev libfuse2 zsync
+            libx11-dev libxcursor-dev libxrandr-dev libxi-dev libgtk-3-dev libfuse2 zsync \
+            libxkbcommon-x11-0
           cargo install cargo-deb
           cargo install cargo-generate-rpm
 

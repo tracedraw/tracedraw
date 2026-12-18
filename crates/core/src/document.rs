@@ -5395,6 +5395,8 @@ impl Shape {
         self.transform = next;
         // A symmetry's mirror lines go with the object.
         self.carry_effects(parent);
+        // And what a blend holds in the space the object lives in.
+        crate::live::carry_effect_space(&mut self.effects, parent);
     }
 
     /// A rectangle that one round radius describes (what formats with a

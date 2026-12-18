@@ -93,6 +93,9 @@ fn banner(ui: &mut Ui, icon: Option<&TextureHandle>) {
     painter.galley(badge.min + Vec2::new(8.0, 3.0), alpha, Color32::WHITE);
     ui.interact(badge, ui.id().with("about_alpha"), Sense::hover())
         .rich_tip(tr("dialog.alpha_tip"));
+    if crate::ui::about_season::today() {
+        crate::ui::about_season::paint(&painter, rect);
+    }
     if crate::ui::stars_show::REACHED {
         sky_star(ui, &painter, rect);
     }

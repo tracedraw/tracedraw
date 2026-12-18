@@ -1329,7 +1329,10 @@ fn listing(
                                         ui.set_max_width(name_w);
                                         ui.spacing_mut().item_spacing.x = 4.0;
                                         entry_icon(ui, e.is_dir);
-                                        let shown = tracedraw_text::seen_order(&e.name)
+                                        // Each Hebrew or Arabic word in typed
+                                        // order: the shaper lays its letters
+                                        // out from right to left (#6476).
+                                        let shown = tracedraw_text::seen_word_order(&e.name)
                                             .unwrap_or_else(|| e.name.clone());
                                         ui.add(
                                             egui::Button::selectable(selected, shown.clone())
@@ -1949,11 +1952,13 @@ mod tests {
         assert!(texts.iter().any(|t| t == reads), "{texts:?}");
         assert!(!texts.iter().any(|t| t == typed), "{texts:?}");
         // The folder's Hebrew file reads right to left too.
-        let old_reads = tracedraw_text::seen_order(old).expect("Hebrew");
+        // In the list each word goes in typed order, for the shaper to lay
+        // its letters out from right to left (#6476).
+        let old_reads = tracedraw_text::seen_word_order(old).expect("Hebrew");
         // The Latin extension on the left, the first Hebrew letter on the right.
         assert_eq!(
             old_reads,
-            "tdraw.\u{5DF}\u{5E9}\u{5D9} \u{5E5}\u{5D1}\u{5D5}\u{5E7}"
+            "tdraw.\u{5D9}\u{5E9}\u{5DF} \u{5E7}\u{5D5}\u{5D1}\u{5E5}"
         );
         assert!(texts.iter().any(|t| *t == old_reads), "{texts:?}");
         // The name reads the same way inside the active edit field.

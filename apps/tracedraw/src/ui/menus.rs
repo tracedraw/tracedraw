@@ -444,6 +444,7 @@ pub const TRACEDRAW_ONLY: &[&str] = &[
     "menu.file.combine_files",
     "menu.file.save_pages_as_files",
     "menu.edit.copy_visible_area",
+    "menu.edit.copy_without_effects",
     "menu.edit.repeat_on_similar",
     "menu.edit.repeat_similar_fill",
     "menu.edit.repeat_similar_outline",
@@ -4104,6 +4105,10 @@ fn edit_menu(app: &mut App, ui: &mut Ui) {
     }
     if item(ui, "menu.edit.copy_visible_area", "", app.drawing_shown()) {
         app.copy_visible_area();
+    }
+    // The objects without their effects (#6628); no shortcut of its own.
+    if item_described(ui, "menu.edit.copy_without_effects", "", has && !app.editing_text()) {
+        app.copy_without_effects();
     }
     sep(ui);
     if item(ui, "menu.edit.paste", "Ctrl+V", true) {

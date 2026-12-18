@@ -186,6 +186,17 @@ change marked `TraceDraw:` in a comment.
   nobody used it; the failed call had also consumed the context. A
   refused switch now skips that frame (its textures kept) and asks for
   the next one; the resize and immediate-viewport paths skip theirs.
+- Change: on Windows a window kept off the taskbar
+  (`ViewportBuilder::with_taskbar(false)`) is owned by the main window
+  (`native/tool_window.rs`: `note_root` keeps the main window's handle
+  when it is made, `owned` adds `with_owner_window` to the attributes of
+  such a window, in `epi_integration::create_window` and in
+  `glow_integration.rs`'s `initialize_window`) (#6640). TraceDraw keeps
+  its panels' own windows off the taskbar; owned, they come to the front
+  with the main window, stay above it and hide while it is minimized.
+  Unowned, a panel on another monitor stayed behind the programs used in
+  between when the main window was brought back. eframe has no way to
+  name an owner.
 - Drop the copy and the `[patch.crates-io]` entry when the workspace moves
   to egui/eframe 0.37 or later: what holds that back is the egui 0.37
   API migration across the app. The fixed-function painter has no
@@ -553,6 +564,12 @@ change marked `TraceDraw:` in a comment.
   (#5889). The character comes as a key event with an unknown key and
   only its text, so it types and never runs a shortcut; surrogate pairs
   are joined and control characters left out.
+- Change: Windows, a `WM_CHAR` of a backspace (0x08) that no key press
+  came before is a press and release of Backspace
+  (`platform_impl/windows/keyboard.rs`, `orphan_backspace`), as a system
+  edit box takes it. The typing programs of #5889 take a letter back so
+  to put a vowel sign or half letter in its place; it was left out as a
+  control character and the letters stayed in keyed order (#6427).
 - Change: Windows, a borderless full-screen window (F9's full-screen
   preview) is one pixel taller than its monitor (`BORDERLESS_EXTRA` in
   `platform_impl/windows/window.rs`, used again where `WM_WINDOWPOSCHANGING`

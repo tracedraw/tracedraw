@@ -97,24 +97,39 @@ pub fn export_docker(app: &mut App, ui: &mut Ui) {
     });
     // Slices: the area of each selected object, whole or cut into a grid,
     // with everything that shows in it.
+    // By guidelines (#6570, off unless ticked): the selection's area, or
+    // the page with nothing selected, cut where the guidelines cross it.
+    let by_guides = app.slice_by_guides;
     ui.horizontal(|ui| {
         if ui
             .add_enabled(
-                drawing && !app.selection.is_empty(),
+                drawing && (by_guides || !app.selection.is_empty()),
                 crate::ui::btn_icons::Ib::new("export_docker.add_slices"),
             )
-            .rich_tip(tr("export_docker.add_slices_tip"))
+            .rich_tip(tr(if by_guides {
+                "export_docker.add_slices_guides_tip"
+            } else {
+                "export_docker.add_slices_tip"
+            }))
             .clicked()
         {
-            let (r, c) = app.slice_grid;
-            app.add_slice_assets(r, c);
+            if by_guides {
+                app.add_guide_slice_assets();
+            } else {
+                let (r, c) = app.slice_grid;
+                app.add_slice_assets(r, c);
+            }
         }
-        ui.add(NumField::new(&mut app.slice_grid.0).range(1..=50))
-            .rich_tip(crate::ui::tips::keyed("export_docker.slice_rows"));
-        ui.label("x");
-        ui.add(NumField::new(&mut app.slice_grid.1).range(1..=50))
-            .rich_tip(crate::ui::tips::keyed("export_docker.slice_cols"));
+        ui.add_enabled_ui(!by_guides, |ui| {
+            ui.add(NumField::new(&mut app.slice_grid.0).range(1..=50))
+                .rich_tip(crate::ui::tips::keyed("export_docker.slice_rows"));
+            ui.label("x");
+            ui.add(NumField::new(&mut app.slice_grid.1).range(1..=50))
+                .rich_tip(crate::ui::tips::keyed("export_docker.slice_cols"));
+        });
     });
+    ui.checkbox(&mut app.slice_by_guides, tr("export_docker.slice_by_guides"))
+        .rich_tip(crate::ui::tips::keyed("export_docker.slice_by_guides"));
     ui.horizontal(|ui| {
         ui.label(
             egui::RichText::new(tr("export_docker.new_assets"))

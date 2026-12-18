@@ -202,6 +202,9 @@ pub struct CornerDrag {
     /// The corners chosen on other curves, rounded along by the same
     /// radius (#6480).
     pub others: Vec<OtherCorners>,
+    /// Whether the drag rounds the chosen corners: they stay chosen
+    /// once it ends (#6551).
+    pub keep_chosen: bool,
 }
 
 /// Another curve's chosen corners a corner widget drag rounds too
@@ -569,6 +572,7 @@ impl App {
                     points: cut.points,
                     shown: String::new(),
                     others: Vec::new(),
+                    keep_chosen: false,
                 }));
                 self.node_selection.clear();
                 self.segment_spot = None;
@@ -671,11 +675,49 @@ impl App {
             points,
             shown: String::new(),
             others,
+            keep_chosen: with_chosen,
         }));
         // The cut renumbers the nodes.
         self.node_selection.clear();
         self.segment_spot = None;
         true
+    }
+
+    /// The end of a corner widget drag: the corners chosen before it
+    /// are chosen again, found by their sharp corners, as the rounding
+    /// renumbered the nodes (#6551). Before, the curves lost them, so
+    /// a second drag rounded one corner only.
+    pub fn end_corner_drag(&mut self, d: &CornerDrag) {
+        if !d.keep_chosen {
+            return;
+        }
+        let mut at: Vec<(ShapeId, Point)> = Vec::new();
+        if let Some(t) = self
+            .doc()
+            .find_shape(d.shape)
+            .and_then(|s| Some(self.doc().parent_transform(d.shape)? * s.transform))
+        {
+            at.extend(d.points.iter().map(|q| (d.shape, t * *q)));
+        }
+        for o in &d.others {
+            at.extend(
+                corners(&o.path)
+                    .into_iter()
+                    .filter(|k| o.only.contains(&k.node))
+                    .map(|k| (o.shape, k.at)),
+            );
+        }
+        self.node_selection.clear();
+        for c in self.page_corners() {
+            for (node, p, _) in self.field_corners(&c, false) {
+                if at
+                    .iter()
+                    .any(|(id, q)| *id == c.shape && (p - *q).hypot() < SAME_CORNER_MM * 10.0)
+                {
+                    self.node_selection.push((c.shape, node));
+                }
+            }
+        }
     }
 
     /// The corners chosen (among the chosen nodes) on the curves other
@@ -1387,6 +1429,72 @@ mod tests {
         assert!(rb[0].radius > 0.5, "{rb:?}");
         app.undo();
         assert!(rounded(&app, ids[0]).is_empty() && rounded(&app, ids[1]).is_empty());
+    }
+
+    /// Two corners chosen on a curve stay chosen once a drag of one of
+    /// their rings rounds them, so a second drag rounds both again
+    /// (#6551). Before, the drag left no corner chosen: the second drag
+    /// rounded the corner dragged alone.
+    #[test]
+    fn chosen_corners_stay_chosen_after_a_drag_rounds_them() {
+        let mut sq = BezPath::new();
+        sq.move_to((20.0, 20.0));
+        sq.line_to((60.0, 20.0));
+        sq.line_to((60.0, 60.0));
+        sq.line_to((20.0, 60.0));
+        sq.close_path();
+        let mut app = App::headless();
+        let id = app
+            .new_shape(ShapeKind::Path {
+                path: sq,
+                closed: true,
+            })
+            .expect("a square");
+        app.select(vec![id]);
+        app.tool = Tool::Shape;
+        app.settings.nodes.corner_widgets = true;
+        let widget = |app: &App, at: Point| {
+            app.corner_widgets()
+                .into_iter()
+                .find(|w| (w.corner.at - at).hypot() < 1e-6)
+                .expect("a widget there")
+        };
+        let (a, b) = (Point::new(20.0, 20.0), Point::new(20.0, 60.0));
+        app.choose_corner_widget(widget(&app, a));
+        app.toggle_corner_widget(widget(&app, b));
+        assert_eq!(app.node_selection.len(), 2, "{:?}", app.node_selection);
+        let radii = |app: &App| {
+            let s = app.doc().find_shape(id).expect("curve");
+            match &s.kind {
+                ShapeKind::Path { path, .. } => fillets(path)
+                    .into_iter()
+                    .map(|f| (f.corner, f.radius))
+                    .collect::<Vec<_>>(),
+                _ => panic!("a curve"),
+            }
+        };
+        for depth in [3.0, 6.0] {
+            let w = widget(&app, a);
+            let p = app.view.to_page(w.at);
+            assert!(app.start_corner_drag(w, p, false));
+            let Drag::CornerWidget(d) = app.drag.clone() else {
+                panic!("no drag");
+            };
+            app.corner_drag_to(*d, p + w.corner.inside * depth);
+            app.end_drag();
+            let r = radii(&app);
+            assert_eq!(r.len(), 2, "both chosen corners round: {r:?}");
+            assert!((r[0].1 - r[1].1).abs() < 1e-6, "{r:?}");
+            for (c, _) in &r {
+                assert!((*c - a).hypot() < 1e-6 || (*c - b).hypot() < 1e-6, "{r:?}");
+            }
+            assert_eq!(
+                app.node_selection.len(),
+                2,
+                "still chosen: {:?}",
+                app.node_selection
+            );
+        }
     }
 
     /// A corner between curved sides rounds, keeps its widget once it is

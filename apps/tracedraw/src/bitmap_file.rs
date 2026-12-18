@@ -1219,19 +1219,39 @@ fn read_lab_tiff(bytes: &[u8]) -> Option<ReadPicture> {
     if bits_count.is_some_and(|c| c == 1) && tags.short(258).is_some_and(|(b, _)| b != 8) {
         return None;
     }
-    // One strip, or strips one after another.
-    let count = (0..tags.n).find_map(|i| {
-        let e = tags.ifd + 2 + i * 12;
-        (tags.u16(e)? == 273).then(|| tags.u32(e + 4)).flatten()
-    })?;
-    let first = if count == 1 {
-        long(273)?
-    } else {
-        let at = long(273)? as usize;
-        tags.u32(at)?
-    };
-    let len = w as usize * h as usize * n;
-    let data = bytes.get(first as usize..(first as usize).checked_add(len)?)?;
+    // Chunky samples only: one plane of each channel is not read.
+    if tags.short(284).is_some_and(|(p, _)| p != 1) {
+        return None;
+    }
+    // A picture past the budget is not read, as with the other TIFFs
+    // (#6601).
+    if u64::from(w) * u64::from(h) > picture_pixel_budget(crate::files::picture_decode_limit()) {
+        return None;
+    }
+    // Each strip from where its offset says, its rows only: strips may
+    // lie apart, with padding or other data between them, and were read
+    // as one run from the first (#6601).
+    let row = w as usize * n;
+    let len = row.checked_mul(h as usize)?;
+    let offsets = tags.values(273)?;
+    let counts = tags.values(279);
+    let rows_per_strip = long(278).filter(|&r| r > 0).unwrap_or(h) as usize;
+    let mut data = Vec::with_capacity(len);
+    for (k, &at) in offsets.iter().enumerate() {
+        if data.len() >= len {
+            break;
+        }
+        let want = (len - data.len()).min(rows_per_strip.saturating_mul(row));
+        let take = counts
+            .as_ref()
+            .and_then(|c| c.get(k))
+            .map_or(want, |&c| (c as usize).min(want));
+        let at = at as usize;
+        data.extend_from_slice(bytes.get(at..at.checked_add(take)?)?);
+    }
+    if data.len() < len {
+        return None;
+    }
     let mut rgba = image::RgbaImage::new(w, h);
     for (p, px) in rgba.pixels_mut().zip(data.chunks_exact(n)) {
         let lab = [
@@ -1569,6 +1589,68 @@ mod tests {
     use crate::app::App;
     use tracedraw_core::geometry::Rect;
     use tracedraw_core::{Command, ShapeId};
+
+    /// A Lab TIFF whose strips lie apart, padding between them, reads
+    /// each strip from its own offset (#6601: the rows were read as one
+    /// run from the first strip, taking the padding for pixels).
+    #[test]
+    fn a_lab_tiff_with_strips_apart_reads_each_strip_from_its_place() {
+        // Two rows of two pixels, L* a* b*: a strip a row, 6 bytes of
+        // padding between them.
+        let rows: [[u8; 6]; 2] = [[255, 0, 0, 128, 0, 0], [0, 0, 0, 64, 40, 216]];
+        let mut out = b"II*\0\0\0\0\0".to_vec();
+        let bits_at = out.len() as u32;
+        for _ in 0..3 {
+            out.extend_from_slice(&8u16.to_le_bytes());
+        }
+        let first = out.len() as u32;
+        out.extend_from_slice(&rows[0]);
+        out.extend_from_slice(&[0xAA; 6]);
+        let second = out.len() as u32;
+        out.extend_from_slice(&rows[1]);
+        let offsets_at = out.len() as u32;
+        out.extend_from_slice(&first.to_le_bytes());
+        out.extend_from_slice(&second.to_le_bytes());
+        let counts_at = out.len() as u32;
+        out.extend_from_slice(&6u32.to_le_bytes());
+        out.extend_from_slice(&6u32.to_le_bytes());
+        let ifd = out.len() as u32;
+        out[4..8].copy_from_slice(&ifd.to_le_bytes());
+        let tags: [(u16, u16, u32, u32); 10] = [
+            (256, 4, 1, 2),
+            (257, 4, 1, 2),
+            (258, 3, 3, bits_at),
+            (259, 3, 1, 1),
+            (262, 3, 1, 8),
+            (273, 4, 2, offsets_at),
+            (277, 3, 1, 3),
+            (278, 4, 1, 1),
+            (279, 4, 2, counts_at),
+            (284, 3, 1, 1),
+        ];
+        out.extend_from_slice(&(tags.len() as u16).to_le_bytes());
+        for (tag, ty, count, value) in tags {
+            out.extend_from_slice(&tag.to_le_bytes());
+            out.extend_from_slice(&ty.to_le_bytes());
+            out.extend_from_slice(&count.to_le_bytes());
+            out.extend_from_slice(&value.to_le_bytes());
+        }
+        out.extend_from_slice(&0u32.to_le_bytes());
+        let back = read_lab_tiff(&out).expect("the strips read");
+        assert_eq!(back.mode, FileMode::Lab);
+        let want = |px: &[u8]| {
+            let [r, g, b] = crate::bitmap_modes::lab_to_rgb([
+                f32::from(px[0]) * 100.0 / 255.0,
+                f32::from(px[1] as i8),
+                f32::from(px[2] as i8),
+            ]);
+            image::Rgba([r, g, b, 255])
+        };
+        assert_eq!(*back.rgba.get_pixel(0, 0), want(&rows[0][0..3]));
+        assert_eq!(*back.rgba.get_pixel(1, 0), want(&rows[0][3..6]));
+        assert_eq!(*back.rgba.get_pixel(0, 1), want(&rows[1][0..3]));
+        assert_eq!(*back.rgba.get_pixel(1, 1), want(&rows[1][3..6]));
+    }
 
     /// A little-endian TIFF of uncompressed strips: `spp` samples of
     /// `bps` bits, `photometric`, chunky or planar, with `extra` as its

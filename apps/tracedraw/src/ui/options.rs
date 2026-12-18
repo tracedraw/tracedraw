@@ -2354,6 +2354,14 @@ fn edit_page(app: &mut App, ui: &mut Ui) {
                 "options.knife_open_cut_tip",
             ));
         ui.checkbox(
+            &mut app.settings.effects_scale_with_object,
+            tr("options.effects_scale_with_object"),
+        )
+        .rich_tip(crate::ui::tips::pair(
+            "options.effects_scale_with_object",
+            "options.effects_scale_with_object_tip",
+        ));
+        ui.checkbox(
             &mut app.settings.copy_whole_layers,
             tr("options.copy_whole_layers"),
         )
@@ -7566,6 +7574,16 @@ fn global_general_page(app: &mut App, ui: &mut Ui) {
     if !crate::updates::store_install() {
         ui.checkbox(&mut app.settings.check_updates, tr("options.check_updates"))
             .rich_tip(tr("options.check_updates_tip"));
+    }
+    // An Android copy from the release page's APK (#6577), off unless
+    // ticked: told when a newer release is out.
+    #[cfg(not(target_arch = "wasm32"))]
+    if crate::updates::apk_install() {
+        ui.checkbox(
+            &mut app.settings.apk_update_notice,
+            tr("options.apk_update_notice"),
+        )
+        .rich_tip(tr("options.apk_update_notice_tip"));
     }
     // AI agents on this computer and the open drawing (desktop only).
     #[cfg(not(target_arch = "wasm32"))]

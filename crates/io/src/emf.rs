@@ -5025,6 +5025,107 @@ impl WmfWriter<'_> {
         self.delete(f);
     }
 
+    /// Clip what follows to `clip` (page space, nonzero), as far as WMF
+    /// clipping goes: the clip's box, less what lies outside the clip in
+    /// bands across it (at most a few hundred, a band the height of the
+    /// clip's units when it is small); a band the same as the one above
+    /// it joins it (#6600).
+    fn clip_to(&mut self, clip: &BezPath) {
+        let b = clip.bounding_box();
+        if !(b.width() > 0.0 && b.height() > 0.0) {
+            return;
+        }
+        let (left, top) = self.pt(Point::new(b.x0, b.y1));
+        let (right, bottom) = self.pt(Point::new(b.x1, b.y0));
+        self.rec(0x0416, &[bottom, right, top, left]);
+        let mut edges: Vec<(Point, Point)> = Vec::new();
+        let mut start = Point::ZERO;
+        let mut last = Point::ZERO;
+        kurbo::flatten(clip, 0.02, |el| match el {
+            kurbo::PathEl::MoveTo(p) => {
+                if last != start {
+                    edges.push((last, start));
+                }
+                start = p;
+                last = p;
+            }
+            kurbo::PathEl::LineTo(p) => {
+                edges.push((last, p));
+                last = p;
+            }
+            kurbo::PathEl::ClosePath => {
+                if last != start {
+                    edges.push((last, start));
+                }
+                last = start;
+            }
+            _ => {}
+        });
+        if last != start {
+            edges.push((last, start));
+        }
+        let units = i32::from(bottom) - i32::from(top);
+        let band = (units / 400).max(1);
+        let mm_per_unit = 25.4 / f64::from(self.upi);
+        // A band's spans left out, from its top to its bottom.
+        type Band = (Vec<(i16, i16)>, i32, i32);
+        let mut held: Option<Band> = None;
+        let mut out: Vec<[i16; 4]> = Vec::new();
+        let flush = |held: Option<Band>, out: &mut Vec<[i16; 4]>| {
+            if let Some((spans, t, b)) = held {
+                for (l, r) in spans {
+                    out.push([b as i16, r, t as i16, l]);
+                }
+            }
+        };
+        let mut y = i32::from(top);
+        while y < i32::from(bottom) {
+            let y1 = (y + band).min(i32::from(bottom));
+            let mid = self.page_h - (f64::from(y + y1) / 2.0) * mm_per_unit;
+            // Where the band's middle crosses the clip, with the way each
+            // edge goes, left to right.
+            let mut cross: Vec<(f64, i32)> = edges
+                .iter()
+                .filter_map(|&(a, c)| {
+                    let (lo, hi, dir) = if a.y < c.y { (a, c, 1) } else { (c, a, -1) };
+                    (lo.y <= mid && mid < hi.y)
+                        .then(|| (lo.x + (mid - lo.y) / (hi.y - lo.y) * (hi.x - lo.x), dir))
+                })
+                .collect();
+            cross.sort_by(|p, q| p.0.total_cmp(&q.0));
+            let mut spans: Vec<(i16, i16)> = Vec::new();
+            let mut from = b.x0;
+            let mut winding = 0;
+            for (x, dir) in cross {
+                let was = winding != 0;
+                winding += dir;
+                if !was && winding != 0 {
+                    if x > from {
+                        spans.push((self.tw(from), self.tw(x)));
+                    }
+                } else if was && winding == 0 {
+                    from = x;
+                }
+            }
+            if winding == 0 && b.x1 > from {
+                spans.push((self.tw(from), self.tw(b.x1)));
+            }
+            spans.retain(|(l, r)| r > l);
+            match &mut held {
+                Some((same, _, b)) if *same == spans => *b = y1,
+                _ => {
+                    flush(held.take(), &mut out);
+                    held = Some((spans, y, y1));
+                }
+            }
+            y = y1;
+        }
+        flush(held, &mut out);
+        for r in out {
+            self.rec(0x0415, &r);
+        }
+    }
+
     fn bitmap(&mut self, transform: Affine, rect: Rect, png: &[u8]) {
         let Ok(pm) = tiny_skia::Pixmap::decode_png(png) else {
             return;
@@ -5141,7 +5242,19 @@ impl WmfWriter<'_> {
                 self.text(shape, transform, spans, *origin, *align)
             }
             ShapeKind::Bitmap { rect, png, .. } => {
+                // A picture in a clip frame is cut to the frame: WMF has
+                // no clip paths, so the frame's box is the clip less the
+                // bands of it the frame leaves out (#6600: the whole
+                // picture went out).
+                let clip = self.clip.clone();
+                if let Some(c) = &clip {
+                    self.rec(0x001E, &[]);
+                    self.clip_to(c);
+                }
                 self.bitmap(transform, *rect, png);
+                if clip.is_some() {
+                    self.rec(0x0127, &[-1]);
+                }
                 if let Some(st) = &shape.stroke {
                     let path = transform * shape.local_path();
                     self.fill_and_stroke(&path, None, Some(st), scale, true);
@@ -5302,6 +5415,103 @@ mod wmf_export_tests {
         let pen = recs.iter().find(|(f, _)| *f == 0x02FA).map(|(_, p)| p[0]);
         // A solid pen (with the line's flat ends and mitred corners).
         assert_eq!(pen, Some(0x2200), "a solid pen");
+    }
+
+    /// A picture inside an elliptical clip frame goes out clipped to the
+    /// frame: the frame's box, less what lies outside the ellipse, with
+    /// the clip given back before the next picture (#6600: the whole
+    /// picture went out).
+    #[test]
+    fn a_picture_in_a_clip_frame_is_clipped_to_the_frame() {
+        let mut doc = Document::new("t", Size::new(120.0, 80.0));
+        let mut ids = doc.ids().clone();
+        let mut frame = Shape::new(
+            ids.shape(),
+            ShapeKind::Ellipse {
+                rect: Rect::new(40.0, 20.0, 80.0, 60.0),
+                arc: None,
+            },
+        );
+        frame.fill = Fill::None;
+        frame.stroke = None;
+        let png = crate::svg::encode_png(2, 1, &[255, 0, 0, 255, 0, 0, 255, 255]);
+        let picture = |id, rect| {
+            let mut b = Shape::new(
+                id,
+                ShapeKind::Bitmap {
+                    rect,
+                    width_px: 2,
+                    height_px: 1,
+                    png: png.clone().into(),
+                    fx: None,
+                },
+            );
+            b.fill = Fill::None;
+            b.stroke = None;
+            b
+        };
+        let inside = picture(ids.shape(), Rect::new(0.0, 0.0, 120.0, 80.0));
+        let clip = Shape::new(
+            ids.shape(),
+            ShapeKind::ClipFrame {
+                frame: Box::new(frame),
+                contents: vec![inside],
+            },
+        );
+        let after = picture(ids.shape(), Rect::new(90.0, 65.0, 110.0, 75.0));
+        doc.pages[0].layers[0].shapes.extend([clip, after]);
+        doc.set_ids(ids);
+        let wmf = page_to_wmf(&doc, 0);
+        let recs = wmf_records(&wmf);
+        let funcs: Vec<u16> = recs.iter().map(|(f, _)| *f).collect();
+        let save = funcs.iter().position(|&f| f == 0x001E).expect("SaveDC");
+        let dibs: Vec<usize> = (0..funcs.len()).filter(|&i| funcs[i] == 0x0F43).collect();
+        assert_eq!(dibs.len(), 2, "{funcs:x?}");
+        let restore = funcs.iter().position(|&f| f == 0x0127).expect("RestoreDC");
+        assert!(
+            save < dibs[0] && dibs[0] < restore && restore < dibs[1],
+            "{funcs:x?}"
+        );
+        assert_eq!(funcs.iter().filter(|&&f| f == 0x001E).count(), 1);
+        // The frame's box, in twips from the top left of the page.
+        let upi = f64::from(wmf_units_per_inch(120.0, 80.0));
+        let tw = |mm: f64| (mm / 25.4 * upi).round() as i16;
+        let boxed = recs
+            .iter()
+            .find(|(f, _)| *f == 0x0416)
+            .map(|(_, p)| p.clone())
+            .expect("IntersectClipRect");
+        assert_eq!(boxed, vec![tw(60.0), tw(80.0), tw(20.0), tw(40.0)]);
+        // Left out: the corners of the box; kept: the middle and the
+        // ends of the ellipse's axes.
+        let excluded: Vec<[i16; 4]> = recs[save..dibs[0]]
+            .iter()
+            .filter(|(f, _)| *f == 0x0415)
+            .map(|(_, p)| [p[0], p[1], p[2], p[3]])
+            .collect();
+        assert!(
+            !excluded.is_empty() && excluded.len() < 1000,
+            "{}",
+            excluded.len()
+        );
+        let out = |x: f64, y: f64| {
+            let (x, y) = (tw(x), tw(80.0 - y));
+            excluded
+                .iter()
+                .any(|&[b, r, t, l]| l <= x && x < r && t <= y && y < b)
+        };
+        for (x, y) in [(41.0, 21.0), (79.0, 21.0), (41.0, 59.0), (79.0, 59.0)] {
+            assert!(out(x, y), "corner {x} {y} kept");
+        }
+        for (x, y) in [
+            (60.0, 40.0),
+            (41.0, 40.0),
+            (79.0, 40.0),
+            (60.0, 21.0),
+            (60.0, 59.0),
+        ] {
+            assert!(!out(x, y), "{x} {y} left out");
+        }
     }
 
     /// The contents of a clip frame are cut to it: they went out whole,

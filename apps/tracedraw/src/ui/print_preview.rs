@@ -786,6 +786,10 @@ pub fn show(app: &mut App, ui: &mut Ui) {
     let has_selection = !app.selection.is_empty();
     let widest = (ui.max_rect().width() * 0.5).max(OPTIONS_MIN);
     let need = pv.options_need.clamp(OPTIONS_MIN, widest);
+    // Its edge dragged past its narrowest width leaves it at that width:
+    // the drag does not put the options away, only Show Options does
+    // (#6579: they went, and the panel looked lost). So what the panel
+    // does with this copy is not kept.
     let mut options_open = pv.options;
     let tabs = app.settings.print_preview_tabs;
     let panel = egui::Panel::left(PREVIEW_OPTIONS)
@@ -1173,7 +1177,6 @@ pub fn show(app: &mut App, ui: &mut Ui) {
     // A row wider than the panel (a longer language, a setting shown):
     // the panel takes its width from the next frame on, this frame not
     // shown, so nothing is drawn cut.
-    pv.options = options_open;
     if let Some(panel) = &panel {
         let scroll = &panel.inner;
         let chrome = panel.response.rect.width() - scroll.inner_rect.width();
@@ -3292,6 +3295,74 @@ mod tests {
         run(&mut app, Vec::new());
         assert!(width() > start + 80.0, "{start} -> {}", width());
         assert!(app.print_preview.is_some());
+    }
+
+    /// The options' edge dragged far to the left stops at the panel's
+    /// narrowest width: the panel stays, it did not go away (#6579).
+    #[test]
+    fn the_options_panel_dragged_narrow_stays_shown() {
+        let ctx = crate::theme::ui_context();
+        let mut app = App::headless();
+        app.show_welcome = false;
+        app.print_preview(None);
+        let run = |app: &mut App, events: Vec<egui::Event>| {
+            let mut out = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(1400.0, 900.0),
+                    )),
+                    events,
+                    ..Default::default()
+                },
+                |ui| show(app, ui),
+            );
+            out.textures_delta.clear();
+        };
+        for _ in 0..3 {
+            run(&mut app, Vec::new());
+        }
+        let id = egui::Id::new(PREVIEW_OPTIONS);
+        let rect = || {
+            egui::containers::panel::PanelState::load(&ctx, id)
+                .map(|s| s.outer_rect)
+                .expect("the panel's state")
+        };
+        let edge = egui::pos2(rect().right() - 2.0, 450.0);
+        let to = egui::pos2(rect().left() + 5.0, 450.0);
+        run(&mut app, vec![egui::Event::PointerMoved(edge)]);
+        run(
+            &mut app,
+            vec![egui::Event::PointerButton {
+                pos: edge,
+                button: egui::PointerButton::Primary,
+                pressed: true,
+                modifiers: egui::Modifiers::NONE,
+            }],
+        );
+        for k in 1..=8 {
+            run(
+                &mut app,
+                vec![egui::Event::PointerMoved(
+                    edge + (to - edge) * (k as f32 / 8.0),
+                )],
+            );
+        }
+        run(
+            &mut app,
+            vec![egui::Event::PointerButton {
+                pos: to,
+                button: egui::PointerButton::Primary,
+                pressed: false,
+                modifiers: egui::Modifiers::NONE,
+            }],
+        );
+        for _ in 0..30 {
+            run(&mut app, Vec::new());
+        }
+        let pv = app.print_preview.as_ref().expect("open");
+        assert!(pv.options, "the options were dragged away");
+        assert!(rect().width() >= OPTIONS_MIN - 1.0, "{:?}", rect());
     }
 
     /// On a phone, upright and on its side, Close shows inside the screen

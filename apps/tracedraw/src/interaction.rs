@@ -988,8 +988,12 @@ impl App {
         let path = s.page_path();
         // A curve left open, or an ellipse made an arc.
         let open = s.kind.is_open_curve();
-        let filled =
-            !matches!(s.fill, Fill::None) && (!open || self.doc().metadata.fill_open_curves);
+        // In Wireframe no fill shows: a fill is no reason to pick the
+        // object there, so a marquee can start inside a large filled shape
+        // round the objects lying in it (#6561).
+        let filled = !self.wireframe
+            && !matches!(s.fill, Fill::None)
+            && (!open || self.doc().metadata.fill_open_curves);
         // The fill of an open curve shown runs across its open ends, as
         // drawn.
         // The inside of an open curve is that of the curve closed across
@@ -1051,8 +1055,11 @@ impl App {
             if s.transform == Affine::IDENTITY {
                 self.shape_hit_in(c, p, tol, depth)
             } else {
+                // Placed on the page, a blend's end and path with it: left
+                // in the group's space, the steps of a copied blend along a
+                // path were picked where the original lies (#6650).
                 let mut c = c.clone();
-                c.transform_by(s.transform);
+                c.absorb(s.transform);
                 self.shape_hit_in(&c, p, tol, depth)
             }
         };
@@ -4039,6 +4046,16 @@ impl App {
             // Anywhere else the cell being edited lets go.
             self.table_edit = None;
         }
+        // Off the text being edited the pointer shows where a new text
+        // would snap, as the drawing tools show it (#6581).
+        if matches!(self.drag, Drag::None)
+            && !acts
+            && !response.dragged()
+            && self.text_edit.is_none()
+            && self.snap_enabled()
+        {
+            let _ = self.snap_point(p);
+        }
         let on_edited = acts
             && self
                 .text_edit
@@ -4078,15 +4095,22 @@ impl App {
                 if self.text_edit.is_some() {
                     self.finish_text();
                 }
+                // The frame's corners snap as a rectangle's do (#6581).
+                let start = self.snap_point(p);
                 self.drag = Drag::TextFrame {
-                    start: p,
-                    current: p,
+                    start,
+                    current: start,
                 };
             }
         }
         if response.dragged_by(PointerButton::Primary) {
             match &mut self.drag {
-                Drag::TextFrame { current, .. } => *current = p,
+                Drag::TextFrame { .. } => {
+                    let q = self.snap_point(p);
+                    if let Drag::TextFrame { current, .. } = &mut self.drag {
+                        *current = q;
+                    }
+                }
                 Drag::TextSelect => {
                     if let Some(idx) = self.text_hit_char(p) {
                         self.text_set_caret_at(idx, true);
@@ -4532,7 +4556,30 @@ impl App {
             return;
         }
         if response.drag_started_by(PointerButton::Primary) {
-            // A line of clicks ends before a drag draws freehand.
+            // A drag while a line of clicks is being drawn goes on from
+            // it in the same curve: the press is the line's next node
+            // (its last one when pressed on it) and the freehand stroke
+            // starts there, so it joins the line once drawn. The line
+            // ended at its last click and the stroke became a curve of
+            // its own (#6647).
+            let mut p = p;
+            if self.tool == Tool::Freehand
+                && self.curve.as_ref().is_some_and(|c| !c.nodes.is_empty())
+            {
+                // (`p` is where the press was, at the drag's start.)
+                let press = p;
+                let reach = self.curve_end_reach_px() / self.view.zoom as f64;
+                let next = self.curve_point(self.snap_point(press), self.constrain_held(&mods));
+                if let Some(c) = self.curve.as_mut() {
+                    match c.nodes.last() {
+                        Some(last) if (last.0 - press).hypot() <= reach => p = last.0,
+                        _ => {
+                            c.nodes.push((next, None));
+                            p = next;
+                        }
+                    }
+                }
+            }
             if self.curve.as_ref().is_some_and(|c| c.nodes.len() >= 2) {
                 self.finish_curve();
             }
@@ -5685,10 +5732,10 @@ impl App {
             | Drag::RulerOrigin { .. }
             | Drag::Node { .. }
             | Drag::KindNode { .. }
-            | Drag::CornerWidget(_)
             | Drag::FitPathHandle(_)
             | Drag::Handle { .. }
             | Drag::None => {}
+            Drag::CornerWidget(d) => self.end_corner_drag(&d),
         }
     }
 

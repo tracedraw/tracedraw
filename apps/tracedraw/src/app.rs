@@ -2907,6 +2907,9 @@ pub struct App {
     /// The Export docker's Add Slices grid: rows and columns each
     /// selected object's area is cut into.
     pub slice_grid: (u32, u32),
+    /// Add Slices cuts by the guidelines instead (#6570): off unless
+    /// ticked in the Export docker.
+    pub slice_by_guides: bool,
     /// The Frame Generator docker's settings.
     pub frame_gen: crate::frame_gen::FrameSettings,
     /// The Mockup docker's settings (Effects > Mockup).
@@ -4560,6 +4563,7 @@ impl App {
             symbol_brush_last: None,
             symbol_brush_stepped: false,
             slice_grid: (1, 1),
+            slice_by_guides: false,
             frame_gen: Default::default(),
             mockup: Default::default(),
             math: Default::default(),
@@ -6741,11 +6745,19 @@ impl App {
     }
 
     pub fn document_name(&self) -> String {
-        // Imported files (.cdr, .svg) have no native path yet; their title
-        // comes from the document.
+        // Imported files (.cdr, .svg, a PDF) have no native path yet: they
+        // go by the name of the file they were read from, not by a title
+        // stored inside it, which a PDF keeps from the drawing it was made
+        // from (#6614); a drawing read from no file goes by its title.
         self.file
             .as_ref()
-            .and_then(|p| p.file_stem().map(|s| s.to_string_lossy().to_string()))
+            .or(self.opened_from.as_ref())
+            .and_then(|p| {
+                crate::files::plain_path(p)
+                    .file_stem()
+                    .map(|s| s.to_string_lossy().trim().to_string())
+                    .filter(|s| !s.is_empty())
+            })
             .unwrap_or_else(|| {
                 let t = self.doc().title.trim();
                 if t.is_empty() || t == "Untitled" {
@@ -7688,12 +7700,20 @@ impl App {
                 self.status = e.to_string();
             }
         }
+        self.scale_effects_after(std::slice::from_ref(&cmd));
         if let Some(k) = self.drawn_behind(&cmd) {
             if let Err(e) = self.engine.amend(&k) {
                 self.status = e.to_string();
             }
         }
         for k in self.reseat_live_fills(live_groups) {
+            if let Err(e) = self.engine.amend(&k) {
+                self.status = e.to_string();
+            }
+        }
+        // A live area object moved, turned or resized away from its area
+        // stays where it was put as an ordinary object (#6526).
+        if let Some(k) = self.unlive_moved_areas(&cmd) {
             if let Err(e) = self.engine.amend(&k) {
                 self.status = e.to_string();
             }
@@ -9986,26 +10006,83 @@ impl App {
     }
 
     /// The moves of [`Self::order`]: 0 to the front of the layer, 1 one
-    /// forward, 2 one back, else to the back.
+    /// forward, 2 one back, else to the back. The selected objects of a
+    /// layer keep their order among themselves: to the back the lowest
+    /// goes first to the very bottom, the next just above it, and so on.
+    /// Moved one by one in the order they were picked, objects already at
+    /// the bottom stayed while the others went beneath them one after the
+    /// other, turning their order round (#6585).
     fn order_commands(&self, op: u8) -> Vec<Command> {
         let doc = self.doc();
-        let mut cmds = Vec::new();
+        // The selected objects of each layer, by their place in it.
+        let mut by_layer: Vec<(tracedraw_core::LayerId, Vec<(usize, ShapeId)>)> = Vec::new();
         for id in &self.selection {
             if let Ok((layer_id, idx)) = doc.locate(*id) {
-                let len = doc.layer(layer_id).map(|l| l.shapes.len()).unwrap_or(1);
-                let target = match op {
-                    0 => len.saturating_sub(1),
-                    1 => (idx + 1).min(len.saturating_sub(1)),
-                    2 => idx.saturating_sub(1),
-                    _ => 0,
-                };
-                if target != idx {
-                    cmds.push(Command::Reorder {
-                        shape: *id,
-                        layer: layer_id,
-                        index: target,
-                    });
+                match by_layer.iter_mut().find(|(l, _)| *l == layer_id) {
+                    Some((_, v)) => v.push((idx, *id)),
+                    None => by_layer.push((layer_id, vec![(idx, *id)])),
                 }
+            }
+        }
+        let mut cmds = Vec::new();
+        for (layer_id, mut picked) in by_layer {
+            let Ok(layer) = doc.layer(layer_id) else {
+                continue;
+            };
+            picked.sort();
+            picked.dedup();
+            // The layer's order as the moves change it.
+            let mut order: Vec<ShapeId> = layer.shapes.iter().map(|s| s.id).collect();
+            let len = order.len();
+            let n = picked.len();
+            // The moves, each with the place it goes to: the top ones first
+            // when going up, the bottom ones first when going down, so one
+            // moved does not pass another of the selection.
+            let moves: Vec<(ShapeId, usize)> = match op {
+                0 => picked
+                    .iter()
+                    .enumerate()
+                    .rev()
+                    .map(|(k, &(_, id))| (id, len - n + k))
+                    .collect(),
+                1 => picked
+                    .iter()
+                    .rev()
+                    .map(|&(idx, id)| (id, (idx + 1).min(len.saturating_sub(1))))
+                    .collect(),
+                2 => picked
+                    .iter()
+                    .map(|&(idx, id)| (id, idx.saturating_sub(1)))
+                    .collect(),
+                _ => picked
+                    .iter()
+                    .enumerate()
+                    .map(|(k, &(_, id))| (id, k))
+                    .collect(),
+            };
+            // One forward or back, an object stops below (above) the one
+            // of the selection that moved before it: the run moves as one.
+            let mut last: Option<usize> = None;
+            for (id, target) in moves {
+                let Some(now) = order.iter().position(|s| *s == id) else {
+                    continue;
+                };
+                let target = match (op, last) {
+                    (1, Some(l)) => target.min(l.saturating_sub(1)).max(now),
+                    (2, Some(l)) => target.max(l + 1).min(now),
+                    _ => target,
+                };
+                last = Some(target);
+                if now == target {
+                    continue;
+                }
+                let s = order.remove(now);
+                order.insert(target.min(order.len()), s);
+                cmds.push(Command::Reorder {
+                    shape: id,
+                    layer: layer_id,
+                    index: target,
+                });
             }
         }
         cmds
@@ -10553,8 +10630,46 @@ impl App {
         if let Some(k) = keep {
             self.engine.amend(&k)?;
         }
+        self.scale_effects_after(cmds);
         self.remember_colors_of(cmds);
         Ok(())
+    }
+
+    /// With Options > Edit "Scale effects with the object" on, the
+    /// effects of the objects `cmds` just resized take the same factor, in
+    /// the same Undo step.
+    pub(crate) fn scale_effects_after(&mut self, cmds: &[Command]) {
+        if !self.settings.effects_scale_with_object {
+            return;
+        }
+        for cmd in cmds {
+            let Command::TransformShapes { shapes, transform } = cmd else {
+                continue;
+            };
+            // How much the area grows, as for an outline that scales with
+            // its object: a move, turn or mirror gives 1.
+            let factor = transform.determinant().abs().sqrt();
+            let changed: Vec<ShapeId> = shapes
+                .iter()
+                .copied()
+                .filter(|id| {
+                    self.doc().find_shape(*id).is_some_and(|s| {
+                        let mut scaled = s.clone();
+                        scaled.scale_effects(factor);
+                        scaled != *s
+                    })
+                })
+                .collect();
+            if changed.is_empty() {
+                continue;
+            }
+            if let Err(e) = self.engine.amend(&Command::ScaleEffects {
+                shapes: changed,
+                factor,
+            }) {
+                self.status = e.to_string();
+            }
+        }
     }
 
     /// Put `id`'s live effects back as they are now (those switched off
@@ -12464,7 +12579,7 @@ impl App {
     /// the Microsoft Store opens its Store page instead: the Store updates it.
     pub fn check_for_updates(&mut self, ctx: Option<egui::Context>) {
         if crate::updates::store_install() {
-            self.open_url(crate::updates::STORE_PAGE);
+            self.open_url(crate::updates::store_page());
             return;
         }
         // The box says what the card would: no card over it afterwards.
@@ -12486,7 +12601,15 @@ impl App {
     /// by the update card (`ui/update_card.rs`). A copy
     /// installed from the Microsoft Store never checks: the Store updates it.
     pub fn update_tick(&mut self, now: u64, ctx: Option<egui::Context>) {
-        if crate::files::WEB || cfg!(test) || crate::updates::store_install() {
+        if crate::files::WEB || cfg!(test) {
+            return;
+        }
+        // An Android copy from the APK, when asked to (#6577): the daily
+        // check alone, with no first-start question.
+        if crate::updates::store_install() {
+            if crate::updates::apk_notice(self.settings.apk_update_notice) {
+                self.update_tick_daily(now, ctx);
+            }
             return;
         }
         self.update_tick_desktop(now, ctx);
@@ -12503,6 +12626,12 @@ impl App {
             }
             return;
         }
+        self.update_tick_daily(now, ctx);
+    }
+
+    /// The check once a day, and at every start while an update found
+    /// earlier is neither installed nor skipped.
+    fn update_tick_daily(&mut self, now: u64, ctx: Option<egui::Context>) {
         // Remember what the last check found, so that every start asks
         // again while the update is not installed (the card shows then).
         match self.updates.get() {
@@ -15720,6 +15849,38 @@ mod tests {
         app.duplicate();
         let g = app.selection[0];
         assert!(near(t(&app, g), t(&app, f)));
+    }
+
+    /// #6614: a PDF opens under its own file's name in the tab and the
+    /// title bar, never under the title stored inside it (the name of the
+    /// drawing it was made from, the same in every PDF exported from
+    /// it); that title stays the drawing's title.
+    #[test]
+    fn an_opened_pdf_goes_by_its_file_name_not_the_title_inside_it() {
+        let mut src =
+            tracedraw_core::Document::new("Inside title", tracedraw_core::document::paper::A4);
+        let id = src.ids_mut().shape();
+        let mut s = Shape::new(
+            id,
+            ShapeKind::Rect {
+                rect: Rect::new(10.0, 10.0, 30.0, 30.0),
+                radius: 0.0,
+                corners: None,
+            },
+        );
+        s.fill = Fill::Solid(tracedraw_core::Color::rgb8(255, 0, 0));
+        src.pages[0].layers[0].shapes.push(s);
+        let dir = std::env::temp_dir().join(format!("tracedraw-pdfname-{}", std::process::id()));
+        let _ = std::fs::create_dir_all(&dir);
+        let path = dir.join("Beachy Head 5ml.pdf");
+        std::fs::write(&path, tracedraw_io::pdf::document_to_pdf(&src)).expect("written");
+        let mut app = App::headless();
+        app.settings.formats.pdf_ask_text = false;
+        app.open_path(path.clone());
+        assert_eq!(app.doc().title, "Inside title", "{}", app.status);
+        assert_eq!(app.document_name(), "Beachy Head 5ml");
+        assert_eq!(app.export_stem(), "Beachy Head 5ml");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// The name an export starts with: the drawing's file, else the

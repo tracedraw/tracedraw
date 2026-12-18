@@ -2945,6 +2945,15 @@ impl<'a> Importer<'a> {
         }
         let mut found = Vec::new();
         fills(&shapes, &mut found);
+        // A mask that hides what lies outside its shapes paints black
+        // under them first (#6575); black hides, so with the fading
+        // shape on top the fade is the mask.
+        if found.len() > 1 {
+            let black = |f: &Fill| matches!(f, Fill::Solid(c) if c.luminance() < 0.01);
+            if found[1..].iter().all(|f| !black(f)) && black(&found[0]) {
+                found.remove(0);
+            }
+        }
         match found.as_slice() {
             [f @ (Fill::Fountain(_) | Fill::Solid(_))] => Some(f.clone()),
             _ => None,
@@ -7466,6 +7475,70 @@ mod tests {
             "<< {dict} /Length {} >>\nstream\n{content}\nendstream",
             content.len()
         )
+    }
+
+    /// #6575: a soft mask that hides what lies outside it paints black
+    /// under its fading shape first. The fade still comes in as the
+    /// object's transparency, so the object fades instead of standing
+    /// solid.
+    #[test]
+    fn a_fading_mask_painted_over_black_still_fades() {
+        let page = "0 0 1 rg 0 0 600 500 re f\nq /GS0 gs /Fm0 Do Q";
+        let shape = "q 100 100 400 300 re W n /Sh0 sh Q";
+        let mask = "0 g 0 0 600 500 re f\nq 100 100 400 300 re W n /Sh1 sh Q";
+        let bytes = pdf(&[
+            "<< /Type /Catalog /Pages 2 0 R >>".into(),
+            "<< /Type /Pages /Kids [3 0 R] /Count 1 >>".into(),
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 600 500] /Contents 4 0 R \
+             /Resources << /ExtGState << /GS0 5 0 R >> /XObject << /Fm0 6 0 R >> >> >>"
+                .into(),
+            stream("", page),
+            "<< /Type /ExtGState /SMask << /Type /Mask /S /Luminosity /G 7 0 R >> >>".into(),
+            stream(
+                "/Type /XObject /Subtype /Form /BBox [0 0 600 500] \
+                 /Group << /S /Transparency /CS /DeviceRGB >> /Resources << /Shading << /Sh0 8 0 R >> >>",
+                shape,
+            ),
+            stream(
+                "/Type /XObject /Subtype /Form /BBox [0 0 600 500] \
+                 /Group << /S /Transparency /CS /DeviceGray >> /Resources << /Shading << /Sh1 9 0 R >> >>",
+                mask,
+            ),
+            "<< /ShadingType 2 /ColorSpace /DeviceRGB /Coords [100 0 500 0] /Extend [true true] \
+             /Function << /FunctionType 2 /Domain [0 1] /C0 [0.2 0 0] /C1 [0.2 0 0] /N 1 >> >>"
+                .into(),
+            "<< /ShadingType 2 /ColorSpace /DeviceGray /Coords [100 0 500 0] /Extend [true true] \
+             /Function << /FunctionType 2 /Domain [0 1] /C0 [1] /C1 [0] /N 1 >> >>"
+                .into(),
+        ]);
+        let mut ids = IdSource::default();
+        let imp = parse(&bytes, &mut ids).expect("parse");
+        fn walk<'a>(shapes: &'a [Shape], out: &mut Vec<&'a Shape>) {
+            for s in shapes {
+                match &s.kind {
+                    ShapeKind::ClipFrame { contents, .. } => walk(contents, out),
+                    ShapeKind::Group { children } => walk(children, out),
+                    _ => out.push(s),
+                }
+            }
+        }
+        let mut found = Vec::new();
+        walk(&imp.pages[0].shapes, &mut found);
+        let faded: Vec<_> = found
+            .iter()
+            .filter(|s| {
+                s.effects.iter().any(|e| {
+                    matches!(
+                        e,
+                        tracedraw_core::live::Effect::Transparency {
+                            mask: Fill::Fountain(_),
+                            ..
+                        }
+                    )
+                })
+            })
+            .collect();
+        assert_eq!(faded.len(), 1, "{found:#?} {:?}", imp.warnings);
     }
 
     fn one_page(content: &str, resources: &str, extra: &[String]) -> Vec<u8> {

@@ -61,9 +61,7 @@ fn edit_in(ui: &mut Ui, text: &mut String, id: Id, width: f32, rect: Option<Rect
         .unwrap_or_else(|| ui.visuals().widgets.inactive.text_color());
     let font = egui::FontSelection::default().resolve(ui.style());
     let layout = |ui: &Ui, seen: &[SeenChar]| {
-        let shown = seen.iter().map(|unit| unit.ch).collect();
-        let mut job = LayoutJob::simple_singleline(shown, font.clone(), color);
-        job.keep_trailing_whitespace = true;
+        let job = shaped_job(seen, font.clone(), color);
         ui.fonts_mut(|f| f.layout_job(job))
     };
 
@@ -187,6 +185,41 @@ fn edit_in(ui: &mut Ui, text: &mut String, id: Id, width: f32, rect: Option<Rect
         });
     }
     output.response.response
+}
+
+/// The line of `seen` (its characters in the order they are seen) as the
+/// text shaper takes it (#6476). The shaper lays a run of Hebrew or
+/// Arabic letters out from right to left itself, so given in the order
+/// seen the letters of each word were turned round a second time and read
+/// mirrored. Each such letter goes in a section of its own, where it has
+/// nothing to be turned round with: the galley's glyphs stand in the order
+/// seen, one for each of `seen`, as the caret needs them. (A whole word
+/// in typed order would come out right, but the shaper then gives its
+/// galley more glyphs than letters, and the caret would miss.)
+fn shaped_job(seen: &[SeenChar], font: egui::FontId, color: Color32) -> LayoutJob {
+    use egui::epaint::text::{ByteIndex, LayoutSection, TextFormat};
+    let mut job = LayoutJob::simple_singleline(String::new(), font.clone(), color);
+    job.keep_trailing_whitespace = true;
+    job.sections.clear();
+    let format = TextFormat::simple(font, color);
+    let mut i = 0;
+    while i < seen.len() {
+        let mut j = i + 1;
+        if !tracedraw_text::right_to_left(seen[i].ch) {
+            while j < seen.len() && !tracedraw_text::right_to_left(seen[j].ch) {
+                j += 1;
+            }
+        }
+        let start = job.text.len();
+        job.text.extend(seen[i..j].iter().map(|c| c.ch));
+        job.sections.push(LayoutSection {
+            leading_space: 0.0,
+            byte_range: ByteIndex(start)..ByteIndex(job.text.len()),
+            format: format.clone(),
+        });
+        i = j;
+    }
+    job
 }
 
 fn rtl_input(event: &Event) -> bool {
@@ -364,6 +397,55 @@ mod tests {
 
     const TYPED: &str = "אני רוצה";
     const SHOWN: &str = "הצור ינא";
+
+    /// The letters of a Hebrew name read right to left on the screen: the
+    /// galley's glyphs, from left to right, are the name as it is seen
+    /// (#6476). The shaper turned the letters of each word round a second
+    /// time, so they read mirrored while the words ran right to left.
+    #[test]
+    fn hebrew_letters_are_laid_out_in_the_order_they_are_seen() {
+        let ctx = crate::theme::ui_context();
+        // The glyphs that show, from left to right.
+        let seen_on_screen = |job: LayoutJob| {
+            let mut got = String::new();
+            let mut out = ctx.run_ui(RawInput::default(), |ui| {
+                let galley = ui.fonts_mut(|f| f.layout_job(job.clone()));
+                let mut glyphs: Vec<_> = galley.rows[0]
+                    .glyphs
+                    .iter()
+                    .filter(|g| g.advance_width > 0.0)
+                    .collect();
+                glyphs.sort_by(|a, b| a.pos.x.total_cmp(&b.pos.x));
+                got = glyphs.iter().map(|g| g.chr).collect();
+            });
+            out.textures_delta.clear();
+            got
+        };
+        let font = egui::FontId::proportional(14.0);
+        for text in [TYPED, "אני 2026 רוצה.tdraw", "(שלום) עולם"] {
+            let seen = tracedraw_text::seen_chars(text).unwrap();
+            let want: String = seen.iter().map(|c| c.ch).collect();
+            if text == TYPED {
+                assert_eq!(want, SHOWN);
+            }
+            // The edit field: one glyph for each character seen, as the
+            // caret counts them.
+            let job = shaped_job(&seen, font.clone(), Color32::WHITE);
+            let mut count = 0;
+            let mut out = ctx.run_ui(RawInput::default(), |ui| {
+                count = ui.fonts_mut(|f| f.layout_job(job.clone())).rows[0]
+                    .glyphs
+                    .len();
+            });
+            out.textures_delta.clear();
+            assert_eq!(count, seen.len(), "{text}");
+            assert_eq!(seen_on_screen(job), want, "{text}");
+            // A label, as the dialog's list of files shows names.
+            let label = tracedraw_text::seen_word_order(text).unwrap();
+            let job = LayoutJob::simple_singleline(label, font.clone(), Color32::WHITE);
+            assert_eq!(seen_on_screen(job), want, "{text}");
+        }
+    }
 
     #[test]
     fn mixed_name_carets_map_back_to_their_visual_edges() {

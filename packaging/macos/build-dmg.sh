@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # Build TraceDraw.app and a DMG. Usage: build-dmg.sh <version> <release-dir> <arch-label>
-# Unsigned: first launch needs right-click > Open (or xattr -d com.apple.quarantine).
+# Signed ad hoc (free, no developer account), not notarized: the first
+# launch needs right-click > Open (macOS 15+: System Settings > Privacy &
+# Security > Open Anyway), or xattr -dr com.apple.quarantine on the app.
 set -euo pipefail
 VERSION="$1"; BIN="$2"; ARCH="$3"
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"

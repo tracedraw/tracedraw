@@ -1427,9 +1427,12 @@ fn draw_page(app: &App, painter: &Painter, rect: ERect, preview: Option<Affine>)
     // The whole page drawn small, with what is drawn beside it (#2354),
     // for where the picture does not reach while the view moves (#2048).
     // Not while something is previewed or only part of the drawing
-    // shows: the backdrop is the drawing as it stands.
+    // shows: the backdrop is the drawing as it stands. Asked for while
+    // the canvas shows resident tiles too, so it is drawn for the zoom
+    // out or the pan that follows (#6523: a large drawing at rest showed
+    // its tiles every frame and never got one).
     #[cfg(not(target_arch = "wasm32"))]
-    let backdrop = if app.raster.borrow().resident_tiles().is_empty() && preview.is_none()
+    let backdrop = if preview.is_none()
         && !app.raster.borrow().waiting_for_cold_tiles()
         && app.render_focus().is_none()
         && app.view_mode != crate::app::ViewMode::Pixels

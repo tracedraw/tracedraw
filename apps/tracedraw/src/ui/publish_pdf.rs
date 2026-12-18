@@ -694,9 +694,11 @@ impl PublishState {
         true
     }
 
-    /// Why the file cannot be written yet (an i18n key).
-    pub fn problem(&self) -> Option<&'static str> {
-        if self.pages == Pages::Range && parse_pages(&self.range, usize::MAX).is_empty() {
+    /// Why the file cannot be written yet (an i18n key), for a drawing
+    /// of `page_count` pages: a range naming none of them writes nothing
+    /// (#6596).
+    pub fn problem(&self, page_count: usize) -> Option<&'static str> {
+        if self.pages == Pages::Range && parse_pages(&self.range, page_count).is_empty() {
             return Some("publish.need_pages");
         }
         if self.file.file_name().is_none() {
@@ -811,6 +813,7 @@ impl PublishState {
 /// 0-based, in order, each once.
 pub fn parse_pages(range: &str, count: usize) -> Vec<usize> {
     let mut out: Vec<usize> = Vec::new();
+    let mut seen = vec![false; count];
     for part in range.split([',', ';']) {
         let part = part.trim();
         if part.is_empty() {
@@ -826,8 +829,12 @@ pub fn parse_pages(range: &str, count: usize) -> Vec<usize> {
         if a == 0 || b == 0 {
             return Vec::new();
         }
-        for n in a.min(b)..=a.max(b) {
-            if n <= count && !out.contains(&(n - 1)) {
+        // Only the pages there are: a range reaching far past the last
+        // page went through every number in it, each looked for in the
+        // list, and held the dialog up (#6596).
+        for n in a.min(b)..=a.max(b).min(count) {
+            if !seen[n - 1] {
+                seen[n - 1] = true;
                 out.push(n - 1);
             }
         }
@@ -1164,7 +1171,7 @@ pub fn dialog(app: &mut App, ctx: &Context, st: &mut PublishState, close: &mut b
             }
         });
         // The line is there even when empty, so the dialog keeps its size.
-        let problem = st.problem();
+        let problem = st.problem(app.doc().pages.len());
         let message = problem.map(tr).unwrap_or_else(|| " ".into());
         ui.label(RichText::new(message).color(ERROR));
         let (mut ok, h) = crate::ui::dialogs::help_ok_cancel(ui, close);
@@ -1938,21 +1945,21 @@ mod tests {
         assert_eq!(st.author, "Ana");
         assert_eq!(st.keywords, "sale");
         assert_eq!(st.bleed_mm, 3.0);
-        assert!(st.problem().is_none() && st.security().is_none());
+        assert!(st.problem(2).is_none() && st.security().is_none());
         // A password to open the file, nothing else: everything allowed.
         st.lock_open = true;
-        assert_eq!(st.problem(), Some("publish.need_open_password"));
+        assert_eq!(st.problem(2), Some("publish.need_open_password"));
         st.open_password = "abc".into();
-        assert!(st.problem().is_none());
+        assert!(st.problem(2).is_none());
         let sec = st.security().expect("protected");
         assert_eq!(sec.user_password, "abc");
         assert_eq!(sec.owner_password, "abc");
         assert_eq!(sec.permissions, Permissions::default());
         // A permissions password: the choices made apply.
         st.lock_permissions = true;
-        assert_eq!(st.problem(), Some("publish.need_permissions_password"));
+        assert_eq!(st.problem(2), Some("publish.need_permissions_password"));
         st.permissions_password = "abc".into();
-        assert_eq!(st.problem(), Some("publish.passwords_differ"));
+        assert_eq!(st.problem(2), Some("publish.passwords_differ"));
         st.permissions_password = "owner".into();
         st.prefs.printing = Printing::LowResolution;
         st.prefs.copy = false;
@@ -1968,7 +1975,7 @@ mod tests {
         st.lock_open = true;
         st.open_password.clear();
         st.prefs.standard = 3;
-        assert!(st.problem().is_none() && st.security().is_none());
+        assert!(st.problem(2).is_none() && st.security().is_none());
         assert!(st.options(None).security.is_none());
         // The passwords never reach a log.
         st.permissions_password = "hunter2".into();
@@ -2276,6 +2283,22 @@ mod tests {
         assert!(st.prefs.marks.color_bars);
     }
 
+    /// A range far past the last page is cut to the pages there are, at
+    /// once, and a range naming none of them is refused (#6596).
+    #[test]
+    fn a_range_past_the_last_page_is_quick_and_one_naming_none_is_refused() {
+        let start = std::time::Instant::now();
+        assert_eq!(parse_pages("2-4000000000, 1", 2), vec![1, 0]);
+        assert!(start.elapsed().as_secs_f64() < 0.5, "{:?}", start.elapsed());
+        let app = app_with_two_pages();
+        let mut st = PublishState::new(&app);
+        st.pages = Pages::Range;
+        st.range = "3-4".into();
+        assert_eq!(st.problem(2), Some("publish.need_pages"));
+        st.range = "2-4".into();
+        assert_ne!(st.problem(2), Some("publish.need_pages"));
+    }
+
     #[test]
     fn page_lists_presets_and_what_goes_in() {
         assert_eq!(parse_pages("1-3, 5", 10), vec![0, 1, 2, 4]);
@@ -2295,7 +2318,7 @@ mod tests {
         assert_eq!(doc.pages.len(), 1);
         assert_eq!(doc.pages[0].name, "Back");
         st.range = "x".into();
-        assert_eq!(st.problem(), Some("publish.need_pages"));
+        assert_eq!(st.problem(2), Some("publish.need_pages"));
         // The prepress preset sets PDF/X-4 and a bleed; a saved preset
         // comes back, a built-in one cannot be deleted.
         st.apply_preset("publish.preset_prepress");

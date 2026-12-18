@@ -562,3 +562,30 @@ Two options on the Edit page, off at first:
   Macro Manager is collapsed again the next time the app opens, also
   after a rename. Off, every project starts open
   (`ui::macros_ui::tests::collapsed_projects_are_remembered_when_asked`).
+
+## Edit: scale effects with the object
+
+(#6501, `effects_scale_with_object`, off at first) "Scale effects with the
+object": resizing an object multiplies the lengths of its effects by the
+factor its area grows by, `sqrt(|det|)`, the factor an outline with Scale
+with object takes, in the same undo step. A move, turn or mirror changes
+nothing; a stretch gives the geometric mean of the two sides.
+
+- Scaled: drop shadow offset and feathering; contour distance; extrusion
+  depth and bevel; bevel distance; block shadow offset, gap and spread;
+  inner and outer shadows, glow, feathering, blur, grain and halftone;
+  copy and grid moves and gaps; offset path, roughen, jitter, scribble,
+  shape frame, trim marks, sprayer, tiles, zipper teeth and a path
+  pattern of the effect's own.
+- Counts, angles, percents and colours stay as they are.
+- A member of a resized group already takes the effects that draw shapes
+  with the group's transform; its shadows, glows, feathering, blur, grain
+  and halftone, measured on the page, are scaled.
+- A pattern that follows an object of the drawing keeps that object's
+  size. Paragraph text takes a resize as a new frame, so its effects keep
+  their measures.
+- While a handle is dragged the effects show their old measures; they
+  take the new ones when the button is let go.
+
+(`effect_scale::tests`,
+`scale_known::tests::effects_scale_with_the_object_when_asked`).

@@ -245,7 +245,8 @@ pub fn store_install() -> bool {
 
 /// The Android app is updated by Google Play, whose policy refuses an app
 /// that downloads code of its own: it never asks GitHub for a release and
-/// never asks at its first start whether to.
+/// never asks at its first start whether to; a copy from the APK may only
+/// be told of one when its owner ticks that ([`apk_notice`], #6577).
 #[cfg(target_os = "android")]
 pub fn store_install() -> bool {
     true
@@ -254,6 +255,45 @@ pub fn store_install() -> bool {
 #[cfg(not(any(windows, target_os = "android")))]
 pub fn store_install() -> bool {
     false
+}
+
+/// Whether this copy may tell of a newer release itself (#6577): an
+/// Android copy installed by hand from the release page's APK, which no
+/// store updates, when Options > Global > General has `notice` ticked. It
+/// only asks GitHub what the newest release is and shows the update card,
+/// whose button opens the release page; it never downloads anything.
+pub fn apk_notice(notice: bool) -> bool {
+    notice && apk_install()
+}
+
+/// An Android copy that Google Play did not install (the APK of the
+/// release page); never on other systems.
+#[cfg(target_os = "android")]
+pub fn apk_install() -> bool {
+    !crate::android::installer::from_play()
+}
+
+#[cfg(not(target_os = "android"))]
+pub fn apk_install() -> bool {
+    false
+}
+
+/// The page Help > Updates opens in a copy that its store updates. An
+/// Android copy installed by hand from the release page's APK is not on
+/// Google Play, whose page then said there was no such item (D#6540): it
+/// opens the release page instead, to download the newer APK from.
+#[cfg(target_os = "android")]
+pub fn store_page() -> &'static str {
+    if crate::android::installer::from_play() {
+        STORE_PAGE
+    } else {
+        RELEASES_PAGE
+    }
+}
+
+#[cfg(not(target_os = "android"))]
+pub fn store_page() -> &'static str {
+    STORE_PAGE
 }
 
 /// The processor whose release files update this copy: its own
