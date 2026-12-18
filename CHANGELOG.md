@@ -6,6 +6,8 @@ full, row-by-row status.
 
 ## Unreleased
 
+- Font list: a click on the font name field opens the list and it stays open; it showed for a moment and closed, so a font could only be chosen from the arrow beside the field (#6720).
+
 ## 0.62.0 (2026-12-18)
 
 - Options > Edit (Advanced mode), off by default: Duplicate Page names the copy of a page named by a number alone with the next number, 14 giving 15; other names keep the usual copy name (#6542).
