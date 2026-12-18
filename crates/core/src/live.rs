@@ -2271,6 +2271,33 @@ fn warp_pictures(
         }
         _ => {}
     }
+    // An object of a group drawn as the picture its bitmap effects make
+    // (a blurred curve): its outline bends below, and the picture drawn
+    // in its place, made before, goes through the same warp, or the
+    // object is drawn as it was, out of the perspective (#6572). The
+    // picture lies in the object's own space; it is brought back there
+    // while the object's transform keeps straight lines straight along
+    // the axes (a scale and a move). A picture warped above has its
+    // transform anew.
+    let t = parent.map(|p| p * shape.transform);
+    if let (Some(t), Some(fx)) = (t, shape.raster_fx.as_mut()) {
+        let c = t.as_coeffs();
+        let axes = c[1].abs() < 1e-9 && c[2].abs() < 1e-9 && t.determinant().abs() > 1e-12;
+        if axes && !fx.png.is_empty() && fx.effects.iter().any(|e| e.visible) {
+            let pic = crate::bitmap_warp::Picture {
+                rect: fx.rect,
+                width_px: fx.width_px,
+                height_px: fx.height_px,
+                png: fx.png.clone(),
+            };
+            if let Some(out) = f(&pic, t) {
+                fx.rect = t.inverse().transform_rect_bbox(out.rect);
+                fx.width_px = out.width_px;
+                fx.height_px = out.height_px;
+                fx.png = out.png;
+            }
+        }
+    }
 }
 
 #[cfg(test)]
@@ -8541,6 +8568,62 @@ mod tests {
         let b = p.bounding_box();
         assert!((b.x0 - 0.0).abs() < 1e-6 && (b.x1 - 20.0).abs() < 1e-6);
         assert!((b.y1 - 20.0).abs() < 1e-6);
+    }
+
+    /// A blurred object in a group put in perspective follows it: the
+    /// picture its blur makes goes through the warp with its outline. It
+    /// stayed where the object was before, drawn out of the perspective
+    /// while the plain objects beside it bent (#6572).
+    #[test]
+    fn a_blurred_object_in_a_group_follows_the_groups_perspective() {
+        let rect = |id: u64, r: Rect| {
+            let mut s = Shape::new(crate::ShapeId(id), ShapeKind::Rect { rect: r, radius: 0.0, corners: None });
+            s.fill = Fill::Solid(crate::Color::rgb8(200, 30, 30));
+            s
+        };
+        let mut blurred = rect(2, Rect::new(80.0, 0.0, 100.0, 20.0));
+        blurred.transform = Affine::translate((-40.0, 0.0)) * Affine::scale_non_uniform(1.5, 1.0);
+        let px = vec![200u8; 30 * 20 * 4];
+        blurred.raster_fx = Some(Box::new(crate::document::RasterFx {
+            effects: vec![crate::document::BitmapEffect {
+                id: "gaussian_blur".into(),
+                params: Default::default(),
+                visible: true,
+            }],
+            rect: Rect::new(79.0, -1.0, 101.0, 21.0),
+            width_px: 30,
+            height_px: 20,
+            png: crate::bitmap_warp::encode_rgba(30, 20, &px).expect("png").into(),
+            source: 0,
+        }));
+        let mut g = Shape::new(
+            crate::ShapeId(1),
+            ShapeKind::Group {
+                children: vec![rect(3, Rect::new(0.0, 0.0, 110.0, 100.0)), blurred],
+            },
+        );
+        g.effects = vec![Effect::Perspective {
+            corners: [
+                Point::new(0.0, 0.0),
+                Point::new(110.0, 50.0),
+                Point::new(110.0, 150.0),
+                Point::new(0.0, 100.0),
+            ],
+        }];
+        let ev = evaluate(&g);
+        let ShapeKind::Group { children } = &ev.main.kind else {
+            panic!("a group")
+        };
+        let c = &children[1];
+        let outline = (c.transform * c.local_path()).bounding_box();
+        let fx = c.raster_fx.as_ref().expect("still blurred");
+        let picture = c.transform.transform_rect_bbox(fx.rect);
+        // The outline rose with the right side of the box...
+        assert!(outline.y0 > 20.0, "{outline:?}");
+        // ...and the picture with it, round the outline, not where it was.
+        assert!(picture.y0 < outline.y0 && picture.y1 > outline.y1, "{picture:?} {outline:?}");
+        assert!(picture.y0 > outline.y0 - 3.0 && picture.y1 < outline.y1 + 3.0, "{picture:?} {outline:?}");
+        assert!(picture.x0 < outline.x0 && picture.x1 > outline.x1, "{picture:?} {outline:?}");
     }
 
     /// A perspective whose top corners meet (the frame a triangle) still
