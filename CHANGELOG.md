@@ -8,6 +8,8 @@ full, row-by-row status.
 
 - Font list: a click on the font name field opens the list and it stays open; it showed for a moment and closed, so a font could only be chosen from the arrow beside the field (#6720).
 
+- Text on a path: with Text on a path snaps to the centres on, text dragged round the path stays on it while the hand drifts a little in or out (up to 20 pixels), so the centres can be reached at a normal speed; a clear pull still moves it off the path (#6696).
+
 ## 0.62.0 (2026-12-18)
 
 - Options > Edit (Advanced mode), off by default: Duplicate Page names the copy of a page named by a number alone with the next number, 14 giving 15; other names keep the usual copy name (#6542).
