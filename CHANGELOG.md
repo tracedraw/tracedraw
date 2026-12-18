@@ -6,6 +6,8 @@ full, row-by-row status.
 
 ## Unreleased
 
+## 0.62.0 (2026-12-18)
+
 - Options > Edit (Advanced mode), off by default: Duplicate Page names the copy of a page named by a number alone with the next number, 14 giving 15; other names keep the usual copy name (#6542).
 - Export panel: Add Current Page lists only the page being viewed, beside Add Pages (#6541).
 - Font Manager: Not in a Collection, under the collections once there is one, lists the fonts none of them holds yet, to sort newly installed fonts (#6529).
