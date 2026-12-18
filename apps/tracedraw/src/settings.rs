@@ -1334,6 +1334,11 @@ pub struct Settings {
     /// another one (#5389). Off at first: Copy and Paste work on objects.
     #[serde(default)]
     pub copy_whole_layers: bool,
+    /// Options > Document > Background: exports leave the pages'
+    /// background out, as Print does with Print page background off
+    /// (#6582). Off at first: the background is exported.
+    #[serde(default)]
+    pub background_not_exported: bool,
     /// Options > Edit: the Envelope presets list offers more shapes (arc,
     /// lower arc, shells, wave, fish, rise, inflate; #5535). Off at first.
     #[serde(default)]
@@ -1348,6 +1353,11 @@ pub struct Settings {
     /// the last-selected one (#5512). Off at first.
     #[serde(default)]
     pub butt_shapes: bool,
+    /// Options > Edit: Mirror Horizontally and Mirror Vertically flip the
+    /// selection across the property bar's object origin, not its centre
+    /// (#6580). Off at first: they flip across the centre.
+    #[serde(default)]
+    pub mirror_from_origin: bool,
     /// Options > Text > Fonts: fonts installed or removed while the
     /// program is open show in the font lists when the window gets the
     /// focus back (#5550). Off at first.
@@ -3885,9 +3895,11 @@ impl Default for Settings {
             knife_open_cut: false,
             effects_scale_with_object: false,
             copy_whole_layers: false,
+            background_not_exported: false,
             more_envelope_presets: false,
             more_arrowheads: false,
             butt_shapes: false,
+            mirror_from_origin: false,
             watch_fonts: false,
             table_style_many: false,
             table_arrows_any: false,

@@ -177,6 +177,21 @@ fn outline_reach_within(s: &tracedraw_core::Shape, to_page: Affine) -> f64 {
 
 /// Document limited to the selection or the current page, for exports.
 pub(crate) fn export_document(app: &App, st: &ExportState) -> (Document, Rect) {
+    let (mut doc, r) = export_document_with_background(app, st);
+    if app.settings.background_not_exported {
+        drop_page_backgrounds(&mut doc);
+    }
+    (doc, r)
+}
+
+/// The pages' background colours and pictures left out (#6582).
+fn drop_page_backgrounds(doc: &mut Document) {
+    for page in doc.pages.iter_mut() {
+        page.background = None;
+    }
+}
+
+fn export_document_with_background(app: &App, st: &ExportState) -> (Document, Rect) {
     let doc = app.engine.document();
     if let Some(area) = st.area {
         area_document(app, area)
@@ -335,6 +350,11 @@ pub(crate) fn prepare_export_document(
     st: &ExportState,
     mut doc: Document,
 ) -> ExportWork {
+    // Options > Document > Background (#6582): pages put together
+    // elsewhere leave their background out too.
+    if app.settings.background_not_exported {
+        drop_page_backgrounds(&mut doc);
+    }
     let (_, ext) = EXPORT_FORMATS[st.format];
     let title = if st.title.trim().is_empty() {
         app.document_title().trim_end_matches('*').to_string()
@@ -8584,6 +8604,27 @@ mod tests {
             .cells
             .iter()
             .all(|c| (c.trim.width() - w).abs() < 1e-6));
+    }
+
+    /// #6582: with Options > Document > Background "Leave the background
+    /// out of exports" on, the pages exported have no background; off,
+    /// they keep it, and the drawing keeps it either way.
+    #[test]
+    fn the_page_background_is_left_out_of_exports_when_asked() {
+        use tracedraw_core::{Color, Command, Fill};
+        let mut app = App::headless();
+        let page = app.page;
+        app.run(Command::SetPageBackground {
+            page,
+            background: Some(Fill::Solid(Color::rgb8(0, 0, 255))),
+        });
+        let st = ExportState::default();
+        let (doc, _) = export_document(&app, &st);
+        assert!(doc.pages[0].background.is_some());
+        app.settings.background_not_exported = true;
+        let (doc, _) = export_document(&app, &st);
+        assert!(doc.pages.iter().all(|p| p.background.is_none()));
+        assert!(app.doc().pages[0].background.is_some());
     }
 
     /// Print page background off: the page's colour does not print,

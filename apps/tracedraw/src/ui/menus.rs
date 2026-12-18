@@ -6613,6 +6613,11 @@ fn tools_menu(app: &mut App, ui: &mut Ui) {
     if item(ui, "menu.tools.time_tracker", "", doc) {
         app.dialog = Dialog::TimeTracker(Default::default());
     }
+    // Only for a shortcut of the user's and Find Functions (#6565): the
+    // menu shown keeps its rows as they were.
+    if invoke::active() && item(ui, "menu.tools.one_shot_eyedropper", "", doc) {
+        app.one_shot_eyedropper();
+    }
 }
 /// Every bar with a check at each one shown (Window > Toolbars and the
 /// bars' menu): the menu bar (always there), the standard toolbar, the

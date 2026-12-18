@@ -9583,6 +9583,37 @@ mod tests {
         assert!(b.height() < 10.0, "{b:?}");
     }
 
+    /// #6580: with Options > Edit "Mirror buttons flip at the object
+    /// origin" on, Mirror Horizontally flips across the origin chosen on
+    /// the property bar (the left edge here), so the copy lands beside the
+    /// original; off, across the centre as before.
+    #[test]
+    fn mirror_flips_at_the_object_origin_when_asked() {
+        let mut app = App::headless();
+        let r = app
+            .new_shape(ShapeKind::Rect {
+                rect: tracedraw_core::geometry::Rect::new(100.0, 100.0, 140.0, 120.0),
+                radius: 0.0,
+                corners: None,
+            })
+            .expect("rectangle");
+        app.selection = vec![r];
+        let bounds = |app: &App| app.selection_bounds().expect("bounds");
+        app.object_origin = (0, 1);
+        app.mirror(true);
+        let b = bounds(&app);
+        assert!((b.x0 - 100.0).abs() < 1e-6 && (b.x1 - 140.0).abs() < 1e-6, "{b:?}");
+        app.undo();
+        app.settings.mirror_from_origin = true;
+        app.mirror(true);
+        let b = bounds(&app);
+        assert!((b.x0 - 60.0).abs() < 1e-6 && (b.x1 - 100.0).abs() < 1e-6, "{b:?}");
+        app.object_origin = (1, 0);
+        app.mirror(false);
+        let b = bounds(&app);
+        assert!((b.y0 - 120.0).abs() < 1e-6 && (b.y1 - 140.0).abs() < 1e-6, "{b:?}");
+    }
+
     /// #3255: the Pick tool's mirrors on a circle and the text fitted to
     /// it mirror the text's path, not its letters: top to bottom the text
     /// on the top's outside comes to the bottom's inside, reading left to

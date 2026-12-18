@@ -2388,6 +2388,14 @@ fn edit_page(app: &mut App, ui: &mut Ui) {
                 "options.butt_shapes_tip",
             ));
         ui.checkbox(
+            &mut app.settings.mirror_from_origin,
+            tr("options.mirror_from_origin"),
+        )
+        .rich_tip(crate::ui::tips::pair(
+            "options.mirror_from_origin",
+            "options.mirror_from_origin_tip",
+        ));
+        ui.checkbox(
             &mut app.settings.table_style_many,
             tr("options.table_style_many"),
         )
@@ -5167,6 +5175,12 @@ fn command_items(app: &App, category: Option<&str>, filter: &str) -> Vec<Command
         for (id, _) in app.settings.shortcuts.iter().chain(&app.settings.node_shortcuts) {
             if id.starts_with(crate::ui::propbar::BAR_COMMAND) && !ids.contains(id) {
                 ids.push(id.clone());
+            }
+        }
+        // The text alignments, also before the text bar was shown (#6583).
+        for (id, _) in crate::ui::toolbar::text_align_commands() {
+            if !ids.contains(&id) {
+                ids.push(id);
             }
         }
         for id in ids {
@@ -8408,6 +8422,16 @@ fn background_page(app: &mut App, ui: &mut Ui) {
             }
         }
     }
+    // The background on screen only, as Print page background off does
+    // for printing (#6582).
+    ui.checkbox(
+        &mut app.settings.background_not_exported,
+        tr("options.background_not_exported"),
+    )
+    .rich_tip(crate::ui::tips::pair(
+        "options.background_not_exported",
+        "options.background_not_exported_tip",
+    ));
 }
 
 fn bleed_page(app: &mut App, ui: &mut Ui) {
@@ -8662,9 +8686,13 @@ mod tests {
         assert!(file.iter().all(|c| c.tool.is_none()));
         assert_eq!(tools.len(), crate::tools::Tool::ALL.len());
         let buttons = command_items(&app, Some(BUTTONS), "");
+        // The property bar's own rows: the text alignments are always
+        // there (#6583).
+        let bar = command_items(&app, Some(PROPERTY_BAR), "");
+        assert!(bar.len() >= 5);
         assert_eq!(
             all.len(),
-            app.shortcut_editor.entries.len() + tools.len() + buttons.len()
+            app.shortcut_editor.entries.len() + tools.len() + buttons.len() + bar.len()
         );
         let found = command_items(&app, None, "open");
         assert!(!found.is_empty() && found.len() < all.len());

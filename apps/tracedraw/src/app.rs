@@ -1652,6 +1652,9 @@ pub struct App {
     /// Sample from Screen: the next click anywhere in the window samples
     /// the colour shown there (#3040).
     pub eyedropper_screen: bool,
+    /// The One-Shot Color Eyedropper command (#6565) chose the tool: once
+    /// a colour went onto the selection, the tool before it comes back.
+    pub eyedropper_one_shot: bool,
     /// The colour eyedropper started from the status bar's outline part
     /// (#4671): the colour goes to the outline without Shift.
     pub eyedropper_to_outline: bool,
@@ -4059,6 +4062,7 @@ impl App {
             eyedropper_shift_tap: None,
             eyedropper_sample: 1,
             eyedropper_screen: false,
+            eyedropper_one_shot: false,
             eyedropper_to_outline: false,
             color_target_outline: false,
             segment_bulge: 50.0,
@@ -8117,6 +8121,7 @@ impl App {
         }
         if self.tool != tool {
             self.zoom_one_shot = false;
+            self.eyedropper_one_shot = false;
             self.end_free_transform_group();
             self.finish_curve();
             self.finish_text();
@@ -10740,7 +10745,13 @@ impl App {
         let Some(b) = self.selection_bounds() else {
             return;
         };
-        let c = b.center();
+        // Across the property bar's object origin when Options > Edit asks
+        // for it (#6580), else across the centre.
+        let c = if self.settings.mirror_from_origin {
+            crate::ui::propbar::origin_point(b, self.object_origin)
+        } else {
+            b.center()
+        };
         let t = if horizontal {
             Affine::translate((c.x, 0.0))
                 * Affine::scale_non_uniform(-1.0, 1.0)
