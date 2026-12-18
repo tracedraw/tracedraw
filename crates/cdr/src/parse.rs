@@ -562,6 +562,12 @@ pub(crate) const ARG_BLEND_STEPS: u32 = 3000;
 const OBJ_CONTOUR_GROUP: u32 = 15;
 /// Object type of a drop shadow's linked group (`LIST lnkg`, version 15).
 const OBJ_DROP_SHADOW: u32 = 23;
+/// Object type of a painterly brush stroke's linked group (`LIST lnkg`,
+/// version 27, #6562): it holds no objects, its style string the brush.
+const OBJ_PAINTER: u32 = 39;
+/// The number (`spnd`) of the object a painterly brush stroke's linked
+/// group draws round (the first u32 of this argument).
+const ARG_PAINTER_OBJECT: u32 = 10;
 /// Length of the drop shadow record (argument 3000 of its linked group).
 const DROP_SHADOW_RECORD_LEN: usize = 107;
 /// The margin between a paragraph text placed inside an object and the
@@ -935,6 +941,9 @@ struct Ctx<'a> {
     /// While `links` has any: the objects read, by their numbers
     /// (`spnd`), and the file's identities (`spid`) of each.
     spnd_shapes: HashMap<u32, tracedraw_core::ShapeId>,
+    /// A painterly brush stroke's linked group was read: its object is
+    /// found by number (`spnd`) also without a link table (#6562).
+    painter_links: bool,
     spids: HashMap<tracedraw_core::ShapeId, tracedraw_core::document::Uid>,
     /// Paragraph text running through several frames (version 16+): each
     /// frame's number (`spnd`) to the number of the frame holding the
@@ -1043,6 +1052,7 @@ impl<'a> Ctx<'a> {
             blend_paths: HashMap::new(),
             texts_in_objects: Vec::new(),
             spnd_shapes: HashMap::new(),
+            painter_links: false,
             spids: HashMap::new(),
             text_chains: HashMap::new(),
             chain_columns: HashMap::new(),
@@ -5390,6 +5400,32 @@ impl<'a> Ctx<'a> {
         })
     }
 
+    /// A painterly brush stroke's linked group (object type 39, #6562):
+    /// its colour, its size (mm), the brush, and the number of the object
+    /// it is drawn round, when the record names it.
+    fn painter_record(
+        &mut self,
+        group: &Chunk,
+    ) -> Option<(Color, f64, tracedraw_core::painterly::Painterly, Option<u32>)> {
+        let lgob = group.children.iter().find(|k| k.is(b"lgob"))?;
+        let loda = lgob.children.iter().find(|k| k.is(b"loda"))?;
+        let d = self.data(loda);
+        let l = self.read_loda(d)?;
+        if l.kind != OBJ_PAINTER {
+            return None;
+        }
+        let style = *l.args.iter().find(|a| a.ty == ARG_STYLE_STRING)?;
+        let style = self.read_object_style_string(d, style)?;
+        let (color, size, brush) = text::painter_outline(&style)?;
+        let object = l
+            .args
+            .iter()
+            .find(|a| a.ty == ARG_PAINTER_OBJECT)
+            .and_then(|a| self.reader_at(d.get(..a.end)?, a.off).u32());
+        self.painter_links = true;
+        Some((color, size, brush, object))
+    }
+
     /// The number (`spnd`) of the object a linked group is linked to in
     /// the link table (`lnkt`), looked up both ways.
     fn linked_object(&mut self, group: &Chunk) -> Option<u32> {
@@ -6660,6 +6696,9 @@ impl<'a> Ctx<'a> {
         let mut strokes: Vec<(usize, usize, u32)> = Vec::new();
         // Drop shadows found in this list, and the object of each.
         let mut shadows: Vec<(ShadowOwner, CdrShadow, usize)> = Vec::new();
+        // Painterly brush strokes: their settings, the number of their
+        // object and where they stood among the objects read.
+        let mut painters = Vec::new();
         for c in &list.children {
             if c.is(b"obj ") {
                 let id = ids.shape();
@@ -6946,6 +6985,8 @@ impl<'a> Ctx<'a> {
                             .and_then(|sp| self.reader(self.data(sp)).u32())
                             .and_then(|n| self.blend_paths.get(&n).copied());
                         blends.push((before, steps, settings, path));
+                    } else if let Some(p) = self.painter_record(c) {
+                        painters.push((p, before));
                     }
                 } else if let Some((offset, side)) = self.contour_record(c) {
                     // A contour keeps its steps as objects of its linked
@@ -7100,12 +7141,74 @@ impl<'a> Ctx<'a> {
         }
         self.mark_brush_strokes(out, first, &strokes);
         self.make_contours_live(out, first, &contours);
+        // Last: the curves it adds move the objects after them.
+        self.draw_painters(out, first, ids, painters);
+    }
+
+    /// Painterly brush strokes (#6562): each drawn round its object, the
+    /// one the record names or else the next one read. An object with an
+    /// outline of its own takes the brush as its outline; a picture or a
+    /// group gets a curve of its edge above it, drawn with the brush. They
+    /// were left out, so a photo's painted border did not show.
+    #[allow(clippy::type_complexity)]
+    fn draw_painters(
+        &mut self,
+        out: &mut Vec<Shape>,
+        first: usize,
+        ids: &mut tracedraw_core::id::IdSource,
+        painters: Vec<((Color, f64, tracedraw_core::painterly::Painterly, Option<u32>), usize)>,
+    ) {
+        // Inserted curves move the later objects down one place each.
+        let mut added = 0;
+        for ((color, size, brush, number), at) in painters {
+            let at = at + added;
+            let index = number
+                .and_then(|n| self.spnd_shapes.get(&n).copied())
+                .and_then(|id| out[first..].iter().position(|s| s.id == id).map(|i| i + first))
+                .or_else(|| (at < out.len()).then_some(at));
+            let Some(i) = index else {
+                self.report
+                    .warn("a painterly brush stroke whose object was not found; left out");
+                continue;
+            };
+            let mut stroke = tracedraw_core::Stroke::new(color, size);
+            stroke.painterly = Some(brush);
+            let own_outline = !matches!(
+                out[i].kind,
+                ShapeKind::Bitmap { .. }
+                    | ShapeKind::Group { .. }
+                    | ShapeKind::ClipFrame { .. }
+                    | ShapeKind::Table(_)
+            ) && !paragraph_text(&out[i]);
+            if own_outline {
+                out[i].stroke = Some(stroke);
+                continue;
+            }
+            let edge = {
+                use tracedraw_core::geometry::Shape as _;
+                let p = out[i].page_path();
+                if matches!(out[i].kind, ShapeKind::Bitmap { .. }) && p.elements().len() > 1 {
+                    p
+                } else {
+                    p.bounding_box().to_path(0.1)
+                }
+            };
+            let mut curve = Shape::new(ids.shape(), ShapeKind::Path { path: edge, closed: true });
+            curve.fill = tracedraw_core::Fill::None;
+            curve.stroke = Some(stroke);
+            curve.visible = out[i].visible;
+            curve.locked = out[i].locked;
+            // The file lists its objects from the top: the stroke goes
+            // just above its object.
+            out.insert(i, curve);
+            added += 1;
+        }
     }
 
     /// Keep the number (`spnd`) and identity (`spid`) of the object list
     /// `c` read as `shape`, while the file links objects (`lnkt`).
     fn note_link_number(&mut self, c: &Chunk, shape: tracedraw_core::ShapeId) {
-        if self.links.is_empty() {
+        if self.links.is_empty() && !self.painter_links {
             return;
         }
         if let Some(n) = c
@@ -15694,6 +15797,88 @@ pub(crate) mod tests {
         let s = shapes[0].shadow.expect("the shadow of the scaled ellipse");
         assert!((s.offset.x - 0.69478).abs() < 1e-9, "{:?}", s.offset);
         assert!((s.offset.y + 0.31429).abs() < 1e-9, "{:?}", s.offset);
+    }
+
+    /// A painterly brush stroke (#6562, the reporter's version 27 file):
+    /// an empty linked group of object type 39 before its object, its
+    /// style string holding the brush and argument 10 the number of the
+    /// object. It was left out, so the painted border of a photo (here a
+    /// group, and an ellipse that takes the brush as its outline) did not
+    /// show.
+    #[test]
+    fn a_painterly_brush_stroke_is_drawn_round_its_object() {
+        let v = 27u16;
+        let identity = [1.0, 0.0, 0.0, 0.0, 1.0, 0.0];
+        let ellipse = |x: i32, number: u32| {
+            let mut c = i32s(&[x, -100_000, x + 200_000, 100_000]);
+            c.extend_from_slice(&u32s(&[0]));
+            list(
+                b"obj ",
+                &[
+                    chunk(b"spnd", &u32s(&[number])),
+                    chunk(b"loda", &loda(OBJ_ELLIPSE, &[(ARG_COORDS, c)])),
+                    chunk(b"trfd", &trfd(v, identity)),
+                ]
+                .concat(),
+            )
+        };
+        let painter = |object: u32| {
+            let style = r#"{"outline":{"color":"RGB255,USER,0,102,51,100,8273965b-a0fd-4e34-a5c2-a29720146cc3"},"painter":{"bearing":"0","category":"Fluid","density":"0","seed":"13313250","size":"76200","smoothing":"50","transparency":"0","variant":"Wispy"}}"#;
+            let style = [u32s(&[1]), style_string(v, style)].concat();
+            list(
+                b"lnkg",
+                &[
+                    chunk(b"spnd", &u32s(&[1])),
+                    list(
+                        b"lgob",
+                        &chunk(
+                            b"loda",
+                            &loda(OBJ_PAINTER, &[(ARG_STYLE_STRING, style), (ARG_PAINTER_OBJECT, u32s(&[object]))]),
+                        ),
+                    ),
+                ]
+                .concat(),
+            )
+        };
+        let group = list(
+            b"grp ",
+            &[chunk(b"spnd", &u32s(&[2])), ellipse(0, 3), ellipse(300_000, 4)].concat(),
+        );
+        let painted = |s: &Shape| {
+            let st = s.stroke.as_ref().expect("an outline");
+            let p = st.painterly.expect("a painterly outline");
+            assert!((st.width - 7.62).abs() < 1e-9, "{}", st.width);
+            assert_eq!(p.seed, 13_313_250);
+            assert_eq!(st.color, tracedraw_core::Color::rgb8(0, 102, 51));
+        };
+        // Round a group: a curve of its edge just above it.
+        let body = [
+            chunk(b"mcfg", &mcfg(v, 2_540_000, 2_540_000)),
+            list(b"page", &list(b"layr", &[painter(2), group].concat())),
+        ]
+        .concat();
+        let (doc, report) = parse(&riff(b"CDRD", &body), v);
+        assert!(report.warnings.is_empty(), "{:?}", report.warnings);
+        // The layer lists its objects from the bottom.
+        let shapes = &doc.pages[0].layers[0].shapes;
+        assert_eq!(shapes.len(), 2);
+        assert!(matches!(shapes[0].kind, ShapeKind::Group { .. }));
+        painted(&shapes[1]);
+        assert_eq!(shapes[1].fill, tracedraw_core::Fill::None);
+        use tracedraw_core::geometry::Shape as _;
+        let edge = shapes[1].page_path().bounding_box();
+        let group = shapes[0].page_path().bounding_box();
+        assert!((edge.width() - group.width()).abs() < 1e-6, "{edge:?} {group:?}");
+        // Round an ellipse: its own outline painted.
+        let body = [
+            chunk(b"mcfg", &mcfg(v, 2_540_000, 2_540_000)),
+            list(b"page", &list(b"layr", &[painter(5), ellipse(0, 5)].concat())),
+        ]
+        .concat();
+        let (doc, _) = parse(&riff(b"CDRD", &body), v);
+        let shapes = &doc.pages[0].layers[0].shapes;
+        assert_eq!(shapes.len(), 1);
+        painted(&shapes[0]);
     }
 
     /// A drop shadow of a group (#5698, the reporter's version 15 file):
