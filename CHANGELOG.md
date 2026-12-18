@@ -15,6 +15,8 @@ full, row-by-row status.
 
 - Break Apart on a QR code object leaves its plain curves, the background and the dark squares, in its place, ready for shaping; it did nothing (#6733).
 
+- Print Preview: the options panel, once widened by its edge, can be made narrower again, down to its narrowest width; it could only grow (#6734).
+
 ## 0.62.0 (2026-12-18)
 
 - Options > Edit (Advanced mode), off by default: Duplicate Page names the copy of a page named by a number alone with the next number, 14 giving 15; other names keep the usual copy name (#6542).
