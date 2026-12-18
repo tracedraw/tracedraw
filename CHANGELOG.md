@@ -7,6 +7,7 @@ full, row-by-row status.
 ## Unreleased
 
 - Font list: a click on the font name field opens the list and it stays open; it showed for a moment and closed, so a font could only be chosen from the arrow beside the field (#6720).
+- Print Merge: with fields on several pages (an original and its copy, each numbered) every record gets the whole set of pages, in order and with the same number on each; only the current page was merged (#6710).
 
 ## 0.62.0 (2026-12-18)
 
