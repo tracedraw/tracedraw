@@ -3174,7 +3174,10 @@ impl<'a> Ctx<'a> {
         };
         let mut spans: Vec<TextSpan> = Vec::new();
         let mut align: Option<u32> = object_style.align;
-        let mut para_fmt = ParagraphStyle::default();
+        let mut para_fmt = ParagraphStyle {
+            leading_without_gap: true,
+            ..ParagraphStyle::default()
+        };
         // Each paragraph's own alignment (its style string from version
         // 16, its style table entry before) and spacing, with where it
         // starts in the text.
@@ -11081,6 +11084,9 @@ fn paragraph_spacing(style: &text::RunStyle, base: &ParagraphStyle) -> Paragraph
     // ascent (#5143: a face whose line ascent is smaller set its text
     // about a third of its size too high).
     p.first_line_win_ascent = true;
+    // Percent of the character height counts from the face's ascent and
+    // descent, without its line gap (#6689).
+    p.leading_without_gap = true;
     // The font's line height, which our leading counts in (taken as 1.15
     // times the size, as common text faces have it).
     let size_mm = style.size_pt.unwrap_or(12.0) * 25.4 / 72.0;

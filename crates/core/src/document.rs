@@ -2285,6 +2285,12 @@ pub struct ParagraphStyle {
     /// and files keep their spacing.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub leading_from_size: bool,
+    /// In percent of the character height, the character height is the
+    /// face's ascent and descent without its line gap, as texts read
+    /// from .cdr files measure it (#6689: 100 % of a face with a line
+    /// gap, such as Arial, set lines about 3 % too far apart there).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub leading_without_gap: bool,
     /// Space added after every character, as a percentage of the width
     /// of a space (-100 to 2000).
     pub char_spacing_pct: f64,
@@ -2799,6 +2805,7 @@ impl Default for ParagraphStyle {
             leading_pct: 100.0,
             leading_unit: LeadingUnit::PercentCharHeight,
             leading_from_size: false,
+            leading_without_gap: false,
             char_spacing_pct: 0.0,
             word_spacing_pct: 100.0,
             space_before: 0.0,

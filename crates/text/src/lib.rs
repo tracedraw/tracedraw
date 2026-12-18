@@ -2486,8 +2486,24 @@ struct Metrics {
     win_ascent: f64,
     descent: f64,
     line_height: f64,
+    /// Ascent plus descent, without the face's line gap: the character
+    /// height of a text read from a .cdr file (#6689).
+    char_height: f64,
     underline_pos: f64,
     strike_pos: f64,
+}
+
+impl Metrics {
+    /// The height that a paragraph's spacing in percent of the
+    /// character height is taken of: the face's line height, or, for a
+    /// paragraph that says so, its ascent and descent alone (#6689).
+    fn char_height_for(&self, ps: &ParagraphStyle) -> f64 {
+        if ps.leading_without_gap {
+            self.char_height
+        } else {
+            self.line_height
+        }
+    }
 }
 
 struct Line {
@@ -4825,6 +4841,7 @@ impl FontSystem {
                 win_ascent: s * 0.8,
                 descent: s * 0.2,
                 line_height: s * 1.2,
+                char_height: s,
                 underline_pos: -s * 0.1,
                 strike_pos: s * 0.3,
             };
@@ -4852,6 +4869,7 @@ impl FontSystem {
             win_ascent: win,
             descent: desc,
             line_height: asc + desc + gap,
+            char_height: asc + desc,
             underline_pos: ul.map(|u| u.position as f64 * scale).unwrap_or(-desc * 0.5),
             strike_pos: st.map(|s| s.position as f64 * scale).unwrap_or(asc * 0.35),
         }
@@ -6574,7 +6592,7 @@ impl FontSystem {
                     let advance = if pi == 0 && k == 0 {
                         0.0
                     } else {
-                        ps.line_step(m.line_height, m.size)
+                        ps.line_step(m.char_height_for(ps), m.size)
                     };
                     y -= advance;
                     let start_char = if k == 0 {
@@ -6604,7 +6622,7 @@ impl FontSystem {
             // A drop cap takes the first glyph out of the first line and
             // narrows the lines beside it.
             let cap = glyphs.first().filter(|_| ps.drop_cap_lines > 1).map(|_| {
-                let step = ps.line_step(m_para.line_height, m_para.size);
+                let step = ps.line_step(m_para.char_height_for(ps), m_para.size);
                 let n = ps.drop_cap_lines as f64;
                 let (outline, advance) = drop_cap_outline(glyphs);
                 let below = drop_cap_room_below(step, m_para.ascent, m_para.descent);
@@ -6644,13 +6662,13 @@ impl FontSystem {
                 let Some(pp) = prev else {
                     return hang(m);
                 };
-                let mut a = ps.line_step(m.line_height, m.size);
+                let mut a = ps.line_step(m.char_height_for(ps), m.size);
                 if first {
                     // In percent of the character height, the space
                     // follows the line's font (#2613).
-                    a += ps.space_before_mm(m.line_height);
+                    a += ps.space_before_mm(m.char_height_for(ps));
                     if pp != pi {
-                        a += style_of(pp).1.space_after_mm(m.line_height);
+                        a += style_of(pp).1.space_after_mm(m.char_height_for(&style_of(pp).1));
                     }
                 }
                 a
@@ -6728,7 +6746,7 @@ impl FontSystem {
                     let nudge = if shaped_inside {
                         0.25
                     } else {
-                        (ps.line_step(m_est.line_height, m_est.size) / 4.0).max(0.25)
+                        (ps.line_step(m_est.char_height_for(ps), m_est.size) / 4.0).max(0.25)
                     };
                     let min_w = m_est.size.max(1.0);
                     let mut guard = 0usize;
@@ -6857,7 +6875,7 @@ impl FontSystem {
                 if let (Some(c), 0, Some(l)) = (cap, row, lines.last()) {
                     // The baseline of the cap's last line, in case the
                     // paragraph ends before it.
-                    let step = ps.line_step(m_para.line_height, m_para.size);
+                    let step = ps.line_step(m_para.char_height_for(ps), m_para.size);
                     let last = l.y - (c.lines as f64 - 1.0) * step;
                     cap_below = Some((indent + c.width, last, col, c.depth));
                 }
@@ -6991,7 +7009,7 @@ impl FontSystem {
                 // beside it was: a larger word on the first line made the
                 // letter wider than its room (#2575).
                 let mp = metrics.get(g.span).copied().unwrap_or(m);
-                let cap_step = ps.line_step(mp.line_height, mp.size);
+                let cap_step = ps.line_step(mp.char_height_for(ps), mp.size);
                 let below = drop_cap_room_below(cap_step, mp.ascent, mp.descent);
                 let (scale, baseline) =
                     drop_cap_placement(&outline, n, cap_step, line.y, mp.ascent, below);
@@ -7639,6 +7657,7 @@ fn line_metrics(glyphs: &[Glyph], metrics: &[Metrics], fallback: Metrics) -> Met
         m.win_ascent = m.win_ascent.max(gm.win_ascent);
         m.descent = m.descent.max(gm.descent);
         m.line_height = m.line_height.max(gm.line_height);
+        m.char_height = m.char_height.max(gm.char_height);
         m.size = m.size.max(gm.size);
     }
     m
@@ -11418,6 +11437,47 @@ mod tests {
             ..ParagraphStyle::default()
         });
         assert!((pct - 1.5 * size).abs() < 1e-6, "{pct}");
+    }
+
+    /// #6689: a text read from a .cdr file at 100 % of the character
+    /// height steps its lines by the face's ascent and descent alone; the
+    /// face's line gap (Arial has one) set a thousand lines about 3 %
+    /// longer than the file. Other texts keep the face's line height.
+    #[test]
+    fn a_cdr_texts_character_height_leaves_out_the_line_gap() {
+        if !has_fonts() {
+            return;
+        }
+        let f = fonts();
+        let mut checked = 0;
+        for family in ["Liberation Sans", "FreeSans", "DejaVu Sans", "Inter", "Carlito", "Caladea"] {
+            let mut s = span("one\ntwo");
+            s.font_family = family.into();
+            let m = f.metrics(&s);
+            if m.line_height - m.char_height < 1e-3 {
+                continue;
+            }
+            let gap = |para: ParagraphStyle| {
+                let l = f.layout(&TextRequest {
+                    spans: std::slice::from_ref(&s),
+                    frame: Some(Size::new(100.0, 100.0)),
+                    align: TextAlign::Left,
+                    para: &para,
+                    on_path: None,
+                });
+                l.lines[0].baseline - l.lines[1].baseline
+            };
+            let ours = gap(ParagraphStyle::default());
+            assert!((ours - m.line_height).abs() < 1e-6, "{family}: {ours}");
+            let cdr = gap(ParagraphStyle {
+                leading_without_gap: true,
+                ..ParagraphStyle::default()
+            });
+            assert!((cdr - m.char_height).abs() < 1e-6, "{family}: {cdr}");
+            assert!(cdr < ours, "{family}");
+            checked += 1;
+        }
+        assert!(checked > 0, "no face with a line gap");
     }
 
     /// A strike line or an underline crossing the letters fills with them:
