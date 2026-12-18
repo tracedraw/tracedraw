@@ -16,6 +16,7 @@ full, row-by-row status.
 - Break Apart on a QR code object leaves its plain curves, the background and the dark squares, in its place, ready for shaping; it did nothing (#6733).
 
 - Print Preview: the options panel, once widened by its edge, can be made narrower again, down to its narrowest width; it could only grow (#6734).
+- Save dialog: an Arabic name typed in the file name field shows its letters joined, as Arabic is written; each letter stood apart (#6708).
 
 ## 0.62.0 (2026-12-18)
 
