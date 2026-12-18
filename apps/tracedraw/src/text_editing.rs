@@ -1852,13 +1852,28 @@ impl App {
             return Vec::new();
         };
         let mut out = Vec::new();
+        let on_path = layout.on_path.is_some();
         let mut line = |x0: f64, x1: f64, base: f64, desc: f64, asc: f64| {
             let y = base - desc * 0.45;
-            let from = to_page * layout.placed(Point::new(x0, y));
-            let to = to_page * layout.placed(Point::new(x1, y));
             let top = to_page * layout.placed(Point::new(x0, base + asc));
             let bottom = to_page * layout.placed(Point::new(x0, base - desc));
-            out.push((from, to, (top - bottom).hypot()));
+            let height = (top - bottom).hypot();
+            // Text on a path: the underline follows the path in short
+            // pieces, not a straight line from the word's start to its
+            // end (#6717).
+            let pieces = if on_path {
+                let piece = ((asc + desc).abs() / 4.0).max(0.05);
+                (((x1 - x0).abs() / piece).ceil() as usize).clamp(1, 400)
+            } else {
+                1
+            };
+            for i in 0..pieces {
+                let xa = x0 + (x1 - x0) * i as f64 / pieces as f64;
+                let xb = x0 + (x1 - x0) * (i + 1) as f64 / pieces as f64;
+                let from = to_page * layout.placed(Point::new(xa, y));
+                let to = to_page * layout.placed(Point::new(xb, y));
+                out.push((from, to, height));
+            }
         };
         for (a, b) in ranges {
             let Some((mut x0, mut base, mut asc, mut desc)) = layout.caret(a) else {

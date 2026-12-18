@@ -916,6 +916,44 @@ mod tests {
         assert!(lo < 80.0 && hi > 100.0, "{lo} to {hi}");
     }
 
+    /// #6717: the wavy underline of a misspelled word on a circle follows
+    /// the circle, not a straight line from the word's start to its end.
+    #[test]
+    fn a_misspelled_word_round_a_circle_is_underlined_along_it() {
+        tracedraw_text::install();
+        if tracedraw_text::fonts().families().is_empty() {
+            return;
+        }
+        let mut app = App::headless();
+        app.settings.autocorrect.enabled = false;
+        app.settings.spelling.underline_misspelled = true;
+        app.settings.spelling.underline_every_text = true;
+        let e = app
+            .new_shape(ShapeKind::Ellipse {
+                rect: Rect::new(40.0, 100.0, 140.0, 200.0),
+                arc: None,
+            })
+            .expect("circle");
+        app.start_text(Point::new(10.0, 20.0), None);
+        app.text_insert("qzxvbnqzxvbnqzxvbnqzxvbnqzxvbn");
+        app.finish_text();
+        let t = app.selection[0];
+        app.selection = vec![t, e];
+        app.fit_text_to_path();
+        let marks = app.page_misspelled_marks();
+        assert!(marks.len() > 4, "{marks:?}");
+        // Every piece lies near the circle (centre 90,150, radius 50),
+        // its middle as well as its ends.
+        let centre = Point::new(90.0, 150.0);
+        for (a, b, _) in marks.iter() {
+            let mid = a.midpoint(*b);
+            for q in [*a, *b, mid] {
+                let r = (q - centre).hypot();
+                assert!((r - 50.0).abs() < 4.0, "{q:?} {r}");
+            }
+        }
+    }
+
     /// #2423: on a path going up the page the letters lie on their side,
     /// and so does the caret: across the path, not upright.
     #[test]
