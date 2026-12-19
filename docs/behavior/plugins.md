@@ -103,6 +103,45 @@ clicks per activation and limits marker and pointer text to 128 characters.
 
 Tests: `plugins::tests`.
 
+## External panel (#6667)
+
+A plugin can declare `externalPanel` alongside its other capabilities, or
+on its own: a menu row that starts (or wakes) a program of the user's
+own and lets it dock itself as the panel (`behavior/external-panel.md`),
+the way a manual `dock_window` call already does.
+
+```javascript
+const TraceDrawPlugin = {
+  name: "My program",
+  externalPanel: {
+    name: "Open my program",
+    link: "myprogram://panel/",
+  },
+};
+```
+
+`link` must be a plain `scheme://...` address of a program registered
+for it (`scripting::is_launchable_link`): never `http(s)`, `file`,
+`javascript`, `data`, or another scheme the system or a browser already
+gives a meaning of its own, since a plugin could not be trusted with
+one of those. Clicking the row (`App::open_plugin_panel`):
+
+- Needs Options > Global > General, "Let AI agents on this computer
+  edit the open drawing (MCP)" on, since a program can only dock back
+  through that same link; the status bar says so otherwise.
+- The first time this exact `link` is opened, asks first
+  (`Dialog::ConfirmExternalPanel`, kept as `settings.approved_external_panels`):
+  this one address, and this one only, now reaches outside TraceDraw.
+  After that it opens at once.
+- Shows "Opening..." (`external_panel::opening`) until the program
+  docks, as a program started by hand would.
+
+No port or token is passed on `link`: the program is expected to read
+the open window's own link file (`behavior/mcp.md`) to find it, as any
+other MCP client does.
+
+Tests: `plugins::tests`, `scripting::tests`.
+
 ## Window buttons (#2574)
 
 Options > General, "Minimize, Maximize and Close buttons on the menu bar"

@@ -45,6 +45,28 @@ Each command's changes are one step to undo. What it prints goes to the
 [[docker.scripts]] panel's output. When a command stops with an error,
 the status bar says why and what it did before the error is kept.
 
+## External panel {#external-panel}
+
+A plugin can add a row that starts a program of your own and docks it
+as a panel, the way [External panel](external-panel.md) already docks
+one by hand. It declares `externalPanel` instead of (or beside)
+`commands`:
+
+```js
+const TraceDrawPlugin = {
+  name: 'My program',
+  externalPanel: { name: 'Open my program', link: 'myprogram://panel/' },
+};
+```
+
+Choosing the row opens `link` (your program's own address, the kind
+Windows or macOS already hands to the program registered for it) and
+shows "Opening..." until that program docks itself. The first time a
+given address is opened it asks first, since it reaches outside
+TraceDraw; after that it opens at once. It needs
+[[options.mcp_window]] on, since a program can only dock back through
+that same link.
+
 ## The Plugin Manager {#manager}
 
 [[menu.tools > menu.tools.plugins > menu.tools.plugin_manager]] lists the

@@ -297,6 +297,64 @@ impl App {
             }
         }
     }
+
+    /// Tools > Plugins row of a plugin's external panel (#6667): the
+    /// first time this exact link is opened it asks first
+    /// (`Dialog::ConfirmExternalPanel`), since it reaches outside
+    /// TraceDraw; after that it opens at once. See
+    /// `docs/behavior/external-panel.md`.
+    pub fn open_plugin_panel(&mut self, name: &str) {
+        let Some(panel) = self
+            .settings
+            .plugins
+            .iter()
+            .find(|p| p.enabled && p.name == name)
+            .and_then(|p| p.external_panel.clone())
+        else {
+            return;
+        };
+        if !self.settings.mcp_window {
+            self.status = trf(
+                "status.plugin_external_needs_mcp",
+                &[("setting", &tr("options.mcp_window"))],
+            );
+            return;
+        }
+        if !scripting::is_launchable_link(&panel.link) {
+            self.status = trf(
+                "status.plugin_error",
+                &[("name", &panel.name), ("e", "its link names no program of its own")],
+            );
+            return;
+        }
+        if self.settings.approved_external_panels.iter().any(|l| l == &panel.link) {
+            crate::external_panel::opening(self, &panel.name);
+            self.open_url(&panel.link);
+        } else {
+            self.dialog = crate::ui::dialogs::Dialog::ConfirmExternalPanel {
+                plugin: name.to_string(),
+                link: panel.link,
+            };
+        }
+    }
+
+    /// The user allowed `link` (`Dialog::ConfirmExternalPanel`): remember
+    /// it and open the panel now.
+    pub fn approve_external_panel(&mut self, plugin: &str, link: &str) {
+        if !self.settings.approved_external_panels.iter().any(|l| l == link) {
+            self.settings.approved_external_panels.push(link.to_string());
+            self.settings.save();
+        }
+        let title = self
+            .settings
+            .plugins
+            .iter()
+            .find(|p| p.name == plugin)
+            .and_then(|p| p.external_panel.as_ref())
+            .map_or_else(|| plugin.to_string(), |p| p.name.clone());
+        crate::external_panel::opening(self, &title);
+        self.open_url(link);
+    }
 }
 
 /// Disabled plugins are absent from the layer submenu and cannot run.
@@ -367,7 +425,12 @@ pub fn menu_items(app: &mut App, ui: &mut egui::Ui) {
         .settings
         .plugins
         .iter()
-        .filter(|p| p.enabled && !p.commands.is_empty())
+        .filter(|p| {
+            p.enabled
+                && (!p.commands.is_empty()
+                    || !p.canvas_tools.is_empty()
+                    || p.external_panel.is_some())
+        })
         .cloned()
         .collect();
     for p in &plugins {
@@ -392,6 +455,12 @@ pub fn menu_items(app: &mut App, ui: &mut egui::Ui) {
             let key = format!("plugin.canvas.{}.{index}", p.name);
             if item_text(ui, &tool.name, "", true, None, &key) {
                 app.activate_plugin_canvas_tool(&p.name, index);
+            }
+        }
+        if let Some(panel) = &p.external_panel {
+            let key = format!("plugin.panel.{}", p.name);
+            if item_text(ui, &panel.name, "", true, None, &key) {
+                app.open_plugin_panel(&p.name);
             }
         }
     }
@@ -698,5 +767,52 @@ mod tests {
         app.run_plugin_command("Oops", 0);
         assert_eq!(shapes(&app), 1);
         assert!(app.status.contains("stop here"), "{}", app.status);
+    }
+
+    fn panel_plugin() -> &'static str {
+        "const TraceDrawPlugin = {\
+         name: 'My program',\
+         externalPanel: { name: 'Open my program', link: 'myprogram://panel/' },\
+         };"
+    }
+
+    #[test]
+    fn opening_a_panel_needs_mcp_on_first() {
+        let mut app = App::headless();
+        assert!(app.install_plugin(panel_plugin()), "{}", app.status);
+        app.settings.mcp_window = false;
+        app.open_plugin_panel("My program");
+        assert!(app.status.contains("MCP"), "{}", app.status);
+        assert_eq!(app.dialog, crate::ui::dialogs::Dialog::None);
+    }
+
+    #[test]
+    fn opening_a_new_link_asks_before_opening() {
+        let mut app = App::headless();
+        assert!(app.install_plugin(panel_plugin()), "{}", app.status);
+        app.settings.mcp_window = true;
+        app.open_plugin_panel("My program");
+        assert_eq!(
+            app.dialog,
+            crate::ui::dialogs::Dialog::ConfirmExternalPanel {
+                plugin: "My program".into(),
+                link: "myprogram://panel/".into(),
+            }
+        );
+        assert!(app.settings.approved_external_panels.is_empty());
+    }
+
+    #[test]
+    fn a_disallowed_link_scheme_is_refused_without_asking() {
+        let mut app = App::headless();
+        let src = "const TraceDrawPlugin = {\
+             name: 'Unsafe',\
+             externalPanel: { name: 'Open', link: 'https://panel/' },\
+             };";
+        assert!(app.install_plugin(src), "{}", app.status);
+        app.settings.mcp_window = true;
+        app.open_plugin_panel("Unsafe");
+        assert_eq!(app.dialog, crate::ui::dialogs::Dialog::None);
+        assert!(app.status.contains("Unsafe") || app.status.contains("Open"), "{}", app.status);
     }
 }
