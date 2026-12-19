@@ -21,6 +21,7 @@ full, row-by-row status.
 - Android: Shift left held by an on-screen keyboard after a capital letter typed in a name field (Save As) is let go once typing ends; it went on changing what clicks, moves and scales did until the app was started again (#6742).
 - Fix: Place Inside Frame: an object put into a clip frame that already holds objects, the frame moved or sized since it was made, stays where it was left; it landed as far off as the frame had moved, out of sight, and had to be found inside the frame (#6755).
 - Fix: the picture of a saved drawing (the Welcome Screen's recent files, the file browser) takes in a symmetry's mirrored copies, and the copies of other live effects; it showed only the part drawn by hand (#6764).
+- Fix: Invert Colors on a vector object keeps CMYK colours CMYK and greys grey, turned into their negatives in the same colour model (CMYK white becomes black ink, black ink becomes white, cyan becomes red); they came out as RGB colours, so black inverted to a light grey (#6765).
 
 ## 0.62.0 (2026-12-18)
 
