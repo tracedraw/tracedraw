@@ -27,6 +27,7 @@ full, row-by-row status.
 - Fix: .cdr (version 16 and later): text in a legacy font that keeps its letters on Latin keys behind a symbol character map (older Tamil fonts such as the SR-Tamil and STMZH families) lists its font under the symbol character set, as files list such fonts; other programs reported the installed font missing, as "SR-Tamil001-Normal", and drew the text in a Latin font (#5740).
 - Fix: Perspective and Envelope on a group: a turned or slanted object with a Gaussian Blur (or another bitmap effect) follows the warp with the rest of the group; its blurred picture stayed where it was, out of the perspective, while only objects that were not turned followed (#6572).
 - Fix: .cdr: a Subtract (or other merge mode) transparency on a clip frame holding a picture keeps its merge mode in the saved file; the frame went out with the Normal mode, so the picture opened as a plain transparency in the program that made the file (#5620).
+- Fix: Options > Zoom/Pan > "Wheel notches zoom, smooth scrolling pans": on macOS a mouse that scrolls in fine steps zooms again, while the touchpad's two-finger scrolls still pan; with the option on, such a mouse only panned (#5474).
 
 ## 0.62.0 (2026-12-18)
 

@@ -17221,6 +17221,47 @@ fn smooth_scrolling_pans_while_notches_zoom() {
     }
 }
 
+/// #5474: where the touchpad marks its scrolls with a start and an end
+/// (macOS), a mouse's fine steps sent outside such a gesture zoom, with
+/// "Wheel notches zoom, smooth scrolling pans" on; the touchpad's own
+/// steps still pan.
+#[test]
+fn a_fine_stepping_mouse_zooms_beside_a_touchpad_that_pans() {
+    let (ctx, mut app, _) = setup();
+    app.settings.smooth_scroll_pans = true;
+    app.settings.smooth_zoom = false;
+    let at = Pos2::new(700.0, 500.0);
+    let mut t = 10.0;
+    let mut step = |app: &mut App, events: Vec<Event>| {
+        t += 1.0 / 60.0;
+        wheel_frame(&ctx, app, t, events);
+    };
+    step(&mut app, vec![Event::PointerMoved(at)]);
+    step(&mut app, vec![Event::PointerMoved(at)]);
+    let scroll = |phase, dy| Event::MouseWheel {
+        unit: egui::MouseWheelUnit::Point,
+        delta: egui::vec2(0.0, dy),
+        phase,
+        modifiers: Modifiers::NONE,
+    };
+    // Two fingers on the touchpad: a gesture, it pans.
+    let z0 = app.view.zoom;
+    let o0 = app.view.origin;
+    step(
+        &mut app,
+        vec![
+            scroll(egui::TouchPhase::Start, 0.0),
+            scroll(egui::TouchPhase::Move, 4.0),
+            scroll(egui::TouchPhase::End, 0.0),
+        ],
+    );
+    assert_eq!(app.view.zoom, z0, "the touchpad pans");
+    assert_ne!(app.view.origin, o0, "the drawing moved");
+    // The mouse: fine steps with no gesture round them, it zooms.
+    step(&mut app, vec![scroll(egui::TouchPhase::Move, 4.0)]);
+    assert_ne!(app.view.zoom, z0, "the mouse zooms");
+}
+
 #[test]
 fn a_short_touchpad_scroll_moves_the_view_and_preserves_zoom() {
     let (ctx, mut app, _) = setup();
