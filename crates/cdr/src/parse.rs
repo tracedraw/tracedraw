@@ -899,6 +899,9 @@ struct Ctx<'a> {
     symbols_reading: std::collections::HashSet<u32>,
     /// Colours of spot colour libraries met: (library, number).
     library_inks: std::collections::BTreeSet<(u16, u16)>,
+    /// Named spot inks the fills name (`named_spot`): name
+    /// and process stand-in, ink `i + 1` for entry `i`.
+    named_spots: Vec<(String, [f32; 4])>,
     /// The font names of a version 3 `ftbl`, in file order.
     v3_fonts: Vec<String>,
     v3_effect_warned: bool,
@@ -1039,6 +1042,7 @@ impl<'a> Ctx<'a> {
             last_drew_nothing: false,
             outer_transform: Affine::IDENTITY,
             library_inks: Default::default(),
+            named_spots: Vec::new(),
             v3_fonts: Vec::new(),
             v3_effect_warned: false,
             envelope_warned: false,
@@ -1641,6 +1645,13 @@ pub(crate) fn parse_document_kept_data(
         crate::kept_data::restore(&mut doc, kept_data, &ids);
         give_object_data(&mut doc, &object_data, &ids);
     }
+    for (i, (name, cmyk)) in ctx.named_spots.iter().enumerate() {
+        doc.inks.push(tracedraw_core::document::Ink {
+            id: i as u32 + 1,
+            name: name.clone(),
+            cmyk: *cmyk,
+        });
+    }
     if !ctx.library_inks.is_empty() {
         let n = ctx.library_inks.len();
         for (palette, number) in &ctx.library_inks {
@@ -2219,23 +2230,69 @@ impl<'a> Ctx<'a> {
         let _since = r.u32()?;
         let _len = r.u32()?;
         let mut color = None;
+        // A colour of model 0x15 is a named spot ink (seen in version 27
+        // files, with the document palette's spot colours): its process
+        // stand-in in BGR and its tint, then, after its Lab colour, a
+        // record (0x03) with the ink's name.
+        let mut spot_tint = None;
         for _ in 0..64 {
-            let ptype = r.u8()?;
+            let Some(ptype) = r.u8() else { break };
             if ptype == 0 {
                 break;
             }
-            let plen = r.u32()? as usize;
+            let Some(plen) = r.u32() else { break };
+            let plen = plen as usize;
             let start = r.pos;
-            if ptype == 0x01 && plen == 12 {
+            if ptype == 0x01 && plen == 12 && color.is_none() {
                 let mut cr = self.reader_at(body, start);
                 color = self.read_color(&mut cr);
+                let model = body.get(start..start + 2).map(|m| u16::from_le_bytes([m[0], m[1]]));
+                if model == Some(0x15) {
+                    spot_tint = body.get(start + 11).map(|&t| f32::from(t.min(100)) / 100.0);
+                }
+            } else if ptype == 0x03 && color.is_some() {
+                if let (Some(tint), Some(name)) = (spot_tint, utf16_name(body.get(start..start + plen))) {
+                    color = color.map(|stand_in| self.named_spot(&name, tint, stand_in));
+                }
+                break;
             }
-            r.pos = start.checked_add(plen)?;
-            if color.is_some() {
+            let Some(next) = start.checked_add(plen) else { break };
+            r.pos = next;
+            if color.is_some() && spot_tint.is_none() {
                 break;
             }
         }
         color.map(Fill::Solid)
+    }
+
+    /// The spot ink `name` at `tint`, `stand_in` showing it at full
+    /// strength: an ink of the drawing's own (`named_spots`), the first
+    /// colour met giving its process stand-in.
+    fn named_spot(&mut self, name: &str, tint: f32, stand_in: Color) -> Color {
+        let i = match self
+            .named_spots
+            .iter()
+            .position(|(n, _)| n.eq_ignore_ascii_case(name))
+        {
+            Some(i) => i,
+            None => {
+                let cmyk = match stand_in.convert_to("CMYK") {
+                    Color::Cmyk { c, m, y, k } => [c, m, y, k],
+                    _ => [0.0, 0.0, 0.0, 1.0],
+                };
+                self.named_spots.push((name.to_string(), cmyk));
+                self.named_spots.len() - 1
+            }
+        };
+        let [c, m, y, k] = self.named_spots[i].1;
+        Color::Spot {
+            ink: i as u32 + 1,
+            tint,
+            c,
+            m,
+            y,
+            k,
+        }
     }
 
     /// Fountain fill body, see `docs/cdr-format.md` for the layout.
@@ -9879,6 +9936,22 @@ pub(crate) fn classify_arrowhead(path: &BezPath, pts: &[Point], types: &[u8]) ->
     }
 }
 
+/// A name record of a version 27 colour: a u32 count of UTF-16 units
+/// (the closing zero among them), then the units.
+fn utf16_name(data: Option<&[u8]>) -> Option<String> {
+    let data = data?;
+    let n = u32::from_le_bytes(data.get(..4)?.try_into().ok()?) as usize;
+    let units: Vec<u16> = data
+        .get(4..4 + 2 * n.min(256))?
+        .chunks_exact(2)
+        .map(|u| u16::from_le_bytes([u[0], u[1]]))
+        .take_while(|&u| u != 0)
+        .collect();
+    let name = String::from_utf16(&units).ok()?;
+    let name = name.trim();
+    (!name.is_empty()).then(|| name.to_string())
+}
+
 /// Point type byte: bits 7..6 are the operation (`00` move to, `01` line
 /// to, `10` cubic Bezier end point preceded by two control points, `11`
 /// control point); bit 3 marks the segment that closes the subpath (it is
@@ -11984,6 +12057,58 @@ pub(crate) mod tests {
         );
         assert!(ctx.library_inks.contains(&(7, 27)));
         assert!(ctx.report.warnings.is_empty(), "{:?}", ctx.report.warnings);
+    }
+
+    /// A version 27 fill of a named spot ink (model 0x15, then its Lab
+    /// colour and its name) is that ink at its tint, not its stand-in's
+    /// RGB (#6737).
+    #[test]
+    fn a_fill_naming_its_spot_ink_comes_in_as_that_ink() {
+        let tree = crate::riff::parse(&riff(b"CDR9", &[])).unwrap();
+        let main = riff(b"CDR9", &[]);
+        let mut ctx = Ctx::new(&main, &tree, 27);
+        let record = |tag: u8, payload: &[u8]| {
+            let mut v = vec![tag];
+            v.extend_from_slice(&(payload.len() as u32).to_le_bytes());
+            v.extend_from_slice(payload);
+            v
+        };
+        let colour = |model: u16, value: [u8; 4]| {
+            let mut v = u16s(&[model, 5]);
+            v.extend_from_slice(&[0; 4]);
+            v.extend_from_slice(&value);
+            v
+        };
+        let name = |n: &str| {
+            let units: Vec<u16> = n.encode_utf16().chain([0]).collect();
+            let mut v = (units.len() as u32).to_le_bytes().to_vec();
+            v.extend(units.iter().flat_map(|u| u.to_le_bytes()));
+            v
+        };
+        let body = |n: &str, tint: u8| {
+            let mut b = u32s(&[1300, 0]);
+            b.extend(record(0x01, &colour(0x15, [0x15, 0x16, 0xe7, tint])));
+            b.extend(record(0x06, &colour(0x12, [0x7f, 0xc5, 0xb7, 0])));
+            b.extend(record(0x03, &name(n)));
+            b.push(0);
+            b
+        };
+        let (full, half) = (body("PANTONE 485 C", 100), body("PANTONE 485 C", 50));
+        let full = ctx.read_solid_fill(&full);
+        let half = ctx.read_solid_fill(&half);
+        let Some(Fill::Solid(Color::Spot { ink, tint, .. })) = full else {
+            panic!("{full:?}");
+        };
+        assert_eq!((ink, tint), (1, 1.0));
+        assert!(matches!(half, Some(Fill::Solid(Color::Spot { ink: 1, tint, .. })) if tint == 0.5));
+        assert_eq!(ctx.named_spots.len(), 1);
+        assert_eq!(ctx.named_spots[0].0, "PANTONE 485 C");
+        // Without a name it stays the colour it shows.
+        let mut plain = u32s(&[1300, 0]);
+        plain.extend(record(0x01, &colour(0x15, [0x15, 0x16, 0xe7, 100])));
+        plain.push(0);
+        let plain = ctx.read_solid_fill(&plain);
+        assert_eq!(plain, Some(Fill::Solid(Color::rgb8(0xe7, 0x16, 0x15))));
     }
 
     #[test]

@@ -22,6 +22,7 @@ full, row-by-row status.
 - Fix: Place Inside Frame: an object put into a clip frame that already holds objects, the frame moved or sized since it was made, stays where it was left; it landed as far off as the frame had moved, out of sight, and had to be found inside the frame (#6755).
 - Fix: the picture of a saved drawing (the Welcome Screen's recent files, the file browser) takes in a symmetry's mirrored copies, and the copies of other live effects; it showed only the part drawn by hand (#6764).
 - Fix: Invert Colors on a vector object keeps CMYK colours CMYK and greys grey, turned into their negatives in the same colour model (CMYK white becomes black ink, black ink becomes white, cyan becomes red); they came out as RGB colours, so black inverted to a light grey (#6765).
+- Fix: .cdr: spot colours (named inks such as PANTONE 485 C) of a version 27 file come in as those inks, at their tint and with the process colour the file's document palette gives them; the objects painted with them came in as plain RGB colours, so the inks were lost on export and in separations (#6737).
 
 ## 0.62.0 (2026-12-18)
 
