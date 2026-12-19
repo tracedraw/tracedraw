@@ -28,6 +28,7 @@ full, row-by-row status.
 - Fix: Perspective and Envelope on a group: a turned or slanted object with a Gaussian Blur (or another bitmap effect) follows the warp with the rest of the group; its blurred picture stayed where it was, out of the perspective, while only objects that were not turned followed (#6572).
 - Fix: .cdr: a Subtract (or other merge mode) transparency on a clip frame holding a picture keeps its merge mode in the saved file; the frame went out with the Normal mode, so the picture opened as a plain transparency in the program that made the file (#5620).
 - Fix: Options > Zoom/Pan > "Wheel notches zoom, smooth scrolling pans": on macOS a mouse that scrolls in fine steps zooms again, while the touchpad's two-finger scrolls still pan; with the option on, such a mouse only panned (#5474).
+- Fix: .cdr: in prices set with a raised paragraph style ("$1800" with a small raised "00"), a digit set back on the baseline in the file now stays there instead of rising with the "00"; centred lines that end with a tab ("DE POLLO", "CAMARONES") stay centred instead of moving left by the width of the tab (#6663).
 
 ## 0.62.0 (2026-12-18)
 
