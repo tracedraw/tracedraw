@@ -6,6 +6,7 @@ full, row-by-row status.
 
 ## Unreleased
 
+- Fix: Text on a path: a text centred on a circle (the top or the bottom, set off the curve) scaled with the Pick tool's handles grows where it stands; it moved round the circle, further the bigger the scale, in the drag outline and on release (#6760).
 - Fix: Number fields: holding the mouse button down on a spin arrow steps the value again and again after a short wait, faster the longer it is held, as a spin box does; it stepped once. A click still steps once and a drag along the arrows still slides the value (#6753).
 - Fix: DXF opening: a dimension of a CAD drawing comes in as the lines, arrows and text it is drawn with (its block), grouped as one "Dimension"; dimensions were left out of the drawing (#6822).
 - Fix: Automation (MCP) `open`: a large `.cdr` or other file read in the background is fully open before the next call, so the calls after it see its pages and objects; they saw the empty drawing that was there before (#6850).
