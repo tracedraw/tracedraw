@@ -2215,7 +2215,7 @@ impl App {
                 corners: None,
             },
         );
-        self.doc().defaults.apply_to(&mut shape);
+        self.apply_defaults(&mut shape);
         let cmds = [
             Command::AddShape { layer, shape },
             Command::Reorder {

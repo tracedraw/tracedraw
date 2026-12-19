@@ -8252,7 +8252,7 @@ impl App {
         let id = self.engine.new_shape_id();
         let mut shape = Shape::new(id, kind);
         // The fill and outline of its kind (Default Properties).
-        self.doc().defaults.apply_to(&mut shape);
+        self.apply_defaults(&mut shape);
         self.take_last_style(&mut shape);
         style(&mut shape);
         self.run(Command::AddShape { layer, shape });
@@ -8776,7 +8776,7 @@ impl App {
         let layer = self.active_layer()?;
         let id = self.engine.new_shape_id();
         let mut shape = Shape::new(id, last.clone());
-        self.doc().defaults.apply_to(&mut shape);
+        self.apply_defaults(&mut shape);
         self.take_last_style(&mut shape);
         let mut kinds = prior.into_iter().map(|path| ShapeKind::Path {
             path,
