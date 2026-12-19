@@ -2050,7 +2050,10 @@ fn dashed_outline_on_object(s: &Shape) -> Option<Shape> {
     };
     let dashed = |o: &Option<Stroke>| o.as_ref().is_some_and(|o| o.width > 0.0 && !o.dash.is_empty());
     let runs_dashed = spans.iter().any(|sp| dashed(&sp.outline));
-    if !runs_dashed && !dashed(&s.stroke) {
+    // A solid outline of the object's own goes on the characters too
+    // (#6701: with their width 0 the program drew none, dashed or not).
+    let object_pen = s.stroke.as_ref().is_some_and(|o| o.width > 0.0);
+    if !runs_dashed && !object_pen {
         return None;
     }
     let mut out = s.clone();
@@ -2064,7 +2067,7 @@ fn dashed_outline_on_object(s: &Shape) -> Option<Shape> {
             out.stroke = Some(first);
         }
     }
-    let pen = out.stroke.clone().filter(|o| o.width > 0.0 && !o.dash.is_empty());
+    let pen = out.stroke.clone().filter(|o| o.width > 0.0);
     let ShapeKind::Text { spans, .. } = &mut out.kind else {
         return None;
     };
@@ -7220,7 +7223,8 @@ impl<'a> Writer<'a> {
             }
             None => s,
         };
-        // Dashed characters' outlines go out as the object's (#5138).
+        // Dashed characters' outlines go out as the object's (#5138), and
+        // the object's outline on the characters (#5430, #6701).
         let dashed;
         let s = match dashed_outline_on_object(s) {
             Some(d) => {

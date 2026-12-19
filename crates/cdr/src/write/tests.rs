@@ -11477,6 +11477,33 @@ fn a_dashed_character_outline_stays_dashed() {
     assert!(!widths.is_empty() && widths.iter().all(|w| *w > 0), "{widths:?}");
 }
 
+/// #6701: a text with a solid outline of the object's own (none on its
+/// characters) goes out with that pen on the characters too: written
+/// with width 0, the program that reads the file drew the text without
+/// its outline, while the same text as curves kept it.
+#[test]
+fn an_object_outline_on_text_is_the_characters_outline_too() {
+    let mut ids = tracedraw_core::id::IdSource::default();
+    let mut t = text_shape(&mut ids, vec![TextSpan::new("SAMPLE", "Arial", 60.0)], TextAlign::Left);
+    t.stroke = Some(Stroke::new(Color::rgb8(200, 20, 20), 1.5));
+    let doc = doc_with(vec![t]);
+    for v in [17u16, 20, 27] {
+        let bytes = document_to_cdr_version(&doc, v);
+        if v >= 19 {
+            let widths = character_outline_widths(&bytes);
+            assert!(!widths.is_empty() && widths.iter().all(|w| *w > 0), "{v}: {widths:?}");
+        }
+        let (back, _) = crate::open_bytes(&without_own_members(&bytes), "back").expect("reads back");
+        let s = &back.pages[0].layers[0].shapes[0];
+        let ShapeKind::Text { spans, .. } = &s.kind else {
+            panic!("{v}: {:?}", s.kind);
+        };
+        let drawn = spans[0].outline.clone().or_else(|| s.stroke.clone()).expect("an outline");
+        assert!((drawn.width - 1.5).abs() < 0.01, "{v}: {}", drawn.width);
+        assert!(drawn.dash.is_empty(), "{v}");
+    }
+}
+
 /// The widths of the character outlines of a version 19+ package's
 /// style strings (the members ending `"variableAttributes":"0|0","width"`).
 fn character_outline_widths(bytes: &[u8]) -> Vec<u64> {

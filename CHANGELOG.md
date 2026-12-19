@@ -9,15 +9,12 @@ full, row-by-row status.
 - Pick tool: a click inside a closed object with no fill (a plain rectangle) selects it again, as it did before 0.60.2; it could be selected only on its outline. Treat all objects as filled is on again by default, and turned off in Options > Tools > Pick it stays off.
 - Font list: a click on the font name field opens the list and it stays open; it showed for a moment and closed, so a font could only be chosen from the arrow beside the field (#6720).
 - Print Merge: with fields on several pages (an original and its copy, each numbered) every record gets the whole set of pages, in order and with the same number on each; only the current page was merged (#6710).
-
 - Spelling: the wavy underline of a misspelled word in text on a path follows the path; it was a straight line from the word's start to its end (#6717).
-
 - Text on a path: with Text on a path snaps to the centres on, text dragged round the path stays on it while the hand drifts a little in or out (up to 20 pixels), so the centres can be reached at a normal speed; a clear pull still moves it off the path (#6696).
-
 - Break Apart on a QR code object leaves its plain curves, the background and the dark squares, in its place, ready for shaping; it did nothing (#6733).
-
 - Print Preview: the options panel, once widened by its edge, can be made narrower again, down to its narrowest width; it could only grow (#6734).
 - Save dialog: an Arabic name typed in the file name field shows its letters joined, as Arabic is written; each letter stood apart (#6708).
+- .cdr: a text with an outline of its own keeps it when the saved file is opened in another program; the characters went out with no outline, so the text showed without one there while the same text as curves kept it (#6701).
 
 ## 0.62.0 (2026-12-18)
 
