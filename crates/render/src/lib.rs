@@ -10448,11 +10448,16 @@ pub fn whole_page_area(doc: &Document, page: PageId) -> Option<Rect> {
     }
     let sheet = Rect::new(0.0, 0.0, w, h);
     let reach = sheet.inflate(w * WHOLE_PAGE_REACH, h * WHOLE_PAGE_REACH);
-    let content = doc
-        .content_bounds(page)
-        .ok()
-        .flatten()
+    // What the objects draw, their live effects' copies with them (#6764:
+    // a symmetry's mirrored copies were left out, and the thumbnail showed
+    // only the part drawn by hand).
+    let content = p
+        .layers
+        .iter()
+        .flat_map(|l| &l.shapes)
+        .map(|s| s.visual_bounds_with(&doc.symbols))
         .filter(|b| [b.x0, b.y0, b.x1, b.y1].iter().all(|v| v.is_finite()))
+        .reduce(|a, b| a.union(b))
         .map(|b| b.intersect(reach))
         .filter(|b| b.width() > 0.0 || b.height() > 0.0);
     Some(content.unwrap_or(sheet))
@@ -13881,6 +13886,23 @@ mod tests {
         let pm2 = render_page_image(&plain, page, 25.4).unwrap();
         assert_eq!(px(&pm2, 53, 48), (255, 255, 255));
         assert_eq!(px(&pm2, 53, 52), (255, 255, 255));
+    }
+
+    /// A drawing's thumbnail takes in a symmetry's mirrored copies
+    /// (#6764): its box was the object drawn by hand alone, so the picture
+    /// of the file showed only that part of the drawing.
+    #[test]
+    fn the_whole_page_area_takes_in_mirrored_copies() {
+        let mut s = rect(1, Rect::new(10.0, 10.0, 30.0, 20.0), Color::rgb8(0, 0, 0));
+        s.effects.push(tracedraw_core::live::Effect::Symmetry {
+            center: tracedraw_core::geometry::Point::new(50.0, 0.0),
+            angle: 90.0,
+            lines: 1,
+            rotate: false,
+        });
+        let (doc, page) = doc_with(vec![s]);
+        let area = whole_page_area(&doc, page).expect("area");
+        assert!(area.x0 <= 10.0 + 1e-6 && area.x1 >= 90.0 - 1e-6, "{area:?}");
     }
 
     /// A symmetry's mirrored copy is as see-through as the object (#2121):
