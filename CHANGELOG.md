@@ -15,6 +15,7 @@ full, row-by-row status.
 - Print Preview: the options panel, once widened by its edge, can be made narrower again, down to its narrowest width; it could only grow (#6734).
 - Save dialog: an Arabic name typed in the file name field shows its letters joined, as Arabic is written; each letter stood apart (#6708).
 - .cdr: a text with an outline of its own keeps it when the saved file is opened in another program; the characters went out with no outline, so the text showed without one there while the same text as curves kept it (#6701).
+- Android: Shift left held by an on-screen keyboard after a capital letter typed in a name field (Save As) is let go once typing ends; it went on changing what clicks, moves and scales did until the app was started again (#6742).
 
 ## 0.62.0 (2026-12-18)
 
