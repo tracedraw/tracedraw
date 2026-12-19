@@ -1377,10 +1377,16 @@ fn checksum(data: &[u8]) -> u32 {
 
 /// The tables (sorted by tag) as one font file.
 fn write_sfnt(tables: Vec<(&[u8; 4], Vec<u8>)>) -> Vec<u8> {
+    write_sfnt_as(*b"OTTO", tables.into_iter().map(|(t, d)| (*t, d)).collect())
+}
+
+/// The tables (sorted by tag) as one font file of the given `version`
+/// (`OTTO`, or 0x00010000 for TrueType outlines).
+pub(crate) fn write_sfnt_as(version: [u8; 4], tables: Vec<([u8; 4], Vec<u8>)>) -> Vec<u8> {
     let count = tables.len() as u16;
     let entry = 1u16 << (15 - count.leading_zeros());
     let mut out = Vec::new();
-    out.extend_from_slice(b"OTTO");
+    out.extend_from_slice(&version);
     for v in [
         count,
         entry * 16,
@@ -1393,11 +1399,11 @@ fn write_sfnt(tables: Vec<(&[u8; 4], Vec<u8>)>) -> Vec<u8> {
     let mut body = Vec::new();
     let mut head_at = None;
     for (tag, data) in &tables {
-        out.extend_from_slice(*tag);
+        out.extend_from_slice(tag);
         out.extend_from_slice(&checksum(data).to_be_bytes());
         out.extend_from_slice(&(offset as u32).to_be_bytes());
         out.extend_from_slice(&(data.len() as u32).to_be_bytes());
-        if *tag == b"head" {
+        if tag == b"head" {
             head_at = Some(12 + 16 * tables.len() + body.len());
         }
         body.extend_from_slice(data);

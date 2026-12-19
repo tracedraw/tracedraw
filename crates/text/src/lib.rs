@@ -27,6 +27,7 @@ mod embolden;
 #[cfg(any(windows, all(test, not(target_arch = "wasm32"))))]
 mod installed;
 mod kashida;
+mod legacy_cmap;
 mod system_drawn;
 pub mod traits;
 pub mod type1;
@@ -45,11 +46,14 @@ fn tag_bytes(tag: &str) -> [u8; 4] {
 
 use tracedraw_core::document::text_outline::{GlyphLayout, PlacedGlyph};
 
+/// A face's font file as it is read, and the face's index in it.
+type FaceData = (Arc<Vec<u8>>, u32);
+
 pub struct FontSystem {
     /// Installed fonts, then the fonts documents brought (see
     /// [`FontSystem::add_document_fonts`]).
     db: RwLock<fontdb::Database>,
-    faces: Mutex<HashMap<fontdb::ID, Arc<Vec<u8>>>>,
+    faces: Mutex<HashMap<fontdb::ID, FaceData>>,
     families: RwLock<Vec<String>>,
     /// Families that came with documents, sorted.
     document_families: RwLock<Vec<String>>,
@@ -783,14 +787,7 @@ pub fn target_weight(family: &str, bold: bool) -> u16 {
 /// (no code of these code pages holds a zero byte). `None` for other
 /// encodings and for bytes that do not decode.
 fn code_page_name(name: &ttf_parser::name::Name) -> Option<String> {
-    use ttf_parser::PlatformId;
-    let enc = match (name.platform_id, name.encoding_id) {
-        (PlatformId::Windows, 2) | (PlatformId::Macintosh, 1) => encoding_rs::SHIFT_JIS,
-        (PlatformId::Windows, 3) | (PlatformId::Macintosh, 25) => encoding_rs::GBK,
-        (PlatformId::Windows, 4) | (PlatformId::Macintosh, 2) => encoding_rs::BIG5,
-        (PlatformId::Windows, 5) | (PlatformId::Macintosh, 3) => encoding_rs::EUC_KR,
-        _ => return None,
-    };
+    let enc = legacy_cmap::code_page(name.platform_id, name.encoding_id)?;
     let bytes: Vec<u8> = name.name.iter().copied().filter(|b| *b != 0).collect();
     let (text, bad) = enc.decode_without_bom_handling(&bytes);
     (!bad && !text.trim().is_empty()).then(|| text.into_owned())
@@ -4577,12 +4574,17 @@ impl FontSystem {
     fn face_data(&self, id: fontdb::ID) -> Option<(Arc<Vec<u8>>, u32)> {
         let mut cache = self.faces.lock().ok()?;
         let db = self.db();
-        if let Some(d) = cache.get(&id) {
-            let idx = db.face(id)?.index;
-            return Some((d.clone(), idx));
+        if let Some((d, idx)) = cache.get(&id) {
+            return Some((d.clone(), *idx));
         }
-        let (data, idx) = db.with_face_data(id, |d, i| (Arc::new(d.to_vec()), i))?;
-        cache.insert(id, data.clone());
+        // A font mapping its letters only by a Chinese, Japanese or
+        // Korean code page is read through a Unicode map of the same
+        // glyphs (#6747).
+        let (data, idx) = db.with_face_data(id, |d, i| match legacy_cmap::with_unicode_map(d, i) {
+            Some(own) => (Arc::new(own), 0),
+            None => (Arc::new(d.to_vec()), i),
+        })?;
+        cache.insert(id, (data.clone(), idx));
         Some((data, idx))
     }
 
@@ -13944,6 +13946,54 @@ mod tests {
                 want.path.elements().len(),
                 "{typed:?} draws the font's letter"
             );
+        }
+    }
+
+    /// An older Chinese font maps its letters only by GBK codes (a
+    /// Windows encoding 3 character map, format 2, no Unicode map): its
+    /// letters were taken from another font, so the text showed in a
+    /// font it was not set in (#6747). They come from the font itself.
+    #[test]
+    fn a_font_mapped_only_by_gbk_codes_draws_its_own_letters() {
+        let face = ttf_parser::Face::parse(SELAWIK, 0).expect("font");
+        let a = face.glyph_index('A').expect("A").0;
+        let b = face.glyph_index('B').expect("B").0;
+        // "A" at code 0x41, Selawik's "B" at the GBK code of 文 (CE C4).
+        let mut keys = [0u16; 256];
+        keys[0xCE] = 8;
+        let mut sub = Vec::new();
+        for v in [2u16, 0, 0] {
+            sub.extend_from_slice(&v.to_be_bytes());
+        }
+        for k in keys {
+            sub.extend_from_slice(&k.to_be_bytes());
+        }
+        // Two sub-headers, then the glyph array they point into.
+        for v in [0x41u16, 1, 0, 10, 0xC4, 1, 0, 4, a, b] {
+            sub.extend_from_slice(&v.to_be_bytes());
+        }
+        let len = sub.len() as u16;
+        sub[2..4].copy_from_slice(&len.to_be_bytes());
+        let mut table = Vec::new();
+        for v in [0u16, 1, 3, 3] {
+            table.extend_from_slice(&v.to_be_bytes());
+        }
+        table.extend_from_slice(&12u32.to_be_bytes());
+        table.extend_from_slice(&sub);
+        let font = with_table(SELAWIK, b"cmap", &table);
+        let fonts = system_with(&[&font, QUICKSAND]);
+        let want = |t: &str| system_with(&[SELAWIK]).outline(&[TextSpan::new(t, "Selawik", 100.0)]);
+        for (typed, like) in [("文", "B"), ("A", "A"), ("A文", "AB")] {
+            let got = fonts.outline(&[TextSpan::new(typed, "Selawik", 100.0)]);
+            let want = want(like);
+            assert_eq!(got.glyphs, want.glyphs, "{typed}");
+            assert_eq!(
+                got.path.elements().len(),
+                want.path.elements().len(),
+                "{typed} draws the font's own letters"
+            );
+            let (g, w) = (got.path.bounding_box(), want.path.bounding_box());
+            assert!((g.x1 - w.x1).abs() < 1e-6 && (g.y0 - w.y0).abs() < 1e-6, "{typed}: {g:?} {w:?}");
         }
     }
 
