@@ -6,6 +6,7 @@ full, row-by-row status.
 
 ## Unreleased
 
+- Windows: fonts that a font program installs in a form only the system draws (fonts for Gujarati, Hindi and other Indian scripts sold with their own typing program keep their files that way) are listed and draw; they were missing from the font lists because their files are not fonts that can be opened. The system's own copy is used for drawing and export to PDF, never copied whole into a saved drawing (#6638).
 - Fix: Text (Options > Text, "A Text tool click inside a closed shape types inside it"): a shape covering the whole page, such as a background rectangle, no longer takes every click on the page and turns a title into a paragraph text the size of the page; a click on it starts a plain text, and smaller shapes lying on it still take text inside (#6749).
 - Pick tool: a click inside a closed object with no fill (a plain rectangle) selects it again, as it did before 0.60.2; it could be selected only on its outline. Treat all objects as filled is on again by default, and turned off in Options > Tools > Pick it stays off.
 - Font list: a click on the font name field opens the list and it stays open; it showed for a moment and closed, so a font could only be chosen from the arrow beside the field (#6720).

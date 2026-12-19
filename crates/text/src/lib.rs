@@ -27,6 +27,7 @@ mod embolden;
 #[cfg(any(windows, all(test, not(target_arch = "wasm32"))))]
 mod installed;
 mod kashida;
+mod system_drawn;
 pub mod traits;
 pub mod type1;
 
@@ -3062,6 +3063,10 @@ impl FontSystem {
                 log::info!("{added} Adobe font faces added");
             }
         }
+        // Faces the system draws whose files are no fonts the database
+        // reads (#6638), after every file.
+        #[cfg(windows)]
+        system_drawn::load_missing(&mut db);
         if let Ok(extra) = EXTRA_FONTS.lock() {
             for data in extra.iter() {
                 let source: Arc<dyn AsRef<[u8]> + Sync + Send> = data.clone();
@@ -3419,11 +3424,23 @@ impl FontSystem {
                 .collect();
             font_file_changes(&known, &fresh_files, |p| p.exists())
         };
-        if new_files.is_empty() && gone.is_empty() {
+        // Faces the system has come to draw from fonts no file holds
+        // (#6638), such as a font program started since.
+        #[cfg(windows)]
+        let lent = {
+            // Read with the fonts free to draw; only the adding waits.
+            let known = system_drawn::Known::of(&self.db());
+            let missing = system_drawn::read_missing(&known);
+            let mut db = self.db.write().unwrap_or_else(|e| e.into_inner());
+            system_drawn::add(&mut db, missing)
+        };
+        #[cfg(not(windows))]
+        let lent: Vec<fontdb::ID> = Vec::new();
+        if new_files.is_empty() && gone.is_empty() && lent.is_empty() {
             return (Vec::new(), Vec::new());
         }
         let before = self.families();
-        let mut loaded = Vec::new();
+        let mut loaded = lent;
         {
             let mut db = self.db.write().unwrap_or_else(|e| e.into_inner());
             for id in &gone {
@@ -3716,7 +3733,9 @@ impl FontSystem {
         let db = self.db();
         let (id, _) = self.own_face(&db, family, bold, italic)?;
         db.with_face_data(id, |d, i| {
-            (i == 0 && ttf_parser::fonts_in_collection(d).is_none()).then(|| Arc::new(d.to_vec()))
+            // A face the system lends (#6638) is drawn, never copied out.
+            (i == 0 && ttf_parser::fonts_in_collection(d).is_none() && !system_drawn::is_lent(d))
+                .then(|| Arc::new(d.to_vec()))
         })
         .flatten()
     }
