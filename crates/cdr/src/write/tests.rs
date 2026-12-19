@@ -11997,6 +11997,50 @@ fn a_uniform_transparency_names_a_black_fill_from_16() {
     }
 }
 
+/// #6681: an object with a transparency sets the transparency bit in byte 2
+/// of its flags, as the objects of the version 23 file of #6407 do; without
+/// it a version 20 rectangle with a uniform transparency opened solid.
+#[test]
+fn an_object_with_a_transparency_sets_the_transparency_flag() {
+    let mut doc = doc_with(Vec::new());
+    let id = doc.ids_mut().shape();
+    let mut s = Shape::new(
+        id,
+        ShapeKind::Rect {
+            rect: Rect::new(20.0, 20.0, 80.0, 60.0),
+            radius: 0.0,
+            corners: None,
+        },
+    );
+    s.fill = Fill::Solid(Color::WHITE);
+    s.opacity = 0.576;
+    let id = doc.ids_mut().shape();
+    let mut solid = Shape::new(
+        id,
+        ShapeKind::Rect {
+            rect: Rect::new(30.0, 30.0, 90.0, 70.0),
+            radius: 0.0,
+            corners: None,
+        },
+    );
+    solid.fill = Fill::Solid(Color::WHITE);
+    doc.pages[0].layers[0].shapes = vec![s, solid];
+    for v in [16u16, 20, 23, 27] {
+        let bytes = without_own_members(&document_to_cdr_version(&doc, v));
+        let (_, tree, riff) = chunk_ids(&bytes);
+        let mut flags = Vec::new();
+        tree.root.walk(&mut |c, _| {
+            if c.is(b"obj ") {
+                if let Some(f) = c.find(b"flgs") {
+                    flags.push(tree.data(&riff, f).to_vec());
+                }
+            }
+        });
+        assert!(flags.contains(&vec![0, 2, 8, 8]), "{v}: {flags:?}");
+        assert!(flags.contains(&vec![0, 2, 0, 8]), "{v}: {flags:?}");
+    }
+}
+
 /// #6055: from version 16 a fountain's angle is in its object's own
 /// space, mirror and all: on an object flipped upside down a fill
 /// running down the page is written running up (90 degrees), as the

@@ -365,8 +365,11 @@ const ARG_CLIP_ZERO: u32 = 40200;
 /// container's flags (0x10), as a version 27 file holds them.
 const CLIP_GROUP_FLAGS: [u8; 4] = [0, 8, 0x80, 0x10];
 const CLIP_CONTAINER_FLAG: u8 = 0x10;
-/// The version 22 curves with a fully transparent uniform lens set this bit.
-const CLEAR_CURVE_FLAG: u8 = 0x08;
+/// Byte 2 of an object's flags for an object with a transparency (version
+/// 16 and later): the version 22 curves with a fully transparent uniform
+/// lens and both see-through objects of the version 23 file of #6407 set
+/// it (#6681).
+const TRANSPARENCY_FLAG: u8 = 0x08;
 /// The flags of a drawing's own layer (byte 3: a layer; byte 0 the kind,
 /// byte 2 set on a master layer).
 const PLAIN_LAYER_FLAGS: [u8; 4] = [0, 0, 0, 0x98];
@@ -6786,8 +6789,14 @@ impl<'a> Writer<'a> {
         if container.is_some() {
             flags[2] |= CLIP_CONTAINER_FLAG;
         }
-        if clear_curve {
-            flags[2] |= CLEAR_CURVE_FLAG;
+        // Every object with a transparency record carries the bit, as
+        // both objects of the version 23 file of #6407 (a uniform and a
+        // graded transparency) have it: without it the program that reads
+        // the files opened a version 20 rectangle with a uniform
+        // transparency solid, record and style string notwithstanding
+        // (#6681). Version 22's fully clear curves have it too.
+        if clear_curve || (ttil && v.style_strings()) {
+            flags[2] |= TRANSPARENCY_FLAG;
         }
         if text.is_some() {
             body.push(chunk(b"spnd", self.next_spnd.to_le_bytes().to_vec()));
