@@ -23,6 +23,7 @@ full, row-by-row status.
 - Fix: the picture of a saved drawing (the Welcome Screen's recent files, the file browser) takes in a symmetry's mirrored copies, and the copies of other live effects; it showed only the part drawn by hand (#6764).
 - Fix: Invert Colors on a vector object keeps CMYK colours CMYK and greys grey, turned into their negatives in the same colour model (CMYK white becomes black ink, black ink becomes white, cyan becomes red); they came out as RGB colours, so black inverted to a light grey (#6765).
 - Fix: .cdr: spot colours (named inks such as PANTONE 485 C) of a version 27 file come in as those inks, at their tint and with the process colour the file's document palette gives them; the objects painted with them came in as plain RGB colours, so the inks were lost on export and in separations (#6737).
+- Fix: .cdr (version 16 and later): text in a legacy font that keeps its letters on Latin keys behind a symbol character map (older Tamil fonts such as the SR-Tamil and STMZH families) lists its font under the symbol character set, as files list such fonts; other programs reported the installed font missing, as "SR-Tamil001-Normal", and drew the text in a Latin font (#5740).
 
 ## 0.62.0 (2026-12-18)
 

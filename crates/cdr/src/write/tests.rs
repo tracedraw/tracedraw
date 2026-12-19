@@ -4762,6 +4762,144 @@ fn embedded_fonts_carry_the_drawings_font_ids() {
     }
 }
 
+/// A legacy font that keeps its letters on Latin key positions behind a
+/// symbol character map (the Tamil "SR-Tamil001" and "STMZH - 001" of
+/// #5740) is listed under the symbol character set, as files list
+/// Wingdings: its font table entry gives character set 2 and the script
+/// "Symbol", its `font` record and the Latin slot of its style strings
+/// character set 2, embedded or not. Listed as Western, the other
+/// program reported the installed fonts missing ("SR-Tamil001-Normal")
+/// and drew the Tamil text in a Latin stand-in. A Unicode font stays
+/// Western.
+#[test]
+fn a_symbol_font_is_listed_under_the_symbol_character_set() {
+    const REGULAR: &[u8] =
+        include_bytes!("../../../../apps/tracedraw/assets/fonts/Selawik-Regular.ttf");
+    // Selawik with its Windows character maps marked symbol (3, 0).
+    let mut symbol = REGULAR.to_vec();
+    let be16 = |b: &[u8], at: usize| u16::from_be_bytes([b[at], b[at + 1]]) as usize;
+    for i in 0..be16(&symbol, 4) {
+        let rec = 12 + i * 16;
+        if &symbol[rec..rec + 4] == b"cmap" {
+            let off = u32::from_be_bytes(symbol[rec + 8..rec + 12].try_into().expect("u32")) as usize;
+            for k in 0..be16(&symbol, off + 2) {
+                let at = off + 4 + 8 * k;
+                if be16(&symbol, at) == 3 {
+                    symbol[at + 2..at + 4].copy_from_slice(&0u16.to_be_bytes());
+                }
+            }
+        }
+    }
+    assert!(fonts::is_symbol_font(&symbol));
+    assert!(!fonts::is_symbol_font(REGULAR));
+    let mut ids = tracedraw_core::id::IdSource::default();
+    let doc = doc_with(vec![
+        text_shape(&mut ids, vec![TextSpan::new("tzhHf", "Tamil Legacy", 24.0)], TextAlign::Left),
+        text_shape(&mut ids, vec![TextSpan::new("plain", "Selawik", 12.0)], TextAlign::Left),
+    ]);
+    let face = |family: &str, data: &[u8]| FontFace {
+        family: family.into(),
+        bold: false,
+        italic: false,
+        data: Some(std::sync::Arc::new(data.to_vec())),
+    };
+    let u16_at = |b: &[u8], at: usize| u16::from_le_bytes([b[at], b[at + 1]]);
+    let u32_at = |b: &[u8], at: usize| u32::from_le_bytes(b[at..at + 4].try_into().expect("u32"));
+    let utf16 = |b: &[u8]| -> String {
+        let units: Vec<u16> = b
+            .chunks_exact(2)
+            .map(|c| u16::from_le_bytes([c[0], c[1]]))
+            .take_while(|&u| u != 0)
+            .collect();
+        String::from_utf16_lossy(&units)
+    };
+    for embed in [false, true] {
+        let previews = Previews {
+            fonts: vec![face("Tamil Legacy", &symbol), face("Selawik", REGULAR)],
+            embed_fonts: embed,
+            ..Default::default()
+        };
+        for v in [16, 22, NEWEST_VERSION] {
+            let bytes = document_to_cdr_version_with(&doc, v, &previews);
+            // The `font` records: character set by family.
+            let (_, tree, riff) = chunk_ids(&bytes);
+            let mut records = Vec::new();
+            tree.root.walk(&mut |ch, _| {
+                if ch.id_str() == "font" {
+                    let d = tree.data(&riff, ch);
+                    records.push((utf16(&d[18..]), u16_at(d, 2)));
+                }
+            });
+            for (family, want) in [("Tamil Legacy", 2), ("Selawik", 0)] {
+                let got: Vec<u16> = records.iter().filter(|(f, _)| f == family).map(|r| r.1).collect();
+                assert!(!got.is_empty() && got.iter().all(|&c| c == want), "{v} {embed}: {family} {records:?}");
+            }
+            let mut z = zip::ZipArchive::new(std::io::Cursor::new(&bytes)).expect("zip");
+            let mut table = Vec::new();
+            std::io::Read::read_to_end(&mut z.by_name("font/fontTable.dat").expect("table"), &mut table)
+                .expect("read");
+            // Each entry: u32 0, u32 size, font number, character set,
+            // flags, PANOSE, the family, the set again, the script.
+            let mut entries = Vec::new();
+            let mut at = 12;
+            for _ in 0..u32_at(&table, 8) {
+                let e = &table[at + 8..at + 8 + u32_at(&table, at + 4) as usize];
+                let n = u32_at(e, 18) as usize;
+                let family = utf16(&e[22..22 + 2 * n]);
+                let after = 22 + 2 * n;
+                let script_len = u32_at(e, after + 1) as usize;
+                let script = utf16(&e[after + 5..after + 5 + 2 * script_len]);
+                entries.push((family, u16_at(e, 2), e[after], script));
+                at += 8 + u32_at(&table, at + 4) as usize;
+            }
+            assert!(
+                entries.contains(&("Tamil Legacy".into(), 2, 2, "Symbol".into())),
+                "{v} {embed}: {entries:?}"
+            );
+            assert!(
+                entries.contains(&("Selawik".into(), 0, 0, "Western".into())),
+                "{v} {embed}: {entries:?}"
+            );
+            // The Latin slot of the style strings.
+            let mut all = String::new();
+            for i in 0..z.len() {
+                let mut m = Vec::new();
+                std::io::Read::read_to_end(&mut z.by_index(i).expect("member"), &mut m).expect("read");
+                // Style strings are UTF-16 in some versions.
+                all.push_str(&String::from_utf8_lossy(&m).replace('\0', ""));
+            }
+            let latin = |family: &str| -> Vec<String> {
+                all.match_indices(&format!(r#""font":"{family}""#))
+                    .filter_map(|(i, _)| {
+                        let head = &all[..i];
+                        let c = head.rfind(r#""charset":""#)?;
+                        let rest = &head[c + 11..];
+                        Some(rest[..rest.find('"')?].to_string())
+                    })
+                    .collect()
+            };
+            let tamil = latin("Tamil Legacy");
+            assert!(tamil.iter().any(|c| c == "2"), "{v} {embed}: {tamil:?}");
+            assert!(!tamil.iter().any(|c| c == "0"), "{v} {embed}: {tamil:?}");
+            assert!(!latin("Selawik").iter().any(|c| c == "2"), "{v} {embed}");
+            let (back, _) = crate::open_bytes(&bytes, "symbol").expect("reads back");
+            let text: String = back
+                .pages
+                .iter()
+                .flat_map(|p| p.layers.iter())
+                .flat_map(|l| l.shapes.iter())
+                .filter_map(|s| match &s.kind {
+                    ShapeKind::Text { spans, .. } => {
+                        Some(spans.iter().map(|sp| sp.text.clone()).collect::<String>())
+                    }
+                    _ => None,
+                })
+                .collect();
+            assert!(text.contains("tzhHf"), "{v} {embed}: {text}");
+        }
+    }
+}
+
 /// An embedded face is named where the files that embed fonts name it
 /// (#1009): the embedding header's face block at 2063 (its size, the
 /// family in UTF-16 and single bytes, the style flags, the PANOSE bytes,

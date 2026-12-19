@@ -3244,8 +3244,8 @@ fn font_record(
             b.u16(*u);
         }
         if let Some(f) = face {
-            b.pad_to(86).u16(0);
-            for u in "Western".encode_utf16() {
+            b.pad_to(86).u16(u16::from(charset));
+            for u in fonts::charset_script(charset).encode_utf16() {
                 b.u16(u);
             }
             b.pad_to(156).u32(1).u32(2);
@@ -4517,11 +4517,13 @@ fn caps_effect(sp: &TextSpan) -> u8 {
 /// to 27 holds it when no variable font axis is set (#1698; the files
 /// of versions 19 to 21 have none).
 fn font_json(v: Ver, sp: Option<&TextSpan>, charset: u32, tech: &fonts::FaceTech) -> String {
-    let (technology, version) = sp
+    let (technology, version, symbol) = sp
         .and_then(|sp| tech.get(&(sp.font_family.clone(), sp.bold, sp.italic)))
-        .map_or((4, String::new()), |(k, v)| {
-            (*k, v.replace('\\', "\\\\").replace('"', "\\\""))
+        .map_or((4, String::new(), false), |(k, v, symbol)| {
+            (*k, v.replace('\\', "\\\\").replace('"', "\\\""), *symbol)
         });
+    // A symbol font's Latin slot names the symbol character set (#5740).
+    let charset = if charset == 0 && symbol { 2 } else { charset };
     let effect = sp.map_or(0, caps_effect);
     let (family, size, weight, italic, underline, strike, script) = match sp {
         Some(sp) => (
@@ -5498,6 +5500,18 @@ impl<'a> Writer<'a> {
                 if Some(*id) == first_font {
                     style_face = faces[0];
                 }
+                // A symbol font's records name the symbol character set
+                // from version 16, as its font table entry does (#5740).
+                let symbol = v.redirects()
+                    && self
+                        .faces
+                        .iter()
+                        .any(|face| &face.family == f && fonts::face_charset(face) == 2);
+                let charset = if symbol {
+                    2
+                } else {
+                    self.font_charsets.get(id).copied().unwrap_or(0)
+                };
                 for flags in faces {
                     fonts.push(chunk(
                         b"font",
@@ -5506,7 +5520,7 @@ impl<'a> Writer<'a> {
                             *id,
                             f,
                             flags,
-                            self.font_charsets.get(id).copied().unwrap_or(0),
+                            charset,
                             record_of(*id, flags),
                         ),
                     ));
