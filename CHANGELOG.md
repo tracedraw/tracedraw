@@ -31,6 +31,7 @@ full, row-by-row status.
 - Fix: .cdr: in prices set with a raised paragraph style ("$1800" with a small raised "00"), a digit set back on the baseline in the file now stays there instead of rising with the "00"; centred lines that end with a tab ("DE POLLO", "CAMARONES") stay centred instead of moving left by the width of the tab (#6663).
 - Fix: Text > Custom Optional Hyphens: Hungarian, Korean, Ukrainian, Vietnamese, Lao and Esperanto can be chosen as the language of a definition; with the interface in one of them the Language list showed only English and the language's own code, so its definitions could not be picked (#6777).
 - Fix: Options > Tools > Curves, "Miter limit for new outlines": objects drawn with the option on take its miter limit; they kept the usual 45 degrees, and only the property bar with nothing selected showed the option's limit (#6781).
+- Fix: paragraph text: a frame handle dragged past the opposite side mirrors the frame and its text as a whole, the letters keeping their size; the letters were scaled and turned upside down, and every later drag of a handle scaled them again (#6785).
 
 ## 0.62.0 (2026-12-18)
 
