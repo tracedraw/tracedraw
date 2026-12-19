@@ -7392,8 +7392,17 @@ impl<'a> Writer<'a> {
             if let Some(m) = merge.filter(|_| self.v.tagged()) {
                 fn ids(s: &Shape, out: &mut Vec<tracedraw_core::ShapeId>) {
                     out.push(s.id);
-                    if let ShapeKind::Group { children, .. } = &s.kind {
-                        children.iter().for_each(|c| ids(c, out));
+                    match &s.kind {
+                        ShapeKind::Group { children, .. } => {
+                            children.iter().for_each(|c| ids(c, out));
+                        }
+                        // A clip frame's transparency goes out on its
+                        // frame, as the files hold it: the frame wrote the
+                        // amount with the Normal mode, so a Subtract
+                        // transparency over a picture came back plain in
+                        // the program that made the file (#5620).
+                        ShapeKind::ClipFrame { frame, .. } => out.push(frame.id),
+                        _ => {}
                     }
                 }
                 let mut all_ids = Vec::new();

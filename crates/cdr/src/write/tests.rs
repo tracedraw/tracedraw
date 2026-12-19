@@ -11917,6 +11917,89 @@ fn transparency_merge_modes_are_written_from_16() {
     }
 }
 
+/// #5620: a Subtract transparency on a clip frame holding a picture goes
+/// out on the frame with its merge mode, as the reporter's file holds it,
+/// and opens so without TraceDraw's own members. The frame wrote the
+/// amount with the Normal mode, so the picture came back as a plain
+/// transparency in the program that made the file.
+#[test]
+fn a_clip_frames_transparency_keeps_its_merge_mode() {
+    use tracedraw_core::live::{Effect, MergeMode};
+    let mut doc = Document::new("w", Size::new(200.0, 100.0));
+    let mut ids = doc.ids().clone();
+    let picture = Shape::new(
+        ids.shape(),
+        ShapeKind::Bitmap {
+            rect: Rect::new(20.0, 20.0, 80.0, 60.0),
+            width_px: 2,
+            height_px: 2,
+            png: tracedraw_core::bitmap_warp::encode_rgba(2, 2, &[200; 16])
+                .unwrap()
+                .into(),
+            fx: None,
+        },
+    );
+    let mut frame = Shape::new(
+        ids.shape(),
+        ShapeKind::Rect {
+            rect: Rect::new(30.0, 25.0, 70.0, 55.0),
+            radius: 0.0,
+            corners: None,
+        },
+    );
+    frame.fill = Fill::None;
+    let mut clip = Shape::new(
+        ids.shape(),
+        ShapeKind::ClipFrame {
+            frame: Box::new(frame),
+            contents: vec![picture],
+        },
+    );
+    clip.effects.push(Effect::Transparency {
+        mask: Fill::Solid(Color::Gray { v: 0.3 }),
+        merge: MergeMode::Subtract,
+        target: 2,
+    });
+    doc.pages[0].layers[0].shapes = vec![clip];
+    doc.set_ids(ids);
+    for v in [16u16, 22, 27] {
+        let bytes = without_own_members(&document_to_cdr_version(&doc, v));
+        let mut z = zip::ZipArchive::new(std::io::Cursor::new(&bytes)).expect("zip");
+        let mut all = String::new();
+        for i in 0..z.len() {
+            let mut m = Vec::new();
+            std::io::Read::read_to_end(&mut z.by_index(i).expect("member"), &mut m).expect("read");
+            all.push_str(&String::from_utf8_lossy(&m).replace('\0', ""));
+        }
+        let modes: Vec<&str> = all
+            .match_indices(r#""transparency":{"mode":""#)
+            .map(|(i, m)| {
+                let rest = &all[i + m.len()..];
+                &rest[..rest.find('"').unwrap_or(0)]
+            })
+            .collect();
+        assert_eq!(modes, vec!["8"], "{v}");
+        let (back, rep) = crate::open_bytes(&bytes, "back").expect("reads back");
+        let mut merges = Vec::new();
+        fn walk(s: &Shape, out: &mut Vec<MergeMode>) {
+            out.extend(s.effects.iter().filter_map(|e| match e {
+                Effect::Transparency { merge, .. } => Some(*merge),
+                _ => None,
+            }));
+            match &s.kind {
+                ShapeKind::Group { children } => children.iter().for_each(|c| walk(c, out)),
+                ShapeKind::ClipFrame { frame, contents } => {
+                    walk(frame, out);
+                    contents.iter().for_each(|c| walk(c, out));
+                }
+                _ => {}
+            }
+        }
+        back.pages[0].layers[0].shapes.iter().for_each(|s| walk(s, &mut merges));
+        assert!(merges.contains(&MergeMode::Subtract), "{v}: {merges:?} {:?}", rep.warnings);
+    }
+}
+
 #[test]
 fn a_hidden_v22_bitmap_keeps_its_transform_without_enlarging_the_bounds() {
     let mut doc = doc_with(Vec::new());
