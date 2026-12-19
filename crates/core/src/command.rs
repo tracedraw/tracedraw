@@ -2192,8 +2192,14 @@ impl Command {
             }
             Command::BreakApart { shape } | Command::BreakApartKeepHoles { shape } => {
                 let keep_holes = matches!(self, Command::BreakApartKeepHoles { .. });
-                let (layer_id, idx) = doc.locate(*shape)?;
-                let s = doc.shape(*shape)?.1.clone();
+                // Wherever the object lies, a layer or a group (#6675: it
+                // only looked on a layer, so Break Apart inside a group
+                // did nothing).
+                let s = doc
+                    .find_shape(*shape)
+                    .cloned()
+                    .ok_or(Error::ShapeNotFound(*shape))?;
+                let (holder, idx) = holder_of(doc, *shape).ok_or(Error::ShapeNotFound(*shape))?;
                 // A brush stroke: its band becomes a group of plain filled
                 // curves where it was, and its path a plain line right
                 // above it, keeping the object (a live test of 0.41: the
@@ -2223,11 +2229,11 @@ impl Command {
                         fill: None,
                         ..st.clone()
                     });
-                    let layer = doc.layer_mut(layer_id)?;
-                    if let Some(slot) = layer.shapes.get_mut(idx) {
+                    let container = holder_list(doc, holder)?;
+                    if let Some(slot) = container.get_mut(idx) {
                         *slot = line;
                     }
-                    layer.shapes.insert(idx.min(layer.shapes.len()), band);
+                    container.insert(idx.min(container.len()), band);
                     return Ok(());
                 }
                 // A clip frame breaks apart through its frame: each part
@@ -2260,7 +2266,7 @@ impl Command {
                 if parts.len() < 2 {
                     return Ok(());
                 }
-                doc.layer_mut(layer_id)?.shapes.remove(idx);
+                holder_list(doc, holder)?.remove(idx);
                 let pieces: Vec<Shape> = match clip {
                     None => {
                         let n = parts.len();
@@ -2303,9 +2309,9 @@ impl Command {
                         clip_frame_pieces(doc, &s, contents, frames)
                     }
                 };
-                let layer = doc.layer_mut(layer_id)?;
+                let container = holder_list(doc, holder)?;
                 for (k, piece) in pieces.into_iter().enumerate() {
-                    layer.shapes.insert(idx + k, piece);
+                    container.insert(idx + k, piece);
                 }
             }
             Command::PlaceInside { contents, frame } => {
@@ -5467,6 +5473,46 @@ mod tests {
             .apply(&mut doc)
             .unwrap();
         assert_eq!(doc.layer(layer).unwrap().shapes.len(), 2);
+    }
+
+    /// Break Apart on an object inside a group did nothing: it only
+    /// looked for the object on a layer. The pieces now stay in the
+    /// group, where the object was (#6675).
+    #[test]
+    fn break_apart_works_on_an_object_inside_a_group() {
+        let mut doc = Document::default();
+        let layer = doc.pages[0].layers[0].id;
+        let a = rect(&mut doc, 0.0);
+        let b = rect(&mut doc, 20.0);
+        let (ia, ib) = (a.id, b.id);
+        Command::AddShape { layer, shape: a }
+            .apply(&mut doc)
+            .unwrap();
+        Command::AddShape { layer, shape: b }
+            .apply(&mut doc)
+            .unwrap();
+        Command::Combine {
+            shapes: vec![ia, ib],
+            style: None,
+        }
+        .apply(&mut doc)
+        .unwrap();
+        let combined = doc.layer(layer).unwrap().shapes[0].id;
+        Command::Group {
+            shapes: vec![combined],
+        }
+        .apply(&mut doc)
+        .unwrap();
+        let group = doc.layer(layer).unwrap().shapes[0].id;
+        Command::BreakApart { shape: combined }
+            .apply(&mut doc)
+            .unwrap();
+        let g = &doc.layer(layer).unwrap().shapes[0];
+        assert_eq!(g.id, group, "the group itself stays");
+        let ShapeKind::Group { children } = &g.kind else {
+            panic!("a group");
+        };
+        assert_eq!(children.len(), 2, "the pieces land inside the group");
     }
 
     /// A live test of 0.41: Combine of objects with a mesh fill lost the
