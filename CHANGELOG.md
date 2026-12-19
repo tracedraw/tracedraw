@@ -17,6 +17,7 @@ full, row-by-row status.
 - Save dialog: an Arabic name typed in the file name field shows its letters joined, as Arabic is written; each letter stood apart (#6708).
 - .cdr: a text with an outline of its own keeps it when the saved file is opened in another program; the characters went out with no outline, so the text showed without one there while the same text as curves kept it (#6701).
 - Android: Shift left held by an on-screen keyboard after a capital letter typed in a name field (Save As) is let go once typing ends; it went on changing what clicks, moves and scales did until the app was started again (#6742).
+- Fix: Place Inside Frame: an object put into a clip frame that already holds objects, the frame moved or sized since it was made, stays where it was left; it landed as far off as the frame had moved, out of sight, and had to be found inside the frame (#6755).
 
 ## 0.62.0 (2026-12-18)
 
