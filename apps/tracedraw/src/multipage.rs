@@ -2486,6 +2486,122 @@ mod tests {
         assert!(!app.set_page_spacing(f64::INFINITY));
     }
 
+    /// #6534, #6535: a press on the page tab's menu or in a dialog that
+    /// lies over another page's paper is theirs alone: the current page
+    /// stays, so that Delete Page and Rename Page act on it.
+    #[test]
+    fn a_press_on_a_menu_over_another_page_keeps_the_current_page() {
+        use egui::{Event, PointerButton, Pos2};
+        crate::i18n::set_language("en");
+        let ctx = crate::theme::ui_context();
+        let mut app = App::headless();
+        app.show_welcome = false;
+        for _ in 0..4 {
+            app.add_page();
+        }
+        app.set_multipage(true);
+        let frame = |app: &mut App, events: Vec<Event>| {
+            let input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    Pos2::ZERO,
+                    egui::vec2(1200.0, 800.0),
+                )),
+                events,
+                ..Default::default()
+            };
+            let mut out = ctx.run_ui(input, |ui| crate::ui::root(app, ui));
+            out.textures_delta.clear();
+            out
+        };
+        let settle = |app: &mut App| {
+            for _ in 0..3 {
+                frame(app, Vec::new());
+            }
+        };
+        let click = |app: &mut App, at: Pos2, button: PointerButton| {
+            frame(app, vec![Event::PointerMoved(at)]);
+            for pressed in [true, false] {
+                let event = Event::PointerButton {
+                    pos: at,
+                    button,
+                    pressed,
+                    modifiers: egui::Modifiers::NONE,
+                };
+                frame(app, vec![event]);
+            }
+            settle(app);
+        };
+        // Where the menu item labelled `label` is drawn.
+        let item = |app: &mut App, label: &str| {
+            let out = frame(app, Vec::new());
+            out.shapes
+                .iter()
+                .find_map(|s| match &s.shape {
+                    egui::Shape::Text(t) if t.galley.text().starts_with(label) => {
+                        Some(t.visual_bounding_rect().center())
+                    }
+                    _ => None,
+                })
+                .unwrap_or_else(|| panic!("no menu item {label}"))
+        };
+        // Put the middle of the first page's paper under `at`.
+        let slide_first_page_under = |app: &mut App, at: Pos2| {
+            let r = app.multipage_layout()[0].1;
+            let now = app
+                .shown_pages()
+                .into_iter()
+                .find(|(id, _)| *id == app.doc().pages[0].id)
+                .map_or(r, |(_, r)| r);
+            let middle = app.view.to_screen(Point::new(now.center().x, now.center().y));
+            app.view.origin += at - middle;
+        };
+        settle(&mut app);
+        let first = app.doc().pages[0].id;
+        let last = app.doc().pages[4].id;
+        // Open the menu of the last page's tab, slide the first page's
+        // paper under its item `key`, and choose it.
+        let choose = |app: &mut App, key: &str| {
+            app.goto_page(4);
+            settle(app);
+            let tab = app
+                .page_tab_rects
+                .iter()
+                .find(|(i, _)| *i == 4)
+                .map(|(_, r)| r.center())
+                .expect("tab shown");
+            click(app, tab, PointerButton::Secondary);
+            let at = item(app, &crate::i18n::tr(key));
+            slide_first_page_under(app, at);
+            click(app, at, PointerButton::Primary);
+        };
+        choose(&mut app, "menu.layout.rename_page");
+        assert_eq!(app.page, last);
+        match &app.dialog {
+            crate::ui::dialogs::Dialog::RenamePage { name } => {
+                assert_eq!(*name, app.doc().pages[4].name)
+            }
+            _ => panic!("Rename Page opened no dialog"),
+        }
+        // A press in the dialog, over another page too.
+        let at = item(&mut app, &crate::i18n::tr("dialog.rename_page"));
+        slide_first_page_under(&mut app, at);
+        click(&mut app, at, PointerButton::Primary);
+        assert_eq!(app.page, last, "a press in the dialog");
+        app.dialog = crate::ui::dialogs::Dialog::None;
+        settle(&mut app);
+        choose(&mut app, "page_tab.delete");
+        let left: Vec<PageId> = app.doc().pages.iter().map(|p| p.id).collect();
+        assert_eq!(left.len(), 4);
+        assert!(!left.contains(&last), "the page chosen is the one deleted");
+        // A press on the bare paper still makes its page current.
+        app.dialog = crate::ui::dialogs::Dialog::None;
+        settle(&mut app);
+        let bare = Pos2::new(600.0, 400.0);
+        slide_first_page_under(&mut app, bare);
+        click(&mut app, bare, PointerButton::Primary);
+        assert_eq!(app.page, first);
+    }
+
     /// #4527: a line drawn click by click goes on over another page; the
     /// press does not make that page current.
     #[test]

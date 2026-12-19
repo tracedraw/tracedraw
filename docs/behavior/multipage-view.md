@@ -119,6 +119,10 @@ off too and is lit while it is on (#1019).
   selects it; else a press on another page's paper makes it current, so
   a click selects there and a drag draws there. Nothing moves on screen
   (`multipage::tests::a_press_picks_the_object_shown_whatever_page_holds_it`).
+- Only a press on the drawing window itself does this: one on a menu, a
+  dialog or a popup lying over another page leaves the current page, so
+  Delete Page and Rename Page act on the page chosen (#6534, #6535,
+  `multipage::tests::a_press_on_a_menu_over_another_page_keeps_the_current_page`).
 - A move of the Pick tool let go with the middle of the moved objects'
   box over another page's paper gives them to that page: they stay where
   they show, now in that page's own place, on its topmost visible,
