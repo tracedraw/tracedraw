@@ -6,6 +6,9 @@ full, row-by-row status.
 
 ## Unreleased
 
+- Fix: Guidelines: the Delete key deletes a guideline picked by a right click while its menu is open, as the Delete row of that menu shows; Edit > Delete and a shortcut given to it in Options delete picked guidelines too (#6827).
+- Fix: Objects docker: an object hidden by its eye and then chosen in the docker shows no handles on the drawing, and a press where it lies no longer moves it (#6826).
+- Fix: Wireframe: an object's outline is picked on its line, as Wireframe draws it; a thick outline was picked out to its full width there, so objects and nodes beside it were hard to reach (#6818).
 - Fix: `.cdr` saving (version 16 and later): an object with a transparency carries the transparency mark in its flags, as files of the program that reads them do; a rectangle with a uniform transparency saved as version 20 still opened solid there (#6681).
 - Fix: Fonts: older Chinese, Japanese and Korean fonts that map their letters only by code page codes (GBK, Big5, Shift JIS or Wansung, with no Unicode map), such as the older "CS" Chinese families, draw their own letters; every letter came from another font, so the text showed in a font it was not set in (#6747).
 - Windows: fonts that a font program installs in a form only the system draws (fonts for Gujarati, Hindi and other Indian scripts sold with their own typing program keep their files that way) are listed and draw; they were missing from the font lists because their files are not fonts that can be opened. The system's own copy is used for drawing and export to PDF, never copied whole into a saved drawing (#6638).

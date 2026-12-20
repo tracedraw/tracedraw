@@ -3559,7 +3559,9 @@ fn draw_selection(app: &App, painter: &Painter, preview: Option<Affine>) {
         return;
     }
     let shapes = app.selected_rc();
-    if shapes.is_empty() {
+    // Objects hidden by their eye and chosen in the Objects docker show
+    // no handles on the drawing: nothing there can be dragged (#6826).
+    if shapes.is_empty() || app.selection_all_hidden() {
         return;
     }
     let view = &app.view;

@@ -783,7 +783,7 @@ impl App {
             // and their boxes are not the group's.
             if members.is_none() {
                 if let Some(b) = self.plain_bounds_cached(s) {
-                    let half = outline_reach(s, s.transform);
+                    let half = self.hit_outline_reach(s, s.transform);
                     if !b.inflate(tol + half, tol + half).contains(p) {
                         continue;
                     }
@@ -878,6 +878,17 @@ impl App {
             .or(hit)
     }
 
+    /// How far past its line an object's outline is picked: its width
+    /// as drawn, or none in Wireframe, where every line is drawn thin and
+    /// the width shows nowhere (#6818).
+    pub(crate) fn hit_outline_reach(&self, s: &tracedraw_core::Shape, to_page: Affine) -> f64 {
+        if self.wireframe {
+            0.0
+        } else {
+            outline_reach(s, to_page)
+        }
+    }
+
     /// `s` (in page space) is under `p` within `tol` page units: text,
     /// tables and bitmaps anywhere in their box; groups and symbols only
     /// where one of their objects is (#885), clip frames on their frame
@@ -900,7 +911,7 @@ impl App {
         // A thick outline is picked anywhere it shows, out to the
         // tolerance beyond its visible edge, not only near its centre
         // line (#1678); a thin one within the tolerance as before.
-        let half = outline_reach(s, s.transform);
+        let half = self.hit_outline_reach(s, s.transform);
         if !self
             .visual_bounds(s)
             .inflate(tol + half, tol + half)
@@ -1355,6 +1366,18 @@ impl App {
         (!chain.is_empty()).then(|| chain.iter().any(|id| self.selection.contains(id)))
     }
 
+    /// Whether every selected object is hidden (its eye off in the
+    /// Objects docker): chosen there, it shows no handles on the drawing
+    /// and no press there moves it (#6826).
+    pub fn selection_all_hidden(&self) -> bool {
+        if self.selection.is_empty() {
+            return false;
+        }
+        self.selection
+            .iter()
+            .all(|&id| self.doc().shape_on_page(id).is_none_or(|s| !s.visible))
+    }
+
     /// Whether a selected object lies under `p`, also one hidden behind
     /// another object there (a right click on it keeps the selection and
     /// opens the selection's menu, #1684): the objects at `p` on the
@@ -1448,7 +1471,7 @@ impl App {
                 && self
                     .doc()
                     .shape_on_page(id)
-                    .is_some_and(|s| !s.locked && self.shape_hit(&s, p, reach))
+                    .is_some_and(|s| !s.locked && s.visible && self.shape_hit(&s, p, reach))
         })
     }
 
@@ -1823,6 +1846,7 @@ impl App {
     pub fn center_mark_at(&self, screen: egui::Pos2) -> bool {
         !self.rotate_mode
             && matches!(self.tool, Tool::Pick | Tool::FreeformPick)
+            && !self.selection_all_hidden()
             && self
                 .selection_bounds()
                 .is_some_and(|b| self.view.to_screen(b.center()).distance(screen) <= PIVOT_PX)
@@ -2423,7 +2447,7 @@ impl App {
     pub(crate) fn handle_at(&self, screen: egui::Pos2) -> Option<Handle> {
         // A drop shadow chosen on its own shows its box, not the object's
         // handles (#2545).
-        if self.picked_shadow().is_some() {
+        if self.picked_shadow().is_some() || self.selection_all_hidden() {
             return None;
         }
         let b = self.selection_bounds()?;

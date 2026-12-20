@@ -37052,3 +37052,95 @@ fn a_click_inside_an_unfilled_rectangle_selects_it() {
     click_at(&ctx, &mut app, screen, Modifiers::NONE);
     assert!(app.selection.is_empty(), "off: the middle picks nothing");
 }
+
+/// An object hidden by its eye and then chosen in the Objects docker
+/// shows no handles, and neither a press on it nor on its handles moves
+/// it (#6826).
+#[test]
+fn a_hidden_object_chosen_in_the_objects_docker_does_not_move() {
+    let (ctx, mut app, id) = setup();
+    let corner = handle(&app, Handle::SE);
+    app.run(tracedraw_core::Command::SetVisible {
+        shapes: vec![id],
+        visible: false,
+    });
+    app.select(vec![id]);
+    frame(&ctx, &mut app, Vec::new(), Modifiers::NONE);
+    assert!(app.selection_all_hidden());
+    let before = page_bounds(&app, id);
+    let from = app.view.to_screen(Point::new(30.0, 25.0));
+    let to = app.view.to_screen(Point::new(30.0, 65.0));
+    drag(&ctx, &mut app, from, to, Modifiers::NONE, Vec::new());
+    assert_eq!(page_bounds(&app, id), before, "a press on it moved it");
+    app.select(vec![id]);
+    frame(&ctx, &mut app, Vec::new(), Modifiers::NONE);
+    drag(&ctx, &mut app, corner, corner + egui::vec2(60.0, 40.0), Modifiers::NONE, Vec::new());
+    assert_eq!(page_bounds(&app, id), before, "a handle scaled it");
+    // Shown again, it moves as before.
+    app.run(tracedraw_core::Command::SetVisible {
+        shapes: vec![id],
+        visible: true,
+    });
+    app.select(vec![id]);
+    frame(&ctx, &mut app, Vec::new(), Modifiers::NONE);
+    drag(&ctx, &mut app, from, to, Modifiers::NONE, Vec::new());
+    assert!((page_bounds(&app, id).y0 - before.y0 - 40.0).abs() < 0.5);
+}
+
+/// A guideline clicked with the Pick tool goes with the Delete key, as
+/// its menu's Delete shows (#6827); Edit > Delete takes it too.
+#[test]
+fn the_delete_key_deletes_a_clicked_guideline() {
+    use tracedraw_core::document::Guide;
+    for by_menu in [false, true] {
+        let (ctx, mut app, _) = setup();
+        app.add_guide(Guide::vertical(120.0));
+        app.select(Vec::new());
+        frame(&ctx, &mut app, Vec::new(), Modifiers::NONE);
+        let at = app.view.to_screen(Point::new(120.0, 100.0));
+        frame(&ctx, &mut app, vec![Event::PointerMoved(at)], Modifiers::NONE);
+        frame(&ctx, &mut app, vec![button(at, true, PointerButton::Primary, Modifiers::NONE)], Modifiers::NONE);
+        frame(&ctx, &mut app, vec![button(at, false, PointerButton::Primary, Modifiers::NONE)], Modifiers::NONE);
+        frame(&ctx, &mut app, Vec::new(), Modifiers::NONE);
+        assert_eq!(app.selected_guides, vec![0], "the click picks the guideline");
+        if by_menu {
+            assert!(crate::ui::menus::run_command(&mut app, &ctx, "menu.edit.delete"));
+        } else {
+            frame(&ctx, &mut app, vec![key(egui::Key::Delete, Modifiers::NONE)], Modifiers::NONE);
+            frame(&ctx, &mut app, Vec::new(), Modifiers::NONE);
+        }
+        assert!(app.page_guides().is_empty(), "by menu: {by_menu}");
+    }
+    // Picked by a right click, its menu open: the key takes it too.
+    let (ctx, mut app, _) = setup();
+    app.add_guide(Guide::vertical(120.0));
+    app.select(Vec::new());
+    frame(&ctx, &mut app, Vec::new(), Modifiers::NONE);
+    let at = app.view.to_screen(Point::new(120.0, 100.0));
+    frame(&ctx, &mut app, vec![Event::PointerMoved(at)], Modifiers::NONE);
+    frame(&ctx, &mut app, vec![button(at, true, PointerButton::Secondary, Modifiers::NONE)], Modifiers::NONE);
+    frame(&ctx, &mut app, vec![button(at, false, PointerButton::Secondary, Modifiers::NONE)], Modifiers::NONE);
+    frame(&ctx, &mut app, Vec::new(), Modifiers::NONE);
+    assert_eq!(app.selected_guides, vec![0], "the right click picks it");
+    frame(&ctx, &mut app, vec![key(egui::Key::Delete, Modifiers::NONE)], Modifiers::NONE);
+    frame(&ctx, &mut app, Vec::new(), Modifiers::NONE);
+    assert!(app.page_guides().is_empty(), "Delete with the guideline's menu open");
+}
+
+/// In Wireframe every line is drawn thin, so a thick outline is picked
+/// only near its line, not out to the width it has when shown normally
+/// (#6818).
+#[test]
+fn in_wireframe_a_thick_outline_is_picked_only_on_its_line() {
+    let (ctx, mut app, id) = setup();
+    app.settings.treat_all_filled = false;
+    app.apply_fill(tracedraw_core::Fill::None);
+    app.apply_outline_width(10.0);
+    frame(&ctx, &mut app, Vec::new(), Modifiers::NONE);
+    // 4 mm outside the left edge at x = 10: inside the 10 mm outline.
+    let near = Point::new(6.0, 25.0);
+    assert_eq!(app.hit_test(near), Some(id), "the outline shows there");
+    app.wireframe = true;
+    assert_eq!(app.hit_test(near), None, "in Wireframe nothing shows there");
+    assert_eq!(app.hit_test(Point::new(10.0, 25.0)), Some(id));
+}
