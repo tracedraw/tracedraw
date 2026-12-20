@@ -6,16 +6,17 @@ full, row-by-row status.
 
 ## Unreleased
 
+## 0.63.0 (2026-12-20)
+
 - Fix: Create Boundary goes round the outer edge of what is selected alone, as a lasso round it: holes inside that edge (a badge whose letters are cut out of it) are no longer part of the boundary, which went round every hole too. White Underbase still leaves the holes bare (#6811).
 - Fix: `.cdr` opening: a text fitted to a path stays tied to its path, so editing or moving the path after opening the file takes the text with it; it kept a copy of the path's shape and stayed where it was (#6812).
 - Fix: Text on a path: a text fitted to a path follows it from the start: moving the path or editing its nodes takes the text with it, as fitted text does in a vector editor; it kept the curve it was fitted to until Follow Path was turned on in its property bar, which now turns the following off (#6809).
 - Fix: Guidelines: the Delete key deletes a guideline picked by a right click while its menu is open, as the Delete row of that menu shows; Edit > Delete and a shortcut given to it in Options delete picked guidelines too (#6827).
-- Fix: Objects docker: an object hidden by its eye and then chosen in the docker shows no handles on the drawing, and a press where it lies no longer moves it (#6826).
+- Fix: Objects panel: an object hidden by its eye and then chosen in the panel shows no handles on the drawing, and a press where it lies no longer moves it (#6826).
 - Fix: Wireframe: an object's outline is picked on its line, as Wireframe draws it; a thick outline was picked out to its full width there, so objects and nodes beside it were hard to reach (#6818).
 - Fix: .cdr (version 8 and other files before version 13): radial and other fountain fills keep their smooth run from the centre; some files hold stray bytes beside the fill's edge pad, so balloons, clouds and leaves opened with a flat white or light centre and a hard ring of colour (#6819, #6820).
 - Fix: Tables: the character outline of Properties (its colour, width and No outline) on a cell being edited outlines the cell's letters, as on a text; it coloured the cell borders instead (#6801).
 - Fix: PDF import: pictures painted through letters used as a clip show only inside the letters; they covered the page as whole sheets, so files saved by some size-reducing tools opened with white or coloured boxes over the photo where titles and labels were (#6808).
-- Fix: Create Boundary goes round the outer edge of what is selected alone, as a lasso round it: holes inside that edge (a badge whose letters are cut out of it) are no longer part of the boundary, which went round every hole too. White Underbase still leaves the holes bare (#6811).
 - Fix: `.cdr` saving (version 16 and later): an object with a transparency carries the transparency mark in its flags, as files of the program that reads them do; a rectangle with a uniform transparency saved as version 20 still opened solid there (#6681).
 - Fix: Fonts: older Chinese, Japanese and Korean fonts that map their letters only by code page codes (GBK, Big5, Shift JIS or Wansung, with no Unicode map), such as the older "CS" Chinese families, draw their own letters; every letter came from another font, so the text showed in a font it was not set in (#6747).
 - Windows: fonts that a font program installs in a form only the system draws (fonts for Gujarati, Hindi and other Indian scripts sold with their own typing program keep their files that way) are listed and draw; they were missing from the font lists because their files are not fonts that can be opened. The system's own copy is used for drawing and export to PDF, never copied whole into a saved drawing (#6638).
