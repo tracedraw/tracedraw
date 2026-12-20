@@ -6,6 +6,7 @@ full, row-by-row status.
 
 ## Unreleased
 
+- Fix: Text on a path: a text fitted to a path follows it from the start: moving the path or editing its nodes takes the text with it, as fitted text does in a vector editor; it kept the curve it was fitted to until Follow Path was turned on in its property bar, which now turns the following off (#6809).
 - Fix: Guidelines: the Delete key deletes a guideline picked by a right click while its menu is open, as the Delete row of that menu shows; Edit > Delete and a shortcut given to it in Options delete picked guidelines too (#6827).
 - Fix: Objects docker: an object hidden by its eye and then chosen in the docker shows no handles on the drawing, and a press where it lies no longer moves it (#6826).
 - Fix: Wireframe: an object's outline is picked on its line, as Wireframe draws it; a thick outline was picked out to its full width there, so objects and nodes beside it were hard to reach (#6818).
