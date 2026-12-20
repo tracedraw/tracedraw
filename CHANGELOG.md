@@ -6,6 +6,7 @@ full, row-by-row status.
 
 ## Unreleased
 
+- Fix: Create Boundary goes round the outer edge of what is selected alone, as a lasso round it: holes inside that edge (a badge whose letters are cut out of it) are no longer part of the boundary, which went round every hole too. White Underbase still leaves the holes bare (#6811).
 - Fix: `.cdr` opening: a text fitted to a path stays tied to its path, so editing or moving the path after opening the file takes the text with it; it kept a copy of the path's shape and stayed where it was (#6812).
 - Fix: Text on a path: a text fitted to a path follows it from the start: moving the path or editing its nodes takes the text with it, as fitted text does in a vector editor; it kept the curve it was fitted to until Follow Path was turned on in its property bar, which now turns the following off (#6809).
 - Fix: Guidelines: the Delete key deletes a guideline picked by a right click while its menu is open, as the Delete row of that menu shows; Edit > Delete and a shortcut given to it in Options delete picked guidelines too (#6827).

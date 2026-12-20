@@ -1466,6 +1466,10 @@ pub struct App {
     /// selection still equals it, shaping and joining take the bottom-most
     /// object as their target instead of the one selected last.
     pub marquee_selection: Option<Vec<tracedraw_core::ShapeId>>,
+    /// Create Boundary keeps the holes inside the objects' outer edge
+    /// (White Underbase: no white under a hole in the art); the command
+    /// itself gives the outer edge alone (#6811).
+    pub(crate) boundary_keeps_holes: bool,
     /// The object selected last (#5665): new objects take its fill and
     /// outline with Options > Edit > that option on.
     pub style_source: Option<tracedraw_core::ShapeId>,
@@ -3967,6 +3971,7 @@ impl App {
             corners_together: true,
             rect_corners_selected: Vec::new(),
             marquee_selection: None,
+            boundary_keeps_holes: false,
             style_source: None,
             clone_sync_revision: 0,
             ellipse_arc: None,
