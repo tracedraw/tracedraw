@@ -902,6 +902,9 @@ struct Ctx<'a> {
     /// Named spot inks the fills name (`named_spot`): name
     /// and process stand-in, ink `i + 1` for entry `i`.
     named_spots: Vec<(String, [f32; 4])>,
+    /// Seed for the identities given to paths that fitted texts are tied
+    /// to, from the file's bytes, so a file opens the same each time.
+    uid_seed: u64,
     /// The font names of a version 3 `ftbl`, in file order.
     v3_fonts: Vec<String>,
     v3_effect_warned: bool,
@@ -1043,6 +1046,12 @@ impl<'a> Ctx<'a> {
             outer_transform: Affine::IDENTITY,
             library_inks: Default::default(),
             named_spots: Vec::new(),
+            uid_seed: main
+                .iter()
+                .take(1 << 16)
+                .fold(0xCBF2_9CE4_8422_2325u64 ^ main.len() as u64, |h, b| {
+                    (h ^ u64::from(*b)).wrapping_mul(0x0100_0000_01B3)
+                }),
             v3_fonts: Vec::new(),
             v3_effect_warned: false,
             envelope_warned: false,
@@ -7422,8 +7431,8 @@ impl<'a> Ctx<'a> {
                         anchored_path_for_text(shapes, &curves, &fitted, cap)
                     }),
             };
-            let Some((curve, anchor)) =
-                found.and_then(|(ci, a)| shapes.get(ci).cloned().map(|c| (c, a)))
+            let Some((ci, curve, anchor)) =
+                found.and_then(|(ci, a)| shapes.get(ci).cloned().map(|c| (ci, c, a)))
             else {
                 self.report
                     .warn("text fitted to a path whose path was not found; drawn straight");
@@ -7439,6 +7448,23 @@ impl<'a> Ctx<'a> {
             if !fits {
                 self.report
                     .warn("text fitted to a path that could not be placed on it; drawn straight");
+                continue;
+            }
+            // The text stays tied to its path, as in the file: editing or
+            // moving the path after opening takes the text with it
+            // (#6812). The path gets its identity here for the link.
+            let uid = *shapes[ci].uid.get_or_insert_with(|| {
+                let mut state = self.uid_seed ^ curve.id.0.wrapping_mul(0x9E37_79B9_7F4A_7C15);
+                tracedraw_core::document::Uid::next(&mut state)
+            });
+            if let ShapeKind::Text {
+                on_path: Some(tp), ..
+            } = &mut shapes[ti].kind
+            {
+                tp.source = Some(tracedraw_core::text_path::PathSource {
+                    shape: curve.id,
+                    uid,
+                });
             }
         }
     }
@@ -15813,10 +15839,39 @@ pub(crate) mod tests {
                 let b = p.path.bounding_box();
                 assert!((b.width() - 50.8).abs() < 1e-6, "{b:?}");
                 assert!(children[1].data.is_empty());
+                // Tied to its curve, so it follows edits of it (#6812).
+                let src = p.source.expect("the text is tied to its path");
+                assert_eq!(src.shape, children[0].id);
+                assert_eq!(Some(src.uid), children[0].uid);
             }
             other => panic!("{other:?}"),
         }
         assert_eq!(rep.shapes, 2);
+        // Bending the curve once the file is open bends the text too.
+        let curve = children[0].id;
+        let text = children[1].id;
+        let before = match &children[1].kind {
+            ShapeKind::Text { on_path: Some(p), .. } => p.path.clone(),
+            _ => unreachable!(),
+        };
+        let mut engine = tracedraw_core::Engine::new(doc.clone());
+        let mut bent = tracedraw_core::geometry::BezPath::new();
+        bent.move_to((0.0, 0.0));
+        bent.quad_to((25.4, 20.0), (50.8, 0.0));
+        engine
+            .run(&tracedraw_core::Command::SetShapeKind {
+                shape: curve,
+                kind: ShapeKind::Path {
+                    path: bent,
+                    closed: false,
+                },
+            })
+            .expect("bend the curve");
+        let after = match &engine.document().find_shape(text).expect("text").kind {
+            ShapeKind::Text { on_path: Some(p), .. } => p.path.clone(),
+            other => panic!("{other:?}"),
+        };
+        assert_ne!(after, before, "the text follows its curve");
     }
 
     /// A version 21 artistic text record fitted to a path: the frame's
