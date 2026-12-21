@@ -146,6 +146,36 @@ fn str_arg<'a>(args: &'a Value, key: &str) -> Result<&'a str, String> {
         .ok_or_else(|| format!("missing argument: {key}"))
 }
 
+/// Finish any background file read or deferred open notice started by
+/// `App::open_path` (always used for `.cdr` and `.cmx`, and for large
+/// `.tdraw`, `.pdf`, `.ai` and other files) so MCP tools wait for the
+/// result instead of describing the previous document.
+fn wait_for_open(app: &mut App) {
+    while app.opening.is_some() || app.open_notice.is_some() {
+        app.poll_open_notice();
+        if app.poll_opening() {
+            #[cfg(not(target_arch = "wasm32"))]
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+    }
+}
+
+fn open_failed(app: &App) -> bool {
+    let dialog_failed = matches!(
+        app.dialog,
+        crate::ui::dialogs::Dialog::OpenDrawingError(_)
+            | crate::ui::dialogs::Dialog::DamagedFile { .. }
+    );
+    if dialog_failed || app.status.contains("failed") || app.status.contains("error") {
+        return true;
+    }
+    let template = crate::i18n::tr("status.could_not_open");
+    template
+        .split('{')
+        .next()
+        .is_some_and(|prefix| !prefix.is_empty() && app.status.starts_with(prefix))
+}
+
 pub fn call_tool(app: &mut App, name: &str, args: &Value) -> Result<String, String> {
     match name {
         "open" => {
@@ -154,7 +184,8 @@ pub fn call_tool(app: &mut App, name: &str, args: &Value) -> Result<String, Stri
                 return Err(format!("no such file: {}", path.display()));
             }
             app.open_path(path);
-            if app.status.contains("failed") || app.status.contains("error") {
+            wait_for_open(app);
+            if open_failed(app) {
                 return Err(app.status.clone());
             }
             Ok(describe(app).to_string())
@@ -576,6 +607,68 @@ mod tests {
             assert_eq!(r["result"]["isError"], true, "{bad}: {r}");
         }
         assert!(!dir.join("bad.cdr").exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn open_waits_for_background_cdr_and_reports_errors() {
+        let dir = std::env::temp_dir().join(format!("tracedraw-mcp-open-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        // Save a valid .cdr with an ellipse.
+        let mut writer = App::headless();
+        call(
+            &mut writer,
+            1,
+            "tools/call",
+            json!({"name": "run_script", "arguments": {"source": "ActiveLayer.CreateEllipse(10, 10, 60, 40);"}}),
+        );
+        let valid = dir.join("valid.cdr");
+        let saved = call(
+            &mut writer,
+            2,
+            "tools/call",
+            json!({"name": "save", "arguments": {"path": valid.display().to_string()}}),
+        );
+        assert_eq!(saved["result"]["isError"], false, "{saved}");
+        let valid_len = std::fs::metadata(&valid).unwrap().len();
+
+        // Simulate the non-test background open path: `Opening::start` is
+        // what `open_path_with_password` spawns for every `.cdr` outside
+        // `cfg!(test)`.
+        let mut app = App::headless();
+        app.opening = Some(crate::opening::Opening::start(
+            valid.clone(),
+            String::new(),
+            valid_len,
+        ));
+        wait_for_open(&mut app);
+        assert!(app.opening.is_none());
+        assert!(!open_failed(&app), "unexpected error: {}", app.status);
+        let d = describe(&app);
+        assert_eq!(d["pages"][0]["layers"][0]["objects"][0]["type"], "ellipse");
+
+        // Invalid .cdr through background opening must report failure.
+        let bad = dir.join("invalid.cdr");
+        std::fs::write(&bad, b"not a valid cdr file").unwrap();
+        let bad_len = std::fs::metadata(&bad).unwrap().len();
+        let mut app = App::headless();
+        app.opening = Some(crate::opening::Opening::start(
+            bad.clone(),
+            String::new(),
+            bad_len,
+        ));
+        wait_for_open(&mut app);
+        assert!(open_failed(&app), "expected open_failed for invalid cdr");
+
+        // Invalid .cdr through the MCP `open` tool must return isError: true.
+        let mut app = App::headless();
+        let r = call(
+            &mut app,
+            3,
+            "tools/call",
+            json!({"name": "open", "arguments": {"path": bad.display().to_string()}}),
+        );
+        assert_eq!(r["result"]["isError"], true, "{r}");
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
