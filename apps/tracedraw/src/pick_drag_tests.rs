@@ -37144,3 +37144,46 @@ fn in_wireframe_a_thick_outline_is_picked_only_on_its_line() {
     assert_eq!(app.hit_test(near), None, "in Wireframe nothing shows there");
     assert_eq!(app.hit_test(Point::new(10.0, 25.0)), Some(id));
 }
+
+/// #6883: with Snap To > Objects on, the Pen finds another object's
+/// node, side midpoint and edge before its first click and while a path
+/// is drawn, showing the mark with its name, and a click lands there.
+#[test]
+fn the_pen_snaps_to_other_objects_points_and_edges() {
+    use crate::snap_points::SnapMode;
+    let (ctx, mut app, _) = setup();
+    app.select(Vec::new());
+    app.snap.off = false;
+    app.snap.grid = false;
+    app.snap.objects = true;
+    app.snap.guides = false;
+    app.snap.page = false;
+    app.set_tool(Tool::Pen);
+    let hover = |app: &mut App, p: Point| {
+        let at = app.view.to_screen(p);
+        frame(&ctx, app, vec![Event::PointerMoved(at)], Modifiers::NONE);
+        frame(&ctx, app, vec![Event::PointerMoved(at)], Modifiers::NONE);
+        app.snap_mark.get()
+    };
+    // The rectangle runs 10..60 across, 10..40 down.
+    let corner = hover(&mut app, Point::new(10.4, 10.3)).expect("a mark at the corner");
+    assert_eq!(corner.mode, SnapMode::Node, "{corner:?}");
+    assert!((corner.point - Point::new(10.0, 10.0)).hypot() < 1e-6);
+    let mid = hover(&mut app, Point::new(35.3, 10.4)).expect("a mark at the midpoint");
+    assert_eq!(mid.mode, SnapMode::Midpoint, "{mid:?}");
+    let edge = hover(&mut app, Point::new(22.0, 10.4)).expect("a mark on the edge");
+    assert_eq!(edge.mode, SnapMode::Edge, "{edge:?}");
+    assert!((edge.point.y - 10.0).abs() < 1e-6, "{edge:?}");
+    // The first click lands on the corner.
+    click_page(&ctx, &mut app, Point::new(10.4, 10.3));
+    let first = app
+        .curve
+        .as_ref()
+        .and_then(|c| c.nodes.first())
+        .map(|n| n.0)
+        .expect("a first node");
+    assert!((first - Point::new(10.0, 10.0)).hypot() < 1e-6, "{first:?}");
+    // While drawing: the far corner.
+    let far = hover(&mut app, Point::new(59.6, 39.7)).expect("a mark while drawing");
+    assert_eq!(far.mode, SnapMode::Node, "{far:?}");
+}

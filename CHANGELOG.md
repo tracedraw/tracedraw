@@ -6,6 +6,16 @@ full, row-by-row status.
 
 ## Unreleased
 
+- Fix: Number fields: holding the mouse button down on a spin arrow steps the value again and again after a short wait, faster the longer it is held, as a spin box does; it stepped once. A click still steps once and a drag along the arrows still slides the value (#6753).
+- Fix: DXF opening: a dimension of a CAD drawing comes in as the lines, arrows and text it is drawn with (its block), grouped as one "Dimension"; dimensions were left out of the drawing (#6822).
+- Fix: Automation (MCP) `open`: a large `.cdr` or other file read in the background is fully open before the next call, so the calls after it see its pages and objects; they saw the empty drawing that was there before (#6850).
+- Fix: Page > Fit Page to Drawing moves the guidelines with the drawing, so they stay on the objects they were placed on; they kept their place on the old page (#6852).
+- Fix: Paste while a group is open for editing (in focus) puts the pasted objects inside that group, above what is in it; they landed outside the group (#6856).
+- Fix: Duplicate Page names the copy of a page with a numbered default name by its place ("Page 3"), as a new page is named; it was called "Page 2 (copy)". A page with a name of its own keeps "(copy)" (#6867).
+- Fix: macOS: opening a large `.cdr` reads the free memory of the computer, so its pictures keep their full size; the pictures of a large file were scaled down as if the computer had only 2 GB (#6875).
+- Fix: Printing on Linux tells the printer queue the paper of a standard sheet (A4, A3, A5, Letter, Legal, Tabloid), so a sheet of A4 on a queue set to another paper size prints in its place; it came out shifted down (#6843).
+- Fix: Printing on Windows: a sheet of a size the printer driver does not list (13 x 19 in) is asked of the driver as a custom paper of that size, so it prints full size; it came out at about half its size in a corner (#6789).
+
 ## 0.63.0 (2026-12-20)
 
 - Fix: Create Boundary goes round the outer edge of what is selected alone, as a lasso round it: holes inside that edge (a badge whose letters are cut out of it) are no longer part of the boundary, which went round every hole too. White Underbase still leaves the holes bare (#6811).

@@ -491,6 +491,42 @@ impl App {
                     transform: Affine::translate(shift),
                 });
             }
+            // The guidelines move with the objects, so each stays where
+            // it was on the drawing (#6852): they stayed in their place on
+            // the page, and with the drawing past the left or bottom edge
+            // they no longer met what they were placed on. Margin and
+            // bleed guidelines keep following the page edges.
+            if shift.hypot() > 1e-9 {
+                let size = Size::new(b.width(), b.height());
+                let moved = |guides: &[tracedraw_core::document::Guide]| -> Vec<tracedraw_core::document::Guide> {
+                    guides
+                        .iter()
+                        .map(|g| {
+                            let mut g = g.clone();
+                            if g.anchor.is_some() {
+                                g.refit(size);
+                            } else {
+                                g.line = shifted_guide(g.line, shift);
+                            }
+                            g
+                        })
+                        .collect()
+                };
+                if let Ok(p) = self.doc().page(page) {
+                    if !p.guides.is_empty() {
+                        cmds.push(Command::SetGuides {
+                            page,
+                            guides: moved(&p.guides),
+                        });
+                    }
+                }
+                // Those every page shows, when this is the only page.
+                if self.doc().pages.len() == 1 && !self.doc().master_guides.is_empty() {
+                    cmds.push(Command::SetMasterGuides {
+                        guides: moved(&self.doc().master_guides),
+                    });
+                }
+            }
         }
         if cmds.is_empty() {
             self.status = crate::i18n::tr("status.fit_page_nothing");
@@ -12145,6 +12181,37 @@ mod fit_page_tests {
         .expect("rect")
     }
 
+    /// #6852: Fit Page to Drawing moves the guidelines with the drawing,
+    /// so a guideline placed on an object's edge is still on it after,
+    /// also with the drawing past the page's left and bottom edges; the
+    /// page's own and those every page shows; one undo step.
+    #[test]
+    fn fit_page_to_drawing_keeps_the_guidelines_on_the_drawing() {
+        use tracedraw_core::document::{Guide, GuideLine};
+        let mut app = App::headless();
+        let a = rect(&mut app, Rect::new(-30.0, -20.0, 40.0, 50.0));
+        let page = app.page;
+        let own = vec![Guide::vertical(-30.0), Guide::horizontal(50.0)];
+        app.run(tracedraw_core::Command::SetGuides { page, guides: own });
+        app.run(tracedraw_core::Command::SetMasterGuides {
+            guides: vec![Guide::angled(40.0, -20.0, 45.0)],
+        });
+        app.select(Vec::new());
+        app.fit_page_to_drawing();
+        let b = app.doc().shape_on_page(a).expect("shape").bounds();
+        assert!(b.x0.abs() < 1e-9 && b.y0.abs() < 1e-9, "{b:?}");
+        let p = app.doc().page(page).expect("page").clone();
+        assert_eq!(p.guides[0].line, GuideLine::Vertical { x: 0.0 });
+        assert_eq!(p.guides[1].line, GuideLine::Horizontal { y: 70.0 });
+        assert_eq!(
+            app.doc().master_guides[0].line,
+            GuideLine::Angled { x: 70.0, y: 0.0, angle: 45.0 }
+        );
+        app.undo();
+        let p = app.doc().page(page).expect("page").clone();
+        assert_eq!(p.guides[0].line, GuideLine::Vertical { x: -30.0 });
+    }
+
     /// Fit Page to Selection sizes the page to the selection and moves
     /// the page's objects so the selection sits on it from the corner;
     /// Fit Page to Drawing does the same for everything on the page. One
@@ -12663,5 +12730,22 @@ pub(crate) fn keep_contour_shapes(object: &Shape, parts: &mut [Shape]) {
             }
             _ => continue,
         };
+    }
+}
+
+/// Guideline `line` moved by `d`.
+fn shifted_guide(
+    line: tracedraw_core::document::GuideLine,
+    d: tracedraw_core::geometry::Vec2,
+) -> tracedraw_core::document::GuideLine {
+    use tracedraw_core::document::GuideLine;
+    match line {
+        GuideLine::Horizontal { y } => GuideLine::Horizontal { y: y + d.y },
+        GuideLine::Vertical { x } => GuideLine::Vertical { x: x + d.x },
+        GuideLine::Angled { x, y, angle } => GuideLine::Angled {
+            x: x + d.x,
+            y: y + d.y,
+            angle,
+        },
     }
 }
