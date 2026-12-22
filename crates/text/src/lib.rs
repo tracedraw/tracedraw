@@ -15345,6 +15345,76 @@ mod tests {
         assert!(tracedraw_core::document::paragraph_lines(&artistic).is_none());
     }
 
+    #[test]
+    fn paragraph_lines_preserving_align_keeps_center_and_right() {
+        if !has_fonts() {
+            return;
+        }
+        install();
+        for align in [TextAlign::Center, TextAlign::Right] {
+            let kind = tracedraw_core::ShapeKind::Text {
+                spans: vec![span("first centered line\nsecond shorter")],
+                origin: Point::ZERO,
+                frame: Some(Size::new(60.0, 100.0)),
+                align,
+                para: ParagraphStyle::default(),
+                on_path: None,
+            };
+            let plain = tracedraw_core::document::paragraph_lines(&kind).expect("plain");
+            let aligned =
+                tracedraw_core::document::paragraph_lines_preserving_align(&kind).expect("aligned");
+            assert_eq!(plain.len(), aligned.len());
+            for (p, a) in plain.iter().zip(&aligned) {
+                let tracedraw_core::ShapeKind::Text { align: got, .. } = a else {
+                    panic!("expected text line");
+                };
+                assert_eq!(*got, align);
+                let bp = tracedraw_core::document::text_outline::bounds(
+                    &tracedraw_core::document::text_outline::TextRequest {
+                        spans: match p {
+                            tracedraw_core::ShapeKind::Text { spans, .. } => spans,
+                            _ => panic!("text"),
+                        },
+                        frame: None,
+                        align: TextAlign::Left,
+                        para: &ParagraphStyle::default(),
+                        on_path: None,
+                    },
+                )
+                .expect("plain bounds");
+                let op = match p {
+                    tracedraw_core::ShapeKind::Text { origin, .. } => *origin,
+                    _ => panic!("text"),
+                };
+                let ba = tracedraw_core::document::text_outline::bounds(
+                    &tracedraw_core::document::text_outline::TextRequest {
+                        spans: match a {
+                            tracedraw_core::ShapeKind::Text { spans, .. } => spans,
+                            _ => panic!("text"),
+                        },
+                        frame: None,
+                        align,
+                        para: &ParagraphStyle::default(),
+                        on_path: None,
+                    },
+                )
+                .expect("aligned bounds");
+                let oa = match a {
+                    tracedraw_core::ShapeKind::Text { origin, .. } => *origin,
+                    _ => panic!("text"),
+                };
+                assert!(
+                    ((bp.x0 + op.x) - (ba.x0 + oa.x)).abs() < 1e-4
+                        && ((bp.x1 + op.x) - (ba.x1 + oa.x)).abs() < 1e-4
+                        && (op.y - oa.y).abs() < 1e-6,
+                    "placed glyph box drifted for {align:?}: {:?} vs {:?}",
+                    (bp.x0 + op.x, bp.x1 + op.x, op.y),
+                    (ba.x0 + oa.x, ba.x1 + oa.x, oa.y),
+                );
+            }
+        }
+    }
+
     /// #5347: paragraph text written as one artistic text a line keeps
     /// a tab's dotted leader as a text of dots over the gap, between
     /// the parts the tab parts; a stop without a leader leaves the gap
