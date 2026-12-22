@@ -5833,14 +5833,19 @@ impl App {
                     // a guideline, a line, another object's side) scales
                     // by that axis, so it stays on what it snapped to
                     // whichever way the pointer drifts along it (#2004).
+                    // The sign comes from the same diagonal: the image
+                    // mirrors (both ways) only once the pointer crosses
+                    // the anchor along it, not when it slips past one
+                    // side of a low box, which turned a line of text
+                    // upside down while it was made smaller (#6847).
                     let (w2, h2) = (w * w, h * h);
                     let s = match snapped {
-                        (true, false) => sx.abs(),
-                        (false, true) => sy.abs(),
-                        _ => (sx.abs() * w2 + sy.abs() * h2) / (w2 + h2),
+                        (true, false) => sx,
+                        (false, true) => sy,
+                        _ => (sx * w2 + sy * h2) / (w2 + h2),
                     };
-                    sx = s * sx.signum();
-                    sy = s * sy.signum();
+                    sx = s;
+                    sy = s;
                 }
                 if mods.steps && !even {
                     // Ctrl: whole steps of 100 %, so crossing the other

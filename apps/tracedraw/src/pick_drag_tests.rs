@@ -1244,6 +1244,39 @@ fn rotate_mode_skews_with_the_sides_and_turns_about_the_moved_centre() {
     assert!(close(b.width(), 30.0) && close(b.height(), 50.0), "{b:?}");
 }
 
+/// A corner of a low box (a line of text) dragged inward, the pointer
+/// slipping just below the bottom side while it is still well inside
+/// the width, makes the box smaller and keeps it upright: it is not
+/// mirrored on one axis (#6847). Past the anchor along the diagonal it
+/// is mirrored both ways.
+#[test]
+fn a_corner_slipping_past_one_side_does_not_mirror_one_axis() {
+    let app = App::headless();
+    let b = Rect::new(0.0, 0.0, 100.0, 10.0);
+    let scale = |current: Point| {
+        app.preview_transform_of(&Drag::Scale {
+            handle: Handle::NE,
+            anchor: Point::new(0.0, 0.0),
+            start_bounds: b,
+            current,
+            grab: tracedraw_core::geometry::Vec2::ZERO,
+            mods: HandleMods::default(),
+            snapped: (false, false),
+            flat: (false, false),
+            start_geometry: None,
+            frame: None,
+        })
+        .expect("transform")
+    };
+    let t = scale(Point::new(60.0, -2.0));
+    let [a, _, _, d, _, _] = t.as_coeffs();
+    assert!(a > 0.0 && d > 0.0, "upright: {t:?}");
+    assert!(close(a, d) && a < 1.0, "smaller, in proportion: {t:?}");
+    let t = scale(Point::new(-50.0, -5.0));
+    let [a, _, _, d, _, _] = t.as_coeffs();
+    assert!(a < 0.0 && d < 0.0 && close(a, d), "mirrored both ways: {t:?}");
+}
+
 #[test]
 fn handle_modifiers_shape_the_scale() {
     let app = App::headless();

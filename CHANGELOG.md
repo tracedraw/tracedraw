@@ -6,6 +6,8 @@ full, row-by-row status.
 
 ## Unreleased
 
+- Fix: A corner handle that scales in proportion mirrors the selection only once the pointer crosses the fixed corner along the diagonal, both ways at once; a line of text made smaller with the pointer slipping past its bottom side was turned upside down (#6847).
+- Fix: Windows: a press of Backspace sent by a typing program for fonts made before Unicode, together with a backspace character of its own, takes back one letter, not two; joined letters typed that way lost the letter before them since 0.63.0 (#6894).
 - Fix: Saving as .cdr: centred and right-aligned paragraph text, which these files get as one artistic text a line, keeps its alignment; its lines came out left-aligned when edited in the other program (#5740).
 - Fix: Paragraph text: a line ended by a line break (Shift+Enter) in fully justified text is spread to the frame's width like the paragraph's other lines; it was left as set, as if it ended the paragraph (#6904).
 - Fix: Text > Convert to Artistic Text keeps the lines a paragraph text's frame gave it, each wrapped line ending in a line break; the text ran on in one long line (#6901).
