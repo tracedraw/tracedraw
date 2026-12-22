@@ -2568,6 +2568,9 @@ pub struct App {
         std::collections::HashSet<ShapeId>,
         Option<tracedraw_core::Shape>,
     )>,
+    /// The symbol being edited while a clip frame among its objects is
+    /// edited (#6916); its editing comes back when that one finishes.
+    pub symbol_edit_outer: Option<crate::ops2::SymbolEdit>,
     /// The Table tool's drag and bar choices.
     pub table_ui: crate::table_tool::TableUi,
     /// Pages chosen together in the Multipage View and the Pages panel
@@ -4454,6 +4457,7 @@ impl App {
             table_edit: None,
             clip_edit_shell: None,
             clip_edit_outer: Vec::new(),
+            symbol_edit_outer: None,
             table_ui: Default::default(),
             page_batch: Default::default(),
             missing_fonts: Vec::new(),

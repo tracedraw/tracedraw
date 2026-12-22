@@ -1779,10 +1779,18 @@ impl App {
         // A clip frame among the contents of the one being edited: it is
         // edited inside that one, which is edited again when it finishes
         // (#4110: the outer one's editing was dropped, its contents left
-        // loose on the page). Not from a symbol's objects.
+        // loose on the page). A clip frame among a symbol's objects is
+        // edited the same way, the symbol's editing waiting (#6916).
         if let Some((edited, _)) = &self.clip_frame_edit {
-            if !self.editing_clip_contents() || *edited == clip.id || self.outside_clip_edit(clip.id) {
+            let in_symbol = self.symbol_edit.is_some() && self.symbol_edit_index().is_some();
+            if !(self.editing_clip_contents() || in_symbol)
+                || *edited == clip.id
+                || self.outside_clip_edit(clip.id)
+            {
                 return;
+            }
+            if in_symbol {
+                self.symbol_edit_outer = self.symbol_edit.take();
             }
             if let Some((f, o)) = self.clip_frame_edit.take() {
                 let shell = self.clip_edit_shell.take();
@@ -1904,9 +1912,14 @@ impl App {
                     }
                 }
             }
-            // Back into a clip frame inside the one being edited (#4110).
-            if mark.symbol.is_none() && self.editing_clip_contents() {
+            // Back into a clip frame inside the one being edited (#4110),
+            // or among the objects of the symbol being edited (#6916).
+            let in_symbol = self.symbol_edit.is_some();
+            if mark.symbol.is_none() && (self.editing_clip_contents() || in_symbol) {
                 if let Some((f, o)) = self.clip_frame_edit.take().filter(|(f, _)| *f != mark.frame) {
+                    if in_symbol {
+                        self.symbol_edit_outer = self.symbol_edit.take();
+                    }
                     self.clip_edit_outer.push((f, o, None));
                 }
             }
@@ -1925,17 +1938,9 @@ impl App {
             self.clip_frame_edit = None;
             // Out of a clip frame inside another: editing the one round it
             // again (#4110).
-            if mark.symbol.is_none() && prev.is_none() {
-                if let Some((f, o, shell)) = self.clip_edit_outer.pop() {
-                    if self.doc().find_shape(f).is_some() {
-                        self.clip_frame_edit = Some((f, o));
-                        self.clip_edit_shell = shell;
-                        self.select(vec![mark.frame]);
-                        self.status = tr("status.editing_clip_frame");
-                        return;
-                    }
-                    self.clip_edit_outer.clear();
-                }
+            if mark.symbol.is_none() && prev.is_none() && self.resume_outer_edit() {
+                self.select(vec![mark.frame]);
+                return;
             }
             if let Some(se) = mark.symbol.or(prev) {
                 self.restore_symbol_edit_view(&se);
@@ -2047,7 +2052,8 @@ impl App {
             } else {
                 self.finish_clip_frame_edit();
             }
-        } else if self.clip_frame_edit.is_none() {
+        } else if self.clip_frame_edit.is_none() || self.symbol_edit.is_some() {
+            // A clip frame among a symbol's objects: into it (#6916).
             self.edit_clip_frame();
         }
     }
@@ -2058,19 +2064,39 @@ impl App {
     pub fn finish_clip_frame_edit(&mut self) {
         let nested = self.editing_clip_contents() && !self.clip_edit_outer.is_empty();
         self.finish_clip_frame_edit_level();
-        if !nested {
-            return;
+        if nested {
+            self.resume_outer_edit();
         }
+    }
+
+    /// Back to editing the level round the clip frame just left (#4110):
+    /// the clip frame round it, or the symbol among whose objects it is
+    /// (#6916). `false` when there is none to go back to.
+    fn resume_outer_edit(&mut self) -> bool {
         let Some((frame, outside, shell)) = self.clip_edit_outer.pop() else {
-            return;
+            self.symbol_edit_outer = None;
+            return false;
         };
-        if self.doc().find_shape(frame).is_none() {
+        let symbol = if self.clip_edit_outer.is_empty() {
+            self.symbol_edit_outer.take()
+        } else {
+            None
+        };
+        // A symbol's own level has no frame on the page.
+        if symbol.is_none() && self.doc().find_shape(frame).is_none() {
             self.clip_edit_outer.clear();
-            return;
+            self.symbol_edit_outer = None;
+            return false;
         }
         self.clip_frame_edit = Some((frame, outside));
         self.clip_edit_shell = shell;
-        self.status = tr("status.editing_clip_frame");
+        if let Some(se) = symbol {
+            self.symbol_edit = Some(se);
+            self.status = tr("status.editing_symbol");
+        } else {
+            self.status = tr("status.editing_clip_frame");
+        }
+        true
     }
 
     fn finish_clip_frame_edit_level(&mut self) {
@@ -2245,6 +2271,12 @@ impl App {
     /// other object, #981).
     pub fn render_focus(&self) -> Option<(Vec<ShapeId>, f32)> {
         if self.clip_frame_edit.is_some() {
+            // A clip frame among a symbol's objects: on the symbol's clean
+            // sheet the drawing stays hidden (#6916).
+            if let Some(se) = &self.symbol_edit_outer {
+                let shown = if se.in_place { self.focus_visibility() } else { 0.0 };
+                return Some((self.clip_edit_contents(), shown));
+            }
             // A symbol edited in place shows the drawing around it as it
             // is (#5088).
             if self.symbol_edit_in_place() {
@@ -8453,6 +8485,79 @@ mod tests {
         assert!((copy.x0 - orig.x0).abs() < 1e-9);
         // Down by 20: lower on the page, whose y runs up (#4230).
         assert!((copy.y0 - orig.y0 + 20.0).abs() < 1e-9);
+    }
+
+    /// #6916: a clip frame among a symbol's objects is edited inside the
+    /// symbol's editing (Edit Contents did nothing there); finishing it
+    /// goes back to the symbol, whose Finish then keeps the change. Undo
+    /// and redo cross the two levels the same way.
+    #[test]
+    fn a_clip_frame_in_a_symbol_is_edited_inside_the_symbol() {
+        let mut app = App::headless();
+        let rect = |r: kurbo::Rect| ShapeKind::Rect {
+            rect: r,
+            radius: 0.0,
+            corners: None,
+        };
+        let frame = app
+            .new_shape(rect(kurbo::Rect::new(0.0, 0.0, 40.0, 40.0)))
+            .expect("frame");
+        let inner = app
+            .new_shape(rect(kurbo::Rect::new(10.0, 10.0, 60.0, 30.0)))
+            .expect("inner");
+        app.place_inside(vec![inner], frame);
+        app.select(vec![frame]);
+        app.create_symbol_from_selection();
+        let instance = app.selection[0];
+        let content_width = |app: &App| {
+            let s = app.doc().find_shape(instance).expect("instance");
+            let mut w = 0.0;
+            for part in s.expand(&app.doc().symbols) {
+                if let ShapeKind::ClipFrame { contents, .. } = &part.kind {
+                    w += contents.iter().map(|c| c.bounds().width()).sum::<f64>();
+                }
+            }
+            w
+        };
+        assert!((content_width(&app) - 50.0).abs() < 1e-9);
+        app.edit_symbol_instance(instance);
+        assert_eq!(app.symbol_edit_index(), Some(0));
+        let clip = app.selection[0];
+        assert!(matches!(
+            app.doc().find_shape(clip).map(|s| &s.kind),
+            Some(ShapeKind::ClipFrame { .. })
+        ));
+        app.toggle_clip_frame_edit();
+        assert!(app.editing_clip_contents(), "into the clip frame");
+        assert_eq!(app.clip_edit_outer.len(), 1, "the symbol waits");
+        assert_eq!(app.selection.len(), 1);
+        let content = app.selection[0];
+        assert_ne!(content, clip);
+        app.run(Command::TransformShapes {
+            shapes: vec![content],
+            transform: Affine::scale_non_uniform(0.5, 1.0),
+        });
+        // Undo the change and the entering, then redo both: still inside.
+        app.undo();
+        app.undo();
+        assert_eq!(app.symbol_edit_index(), Some(0), "back in the symbol");
+        assert!(app.clip_edit_outer.is_empty());
+        app.redo();
+        assert!(app.editing_clip_contents());
+        assert_eq!(app.clip_edit_outer.len(), 1);
+        app.redo();
+        app.finish_clip_frame_edit();
+        assert_eq!(app.symbol_edit_index(), Some(0), "the symbol again");
+        assert!(app.clip_edit_outer.is_empty());
+        assert!(app.symbol_edit_outer.is_none());
+        app.finish_clip_frame_edit();
+        assert!(app.clip_frame_edit.is_none());
+        assert!(app.symbol_edit.is_none());
+        assert!(
+            (content_width(&app) - 25.0).abs() < 1e-6,
+            "{}",
+            content_width(&app)
+        );
     }
 
     /// Edit Symbol (#1980): the symbol's objects come onto the page where

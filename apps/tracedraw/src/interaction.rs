@@ -1217,8 +1217,9 @@ impl App {
     /// already, or off a clip frame; then `false` (#982).
     pub fn ctrl_click_edits_clip_frame(&mut self, p: Point) -> bool {
         // While a clip frame's contents are edited, a clip frame among
-        // them is edited inside it (#4110).
-        if self.clip_frame_edit.is_some() && !self.editing_clip_contents() {
+        // them is edited inside it (#4110), as one among a symbol's
+        // objects is (#6916).
+        if self.clip_frame_edit.is_some() && !self.editing_clip_contents() && self.symbol_edit.is_none() {
             return false;
         }
         let chain = self.hit_chain(p);
