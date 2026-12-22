@@ -1704,6 +1704,46 @@ mod tests {
         );
     }
 
+    /// #6812: a text fitted to a path goes into a .cdr file as the
+    /// outlines of its letters, no longer editable there; the status
+    /// says so once it is saved, as it does for mesh fills. A .tdraw
+    /// keeps it, and says nothing.
+    #[test]
+    fn saving_text_on_a_path_to_cdr_says_it_went_as_curves() {
+        tracedraw_text::install();
+        if tracedraw_text::fonts().families().is_empty() {
+            return;
+        }
+        let mut app = App::headless();
+        app.settings.autocorrect.enabled = false;
+        let e = app
+            .new_shape(ShapeKind::Ellipse {
+                rect: Rect::new(60.0, 110.0, 140.0, 190.0),
+                arc: None,
+            })
+            .expect("circle");
+        app.start_text(Point::new(10.0, 20.0), None);
+        app.text_insert("ROUND");
+        app.finish_text();
+        let t = app.selection[0];
+        app.selection = vec![t, e];
+        app.fit_text_to_path();
+        assert_eq!(
+            tracedraw_cdr::write::fitted_texts_saved_as_curves(app.doc()),
+            1
+        );
+        let dir = std::env::temp_dir().join(format!("tracedraw-6812-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let cdr = dir.join("round.cdr");
+        app.save_to(cdr.clone());
+        assert!(cdr.is_file(), "{}", app.status);
+        assert!(app.status.contains("as curves"), "{}", app.status);
+        app.save_to(dir.join("round.tdraw"));
+        assert!(!app.status.contains("as curves"), "{}", app.status);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     /// A text centred on the bottom of a circle and set off it, scaled
     /// with the handles, grows in place: its distance from the circle
     /// scales and the baseline it stands on changes length, so the

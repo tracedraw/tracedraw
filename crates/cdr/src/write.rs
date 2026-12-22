@@ -1930,6 +1930,40 @@ fn fill_colour(fill: &Fill) -> Option<Color> {
     }
 }
 
+/// How many texts of `doc` (inside groups and clip frames and in symbols
+/// too) are fitted to a path, which these files get as the outlines of
+/// their letters: the records that tie a text to its path are only known
+/// as far as reading them needs, not well enough to write one, so the
+/// text is no longer editable there (#6812). The app tells the user
+/// after saving.
+pub fn fitted_texts_saved_as_curves(doc: &Document) -> usize {
+    fn count(shapes: &[Shape]) -> usize {
+        shapes
+            .iter()
+            .map(|s| match &s.kind {
+                ShapeKind::Text {
+                    on_path: Some(_), ..
+                } => 1,
+                ShapeKind::Group { children } => count(children),
+                ShapeKind::ClipFrame { frame, contents } => {
+                    count(std::slice::from_ref(&**frame)) + count(contents)
+                }
+                _ => 0,
+            })
+            .sum()
+    }
+    doc.pages
+        .iter()
+        .flat_map(|p| &p.layers)
+        .map(|l| count(&l.shapes))
+        .sum::<usize>()
+        + doc
+            .symbols
+            .iter()
+            .map(|s| count(std::slice::from_ref(&s.shape)))
+            .sum::<usize>()
+}
+
 /// How many objects of `doc` (inside groups and clip frames and in
 /// symbols too) have a mesh fill, which these files get as one colour,
 /// the mesh's mean colour: the records of mesh fill objects are only
