@@ -37218,6 +37218,24 @@ fn in_wireframe_a_thick_outline_is_picked_only_on_its_line() {
     assert_eq!(app.hit_test(Point::new(10.0, 25.0)), Some(id));
 }
 
+/// The Shape tool in Wireframe too: a curve's segment is found only near
+/// its thin line, not out to the width its outline has when shown
+/// normally (#6818).
+#[test]
+fn in_wireframe_the_shape_tool_finds_a_segment_only_on_its_line() {
+    let (ctx, mut app, _) = setup();
+    app.apply_outline_width(10.0);
+    app.convert_to_curves();
+    app.set_tool(Tool::Shape);
+    frame(&ctx, &mut app, Vec::new(), Modifiers::NONE);
+    // 4 mm below the bottom side at y = 10: inside the 10 mm outline.
+    let near = Point::new(35.0, 6.0);
+    assert!(app.segment_at(near).is_some(), "the outline shows there");
+    app.wireframe = true;
+    assert!(app.segment_at(near).is_none(), "in Wireframe nothing shows there");
+    assert!(app.segment_at(Point::new(35.0, 10.0)).is_some());
+}
+
 /// #6883: with Snap To > Objects on, the Pen finds another object's
 /// node, side midpoint and edge before its first click and while a path
 /// is drawn, showing the mark with its name, and a click lands there.
