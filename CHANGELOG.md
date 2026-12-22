@@ -6,6 +6,9 @@ full, row-by-row status.
 
 ## Unreleased
 
+- Fix: .cdr opening: a text spaced in percent of the character height in a face that measures its lines by its typographic ascent and descent (FreeSans, Caladea and many others) keeps its line spacing; since 0.63.0 its lines came out a sixth or so too close, compressed spacing crushing them on top of each other (#6845).
+- Fix: Export docker: a slice's area link (Show it in the drawing) keeps the selection, brings the slice into view and shades it on the drawing for a moment; it only went to the page, which cleared the selection, and did not show which part of the page the slice was (#6860).
+- Fix: Drawing and page tabs: a name in Arabic or Hebrew reads from right to left on its tab, its first word on the right, as in the menus; the tab showed its words from left to right (#6851).
 - Fix: Drawing speed: objects with a conical, square or diamond fountain fill redraw faster, as their colours along the fill are worked out once instead of again for every pixel; with CMYK colours and a colour profile the gain is larger (#6877).
 - Fix: View > Proof Colors: a grey picture (a grey gradient) proofed with Map gray to CMYK black on and a CMYK profile shows its greys smooth; it showed bands, as each grey was mixed with the proof of colours next to it (#6865).
 - Fix: Text on a path: a text centred on a circle (the top or the bottom, set off the curve) scaled with the Pick tool's handles grows where it stands; it moved round the circle, further the bigger the scale, in the drag outline and on release (#6760).

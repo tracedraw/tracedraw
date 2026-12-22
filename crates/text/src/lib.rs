@@ -2484,8 +2484,9 @@ struct Metrics {
     win_ascent: f64,
     descent: f64,
     line_height: f64,
-    /// Ascent plus descent, without the face's line gap: the character
-    /// height of a text read from a .cdr file (#6689).
+    /// The face's Windows ascent plus descent (ascent plus descent
+    /// without its line gap when it has none): the character height of
+    /// a text read from a .cdr file (#6689, #6845).
     char_height: f64,
     underline_pos: f64,
     strike_pos: f64,
@@ -4890,7 +4891,7 @@ impl FontSystem {
             win_ascent: win,
             descent: desc,
             line_height: asc + desc + gap,
-            char_height: asc + desc,
+            char_height: char_height(&face).map_or(asc + desc, |h| h * scale),
             underline_pos: ul.map(|u| u.position as f64 * scale).unwrap_or(-desc * 0.5),
             strike_pos: st.map(|s| s.position as f64 * scale).unwrap_or(asc * 0.35),
         }
@@ -8777,6 +8778,19 @@ fn decoration_rects(
     }
 }
 
+/// A face's character height, in font units: its Windows ascent and
+/// descent, the height a .cdr file's spacing in percent of the character
+/// height is taken of (#6689). `None` when the face gives none worth
+/// having. Its typographic ascent and descent, which faces that ask for
+/// them (FreeSans, Caladea) make a sixth or so smaller, set such a text's
+/// lines that much closer, crushed at a compressed spacing (#6845).
+fn char_height(face: &ttf_parser::Face) -> Option<f64> {
+    let os2 = face.tables().os2?;
+    let h = f64::from(os2.windows_ascender()) + f64::from(os2.windows_descender()).abs();
+    let em = f64::from(face.units_per_em());
+    (os2.windows_ascender() > 0 && h >= 0.5 * em && h <= 3.0 * em).then_some(h)
+}
+
 /// A face's line ascent, descent (below the baseline, positive) and
 /// line gap in font units. Most faces say these in their line metrics;
 /// some faces for Indian scripts give a descender above the baseline
@@ -11599,6 +11613,40 @@ mod tests {
             checked += 1;
         }
         assert!(checked > 0, "no face with a line gap");
+    }
+
+    /// #6845: a .cdr text's character height is the face's Windows
+    /// ascent and descent. FreeSans asks for its typographic ascent and
+    /// descent, a whole em against 1.2 em of Windows height, and a text
+    /// read at 80 % set its lines a sixth too close, the letters on top
+    /// of each other.
+    #[test]
+    fn a_cdr_texts_character_height_is_the_windows_height() {
+        if !has_fonts() {
+            return;
+        }
+        let f = fonts();
+        let mut s = span("one\ntwo");
+        s.font_family = "FreeSans".into();
+        let m = f.metrics(&s);
+        if (m.ascent + m.descent - m.size).abs() > 1e-3 {
+            return; // FreeSans is not installed
+        }
+        assert!((m.char_height - 1.2 * m.size).abs() < 1e-3, "{} of {}", m.char_height, m.size);
+        let para = ParagraphStyle {
+            leading_without_gap: true,
+            leading_pct: 80.0,
+            ..ParagraphStyle::default()
+        };
+        let l = f.layout(&TextRequest {
+            spans: std::slice::from_ref(&s),
+            frame: Some(Size::new(100.0, 100.0)),
+            align: TextAlign::Left,
+            para: &para,
+            on_path: None,
+        });
+        let step = l.lines[0].baseline - l.lines[1].baseline;
+        assert!((step - 0.96 * m.size).abs() < 1e-3, "{step} of {}", m.size);
     }
 
     /// A strike line or an underline crossing the letters fills with them:
