@@ -12262,6 +12262,73 @@ fn an_object_with_a_transparency_sets_the_transparency_flag() {
     }
 }
 
+/// #6409: a combined curve with a uniform transparency inside a clip
+/// frame, sent to the back of its contents, carries the transparency
+/// flag as an object on the page does (#6681).
+#[test]
+fn a_transparent_curve_inside_a_clip_frame_sets_the_transparency_flag() {
+    let mut doc = doc_with(Vec::new());
+    let mut ids = doc.ids().clone();
+    let mut path = BezPath::new();
+    for x in [30.0, 50.0] {
+        path.move_to((x, 30.0));
+        path.line_to((x + 10.0, 30.0));
+        path.line_to((x + 10.0, 40.0));
+        path.close_path();
+    }
+    let mut curve = Shape::new(ids.shape(), ShapeKind::Path { path, closed: true });
+    curve.fill = Fill::Solid(Color::rgb8(200, 0, 0));
+    curve.opacity = 0.49;
+    let mut other = Shape::new(
+        ids.shape(),
+        ShapeKind::Rect {
+            rect: Rect::new(25.0, 25.0, 70.0, 50.0),
+            radius: 0.0,
+            corners: None,
+        },
+    );
+    other.fill = Fill::Solid(Color::WHITE);
+    let mut frame = Shape::new(
+        ids.shape(),
+        ShapeKind::Rect {
+            rect: Rect::new(20.0, 20.0, 80.0, 60.0),
+            radius: 0.0,
+            corners: None,
+        },
+    );
+    frame.fill = Fill::None;
+    let pc = Shape::new(
+        ids.shape(),
+        ShapeKind::ClipFrame {
+            frame: Box::new(frame),
+            contents: vec![curve, other],
+        },
+    );
+    doc.pages[0].layers[0].shapes = vec![pc];
+    doc.set_ids(ids);
+    for v in [16u16, 20, 23, 27] {
+        let bytes = without_own_members(&document_to_cdr_version(&doc, v));
+        let (_, tree, riff) = chunk_ids(&bytes);
+        let mut flags = Vec::new();
+        tree.root.walk(&mut |c, _| {
+            if c.is(b"obj ") {
+                if let Some(f) = c.find(b"flgs") {
+                    flags.push(tree.data(&riff, f).to_vec());
+                }
+            }
+        });
+        assert!(flags.iter().any(|f| f.len() == 4 && f[2] & 8 != 0), "{v}: {flags:?}");
+        let (back, _) = crate::open_bytes(&bytes, "back").expect("reads back");
+        let mut all = Vec::new();
+        shapes_on_page(&back.pages[0].layers[0].shapes, Affine::IDENTITY, &mut all);
+        assert!(
+            all.iter().any(|(_, s)| (s.opacity - 0.49).abs() < 1e-2),
+            "{v}: {:?}",
+            all.iter().map(|(_, s)| s.opacity).collect::<Vec<_>>()
+        );
+    }
+}
+
 /// #6055: from version 16 a fountain's angle is in its object's own
 /// space, mirror and all: on an object flipped upside down a fill
 /// running down the page is written running up (90 degrees), as the
