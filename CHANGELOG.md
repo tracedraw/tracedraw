@@ -6,6 +6,8 @@ full, row-by-row status.
 
 ## Unreleased
 
+- Fix: Drawing speed: objects with a conical, square or diamond fountain fill redraw faster, as their colours along the fill are worked out once instead of again for every pixel; with CMYK colours and a colour profile the gain is larger (#6877).
+- Fix: View > Proof Colors: a grey picture (a grey gradient) proofed with Map gray to CMYK black on and a CMYK profile shows its greys smooth; it showed bands, as each grey was mixed with the proof of colours next to it (#6865).
 - Fix: Text on a path: a text centred on a circle (the top or the bottom, set off the curve) scaled with the Pick tool's handles grows where it stands; it moved round the circle, further the bigger the scale, in the drag outline and on release (#6760).
 - Fix: Number fields: holding the mouse button down on a spin arrow steps the value again and again after a short wait, faster the longer it is held, as a spin box does; it stepped once. A click still steps once and a drag along the arrows still slides the value (#6753).
 - Fix: DXF opening: a dimension of a CAD drawing comes in as the lines, arrows and text it is drawn with (its block), grouped as one "Dimension"; dimensions were left out of the drawing (#6822).
