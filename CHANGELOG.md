@@ -6,6 +6,7 @@ full, row-by-row status.
 
 ## Unreleased
 
+- Fix: Edit > Repeat does the Transformations panel's Apply again, a move or its copies, on from where the last one left the selection; it said Repeat was not available, or repeated an older drag (#6918).
 - Fix: A clip frame among a symbol's objects can be edited while the symbol is: Edit Contents (the bar, the menu, the key or a Ctrl+click) did nothing there. Finishing it goes back to editing the symbol (#6916).
 - Fix: Wireframe: the Shape tool finds a curve's segment, and a polygon's side, only near the thin line drawn; a thick outline still widened the area that picked it, as the Pick tool no longer does since 0.63.0 (#6818).
 - Fix: A corner handle that scales in proportion mirrors the selection only once the pointer crosses the fixed corner along the diagonal, both ways at once; a line of text made smaller with the pointer slipping past its bottom side was turned upside down (#6847).
