@@ -6,6 +6,7 @@ full, row-by-row status.
 
 ## Unreleased
 
+- Fix: Objects docker: an object in a group inside a clip frame drags out of it onto the layer, the rest of the group staying inside, and changes place within its group; the drag did nothing (#6803).
 - Fix: Saving as .cdr: a text fitted to a path, which these files get as the outlines of its letters, is named in the status once the file is saved, as mesh fills are; it became curves without a word (#6812).
 - Fix: .cdr opening: a text spaced in percent of the character height in a face that measures its lines by its typographic ascent and descent (FreeSans, Caladea and many others) keeps its line spacing; since 0.63.0 its lines came out a sixth or so too close, compressed spacing crushing them on top of each other (#6845).
 - Fix: Export docker: a slice's area link (Show it in the drawing) keeps the selection, brings the slice into view and shades it on the drawing for a moment; it only went to the page, which cleared the selection, and did not show which part of the page the slice was (#6860).
