@@ -6,6 +6,7 @@ full, row-by-row status.
 
 ## Unreleased
 
+- Fix: .cdr opening (version 15): a linear fountain fill on an object bent by an envelope keeps its colours where the file places them; the run came out shifted by the object's matrices before the envelope (#6524).
 - Fix: Objects docker: an object in a group inside a clip frame drags out of it onto the layer, the rest of the group staying inside, and changes place within its group; the drag did nothing (#6803).
 - Fix: Saving as .cdr: a text fitted to a path, which these files get as the outlines of its letters, is named in the status once the file is saved, as mesh fills are; it became curves without a word (#6812).
 - Fix: .cdr opening: a text spaced in percent of the character height in a face that measures its lines by its typographic ascent and descent (FreeSans, Caladea and many others) keeps its line spacing; since 0.63.0 its lines came out a sixth or so too close, compressed spacing crushing them on top of each other (#6845).
