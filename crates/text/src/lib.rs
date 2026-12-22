@@ -7117,7 +7117,20 @@ impl FontSystem {
             // centred titles "DE POLLO" and "CAMARONES" end with a tab to a
             // stop 66 mm on, and stayed centred in the program that wrote
             // them, #6663).
+            // So is a justified line a line break (Shift+Enter) ends: it
+            // is spread up to its last letter (#6904).
+            let broken = matches!(align, TextAlign::Justify | TextAlign::ForceJustify)
+                && glyphs.last().is_some_and(|g| g.ch == LINE_BREAK);
             let total_w = match align {
+                _ if broken => {
+                    let kept = glyphs
+                        .iter()
+                        .rposition(|g| !matches!(g.ch, ' ' | '\t' | '\u{3000}' | LINE_BREAK))
+                        .map_or(0, |i| i + 1);
+                    let trimmed = &glyphs[..kept];
+                    let w = line_width(trimmed, ps, x0 - col_start, tab_step);
+                    w - trimmed.last().map_or(0.0, |g| g.spacing)
+                }
                 TextAlign::Center | TextAlign::Right if line.hyphen.is_none() => {
                     let kept = glyphs
                         .iter()
@@ -7138,13 +7151,15 @@ impl FontSystem {
                 TextAlign::Right => ((avail.min(1e9) - total_w).max(0.0), Vec::new()),
                 TextAlign::Justify | TextAlign::ForceJustify => {
                     // Forced justification spreads the last line too.
-                    // So is a line ended by a line break (Shift+Enter).
+                    // A line ended by a line break (Shift+Enter) is not
+                    // the paragraph's last and is spread like the others
+                    // (#6904: it was left as set, like a paragraph's end).
                     // Artistic text: its lines are each a paragraph, and
                     // only the text's last line is left as it is.
                     let ends = if artistic {
                         li + 1 == lines.len()
                     } else {
-                        line.last_in_para || glyphs.iter().any(|g| g.ch == LINE_BREAK)
+                        line.last_in_para
                     };
                     let last = ends && align == TextAlign::Justify;
                     let avail = if artistic { artistic_width - x0 } else { avail };
@@ -7945,7 +7960,12 @@ fn justify_extras(glyphs: &[Glyph], room: f64) -> Vec<f64> {
             && !b.rtl
             && ![a.ch, b.ch].iter().any(|c| *c == ' ' || *c == '\t')
     };
-    let last = glyphs.len().saturating_sub(1);
+    // Up to the last letter: spaces after it, before a line break
+    // (Shift+Enter) that ends the line, take no share (#6904).
+    let last = glyphs
+        .iter()
+        .rposition(|g| !matches!(g.ch, ' ' | LINE_BREAK))
+        .unwrap_or(0);
     let mut opportunities: Vec<usize> = (from..last)
         .filter(|&i| {
             glyphs.get(i).is_some_and(|g| g.ch == ' ')
@@ -11508,6 +11528,46 @@ mod tests {
         let forced = lay(TextAlign::ForceJustify);
         let last = &forced.lines[3];
         assert!((right(last) - left(last) - widest).abs() < 0.05);
+    }
+
+    /// Full justification spreads a line ended by a line break
+    /// (Shift+Enter) to the frame's width, as the paragraph's other lines
+    /// (#6904: it was left as set); the paragraph's last line stays.
+    #[test]
+    fn a_line_ended_by_a_line_break_is_justified() {
+        if !has_fonts() {
+            return;
+        }
+        let f = fonts();
+        let para = ParagraphStyle::default();
+        let lay = |text: &str| {
+            f.layout(&TextRequest {
+                spans: &[span(text)],
+                frame: Some(Size::new(80.0, 100.0)),
+                align: TextAlign::Justify,
+                para: &para,
+                on_path: None,
+            })
+        };
+        for text in ["aa bb cc\u{2028}dd ee", "aa bb cc \u{2028}dd ee"] {
+            let l = lay(text);
+            let chars: Vec<char> = text.chars().collect();
+            // The right end of the line's last letter.
+            let right = |l: &TextLayout, i: usize| {
+                let line = &l.lines[i];
+                (line.start_char..line.end_char)
+                    .zip(&line.ends)
+                    .filter(|(c, _)| !chars[*c].is_whitespace() && chars[*c] != LINE_BREAK)
+                    .map(|(_, e)| *e)
+                    .fold(f64::MIN, f64::max)
+            };
+            if l.glyphs == 0 {
+                return;
+            }
+            assert_eq!(l.lines.len(), 2, "{text:?}");
+            assert!((right(&l, 0) - 80.0).abs() < 0.5, "{text:?}: first line ends at {}", right(&l, 0));
+            assert!(right(&l, 1) < 40.0, "{text:?}: the last line stays as set");
+        }
     }
 
     #[test]

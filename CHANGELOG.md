@@ -6,6 +6,9 @@ full, row-by-row status.
 
 ## Unreleased
 
+- Fix: Paragraph text: a line ended by a line break (Shift+Enter) in fully justified text is spread to the frame's width like the paragraph's other lines; it was left as set, as if it ended the paragraph (#6904).
+- Fix: Text > Convert to Artistic Text keeps the lines a paragraph text's frame gave it, each wrapped line ending in a line break; the text ran on in one long line (#6901).
+- Fix: PDF import: a lattice-form shading (type 5) comes in as a mesh fill with its vertices' colours; it came in flat grey (#6896).
 - Fix: .cdr opening (version 15): a linear fountain fill on an object bent by an envelope keeps its colours where the file places them; the run came out shifted by the object's matrices before the envelope (#6524).
 - Fix: Objects docker: an object in a group inside a clip frame drags out of it onto the layer, the rest of the group staying inside, and changes place within its group; the drag did nothing (#6803).
 - Fix: Saving as .cdr: a text fitted to a path, which these files get as the outlines of its letters, is named in the status once the file is saved, as mesh fills are; it became curves without a word (#6812).

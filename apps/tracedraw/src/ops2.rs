@@ -4087,6 +4087,13 @@ impl App {
             else {
                 continue;
             };
+            // Out of its frame a paragraph text keeps the lines the frame
+            // gave it (#6901): it ran on in one long line.
+            let spans = match frame {
+                Some(_) => tracedraw_core::document::spans_broken_at_wrapped_lines(&s.kind)
+                    .unwrap_or(spans),
+                None => spans,
+            };
             let local = s.local_path().bounding_box();
             let local = if local.width().is_finite() && local.height().is_finite() {
                 local

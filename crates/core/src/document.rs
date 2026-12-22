@@ -2094,6 +2094,64 @@ pub fn spans_char_count(spans: &[TextSpan]) -> usize {
     spans.iter().map(TextSpan::char_count).sum()
 }
 
+/// A paragraph text's spans with a line break (U+2028, Shift+Enter) where
+/// its frame wraps a line, so the same text out of the frame (Convert to
+/// Artistic Text) keeps its lines (#6901: it ran on in one long line).
+/// The space a line was wrapped at becomes the break. `None` for other
+/// shapes, vertical text, text on a path or without a text engine.
+pub fn spans_broken_at_wrapped_lines(kind: &ShapeKind) -> Option<Vec<TextSpan>> {
+    let ShapeKind::Text {
+        spans,
+        frame: Some(frame),
+        align,
+        para,
+        on_path: None,
+        ..
+    } = kind
+    else {
+        return None;
+    };
+    if para.vertical {
+        return None;
+    }
+    let lines = text_outline::lines(&text_outline::TextRequest {
+        spans,
+        frame: Some(*frame),
+        align: *align,
+        para,
+        on_path: None,
+    })?;
+    let chars: Vec<char> = spans.iter().flat_map(|sp| sp.text.chars()).collect();
+    // Where a wrapped line starts: not after a paragraph's end or a break.
+    let breaks: std::collections::BTreeSet<usize> = lines
+        .iter()
+        .skip(1)
+        .map(|l| l.start_char)
+        .filter(|&i| i > 0 && i < chars.len() && !matches!(chars[i - 1], '\n' | '\r' | '\u{2028}'))
+        .collect();
+    if breaks.is_empty() {
+        return Some(spans.clone());
+    }
+    let mut out = spans.clone();
+    let mut i = 0usize;
+    for sp in &mut out {
+        let mut text = String::with_capacity(sp.text.len() + 4);
+        for c in sp.text.chars() {
+            if breaks.contains(&(i + 1)) && c == ' ' {
+                text.push('\u{2028}');
+            } else {
+                if breaks.contains(&i) && i > 0 && chars[i - 1] != ' ' {
+                    text.push('\u{2028}');
+                }
+                text.push(c);
+            }
+            i += 1;
+        }
+        sp.text = text;
+    }
+    Some(out)
+}
+
 /// Split a span list at a character index of the concatenated text,
 /// keeping every span's style on both sides. A span cut in the middle
 /// becomes two spans with the same style; spans left empty by the cut are

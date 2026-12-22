@@ -11611,6 +11611,46 @@ fn converting_text_keeps_its_letters_in_place() {
     assert!((back - before).hypot() < 0.01, "{back:?} for {before:?}");
 }
 
+/// Paragraph text whose frame wraps it over several lines, converted to
+/// artistic text, keeps those lines, each line's first letter where it
+/// was (#6901: the text ran on in one long line).
+#[test]
+fn paragraph_text_made_artistic_keeps_its_lines() {
+    tracedraw_text::install();
+    let (_ctx, mut app, _rect) = setup();
+    app.select(Vec::new());
+    app.text_size_pt = 12.0;
+    app.start_text(Point::new(80.0, 80.0), Some(tracedraw_core::geometry::Size::new(40.0, 60.0)));
+    app.text_insert("one two three four five six seven eight nine ten eleven twelve");
+    app.finish_text();
+    let id = app.selection[0];
+    let lines = |app: &App| {
+        let s = app.doc().find_shape(id).expect("text").clone();
+        let l = tracedraw_core::document::text_glyph_layout(&s.kind).expect("a text engine");
+        let mut ys: Vec<f64> = Vec::new();
+        for g in &l.glyphs {
+            let y = (s.transform * (g.transform * Point::ZERO)).y;
+            if !ys.iter().any(|v| (v - y).abs() < 0.01) {
+                ys.push(y);
+            }
+        }
+        ys
+    };
+    let before = lines(&app);
+    assert!(before.len() > 2, "wrapped: {before:?}");
+    app.toggle_text_kind();
+    let s = app.doc().find_shape(id).expect("text").clone();
+    let ShapeKind::Text { frame: None, spans, .. } = &s.kind else {
+        panic!("artistic: {:?}", s.kind);
+    };
+    let text: String = spans.iter().map(|sp| sp.text.as_str()).collect();
+    assert_eq!(text.split('\u{2028}').count(), before.len(), "{text:?}");
+    assert!(!text.contains(" \u{2028}"), "the wrap's space is the break: {text:?}");
+    let after = lines(&app);
+    assert_eq!(after.len(), before.len(), "{after:?} for {before:?}");
+    assert!((after[0] - before[0]).abs() < 0.01, "{after:?} {before:?}");
+}
+
 /// Artistic text converted to paragraph text gets a frame as tall as its
 /// line: from the top of the line to its descent, with no empty band under
 /// the letters, and the text still fits it.
