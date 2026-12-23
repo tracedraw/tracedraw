@@ -568,6 +568,14 @@ const OBJ_PAINTER: u32 = 39;
 /// The number (`spnd`) of the object a painterly brush stroke's linked
 /// group draws round (the first u32 of this argument).
 const ARG_PAINTER_OBJECT: u32 = 10;
+/// The object a painterly brush stroke is drawn round: the one the link
+/// table (`lnkt`) links its group to, or else the number its argument 10
+/// holds.
+#[derive(Clone, Copy, Debug)]
+enum PainterObject {
+    Linked(u32),
+    Named(u32),
+}
 /// Length of the drop shadow record (argument 3000 of its linked group).
 const DROP_SHADOW_RECORD_LEN: usize = 107;
 /// The margin between a paragraph text placed inside an object and the
@@ -5481,7 +5489,7 @@ impl<'a> Ctx<'a> {
     fn painter_record(
         &mut self,
         group: &Chunk,
-    ) -> Option<(Color, f64, tracedraw_core::painterly::Painterly, Option<u32>)> {
+    ) -> Option<(Color, f64, tracedraw_core::painterly::Painterly, Option<PainterObject>)> {
         let lgob = group.children.iter().find(|k| k.is(b"lgob"))?;
         let loda = lgob.children.iter().find(|k| k.is(b"loda"))?;
         let d = self.data(loda);
@@ -5492,11 +5500,18 @@ impl<'a> Ctx<'a> {
         let style = *l.args.iter().find(|a| a.ty == ARG_STYLE_STRING)?;
         let style = self.read_object_style_string(d, style)?;
         let (color, size, brush) = text::painter_outline(&style)?;
-        let object = l
-            .args
-            .iter()
-            .find(|a| a.ty == ARG_PAINTER_OBJECT)
-            .and_then(|a| self.reader_at(d.get(..a.end)?, a.off).u32());
+        // The link table names the object when the file has one (#6946:
+        // six strokes listed before their six photos, linked 1 to 2, 3 to
+        // 4 and so on, while argument 10 held 3, 9, 8, 7, 8 and 6).
+        let object = match self.linked_object(group) {
+            Some(n) => Some(PainterObject::Linked(n)),
+            None => l
+                .args
+                .iter()
+                .find(|a| a.ty == ARG_PAINTER_OBJECT)
+                .and_then(|a| self.reader_at(d.get(..a.end)?, a.off).u32())
+                .map(PainterObject::Named),
+        };
         self.painter_links = true;
         Some((color, size, brush, object))
     }
@@ -7232,16 +7247,26 @@ impl<'a> Ctx<'a> {
         out: &mut Vec<Shape>,
         first: usize,
         ids: &mut tracedraw_core::id::IdSource,
-        painters: Vec<((Color, f64, tracedraw_core::painterly::Painterly, Option<u32>), usize)>,
+        painters: Vec<((Color, f64, tracedraw_core::painterly::Painterly, Option<PainterObject>), usize)>,
     ) {
         // Inserted curves move the later objects down one place each.
         let mut added = 0;
         for ((color, size, brush, number), at) in painters {
             let at = at + added;
-            let index = number
-                .and_then(|n| self.spnd_shapes.get(&n).copied())
-                .and_then(|id| out[first..].iter().position(|s| s.id == id).map(|i| i + first))
-                .or_else(|| (at < out.len()).then_some(at));
+            let found = |n: u32| {
+                self.spnd_shapes
+                    .get(&n)
+                    .and_then(|id| out[first..].iter().position(|s| s.id == *id))
+                    .map(|i| i + first)
+            };
+            // An object the link table names and that was not read (a
+            // picture whose image is missing) gets no stroke: the next
+            // object is not its object.
+            let index = match number {
+                Some(PainterObject::Linked(n)) => found(n),
+                Some(PainterObject::Named(n)) => found(n).or_else(|| (at < out.len()).then_some(at)),
+                None => (at < out.len()).then_some(at),
+            };
             let Some(i) = index else {
                 self.report
                     .warn("a painterly brush stroke whose object was not found; left out");
@@ -16136,6 +16161,79 @@ pub(crate) mod tests {
         let shapes = &doc.pages[0].layers[0].shapes;
         assert_eq!(shapes.len(), 1);
         painted(&shapes[0]);
+    }
+
+    /// Painterly brush strokes listed together before their objects
+    /// (#6946, the reporter's version 27 page of six photos): the link
+    /// table links each stroke's group to its object, while argument 10
+    /// holds other numbers. Each stroke went round the wrong photo, two
+    /// round the first one, and with a photo left out round the drawing
+    /// after it.
+    #[test]
+    fn painterly_brush_strokes_go_round_the_objects_the_link_table_names() {
+        let v = 27u16;
+        let identity = [1.0, 0.0, 0.0, 0.0, 1.0, 0.0];
+        let ellipse = |x: i32, number: u32| {
+            let mut c = i32s(&[x, -100_000, x + 200_000, 100_000]);
+            c.extend_from_slice(&u32s(&[0]));
+            list(
+                b"obj ",
+                &[
+                    chunk(b"spnd", &u32s(&[number])),
+                    chunk(b"loda", &loda(OBJ_ELLIPSE, &[(ARG_COORDS, c)])),
+                    chunk(b"trfd", &trfd(v, identity)),
+                ]
+                .concat(),
+            )
+        };
+        let painter = |number: u32, rgb: &str, arg: u32| {
+            let style = format!(
+                r#"{{"outline":{{"color":"RGB255,USER,{rgb},100,8273965b-a0fd-4e34-a5c2-a29720146cc3"}},"painter":{{"category":"Sponges","seed":"1","size":"32242","transparency":"0","variant":"Grainy"}}}}"#
+            );
+            let style = [u32s(&[1]), style_string(v, &style)].concat();
+            list(
+                b"lnkg",
+                &[
+                    chunk(b"spnd", &u32s(&[number])),
+                    list(
+                        b"lgob",
+                        &chunk(
+                            b"loda",
+                            &loda(OBJ_PAINTER, &[(ARG_STYLE_STRING, style), (ARG_PAINTER_OBJECT, u32s(&[arg]))]),
+                        ),
+                    ),
+                ]
+                .concat(),
+            )
+        };
+        // Two entries: group 1 linked to object 2, group 3 to object 4.
+        let mut lnkt = u32s(&[52, 2, 12, 20, 32, 0x100, 1, 2, 0x100, 3, 4]);
+        lnkt.resize(52, 0);
+        let red = tracedraw_core::Color::rgb8(194, 33, 62);
+        let blue = tracedraw_core::Color::rgb8(0, 51, 153);
+        let page = |objects: Vec<u8>| {
+            let body = [
+                chunk(b"mcfg", &mcfg(v, 2_540_000, 2_540_000)),
+                chunk(b"lnkt", &lnkt),
+                list(b"page", &list(b"layr", &objects)),
+            ]
+            .concat();
+            parse(&riff(b"CDRD", &body), v).0
+        };
+        let strokes = [painter(1, "194,33,62", 4), painter(3, "0,51,153", 2)].concat();
+        let doc = page([strokes.clone(), ellipse(0, 2), ellipse(300_000, 4)].concat());
+        let shapes = &doc.pages[0].layers[0].shapes;
+        assert_eq!(shapes.len(), 2);
+        let color = |s: &Shape| s.stroke.as_ref().filter(|st| st.painterly.is_some()).map(|st| st.color);
+        // The layer lists its objects from the bottom: object 4, then 2.
+        assert_eq!(color(&shapes[1]), Some(red));
+        assert_eq!(color(&shapes[0]), Some(blue));
+        // Object 2 left out (here: not in the file): its stroke is left
+        // out too, and object 4 keeps only its own.
+        let doc = page([strokes, ellipse(300_000, 4)].concat());
+        let shapes = &doc.pages[0].layers[0].shapes;
+        assert_eq!(shapes.len(), 1, "{shapes:?}");
+        assert_eq!(color(&shapes[0]), Some(blue));
     }
 
     /// A drop shadow of a group (#5698, the reporter's version 15 file):
