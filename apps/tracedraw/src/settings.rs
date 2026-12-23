@@ -3211,6 +3211,10 @@ pub struct ToolPrefs {
     /// The grid new mesh fills take.
     pub mesh_rows: u32,
     pub mesh_cols: u32,
+    /// New mesh fills are spokes and rings, with these counts.
+    pub mesh_radial: bool,
+    pub mesh_rings: u32,
+    pub mesh_spokes: u32,
     /// Smart Fill's fill and outline of the objects it makes (0 the
     /// default, 1 these, 2 none).
     pub smart_fill_mode: u8,
@@ -3363,6 +3367,9 @@ impl Default for ToolPrefs {
             envelope_keep_lines: false,
             mesh_rows: 2,
             mesh_cols: 2,
+            mesh_radial: false,
+            mesh_rings: 2,
+            mesh_spokes: 8,
             smart_fill_mode: 0,
             smart_fill_color: tracedraw_core::Color::cmyk_pct(0.0, 0.0, 100.0, 0.0),
             smart_outline_mode: 0,

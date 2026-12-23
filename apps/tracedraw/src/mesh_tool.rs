@@ -7,7 +7,8 @@
 //! the point, and a double-click on a node or Delete removes the lines
 //! through it (the selected node for Delete). The
 //! property bar sets the grid, Smooth colour, the selected node's
-//! transparency and Clear Mesh.
+//! transparency and Clear Mesh. Its layout list makes the mesh spokes and
+//! rings round the object's middle instead of a grid.
 
 use crate::app::App;
 use crate::i18n::tr;
@@ -142,7 +143,7 @@ impl App {
                 .nodes
                 .iter()
                 .enumerate()
-                .filter(|(_, n)| inside(s.transform * n.pos))
+                .filter(|(k, n)| !m.is_copy(*k) && inside(s.transform * n.pos))
                 .map(|(k, _)| k)
                 .collect();
             (!inside.is_empty()).then_some((s.id, inside))
@@ -206,12 +207,18 @@ impl App {
             return;
         }
         let base = s.fill.preview_color().unwrap_or(Color::WHITE);
-        let mesh = Mesh::new(
-            b,
-            self.mesh_rows.clamp(1, 50),
-            self.mesh_cols.clamp(1, 50),
-            base,
-        );
+        let rings = self
+            .mesh_radial
+            .then(|| Mesh::rings_over(&s.local_path(), self.mesh_rings, self.mesh_spokes, base))
+            .flatten();
+        let mesh = rings.unwrap_or_else(|| {
+            Mesh::new(
+                b,
+                self.mesh_rows.clamp(1, 50),
+                self.mesh_cols.clamp(1, 50),
+                base,
+            )
+        });
         self.run(Command::SetFill {
             shapes: vec![id],
             fill: Fill::Mesh(mesh),
@@ -312,6 +319,49 @@ impl App {
         true
     }
 
+    /// The bar's layout, spokes and rings (`radial`) or a grid: new meshes
+    /// take it and the selected ones change to it with that layout's own
+    /// counts, keeping their colours where they lie.
+    pub fn set_mesh_layout(&mut self, radial: bool) {
+        self.mesh_radial = radial;
+        let (rows, cols) = if radial {
+            (self.mesh_rings, self.mesh_spokes)
+        } else {
+            (self.mesh_rows, self.mesh_cols)
+        };
+        let paths: std::collections::HashMap<ShapeId, _> = self
+            .selected_shapes()
+            .iter()
+            .filter(|s| matches!(&s.fill, Fill::Mesh(m) if m.is_rings() != radial))
+            .map(|s| (s.id, s.local_path()))
+            .collect();
+        if self.edit_meshes("Mesh Grid", |id, m| {
+            if let Some(n) = paths
+                .get(&id)
+                .and_then(|path| m.laid_out(path, radial, rows, cols))
+            {
+                *m = n;
+            }
+        }) {
+            self.selected_effect_node = None;
+        }
+    }
+
+    /// The bar's rings and spokes: new spoke and ring meshes take them and
+    /// the selected ones change to them, keeping their colours.
+    pub fn set_mesh_rings(&mut self, rings: u32, spokes: u32) {
+        self.mesh_rings = rings.clamp(1, 50);
+        self.mesh_spokes = spokes.clamp(3, 50);
+        let (r, c) = (self.mesh_rings, self.mesh_spokes);
+        if self.edit_meshes("Mesh Grid", |_, m| {
+            if m.is_rings() && (m.rows, m.cols) != (r, c) {
+                *m = m.regrid(r, c);
+            }
+        }) {
+            self.selected_effect_node = None;
+        }
+    }
+
     /// The bar's grid: new meshes take it and the selected ones change to
     /// it, keeping their colours where the old grid had them.
     pub fn set_mesh_grid(&mut self, rows: u32, cols: u32) {
@@ -319,7 +369,7 @@ impl App {
         self.mesh_cols = cols.clamp(1, 50);
         let (r, c) = (self.mesh_rows, self.mesh_cols);
         if self.edit_meshes("Mesh Grid", |_, m| {
-            if (m.rows, m.cols) != (r, c) {
+            if !m.is_rings() && (m.rows, m.cols) != (r, c) {
                 *m = m.regrid(r, c);
             }
         }) {
@@ -344,7 +394,7 @@ impl App {
         };
         self.edit_meshes("Mesh Node Transparency", |id, m| {
             if id == sid {
-                for &i in &nodes {
+                for i in m.with_linked(&nodes) {
                     if let Some(n) = m.nodes.get_mut(i) {
                         n.alpha = alpha;
                     }
@@ -362,7 +412,7 @@ impl App {
         };
         self.edit_meshes("Mesh Node Colour", |id, m| {
             if id == sid {
-                for &i in &nodes {
+                for i in m.with_linked(&nodes) {
                     if let Some(n) = m.nodes.get_mut(i) {
                         n.color = c;
                     }
@@ -382,7 +432,7 @@ impl App {
         };
         self.edit_meshes("Mesh Node Colour", |id, m| {
             if id == sid {
-                for &i in &nodes {
+                for i in m.with_linked(&nodes) {
                     if let Some(n) = m.nodes.get_mut(i) {
                         n.color = crate::ui::palette::mix(n.color, c, 0.1);
                     }
@@ -398,15 +448,44 @@ impl App {
         let Some((sid, i)) = self.selected_mesh_node() else {
             return false;
         };
-        let removed = self.edit_meshes("Delete Mesh Lines", |id, m| {
-            if id == sid {
-                m.remove_lines_through(i);
-            }
-        });
+        let removed = self.delete_lines_through(sid, i);
         if removed {
             self.selected_effect_node = None;
         } else {
-            self.status = tr("status.mesh_edge_stays");
+            let rings = self.selected_mesh().is_some_and(|(_, m)| m.is_rings());
+            self.status = tr(if rings {
+                "status.mesh_rings_stay"
+            } else {
+                "status.mesh_edge_stays"
+            });
+        }
+        true
+    }
+
+    /// The grid lines through node `i` of `id`'s mesh go, one undo step;
+    /// false when they stay. An object whose edge is the outer ring takes
+    /// the ring's new edge when that would no longer hold it.
+    fn delete_lines_through(&mut self, id: ShapeId, i: usize) -> bool {
+        let Some(s) = self.doc().find_shape(id) else {
+            return false;
+        };
+        let Fill::Mesh(old) = &s.fill else {
+            return false;
+        };
+        let mut m = old.clone();
+        if !m.remove_lines_through(i) {
+            return false;
+        }
+        let on_ring = ring_bend(s).is_some_and(|b| b.on_ring());
+        let edge = (on_ring && !m.covers(&s.local_path())).then(|| m.outline());
+        let mut cmds: Vec<Command> = bent_kind(s, edge).into_iter().collect();
+        cmds.push(Command::SetFill {
+            shapes: vec![id],
+            fill: Fill::Mesh(m),
+        });
+        if let Err(e) = self.engine.run_batch("Delete Mesh Lines", &cmds) {
+            self.status = e.to_string();
+            return false;
         }
         true
     }
@@ -433,14 +512,21 @@ impl App {
             if !(b.width() > 0.0 && b.height() > 0.0) {
                 continue;
             }
-            let (rows, cols) = match &s.fill {
-                Fill::Mesh(m) => (m.rows, m.cols),
-                _ => (self.mesh_rows, self.mesh_cols),
+            let (radial, rows, cols) = match &s.fill {
+                Fill::Mesh(m) => (m.is_rings(), m.rows, m.cols),
+                _ if self.mesh_radial => (true, self.mesh_rings, self.mesh_spokes),
+                _ => (false, self.mesh_rows, self.mesh_cols),
             };
             let seed = self.mesh_seed.wrapping_add(k as u64 * 7919);
+            let rings = radial
+                .then(|| Mesh::rings_over(&s.local_path(), rows, cols, Color::WHITE))
+                .flatten();
             cmds.push(Command::SetFill {
                 shapes: vec![id],
-                fill: Fill::Mesh(random_mesh(b, rows, cols, &colors, seed, 0.35)),
+                fill: Fill::Mesh(match rings {
+                    Some(m) => random_rings(m, &colors, seed, 0.35),
+                    None => random_mesh(b, rows, cols, &colors, seed, 0.35),
+                }),
             });
         }
         if cmds.is_empty() {
@@ -494,6 +580,38 @@ impl App {
     }
 }
 
+/// The outline of `s` tied to its spoke and ring mesh, for a drag of the
+/// mesh to bend. `None` for other fills, and for objects that are not an
+/// outline of their own (text, pictures, groups): their mesh is clipped.
+pub fn ring_bend(s: &tracedraw_core::Shape) -> Option<tracedraw_core::ring_bend::RingBend> {
+    use tracedraw_core::ShapeKind;
+    let Fill::Mesh(m) = &s.fill else {
+        return None;
+    };
+    matches!(
+        s.kind,
+        ShapeKind::Rect { .. }
+            | ShapeKind::Ellipse { .. }
+            | ShapeKind::Polygon { .. }
+            | ShapeKind::Path { .. }
+    )
+    .then(|| tracedraw_core::ring_bend::RingBend::new(m, &s.local_path()))
+    .flatten()
+}
+
+/// The command that gives `s` the outline `path`, as a curve.
+pub fn bent_kind(
+    s: &tracedraw_core::Shape,
+    path: Option<tracedraw_core::BezPath>,
+) -> Option<Command> {
+    use tracedraw_core::ShapeKind;
+    let closed = !matches!(s.kind, ShapeKind::Path { closed: false, .. });
+    path.map(|path| Command::SetShapeKind {
+        shape: s.id,
+        kind: ShapeKind::Path { path, closed },
+    })
+}
+
 /// The colour sets of the Mesh Fill bar's Shuffle: a name key and five
 /// colours (0xRRGGBB).
 pub const MESH_PALETTES: [(&str, [u32; 5]); 6] = [
@@ -527,6 +645,53 @@ fn hex(v: u32) -> Color {
     Color::rgb8((v >> 16) as u8, (v >> 8) as u8, v as u8)
 }
 
+/// Numbers from 0 to 1, the same ones for the same seed.
+fn random(seed: u64) -> impl FnMut() -> f64 {
+    let mut state = seed ^ 0x9E37_79B9_7F4A_7C15;
+    move || {
+        state = state.wrapping_add(0x9E37_79B9_7F4A_7C15);
+        let mut z = state;
+        z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+        z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+        ((z ^ (z >> 31)) >> 11) as f64 / (1u64 << 53) as f64
+    }
+}
+
+/// One of `colors` mixed with up to half of another.
+fn random_color(colors: &[Color], next: &mut impl FnMut() -> f64) -> Option<Color> {
+    let mut pick = || colors.get((next() * colors.len() as f64) as usize).copied();
+    let (a, b) = (pick()?, pick()?);
+    Some(crate::ui::palette::mix(a, b, (next() * 0.5) as f32))
+}
+
+/// The spoke and ring mesh `mesh` in random colours, as [`random_mesh`]
+/// makes a grid: the rings between the centre and the outer one have
+/// their nodes moved up to `warp` of the way to the nearest line.
+pub fn random_rings(mut mesh: Mesh, colors: &[Color], seed: u64, warp: f64) -> Mesh {
+    mesh.smooth = true;
+    let mut next = random(seed);
+    let new = mesh.clone();
+    for i in (0..new.nodes.len()).filter(|i| !new.is_copy(*i)) {
+        let color = random_color(colors, &mut next);
+        let (r, _) = new.row_col(i);
+        let gap = [MeshHandle::Right, MeshHandle::Up, MeshHandle::Down]
+            .into_iter()
+            .filter_map(|h| new.nodes.get(new.neighbour(i, h)?))
+            .map(|n| (n.pos - new.nodes[i].pos).hypot())
+            .fold(f64::INFINITY, f64::min);
+        let inner = r > 0 && r < new.rows as usize && gap.is_finite();
+        let reach = if inner { gap * warp.clamp(0.0, 0.45) } else { 0.0 };
+        let d = tracedraw_core::Vec2::from_angle(next() * std::f64::consts::TAU) * (next() * reach);
+        for k in new.linked(i) {
+            if let Some(n) = mesh.nodes.get_mut(k) {
+                n.color = color.unwrap_or(n.color);
+                n.translate(d);
+            }
+        }
+    }
+    mesh
+}
+
 /// A random mesh over `bounds`: `rows` x `cols` cells, each node a colour
 /// of `colors` (or a mix of two), the inner nodes moved up to `warp` of a
 /// cell off the grid, smooth colour on. The same seed gives the same mesh.
@@ -542,14 +707,7 @@ pub fn random_mesh(
     let base = colors.first().copied().unwrap_or(Color::WHITE);
     let mut mesh = Mesh::new(bounds, rows, cols, base);
     mesh.smooth = true;
-    let mut state = seed ^ 0x9E37_79B9_7F4A_7C15;
-    let mut next = move || {
-        state = state.wrapping_add(0x9E37_79B9_7F4A_7C15);
-        let mut z = state;
-        z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
-        z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
-        ((z ^ (z >> 31)) >> 11) as f64 / (1u64 << 53) as f64
-    };
+    let mut next = random(seed);
     let warp = if warp.is_finite() {
         warp.clamp(0.0, 0.45)
     } else {
@@ -562,10 +720,8 @@ pub fn random_mesh(
             let Some(n) = mesh.nodes.get_mut(i) else {
                 continue;
             };
-            if !colors.is_empty() {
-                let a = colors[(next() * colors.len() as f64) as usize % colors.len()];
-                let b = colors[(next() * colors.len() as f64) as usize % colors.len()];
-                n.color = crate::ui::palette::mix(a, b, (next() * 0.5) as f32);
+            if let Some(color) = random_color(colors, &mut next) {
+                n.color = color;
             }
             let inner = r > 0 && r < rows && c > 0 && c < cols;
             if inner {
@@ -696,6 +852,76 @@ mod tests {
         assert_eq!((mesh(&app, id).rows, mesh(&app, id).cols), (5, 3));
         app.clear_mesh();
         assert_eq!(app.doc().find_shape(id).expect("shape").fill, Fill::None);
+    }
+
+    /// The bar's layout: a click makes spokes and rings, the centre and
+    /// the spoke the rings close at take a colour and a transparency as
+    /// one node, the counts and the layout change keeping the colours,
+    /// Shuffle and Delete keep the mesh closed.
+    #[test]
+    fn spokes_and_rings_are_made_coloured_and_changed() {
+        let red = Color::rgb8(255, 0, 0);
+        let mut app = App::headless();
+        let id = square(&mut app);
+        app.tool = crate::tools::Tool::MeshFill;
+        app.set_mesh_layout(true);
+        app.set_mesh_rings(2, 6);
+        app.apply_mesh_fill(id);
+        let m = mesh(&app, id);
+        assert!(m.is_rings());
+        assert_eq!((m.rows, m.cols), (2, 6));
+        let closed = |m: &Mesh| {
+            assert!(m.is_rings());
+            for i in 0..m.nodes.len() {
+                for k in m.linked(i) {
+                    let (a, b) = (m.nodes[i], m.nodes[k]);
+                    assert!((a.pos - b.pos).hypot() < 1e-9, "{i} {k}");
+                    assert_eq!((a.color, a.alpha), (b.color, b.alpha), "{i} {k}");
+                }
+            }
+        };
+        // The centre and the first spoke's outer node.
+        app.choose_mesh_nodes(id, &[0, 14]);
+        app.apply_fill(Fill::Solid(red));
+        app.set_mesh_node_alpha(0.5);
+        app.mix_into_fill(Color::rgb8(0, 0, 255));
+        let m = mesh(&app, id);
+        closed(&m);
+        assert_eq!(m.nodes[20].alpha, 0.5);
+        assert_eq!(m.nodes[3].color, m.nodes[0].color);
+        assert_ne!(m.nodes[15].color, m.nodes[0].color);
+        // A marquee over everything chooses each node once.
+        app.choose_mesh_nodes_where(|_| true, false);
+        assert_eq!(app.selected_mesh_nodes().map(|(_, v)| v.len()), Some(13));
+        let centre = m.nodes[0].color;
+        app.set_mesh_rings(3, 8);
+        let m = mesh(&app, id);
+        closed(&m);
+        assert_eq!((m.rows, m.cols), (3, 8));
+        assert_eq!(m.nodes[0].color.to_rgb8(), centre.to_rgb8());
+        // A grid's counts leave it alone; its own layout and back.
+        app.set_mesh_grid(4, 4);
+        assert_eq!(mesh(&app, id), m);
+        app.set_mesh_layout(false);
+        let g = mesh(&app, id);
+        assert!(!g.radial);
+        assert_eq!((g.rows, g.cols), (4, 4));
+        let middle = g.node(2, 2).expect("middle").color;
+        assert_eq!(middle.to_rgb8(), centre.to_rgb8());
+        app.undo();
+        assert_eq!(mesh(&app, id), m);
+        assert!(app.shuffle_mesh());
+        let m = mesh(&app, id);
+        closed(&m);
+        assert!(m.smooth && (m.rows, m.cols) == (3, 8));
+        // Delete: the centre stays, the closing spoke can go.
+        app.choose_mesh_nodes(id, &[0]);
+        assert!(app.delete_mesh_lines());
+        assert_eq!(mesh(&app, id), m);
+        app.choose_mesh_nodes(id, &[27]);
+        assert!(app.delete_mesh_lines());
+        assert_eq!((mesh(&app, id).rows, mesh(&app, id).cols), (3, 7));
+        closed(&mesh(&app, id));
     }
 
     /// Ctrl+click on a palette colour with mesh nodes chosen mixes a

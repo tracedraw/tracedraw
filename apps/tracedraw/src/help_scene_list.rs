@@ -583,6 +583,32 @@ pub(crate) fn all() -> Vec<Scene> {
             },
             ..Default::default()
         },
+        // Mesh fills of spokes and rings: a shaded ball, a node of a ring
+        // chosen, and a rectangle held by its outer ring.
+        Scene {
+            name: "color-fills-mesh-rings",
+            setup: |app| {
+                let blue = Fill::Solid(Color::rgb8(30, 80, 190));
+                let ball = add(app, ellipse(20.0, 20.0, 90.0, 90.0), blue.clone(), None);
+                let card = add(app, rect(110.0, 30.0, 190.0, 80.0), blue, None);
+                app.set_tool(Tool::MeshFill);
+                app.set_mesh_layout(true);
+                app.set_mesh_rings(3, 8);
+                for id in [card, ball] {
+                    app.select(vec![id]);
+                    app.apply_mesh_fill(id);
+                    app.set_mesh_smooth(true);
+                    app.choose_mesh_nodes(id, &[0]);
+                    app.color_mesh_node(Color::rgb8(235, 245, 255));
+                    app.choose_mesh_nodes(id, &(9..17).collect::<Vec<_>>());
+                    app.color_mesh_node(Color::rgb8(110, 170, 250));
+                    app.choose_mesh_nodes(id, &(27..35).collect::<Vec<_>>());
+                    app.color_mesh_node(Color::rgb8(10, 25, 90));
+                }
+                app.choose_mesh_nodes(ball, &[18]);
+            },
+            ..Default::default()
+        },
         // The two holographic textures.
         Scene {
             name: "color-fills-holographic",

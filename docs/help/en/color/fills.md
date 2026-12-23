@@ -166,6 +166,20 @@ softly, the **transparency** of the selected node, and **Clear mesh**, which
 removes the mesh fill. Changing the rows and columns of a mesh keeps its
 colors.
 
+Click a node to see its handles, and the ones that face it from the nodes
+next to it. Drag a handle sideways to bend the line between two nodes. Drag
+it along the line to set how far the color and the transparency reach: a
+longer handle carries its own node's color further.
+
+For round objects, choose **Spokes and rings** in the layout list at the
+start of the bar, then set how many of each. The rings run round the middle
+of the object, so a highlight at the center fades evenly to the edge. The
+node at the center takes one color. Drag a node of the outer ring, or one of
+its handles, to reshape the object itself; it becomes a curve. A mesh changes
+from one layout to the other keeping its colors.
+
+![A ball and a rectangle with spoke and ring meshes](../../img/color-fills-mesh-rings.png)
+
 For a quick colorful background, choose a color set in the **Colors** list
 (Aurora, Sunset, Ocean, Candy, Forest, Neon or the document palette) and
 click **Shuffle**: every selected object gets a random mesh of those colors,

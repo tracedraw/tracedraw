@@ -1989,6 +1989,11 @@ pub struct Mesh {
     pub nodes: Vec<MeshNode>,
     #[serde(default)]
     pub smooth: bool,
+    /// Spokes and rings round a centre instead of a grid: the rows are
+    /// the rings (row 0 the centre), the columns the spokes, the last
+    /// one a copy of the first (see `mesh_rings`).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub radial: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
@@ -2086,6 +2091,7 @@ impl Mesh {
             cols,
             nodes,
             smooth: false,
+            radial: false,
         }
     }
 
@@ -2106,6 +2112,9 @@ impl Mesh {
     /// nodes' box is `b`, within a hundredth of its size, as the Mesh
     /// Fill tool makes it over its object.
     pub fn fits(&self, b: crate::geometry::Rect) -> bool {
+        if self.is_rings() {
+            return self.rings_fit(b);
+        }
         let mut it = self.nodes.iter().map(|n| n.pos);
         let Some(first) = it.next() else {
             return false;
@@ -2124,6 +2133,10 @@ impl Mesh {
     /// the grid has no fill. `None` when it covers `b`, reaches past it,
     /// or either has no size.
     pub fn refit_inside(&self, b: crate::geometry::Rect) -> Option<Mesh> {
+        // Spokes and rings are newer than the files this mends.
+        if self.radial {
+            return None;
+        }
         let mut it = self.nodes.iter().map(|n| n.pos);
         let first = it.next()?;
         let nb = it.fold(Rect::from_points(first, first), |r, p| r.union_pt(p));
@@ -2216,6 +2229,10 @@ impl Mesh {
         }
         let (r, c) = self.row_col(i);
         let (rows, cols) = (self.rows as usize, self.cols as usize);
+        // The centre of a spoke and ring mesh: only the spokes leave it.
+        if r == 0 && matches!(h, MeshHandle::Right | MeshHandle::Left) && self.is_rings() {
+            return None;
+        }
         let (r, c) = match h {
             MeshHandle::Right if c < cols => (r, c + 1),
             MeshHandle::Left if c > 0 => (r, c - 1),
@@ -2236,7 +2253,8 @@ impl Mesh {
     }
 
     /// Move handle `h` of node `i` by `d`, bending the grid line it
-    /// shapes; false where there is no such handle.
+    /// shapes; false where there is no such handle. The spoke a ring mesh
+    /// closes at bends in both its copies.
     pub fn move_handle(&mut self, i: usize, h: MeshHandle, d: Vec2) -> bool {
         let Some(at) = self.handle_point(i, h) else {
             return false;
@@ -2244,6 +2262,15 @@ impl Mesh {
         let to = at + d;
         if !(to.x.is_finite() && to.y.is_finite()) {
             return false;
+        }
+        if matches!(h, MeshHandle::Down | MeshHandle::Up) && self.is_rings() {
+            let cols = self.cols as usize;
+            let (r, c) = self.row_col(i);
+            if c == 0 || c == cols {
+                if let Some(n) = self.nodes.get_mut(r * (cols + 1) + cols - c) {
+                    n.set_handle(h, to);
+                }
+            }
         }
         match self.nodes.get_mut(i) {
             Some(n) => {
@@ -2264,7 +2291,8 @@ impl Mesh {
             return Some(first);
         }
         let (mut sum, mut weight) = ([0.0f64; 3], 0.0f64);
-        for n in &self.nodes {
+        let nodes = self.nodes.iter().enumerate();
+        for (_, n) in nodes.filter(|(i, _)| !self.is_copy(*i)) {
             let a = if n.alpha.is_finite() {
                 f64::from(n.alpha.clamp(0.0, 1.0))
             } else {
@@ -2293,16 +2321,20 @@ impl Mesh {
             return out;
         }
         let mut edges: Vec<crate::geometry::CubicBez> = Vec::new();
-        edges.extend((0..cols).filter_map(|c| self.edge(0, c, true)));
-        edges.extend((0..rows).filter_map(|r| self.edge(r, cols, false)));
-        edges.extend((0..cols).rev().filter_map(|c| {
-            self.edge(rows, c, true)
-                .map(|e| crate::geometry::CubicBez::new(e.p3, e.p2, e.p1, e.p0))
-        }));
-        edges.extend((0..rows).rev().filter_map(|r| {
-            self.edge(r, 0, false)
-                .map(|e| crate::geometry::CubicBez::new(e.p3, e.p2, e.p1, e.p0))
-        }));
+        if self.is_rings() {
+            edges = self.outer_ring();
+        } else {
+            edges.extend((0..cols).filter_map(|c| self.edge(0, c, true)));
+            edges.extend((0..rows).filter_map(|r| self.edge(r, cols, false)));
+            edges.extend((0..cols).rev().filter_map(|c| {
+                self.edge(rows, c, true)
+                    .map(|e| crate::geometry::CubicBez::new(e.p3, e.p2, e.p1, e.p0))
+            }));
+            edges.extend((0..rows).rev().filter_map(|r| {
+                self.edge(r, 0, false)
+                    .map(|e| crate::geometry::CubicBez::new(e.p3, e.p2, e.p1, e.p0))
+            }));
+        }
         if let Some(first) = edges.first() {
             out.move_to(first.p0);
         }
@@ -2357,8 +2389,12 @@ impl Mesh {
 
     /// The same mesh on a grid of `rows` by `cols` cells spread evenly over
     /// its nodes' bounds, each new node taking the colour and opacity the
-    /// old grid has there.
+    /// old grid has there. A spoke and ring mesh takes them as its rings
+    /// and spokes, on the ellipse of its outer ring.
     pub fn regrid(&self, rows: u32, cols: u32) -> Mesh {
+        if self.is_rings() {
+            return self.rewound(rows, cols);
+        }
         let (rows, cols) = (rows.clamp(1, 50), cols.clamp(1, 50));
         let bounds = self
             .nodes
@@ -2388,14 +2424,25 @@ impl Mesh {
     /// its column, its row, or both. False when both are on the edge.
     /// Where the removed line had cut a curved grid line, the neighbours'
     /// handles are stretched back so the curve through them is restored.
+    /// A spoke and ring mesh keeps its centre, its outer ring and three
+    /// spokes; any other spoke can go, the one its rings close at too.
     pub fn remove_lines_through(&mut self, i: usize) -> bool {
         if i >= self.nodes.len() {
             return false;
         }
-        let (r, c) = self.row_col(i);
+        let (r, mut c) = self.row_col(i);
         let cols = self.cols as usize + 1;
-        let drop_col = c > 0 && c < self.cols as usize;
+        let rings = self.is_rings();
+        let mut drop_col = c > 0 && c < self.cols as usize;
         let drop_row = r > 0 && r < self.rows as usize;
+        if rings {
+            drop_col = r > 0 && self.cols > crate::mesh_rings::MIN_SPOKES;
+            if drop_col && (c == 0 || c + 1 == cols) {
+                // The rings close at the next spoke from now on.
+                self.turn_seam();
+                c = cols - 2;
+            }
+        }
         if !drop_col && !drop_row {
             return false;
         }
@@ -2409,6 +2456,11 @@ impl Mesh {
                 ) {
                     let (mut a, mut b) = (a, b);
                     merge_nodes(&mut a, &mut b, &removed, true);
+                    if rings && rr > 0 {
+                        let (la, lb) = ((removed.pos - a.pos).hypot(), (b.pos - removed.pos).hypot());
+                        let t = (la / (la + lb).max(1e-12)).clamp(0.05, 0.95);
+                        crate::mesh_rings::bend_through(&mut a, &mut b, removed.pos, t);
+                    }
                     self.nodes[k - 1] = a;
                     self.nodes[k + 1] = b;
                 }
@@ -2453,44 +2505,53 @@ impl Mesh {
     pub fn locate(&self, p: Point) -> Option<(usize, usize, f64, f64)> {
         for r in 0..self.rows {
             for c in 0..self.cols {
-                // Newton steps on the patch from its middle, the slopes
-                // taken by small steps; kept near the cell, as a point in
-                // another cell makes the steps wander.
-                let (mut u, mut v) = (0.5, 0.5);
-                const STEP: f64 = 1e-6;
-                let at = |u: f64, v: f64| self.patch_point(r, c, u, v);
-                for _ in 0..16 {
-                    let (Some(q), Some(qu), Some(qv)) =
-                        (at(u, v), at(u + STEP, v), at(u, v + STEP))
-                    else {
-                        break;
-                    };
-                    let f = q - p;
-                    if f.hypot() < 1e-9 {
-                        break;
-                    }
-                    let du = (qu - q) / STEP;
-                    let dv = (qv - q) / STEP;
-                    let det = du.x * dv.y - du.y * dv.x;
-                    if det.abs() < 1e-12 {
-                        break;
-                    }
-                    u -= (f.x * dv.y - f.y * dv.x) / det;
-                    v -= (du.x * f.y - du.y * f.x) / det;
-                    if !(u.is_finite() && v.is_finite()) {
-                        break;
-                    }
-                    u = u.clamp(-0.5, 1.5);
-                    v = v.clamp(-0.5, 1.5);
-                }
-                const EPS: f64 = 1e-6;
-                if (-EPS..=1.0 + EPS).contains(&u)
-                    && (-EPS..=1.0 + EPS).contains(&v)
-                    && at(u, v).is_some_and(|q| (q - p).hypot() < 1e-6)
-                {
-                    return Some((r as usize, c as usize, u.clamp(0.0, 1.0), v.clamp(0.0, 1.0)));
+                if let Some((u, v)) = self.locate_in(r, c, p) {
+                    return Some((r as usize, c as usize, u, v));
                 }
             }
+        }
+        None
+    }
+
+    /// Where in the cell `(r, c)` the point `p` lies (see
+    /// [`Self::locate`]); `None` when it lies outside the cell.
+    pub(crate) fn locate_in(&self, r: u32, c: u32, p: Point) -> Option<(f64, f64)> {
+        // Newton steps on the patch from its middle, the slopes
+        // taken by small steps; kept near the cell, as a point in
+        // another cell makes the steps wander.
+        let (mut u, mut v) = (0.5, 0.5);
+        const STEP: f64 = 1e-6;
+        let at = |u: f64, v: f64| self.patch_point(r, c, u, v);
+        for _ in 0..16 {
+            let (Some(q), Some(qu), Some(qv)) =
+                (at(u, v), at(u + STEP, v), at(u, v + STEP))
+            else {
+                break;
+            };
+            let f = q - p;
+            if f.hypot() < 1e-9 {
+                break;
+            }
+            let du = (qu - q) / STEP;
+            let dv = (qv - q) / STEP;
+            let det = du.x * dv.y - du.y * dv.x;
+            if det.abs() < 1e-12 {
+                break;
+            }
+            u -= (f.x * dv.y - f.y * dv.x) / det;
+            v -= (du.x * f.y - du.y * f.x) / det;
+            if !(u.is_finite() && v.is_finite()) {
+                break;
+            }
+            u = u.clamp(-0.5, 1.5);
+            v = v.clamp(-0.5, 1.5);
+        }
+        const EPS: f64 = 1e-6;
+        if (-EPS..=1.0 + EPS).contains(&u)
+            && (-EPS..=1.0 + EPS).contains(&v)
+            && at(u, v).is_some_and(|q| (q - p).hypot() < 1e-6)
+        {
+            return Some((u.clamp(0.0, 1.0), v.clamp(0.0, 1.0)));
         }
         None
     }

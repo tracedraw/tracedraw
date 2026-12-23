@@ -5168,6 +5168,7 @@ impl<'a> Ctx<'a> {
                 cols: cols as u32 - 1,
                 nodes,
                 smooth: false,
+                radial: false,
             },
             edge,
         ))

@@ -2676,6 +2676,9 @@ pub struct App {
     pub effect_node_drag: Option<(ShapeId, usize)>,
     /// A step of the effect node drag under way is on the undo list.
     pub effect_node_stepped: bool,
+    /// The outline of the object whose spoke and ring mesh is dragged, as
+    /// the drag found it: the outer ring bends it.
+    pub ring_bend: Option<tracedraw_core::ring_bend::RingBend>,
     /// How far the dragged effect node (or mesh handle) lay from the
     /// press, on the page: it keeps that offset from the pointer and
     /// snaps where it lands (discussion #2073).
@@ -2884,6 +2887,11 @@ pub struct App {
     pub area_fill_guides: bool,
     pub mesh_rows: u32,
     pub mesh_cols: u32,
+    /// New mesh fills are spokes and rings, with these counts, instead of
+    /// a grid.
+    pub mesh_radial: bool,
+    pub mesh_rings: u32,
+    pub mesh_spokes: u32,
     /// Mesh Fill bar: the colours Shuffle draws from (an index into
     /// [`crate::mesh_tool::MESH_PALETTES`], past its end the document
     /// palette) and the next mix it makes.
@@ -4485,6 +4493,7 @@ impl App {
             font_filter: String::new(),
             effect_node_drag: None,
             effect_node_stepped: false,
+            ring_bend: None,
             effect_node_grab: tracedraw_core::geometry::Vec2::ZERO,
             open_dockers: DockerTab::default_strip(),
             left_dockers: Vec::new(),
@@ -4562,6 +4571,9 @@ impl App {
             area_fill_guides: false,
             mesh_rows: 2,
             mesh_cols: 2,
+            mesh_radial: false,
+            mesh_rings: 2,
+            mesh_spokes: 8,
             mesh_palette: 0,
             mesh_seed: 1,
             elastic_mode: false,
@@ -5345,6 +5357,9 @@ impl App {
             envelope_keep_lines: self.envelope_keep_lines,
             mesh_rows: self.mesh_rows,
             mesh_cols: self.mesh_cols,
+            mesh_radial: self.mesh_radial,
+            mesh_rings: self.mesh_rings,
+            mesh_spokes: self.mesh_spokes,
             smart_fill_mode: self.area_fill_mode,
             smart_fill_color: self.area_fill_color,
             smart_outline_mode: self.area_outline_mode,
@@ -5467,6 +5482,9 @@ impl App {
         self.envelope_keep_lines = t.envelope_keep_lines;
         self.mesh_rows = t.mesh_rows.clamp(1, 50);
         self.mesh_cols = t.mesh_cols.clamp(1, 50);
+        self.mesh_radial = t.mesh_radial;
+        self.mesh_rings = t.mesh_rings.clamp(1, 50);
+        self.mesh_spokes = t.mesh_spokes.clamp(3, 50);
         self.area_fill_mode = t.smart_fill_mode.min(2);
         self.area_fill_color = t.smart_fill_color;
         self.area_outline_mode = t.smart_outline_mode.min(2);
@@ -17080,6 +17098,8 @@ mod tests {
         app.envelope_mapping = tracedraw_core::envelope::Mapping::Vertical;
         app.envelope_keep_lines = true;
         app.mesh_rows = 4;
+        app.mesh_radial = true;
+        app.mesh_spokes = 12;
         app.area_outline_mode = 1;
         app.area_outline_width = 1.5;
         app.callout_style.shape = crate::callouts::CalloutShape::Ellipse;
@@ -17124,6 +17144,7 @@ mod tests {
         );
         assert!(next.envelope_keep_lines);
         assert_eq!(next.mesh_rows, 4);
+        assert_eq!((next.mesh_radial, next.mesh_rings, next.mesh_spokes), (true, 2, 12));
         assert_eq!((next.area_outline_mode, next.area_outline_width), (1, 1.5));
         assert_eq!(
             (next.callout_style.shape, next.callout_style.gap),

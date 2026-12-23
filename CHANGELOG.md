@@ -6,6 +6,8 @@ full, row-by-row status.
 
 ## Unreleased
 
+- Mesh Fill: a selected node also shows the handles that face it from the nodes next to it, so both ends of a grid line can be bent, and the reach of a colour or a transparency set from both sides, without choosing another node.
+- Mesh Fill: a mesh can be spokes and rings round the object's middle instead of a grid, for shading round objects: choose Spokes and rings on the property bar and set how many of each. The centre is one node, the outer ring holds the whole object and reshapes it when its nodes are dragged, and a selected mesh changes from one layout to the other keeping its colours.
 - Fix: Edit > Repeat does the Transformations panel's Apply again, a move or its copies, on from where the last one left the selection; it said Repeat was not available, or repeated an older drag (#6918).
 - Fix: A clip frame among a symbol's objects can be edited while the symbol is: Edit Contents (the bar, the menu, the key or a Ctrl+click) did nothing there. Finishing it goes back to editing the symbol (#6916).
 - Fix: Wireframe: the Shape tool finds a curve's segment, and a polygon's side, only near the thin line drawn; a thick outline still widened the area that picked it, as the Pick tool no longer does since 0.63.0 (#6818).

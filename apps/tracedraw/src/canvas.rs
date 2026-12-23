@@ -6320,12 +6320,15 @@ impl MeshGridCache {
                 }
                 index += 1;
             };
-            for r in 0..=mesh.rows {
+            // No ring at the centre of a spoke and ring mesh, and its last
+            // spoke is the first.
+            let rings = mesh.is_rings();
+            for r in u32::from(rings)..=mesh.rows {
                 for c in 0..mesh.cols {
                     update_edge(r, c, true);
                 }
             }
-            for c in 0..=mesh.cols {
+            for c in 0..=mesh.cols - u32::from(rings) {
                 for r in 0..mesh.rows {
                     update_edge(r, c, false);
                 }
@@ -6485,13 +6488,21 @@ pub fn draw_effect_nodes(app: &App, painter: &Painter) {
             mesh_grids.draw(s.id, painter, app.view.origin, blue);
         }
         // The selected mesh node's handles: one on each grid line leaving
-        // it, dragged to bend the line (discussion #2073).
+        // it, dragged to bend the line (discussion #2073), and at the far
+        // end of each line the neighbour's that faces it.
         if let Some((_, i)) = app.selected_mesh_node().filter(|(id, _)| *id == s.id) {
             let base = crate::mesh_tool::MESH_NODE_BASE + i;
             if let Some(node) = crate::interaction2::effect_point(s, base) {
-                let from = app.view.to_screen(node);
-                for (k, q) in crate::interaction2::mesh_handle_points(s, i) {
-                    let to = app.view.to_screen(q);
+                let own = crate::interaction2::mesh_handle_points(s, i);
+                let own = own.into_iter().map(|(k, q)| (k, q, node));
+                // A neighbour's handle too short to be taken apart from
+                // its node is not shown.
+                let reach = app.settings.nodes.pick_px() / app.view.zoom.max(1e-6) as f64;
+                let facing = crate::interaction2::mesh_facing_handles(s, i)
+                    .into_iter()
+                    .filter(|(_, q, from)| (*q - *from).hypot() > reach);
+                for (k, q, from) in facing.chain(own) {
+                    let (from, to) = (app.view.to_screen(from), app.view.to_screen(q));
                     painter.line_segment([from, to], egui::Stroke::new(1.0, blue));
                     let held = app.effect_node_drag == Some((s.id, k));
                     painter.circle(

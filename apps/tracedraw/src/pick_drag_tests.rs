@@ -18621,6 +18621,250 @@ fn mesh_nodes_land_where_they_are_clicked_and_dragged() {
     assert!((mesh(&app).nodes[i].pos - at).hypot() <= tol);
 }
 
+/// Mesh Fill, spokes and rings: a drag moves the centre, and a node of
+/// the spoke the rings close at, with all their copies; that node shows
+/// a handle each way, and one along the spoke bends both copies.
+#[test]
+fn spoke_and_ring_nodes_are_dragged_with_their_copies() {
+    let (ctx, mut app, id) = setup();
+    app.snap.off = true;
+    app.set_mesh_layout(true);
+    app.set_mesh_rings(2, 4);
+    app.set_tool(Tool::MeshFill);
+    click_page(&ctx, &mut app, Point::new(30.0, 20.0));
+    let mesh = |app: &App| match &app.doc().find_shape(id).expect("shape").fill {
+        tracedraw_core::Fill::Mesh(m) => m.clone(),
+        other => panic!("{other:?}"),
+    };
+    let tol = 1.0 / app.view.zoom as f64;
+    for (i, by) in [(0, (6.0, 3.0)), (5, (-4.0, -5.0))] {
+        let before = mesh(&app);
+        assert!(before.is_rings());
+        let from = before.nodes[i].pos;
+        let to = from + tracedraw_core::Vec2::from(by);
+        let (a, b) = (app.view.to_screen(from), app.view.to_screen(to));
+        drag(&ctx, &mut app, a, b, Modifiers::NONE, Vec::new());
+        let m = mesh(&app);
+        assert_eq!(app.selected_mesh_node(), Some((id, i)));
+        for (k, (n, was)) in m.nodes.iter().zip(&before.nodes).enumerate() {
+            let want = if m.linked(i).contains(&k) { to } else { was.pos };
+            assert!((n.pos - want).hypot() <= tol, "{i} {k}: {:?}", n.pos);
+        }
+    }
+    let s = app.doc().find_shape(id).expect("shape").clone();
+    let handles = crate::interaction2::mesh_handle_points(&s, 5);
+    assert_eq!(handles.len(), 4, "{handles:?}");
+    assert_eq!(crate::interaction2::mesh_handle_points(&s, 0).len(), 4);
+    let down = crate::mesh_tool::mesh_handle_index(5, tracedraw_core::MeshHandle::Down);
+    let at = handles.iter().find(|(k, _)| *k == down).expect("handle").1;
+    let to = at + tracedraw_core::Vec2::new(5.0, 0.0);
+    let (a, b) = (app.view.to_screen(at), app.view.to_screen(to));
+    drag(&ctx, &mut app, a, b, Modifiers::NONE, Vec::new());
+    let m = mesh(&app);
+    for k in [5, 9] {
+        let q = m.handle_point(k, tracedraw_core::MeshHandle::Down).expect("handle");
+        assert!((q - to).hypot() <= tol, "{k}: {q:?}");
+    }
+}
+
+/// Mesh Fill, spokes and rings: the outer ring's nodes and handles bend
+/// the object itself, a circle along the ring, a rectangle with the cells
+/// its sides run through; one undo step gives the shape back, and a node
+/// inside leaves it as it was.
+#[test]
+fn the_outer_ring_bends_the_object() {
+    use tracedraw_core::geometry::Shape as _;
+    let (ctx, mut app, rect) = setup();
+    app.snap.off = true;
+    app.set_mesh_layout(true);
+    app.set_mesh_rings(2, 8);
+    let circle = app
+        .new_shape(ShapeKind::Ellipse {
+            rect: Rect::new(80.0, 20.0, 120.0, 60.0),
+            arc: None,
+        })
+        .expect("circle");
+    app.set_tool(Tool::MeshFill);
+    let mesh = |app: &App, id| match &app.doc().find_shape(id).expect("shape").fill {
+        tracedraw_core::Fill::Mesh(m) => m.clone(),
+        other => panic!("{other:?}"),
+    };
+    let tol = 1.0 / app.view.zoom as f64;
+    for (id, on_ring) in [(circle, true), (rect, false)] {
+        app.apply_mesh_fill(id);
+        app.select(vec![id]);
+        // The tool's bar settles before the canvas is pressed.
+        for _ in 0..3 {
+            frame(&ctx, &mut app, Vec::new(), Modifiers::NONE);
+        }
+        let was = app.doc().find_shape(id).expect("shape").clone();
+        let steps = app.engine.history_labels().0.len();
+        let pull = |app: &mut App, i: usize, by: (f64, f64)| {
+            let from = mesh(app, id).nodes[i].pos;
+            let to = from + tracedraw_core::Vec2::from(by);
+            let (a, b) = (app.view.to_screen(from), app.view.to_screen(to));
+            drag(&ctx, app, a, b, Modifiers::NONE, Vec::new());
+            to
+        };
+        // The middle ring: the same shape.
+        let to = pull(&mut app, 10, (9.0, 6.0));
+        let at = mesh(&app, id).nodes[10].pos;
+        assert!((at - to).hypot() <= 2.0 * tol, "{on_ring} {at:?} {to:?}");
+        assert_eq!(app.doc().find_shape(id).expect("shape").kind, was.kind);
+        app.undo();
+        // The outer ring's node, up and a little across.
+        let to = pull(&mut app, 18, (1.5, 13.0));
+        let s = app.doc().find_shape(id).expect("shape").clone();
+        assert!(matches!(s.kind, ShapeKind::Path { closed: true, .. }), "{:?}", s.kind);
+        let at = mesh(&app, id).nodes[18].pos;
+        assert!((at - to).hypot() <= 2.0 * tol, "{on_ring} {at:?} {to:?}");
+        let (b, old) = (s.local_path().bounding_box(), was.local_path().bounding_box());
+        assert!(b.y1 > old.y1 + 3.0, "{b:?}");
+        assert!((b.y0 - old.y0).abs() < 0.1, "{b:?}");
+        assert!(mesh(&app, id).covers(&s.local_path()));
+        if on_ring {
+            assert!((b.y1 - to.y).abs() <= 3.0 * tol, "{b:?} {to:?}");
+        }
+        assert_eq!(app.engine.history_labels().0.len(), steps + 1);
+        // Pulled again, it goes on from there.
+        pull(&mut app, 20, (12.0, 0.0));
+        let s = app.doc().find_shape(id).expect("shape").clone();
+        assert!(s.local_path().bounding_box().x1 > old.x1 + 1.0);
+        app.undo();
+        app.undo();
+        let back = app.doc().find_shape(id).expect("shape");
+        assert_eq!((&back.kind, &back.fill), (&was.kind, &was.fill));
+        // With snapping on, the object's own edge does not hold the node.
+        app.snap.off = false;
+        pull(&mut app, 20, (7.0, 0.0));
+        let at = mesh(&app, id).nodes[20].pos;
+        let tracedraw_core::Fill::Mesh(first) = &was.fill else {
+            panic!("a mesh");
+        };
+        assert!(at.x > first.nodes[20].pos.x + 0.5, "{on_ring} {at:?}");
+        app.undo();
+        app.snap.off = true;
+        // A pulled spoke deleted: the circle keeps no part without fill.
+        pull(&mut app, 18, (0.0, 12.0));
+        app.choose_mesh_nodes(id, &[18]);
+        assert!(app.delete_mesh_lines());
+        if on_ring {
+            let s = app.doc().find_shape(id).expect("shape");
+            assert!(mesh(&app, id).covers(&s.local_path()));
+        }
+    }
+}
+
+/// Mesh Fill: at the far end of each grid line that leaves the selected
+/// node shows the neighbour's handle that faces it; dragged, it moves
+/// alone, in one undo step, and the node stays selected.
+#[test]
+fn the_handles_facing_a_mesh_node_are_dragged_from_it() {
+    use tracedraw_core::MeshHandle;
+    let (ctx, mut app, id) = setup();
+    app.snap.off = true;
+    app.set_tool(Tool::MeshFill);
+    let mesh = |app: &App| match &app.doc().find_shape(id).expect("shape").fill {
+        tracedraw_core::Fill::Mesh(m) => m.clone(),
+        other => panic!("{other:?}"),
+    };
+    // A grid's edge node, and an outer node of spokes and rings: the
+    // handle dragged is the one on the line that goes inwards.
+    for (rings, i, inner, lines) in [(false, 1, 4, 3), (true, 20, 11, 3)] {
+        app.mesh_rows = 2;
+        app.mesh_cols = 2;
+        app.set_mesh_layout(rings);
+        if rings {
+            app.set_mesh_rings(2, 8);
+        }
+        app.apply_mesh_fill(id);
+        app.select(vec![id]);
+        for _ in 0..3 {
+            frame(&ctx, &mut app, Vec::new(), Modifiers::NONE);
+        }
+        let before = mesh(&app);
+        let at = app.view.to_screen(before.nodes[i].pos);
+        click_at(&ctx, &mut app, at, Modifiers::NONE);
+        assert_eq!(app.selected_mesh_node(), Some((id, i)));
+        let s = app.doc().find_shape(id).expect("shape").clone();
+        let facing = crate::interaction2::mesh_facing_handles(&s, i);
+        assert_eq!(facing.len(), lines, "{facing:?}");
+        let back = if rings { MeshHandle::Down } else { MeshHandle::Up };
+        let k = crate::mesh_tool::mesh_handle_index(inner, back);
+        let (_, q, from) = *facing.iter().find(|(n, ..)| *n == k).expect("facing");
+        assert_eq!(from, before.nodes[inner].pos);
+        let to = q + tracedraw_core::Vec2::new(5.0, 7.0);
+        let (a, b) = (app.view.to_screen(q), app.view.to_screen(to));
+        drag(&ctx, &mut app, a, b, Modifiers::NONE, Vec::new());
+        let after = mesh(&app);
+        let now = after.handle_point(inner, back).expect("handle");
+        assert!((now - to).hypot() <= 1.0 / app.view.zoom as f64, "{now:?}");
+        assert_eq!(app.selected_mesh_node(), Some((id, i)));
+        for (n, was) in after.nodes.iter().zip(&before.nodes) {
+            assert_eq!((n.pos, n.color), (was.pos, was.color));
+        }
+        app.undo();
+        assert_eq!(mesh(&app), before);
+    }
+}
+
+/// Mesh Fill: in a mesh with many lines a click on any node selects it,
+/// a few pixels off it too, whichever node was selected before: the
+/// handles round it do not take the click. Its transparency then sets.
+#[test]
+fn a_click_selects_a_mesh_node_among_the_handles() {
+    let (ctx, mut app, _) = setup();
+    app.set_mesh_layout(true);
+    app.set_mesh_rings(7, 8);
+    let id = app
+        .new_shape(ShapeKind::Ellipse {
+            rect: Rect::new(80.0, 20.0, 160.0, 100.0),
+            arc: None,
+        })
+        .expect("circle");
+    app.set_tool(Tool::MeshFill);
+    app.apply_mesh_fill(id);
+    app.select(vec![id]);
+    for _ in 0..3 {
+        frame(&ctx, &mut app, Vec::new(), Modifiers::NONE);
+    }
+    let mesh = |app: &App| match &app.doc().find_shape(id).expect("shape").fill {
+        tracedraw_core::Fill::Mesh(m) => m.clone(),
+        other => panic!("{other:?}"),
+    };
+    // An outer node pulled out keeps chosen, and the object, now a curve,
+    // keeps its nodes in reach.
+    app.snap.off = true;
+    let from = mesh(&app).nodes[7 * 9 + 6].pos;
+    let to = from + tracedraw_core::Vec2::new(-15.0, 2.0);
+    let (a, b) = (app.view.to_screen(from), app.view.to_screen(to));
+    drag(&ctx, &mut app, a, b, Modifiers::NONE, Vec::new());
+    assert_eq!(app.selected_mesh_node(), Some((id, 7 * 9 + 6)));
+    let kind = &app.doc().find_shape(id).expect("shape").kind;
+    assert!(matches!(kind, ShapeKind::Path { .. }));
+    let m = mesh(&app);
+    let mut missed = Vec::new();
+    for (dx, dy) in [(0.0, 0.0), (3.0, 0.0), (0.0, -3.0), (-2.0, 2.0)] {
+        for i in (0..m.nodes.len()).filter(|&i| !m.is_copy(i)) {
+            let at = app.view.to_screen(m.nodes[i].pos) + egui::vec2(dx, dy);
+            // The click lands nearest this node, no other.
+            let lies = app.view.to_page(at);
+            let near = |k: usize| (m.nodes[k].pos - lies).hypot();
+            if (0..m.nodes.len()).any(|k| near(k) < near(i) - 1e-9) {
+                continue;
+            }
+            click_at(&ctx, &mut app, at, Modifiers::NONE);
+            if app.selected_mesh_node() != Some((id, i)) {
+                missed.push((i, dx, dy, app.selected_mesh_node()));
+            }
+        }
+    }
+    assert!(missed.is_empty(), "{} missed: {missed:?}", missed.len());
+    app.set_mesh_node_alpha(0.0);
+    let (_, i) = app.selected_mesh_node().expect("a node");
+    assert_eq!(mesh(&app).nodes[i].alpha, 0.0);
+}
+
 /// Discussion #2889, Mesh Fill: a double-click on an inner mesh node
 /// takes out the grid lines through it, as Delete does and as in
 /// CorelDRAW, one undo step; on an edge node the lines stay.

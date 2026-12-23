@@ -1868,20 +1868,26 @@ fn object_opacity_row(app: &mut App, ui: &mut Ui, salt: &str) {
 }
 
 /// The chosen mesh nodes' own transparency (#2789, #2154), apart from
-/// the whole object's: shown while mesh nodes are chosen.
+/// the whole object's: shown for an object with a mesh fill, greyed out
+/// until a node is chosen.
 fn mesh_node_transparency_row(app: &mut App, ui: &mut Ui) {
-    let Some((id, i)) = app.selected_mesh_node() else {
-        return;
-    };
-    let alpha = match app.doc().find_shape(id).map(|s| &s.fill) {
-        Some(Fill::Mesh(m)) => m.nodes.get(i).map_or(1.0, |n| n.alpha),
+    let node = app.selected_mesh_node();
+    let alpha = match node.and_then(|(id, _)| app.doc().find_shape(id)).map(|s| &s.fill) {
+        Some(Fill::Mesh(m)) => {
+            let i = node.map_or(0, |(_, i)| i);
+            m.nodes.get(i).map_or(1.0, |n| n.alpha)
+        }
+        _ if app.selected_mesh().is_some() => 1.0,
         _ => return,
     };
     let mut transparency = ((1.0 - alpha) * 100.0).round() as i32;
     ui.horizontal(|ui| {
         ui.label(tr("toolbar.mesh_node_transparency"));
         if ui
-            .add(crate::ui::Slider::new(&mut transparency, 0..=100).suffix(" %"))
+            .add_enabled(
+                node.is_some(),
+                crate::ui::Slider::new(&mut transparency, 0..=100).suffix(" %"),
+            )
             .rich_tip(crate::ui::tips::keyed("toolbar.mesh_node_transparency"))
             .changed()
         {
@@ -4165,14 +4171,20 @@ fn fill_editor_mixed(
                 "docker.mesh_n",
                 &[("r", &m.rows.to_string()), ("c", &m.cols.to_string())],
             ));
+            // Rings and spokes, or a grid's rows and columns.
+            let (label, fewest) = if m.is_rings() {
+                ("toolbar.mesh_layout_rings", 3)
+            } else {
+                ("docker.grid", 1)
+            };
             ui.horizontal(|ui| {
-                ui.label(tr("docker.grid"));
+                ui.label(tr(label));
                 let (mut r, mut c) = (m.rows, m.cols);
                 if ui
                     .add(crate::ui::field::NumField::new(&mut r).range(1..=50))
                     .changed()
                     || ui
-                        .add(crate::ui::field::NumField::new(&mut c).range(1..=50))
+                        .add(crate::ui::field::NumField::new(&mut c).range(fewest..=50))
                         .changed()
                 {
                     // The colours stay where the old grid had them.

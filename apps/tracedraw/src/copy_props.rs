@@ -164,6 +164,8 @@ pub fn fill_commands(fill: &Fill, src: &Shape, targets: &[Shape]) -> Vec<Command
             ),
             _ => mesh.clone(),
         };
+        // Rings made for a round object would miss a square one's corners.
+        let fitted = fitted.grown_over(&leaf.local_path());
         cmds.push(Command::SetFill {
             shapes: vec![leaf.id],
             fill: Fill::Mesh(fitted),
@@ -203,7 +205,8 @@ pub fn new_mesh_commands(mesh: &tracedraw_core::Mesh, targets: &[Shape]) -> Vec<
                         b.height() / from.height(),
                     )
                     * Affine::translate((-from.x0, -from.y0)),
-            ),
+            )
+            .grown_over(&leaf.local_path()),
         };
         cmds.push(Command::SetFill {
             shapes: vec![leaf.id],

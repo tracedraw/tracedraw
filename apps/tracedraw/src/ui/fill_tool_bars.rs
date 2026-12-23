@@ -141,21 +141,50 @@ pub fn picker_id(id_salt: &str) -> egui::Id {
 /// The Mesh Fill tool's bar.
 pub fn mesh_bar(app: &mut App, ui: &mut Ui) {
     let mesh = app.selected_mesh();
-    // The grid shown: the selected mesh's, else the one new meshes take.
-    let (mut rows, mut cols) = mesh
-        .as_ref()
-        .map(|(_, m)| (m.rows, m.cols))
-        .unwrap_or((app.mesh_rows, app.mesh_cols));
-    dim(ui, tr("toolbar.rows"));
+    // The layout and the grid shown: the selected mesh's, else those new
+    // meshes take.
+    let was = mesh.as_ref().map_or(app.mesh_radial, |(_, m)| m.is_rings());
+    let mut radial = was;
+    let layout = |radial: bool| {
+        tr(if radial { "toolbar.mesh_layout_rings" } else { "docker.grid" })
+    };
+    crate::ui::keynav::ComboBox::from_id_salt("mesh_layout")
+        .selected_text(layout(radial))
+        .width(110.0)
+        .show_ui(ui, |ui| {
+            for v in [false, true] {
+                ui.selectable_value(&mut radial, v, layout(v));
+            }
+        })
+        .response
+        .rich_tip(crate::ui::tips::keyed("toolbar.mesh_layout"));
+    if radial != was {
+        app.set_mesh_layout(radial);
+    }
+    let (mut rows, mut cols) = match &mesh {
+        Some((_, m)) => (m.rows, m.cols),
+        None if was => (app.mesh_rings, app.mesh_spokes),
+        None => (app.mesh_rows, app.mesh_cols),
+    };
+    let (row_key, col_key, fewest) = if was {
+        ("toolbar.mesh_rings", "toolbar.mesh_spokes", 3)
+    } else {
+        ("toolbar.rows", "toolbar.columns", 1)
+    };
+    dim(ui, tr(row_key));
     let r1 = ui
         .add(NumField::new(&mut rows).range(1..=50))
-        .rich_tip(tr("toolbar.rows"));
-    dim(ui, tr("toolbar.columns"));
+        .rich_tip(tr(row_key));
+    dim(ui, tr(col_key));
     let r2 = ui
-        .add(NumField::new(&mut cols).range(1..=50))
-        .rich_tip(tr("toolbar.columns"));
+        .add(NumField::new(&mut cols).range(fewest..=50))
+        .rich_tip(tr(col_key));
     if r1.changed() || r2.changed() {
-        app.set_mesh_grid(rows, cols);
+        if was {
+            app.set_mesh_rings(rows, cols);
+        } else {
+            app.set_mesh_grid(rows, cols);
+        }
     }
     crate::ui::propbar::sep(ui);
     // Rectangular or freehand marquee over the nodes (discussion #2730).
@@ -624,7 +653,11 @@ mod tests {
                 corners: None,
             })
             .expect("shape");
-        for step in 0..3 {
+        for step in 0..4 {
+            if step == 3 {
+                app.set_mesh_layout(true);
+                assert!(app.selected_mesh().is_some_and(|(_, m)| m.is_rings()));
+            }
             if step == 1 {
                 app.select(vec![id]);
                 app.apply_mesh_fill(id);

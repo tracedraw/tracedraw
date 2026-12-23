@@ -4124,6 +4124,7 @@ impl<'a> Importer<'a> {
             cols: (per_row - 1) as u32,
             nodes,
             smooth: false,
+            radial: false,
         })
     }
 

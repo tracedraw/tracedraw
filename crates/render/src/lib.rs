@@ -6197,7 +6197,7 @@ impl Renderer<'_> {
                     }
                 }
             }
-            (lm.rows, lm.cols, lm.smooth).hash(&mut hs);
+            (lm.rows, lm.cols, lm.smooth, lm.radial).hash(&mut hs);
             format!("mesh|{:x}|", hs.finish())
         };
         let key = if huge {
@@ -8747,14 +8747,36 @@ fn mesh_triangles(
             (t3 - t2) / 2.0,
         ]
     };
+    // A spoke and ring mesh goes on round past its last spoke, and past
+    // its centre to the first ring's colour across it (between two
+    // spokes, half of each), so no crease shows where the rings close.
+    let rings = m.is_rings();
+    let spokes = m.cols as usize;
     let smooth_at = |r: usize, c: usize, u: f64, v: f64| -> Option<[f32; 4]> {
         let (wu, wv) = (weights(u), weights(v));
         let mut acc = [0.0f64; 4];
         for (j, wj) in wv.iter().enumerate() {
-            let rr = (r + j).saturating_sub(1).min(m.rows as usize);
+            let across = rings && r + j == 0;
+            let rr = if across { 1 } else { (r + j).saturating_sub(1).min(m.rows as usize) };
             for (i, wi) in wu.iter().enumerate() {
-                let cc = (c + i).saturating_sub(1).min(m.cols as usize);
+                let cc = if across {
+                    (c + i + spokes - 1 + spokes / 2) % spokes
+                } else if rings {
+                    (c + i + spokes - 1) % spokes
+                } else {
+                    (c + i).saturating_sub(1).min(m.cols as usize)
+                };
                 let k = rr * cols + cc;
+                if across && spokes % 2 == 1 {
+                    let k2 = rr * cols + (cc + 1) % spokes;
+                    let (n, n2, a, b) = (m.nodes.get(k)?, m.nodes.get(k2)?, rgb.get(k)?, rgb.get(k2)?);
+                    let half = wi * wj / 2.0;
+                    for ch in 0..3 {
+                        acc[ch] += half * (a[ch] + b[ch]) as f64;
+                    }
+                    acc[3] += half * (n.alpha + n2.alpha) as f64;
+                    continue;
+                }
                 let (n, c3) = (m.nodes.get(k)?, rgb.get(k)?);
                 let wgt = wi * wj;
                 for ch in 0..3 {
@@ -14926,6 +14948,56 @@ mod tests {
         assert!(px(&smooth, 50, 50).0 > 200 && px(&flat, 50, 50).0 > 200);
     }
 
+    /// A spoke and ring mesh fills its whole object, a circle and a
+    /// rectangle's corners alike, and Smooth colour runs on over the
+    /// spoke its rings close at: the picture mirrors about that spoke
+    /// when the colours do.
+    #[test]
+    fn a_ring_mesh_fills_its_object_and_closes_without_a_crease() {
+        use tracedraw_core::geometry::Shape as _;
+        let area = Rect::new(0.0, 0.0, 100.0, 100.0);
+        for smooth in [false, true] {
+            for spokes in [3, 6, 7] {
+                let mut m = tracedraw_core::Mesh::rings_over(
+                    &area.to_path(0.1),
+                    2,
+                    spokes,
+                    Color::BLACK,
+                )
+                .expect("mesh");
+                m.smooth = smooth;
+                // Bright on the closing spoke, darker away from it.
+                for i in 0..m.nodes.len() {
+                    let (r, c) = m.row_col(i);
+                    let c = c as u32 % spokes;
+                    let away = c.min(spokes - c) as u8;
+                    let v = if r == 0 { 120 } else { 230 - 60 * away };
+                    m.nodes[i].color = Color::rgb8(v, v, v);
+                }
+                let mut s = rect(1, area, Color::WHITE);
+                s.fill = Fill::Mesh(m);
+                let (doc, page) = doc_with(vec![s]);
+                let img = render_page_image(&doc, page, 25.4).unwrap();
+                for (x, y) in [(2, 2), (97, 2), (2, 97), (97, 97), (50, 50), (50, 5)] {
+                    let (v, _, _) = px(&img, x, y);
+                    assert!((20..=240).contains(&v), "{smooth} {spokes} {x},{y}: {v}");
+                }
+                for y in [10, 25, 40, 75] {
+                    for x in [48, 40, 25] {
+                        let (a, _, _) = px(&img, x, y);
+                        let (b, _, _) = px(&img, 99 - x, y);
+                        assert!(a.abs_diff(b) <= 3, "{smooth} {spokes} {x},{y}: {a} {b}");
+                    }
+                }
+                if smooth {
+                    // No peak on the spoke: flat across it.
+                    let at = |x| px(&img, x, 25).0 as i32;
+                    assert!((at(50) - at(46)).abs() <= 3, "{} {}", at(50), at(46));
+                }
+            }
+        }
+    }
+
     /// A mesh whose grid line bends (the nodes carry handles) fills the
     /// bulge, and a pan reuses the picture worked out before (#896).
     #[test]
@@ -15006,6 +15078,48 @@ mod tests {
         assert!(left > 230, "left nearly clear: {left}");
         assert!(right < 25, "right solid: {right}");
         assert!((90..170).contains(&mid), "half way: {mid}");
+    }
+
+    /// The handles of a grid line set how far the fade between its nodes
+    /// reaches: longer at the see-through node, the clear part grows,
+    /// longer at the solid one, it shrinks; in a grid and in spokes and
+    /// rings, with Smooth colour or without.
+    #[test]
+    fn mesh_handles_set_how_far_a_fade_reaches() {
+        use tracedraw_core::MeshHandle;
+        let area = Rect::new(0.0, 0.0, 100.0, 100.0);
+        let path = area.to_path(0.1);
+        let rings = tracedraw_core::Mesh::rings_over(&path, 1, 4, Color::BLACK).expect("rings");
+        let grid = tracedraw_core::Mesh::new(area, 2, 1, Color::BLACK);
+        // The see-through node on the right (page side x = 100), the solid
+        // one, and the handles of the line between them that face.
+        let line = [
+            (grid, 3, MeshHandle::Left, 2, MeshHandle::Right),
+            (rings, 6, MeshHandle::Up, 1, MeshHandle::Down),
+        ];
+        for (mut m, clear, h, solid, back) in line {
+            m.nodes[clear].alpha = 0.0;
+            for smooth in [false, true] {
+                m.smooth = smooth;
+                let (from, to) = (m.nodes[clear].pos, m.nodes[solid].pos);
+                let grey = |node: usize, h: MeshHandle, share: f64| {
+                    let mut m = m.clone();
+                    let (a, b) = if node == clear { (from, to) } else { (to, from) };
+                    m.nodes[node].set_handle(h, a + (b - a) * share);
+                    let mut s = rect(1, area, Color::BLACK);
+                    s.fill = Fill::Mesh(m);
+                    let (doc, page) = doc_with(vec![s]);
+                    let pm = render_page_image(&doc, page, 25.4).unwrap();
+                    let at = from.lerp(to, 0.45);
+                    px(&pm, at.x as u32, 100 - at.y as u32).0
+                };
+                let plain = grey(clear, h, 1.0 / 3.0);
+                let longer = grey(clear, h, 0.8);
+                let pushed = grey(solid, back, 0.8);
+                assert!(longer > plain + 30, "{smooth}: {plain} {longer}");
+                assert!(pushed + 30 < plain, "{smooth}: {plain} {pushed}");
+            }
+        }
     }
 
     /// A mesh over part of its object leaves the rest of the path clear

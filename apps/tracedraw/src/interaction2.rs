@@ -1413,6 +1413,15 @@ impl App {
                         .into_iter()
                         .map(|(k, q)| ((id, k), q)),
                 );
+                // A neighbour's handle only where no node is under the
+                // pointer: it never keeps a node from being taken.
+                if !points.iter().any(|(_, q)| (*q - p).hypot() <= tol) {
+                    points.extend(
+                        mesh_facing_handles(s, i)
+                            .into_iter()
+                            .map(|(k, q, _)| ((id, k), q)),
+                    );
+                }
             }
         }
         // The chosen colour point's spread handle, on its ring (#3947).
@@ -1426,6 +1435,19 @@ impl App {
             }
         }
         nearest(points)
+    }
+
+    /// The mesh node of object `id` nearest to `p` within the pick
+    /// distance, as an effect node.
+    fn mesh_node_within_reach(&self, id: ShapeId, p: Point) -> Option<(ShapeId, usize)> {
+        let tol = self.settings.nodes.pick_px() / self.view.zoom.max(1e-6) as f64;
+        effect_nodes(self.doc().find_shape(id)?)
+            .into_iter()
+            .filter(|(k, _)| crate::mesh_tool::mesh_node_of(*k).is_some())
+            .map(|(k, q)| (k, (q - p).hypot()))
+            .filter(|(_, d)| *d <= tol)
+            .min_by(|a, b| a.1.total_cmp(&b.1))
+            .map(|(k, _)| (id, k))
     }
 
     /// Drag an effect node; returns true when handled. A drag takes the
@@ -1452,7 +1474,16 @@ impl App {
             }
         }
         if response.clicked_by(PointerButton::Primary) {
-            if let Some(hit) = self.effect_node_at(p) {
+            // A click does nothing to a handle, so a mesh node within reach
+            // takes it even where a handle is nearer.
+            let hit = self.effect_node_at(p);
+            let hit = match hit {
+                Some((id, k)) if crate::mesh_tool::is_mesh_handle(k) => {
+                    self.mesh_node_within_reach(id, p).or(hit)
+                }
+                _ => hit,
+            };
+            if let Some(hit) = hit {
                 // A handle keeps its node selected. Shift+click on a
                 // mesh node adds it to (or takes it out of) the chosen
                 // nodes (discussion #2387).
@@ -1598,7 +1629,11 @@ impl App {
         let Some(at) = effect_point(&s, index) else {
             return;
         };
-        let to = self.snap_point(p + self.effect_node_grab);
+        // An object that bends with its mesh's rings does not snap to its
+        // own outline, which would hold the node where it is.
+        let rings = matches!(&s.fill, Fill::Mesh(m) if m.is_rings());
+        let own: &[ShapeId] = if rings { &[id] } else { &[] };
+        let to = self.snap_point_excluding(p + self.effect_node_grab, own);
         let delta = to - at;
         // A colour point goes where it is dragged, one undo step too.
         let point = crate::mesh_tool::mesh_node_of(index)
@@ -1624,23 +1659,32 @@ impl App {
             let ld = (inv * (Point::ZERO + delta)) - (inv * Point::ZERO);
             let mut effects = s.effects.clone();
             let mut fill = s.fill.clone();
-            move_effect_node(&mut effects, &mut fill, index, ld);
-            // The other chosen mesh nodes go along (discussion #2387).
-            if let Some(k) = crate::mesh_tool::mesh_node_of(index) {
-                if let Some((sid, nodes)) = self.selected_mesh_nodes() {
-                    if sid == id && nodes.first() == Some(&k) {
-                        for &n in &nodes[1..] {
-                            move_effect_node(
-                                &mut effects,
-                                &mut fill,
-                                crate::mesh_tool::MESH_NODE_BASE + n,
-                                ld,
-                            );
-                        }
-                    }
+            // The other chosen mesh nodes go along (discussion #2387), and
+            // with each node its copies in a spoke and ring mesh.
+            let moved = match (crate::mesh_tool::mesh_node_of(index), &s.fill) {
+                (Some(k), Fill::Mesh(m)) => {
+                    let nodes = self
+                        .selected_mesh_nodes()
+                        .filter(|(sid, nodes)| *sid == id && nodes.first() == Some(&k))
+                        .map_or_else(|| vec![k], |(_, nodes)| nodes);
+                    m.with_linked(&nodes)
+                        .into_iter()
+                        .map(|n| crate::mesh_tool::MESH_NODE_BASE + n)
+                        .collect()
                 }
+                _ => vec![index],
+            };
+            for n in moved {
+                move_effect_node(&mut effects, &mut fill, n, ld);
             }
             let mut cmds = Vec::new();
+            // The outer ring takes the object's outline along.
+            if !self.effect_node_stepped {
+                self.ring_bend = crate::mesh_tool::ring_bend(&s);
+            }
+            if let (Some(bend), Fill::Mesh(m)) = (&self.ring_bend, &fill) {
+                cmds.extend(crate::mesh_tool::bent_kind(&s, bend.outline(m)));
+            }
             if effects != s.effects {
                 cmds.push(Command::SetEffects { shape: id, effects });
             }
@@ -1762,7 +1806,8 @@ pub fn effect_nodes(s: &Shape) -> Vec<(usize, Point)> {
         }
     }
     if let Fill::Mesh(m) = &s.fill {
-        for (k, n) in m.nodes.iter().enumerate() {
+        // Nodes that lie on another as its copy are not picked or drawn.
+        for (k, n) in m.nodes.iter().enumerate().filter(|(k, _)| !m.is_copy(*k)) {
             out.push((200 + k, s.transform * n.pos));
         }
     }
@@ -1786,24 +1831,59 @@ pub fn blur_pin_of(index: usize) -> Option<usize> {
 
 /// The handles of mesh node `i` of `s` on the page, with their effect
 /// node numbers (see [`crate::mesh_tool::mesh_handle_index`]): one on
-/// each grid line that leaves the node, the mesh's edge lines included.
+/// each grid line that leaves the node, the mesh's edge lines included;
+/// in a spoke and ring mesh those of the node's copies too, each line once.
 pub fn mesh_handle_points(s: &Shape, i: usize) -> Vec<(usize, Point)> {
     use tracedraw_core::MeshHandle;
     let Fill::Mesh(m) = &s.fill else {
         return Vec::new();
     };
-    [
-        MeshHandle::Right,
-        MeshHandle::Left,
-        MeshHandle::Down,
-        MeshHandle::Up,
-    ]
-    .into_iter()
-    .filter_map(|h| {
-        m.handle_point(i, h)
-            .map(|q| (crate::mesh_tool::mesh_handle_index(i, h), s.transform * q))
-    })
-    .collect()
+    let last = m.is_rings().then_some(m.cols as usize);
+    let mut out = Vec::new();
+    for k in m.linked(i) {
+        for h in [
+            MeshHandle::Right,
+            MeshHandle::Left,
+            MeshHandle::Down,
+            MeshHandle::Up,
+        ] {
+            // The last spoke is the first once more.
+            let again = matches!(h, MeshHandle::Down | MeshHandle::Up)
+                && last == Some(m.row_col(k).1);
+            if let Some(q) = m.handle_point(k, h).filter(|_| !again) {
+                out.push((crate::mesh_tool::mesh_handle_index(k, h), s.transform * q));
+            }
+        }
+    }
+    out
+}
+
+/// The handles at the far ends of the grid lines that leave mesh node `i`
+/// of `s`: each neighbour's that points back at the node, as (effect node
+/// number, where it is, where its own node is) on the page. With the
+/// node's own they set how the line runs and how far each end's colour
+/// and transparency reach along it.
+pub fn mesh_facing_handles(s: &Shape, i: usize) -> Vec<(usize, Point, Point)> {
+    use tracedraw_core::MeshHandle;
+    let Fill::Mesh(m) = &s.fill else {
+        return Vec::new();
+    };
+    mesh_handle_points(s, i)
+        .into_iter()
+        .filter_map(|(k, _)| {
+            let (n, h) = crate::mesh_tool::mesh_handle_of(k)?;
+            let j = m.neighbour(n, h)?;
+            let back = match h {
+                MeshHandle::Right => MeshHandle::Left,
+                MeshHandle::Left => MeshHandle::Right,
+                MeshHandle::Down => MeshHandle::Up,
+                MeshHandle::Up => MeshHandle::Down,
+            };
+            let at = s.transform * m.handle_point(j, back)?;
+            let from = s.transform * m.nodes.get(j)?.pos;
+            Some((crate::mesh_tool::mesh_handle_index(j, back), at, from))
+        })
+        .collect()
 }
 
 /// Where effect node `index` of `s` is on the page: a perspective

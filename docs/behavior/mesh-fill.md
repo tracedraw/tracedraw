@@ -39,6 +39,18 @@ and moving a node or handle rebuilds only the edges that changed.
   line is straight. Dragging a handle bends that grid line, and the
   patches on both sides of it follow; the node stays selected
   (`Mesh::handle_point`, `Mesh::move_handle`, discussion #2073).
+- At the far end of each of those lines shows the neighbour's handle that
+  faces the selected node, joined to the neighbour, and it is dragged the
+  same way without selecting the neighbour
+  (`interaction2::mesh_facing_handles`). The two handles of a line set how
+  far the colour and the transparency of its ends reach along it, and a
+  click takes a node within the pick distance even where a handle is
+  nearer; a neighbour's handle within that distance of its own node is not
+  shown, and a node under the pointer is dragged before it. A longer
+  handle carries its own node's further, a shorter one brings the other
+  end's closer.
+- The Properties panel shows the chosen nodes' transparency for every
+  object with a mesh fill, greyed out until a node is chosen.
 - With a node selected, a click on a colour in the colour palette
   colours that node (the fill stays a mesh); with the Pick tool the same
   click fills the whole object as usual. Ctrl+click on a colour mixes
@@ -59,11 +71,66 @@ and moving a node or handle rebuilds only the edges that changed.
 - The grid is drawn over the selected object; the selection handles are
   not.
 
+## Spokes and rings
+
+The bar's layout list makes a mesh spokes and rings round the object's
+middle instead of a grid (`Mesh::radial`, `Mesh::rings_over`). It suits
+round and pointed objects, whose shading runs in and out.
+
+- The rings lie evenly between the middle of the object's box and an
+  outer ring. That is the ellipse with the box's proportions, grown until
+  it holds the whole object: on the edge of a circle or an ellipse,
+  through the corners of a rectangle. A mesh paints nothing outside its
+  grid, so a smaller ring would leave the corners empty.
+- The spokes are spread evenly round, the first straight up. The arcs of
+  a ring are cubic curves with handles of `4/3 tan(a / 4)` of the radius,
+  `a` the angle between two spokes.
+- It is kept as an ordinary mesh: the rows are the rings (row 0 the
+  centre), the columns the spokes, and the last column is the first once
+  more, where the rings close. The centre's nodes, and the two copies of
+  each node on the first spoke, show and act as one node: they are moved,
+  coloured, made transparent and chosen together (`Mesh::linked`,
+  `Mesh::is_copy`).
+- The outer ring bends the object: when its nodes or their handles are
+  dragged, the outline goes with them, and the object becomes a curve
+  (`ring_bend::RingBend`), in the drag's one undo step. A circle or an
+  ellipse, whose edge is the ring, stays the ring. The outline of any
+  other shape goes with the cells it runs through: it is cut where it
+  crosses the spokes and rings, each part taken where the cells' patches
+  take it, and the parts nothing moves stay as they are. Nodes inside
+  leave the outline alone. Text, pictures and groups keep their shape,
+  the mesh clipped by it, as does every object with a grid. The dragged
+  node does not snap to the object it bends.
+- The centre shows one handle on each spoke; a node on a ring shows four
+  (three on the outer ring).
+- Double-click adds a spoke and a ring through the point. Delete, or a
+  double-click on a node, removes the spoke and the ring through it; the
+  centre, the outer ring and at least three spokes stay, and the status
+  bar says so. The arc left keeps passing where the removed node was;
+  an object whose edge is the ring takes its new edge when that no longer
+  holds it.
+- Other counts lay the mesh anew on the ellipse nearest its outer ring,
+  the new nodes taking the colours the old mesh has there. A change of
+  layout does the same by the nodes' places in the object.
+- Shuffle colours it at random and moves the nodes between the centre and
+  the outer ring up to 35 % of the way to the nearest line.
+- Copied to an object of another shape, the mesh is stretched to its box
+  as a grid is, then grown until its outer ring holds the object.
+- With Smooth colour the rows of nodes mixed go on round past the last
+  spoke, and past the centre to the first ring across it (the mean of two
+  spokes when their number is odd), so there is no crease where the rings
+  close.
+
+A drawing with such a mesh opened in an older TraceDraw shows the same
+picture, edited there as a grid.
+
 ## Property bar
 
 | Control | Default | Range |
 |---|---|---|
-| Rows, Columns | 2 x 2 (the selected mesh's when there is one) | 1 to 50 each |
+| Layout | Grid (the selected mesh's when there is one) | Grid, Spokes and rings |
+| Rows, Columns (a grid) | 2 x 2 (the selected mesh's when there is one) | 1 to 50 each |
+| Rings, Spokes (spokes and rings) | 2, 8 (the selected mesh's when there is one) | 1 to 50, 3 to 50 |
 | Smooth colour | off | |
 | Transparency (the selected node) | 0 % | 0 to 100 % |
 | Colors | Aurora | Aurora, Sunset, Ocean, Candy, Forest, Neon, Document palette |
@@ -84,7 +151,9 @@ them keeping its colours: the new nodes are spread evenly over the old
 nodes' bounds and each takes the colour and opacity the old grid has
 there (mixed from the four old nodes around it). The Properties panel's
 fill page changes the grid the same way. The rows and columns are kept
-in the preferences (`tools.mesh_rows`, `tools.mesh_cols`).
+in the preferences (`tools.mesh_rows`, `tools.mesh_cols`), the layout and
+its counts too (`tools.mesh_radial`, `tools.mesh_rings`,
+`tools.mesh_spokes`).
 
 ## Drawing
 
@@ -177,6 +246,15 @@ mesh.
 
 ## Checks
 
+- `tracedraw_core::mesh_rings::tests`, `tracedraw_core::ring_bend::tests`
+  (all of them)
+- `pick_drag_tests::the_outer_ring_bends_the_object`
+- `pick_drag_tests::the_handles_facing_a_mesh_node_are_dragged_from_it`
+- `pick_drag_tests::a_click_selects_a_mesh_node_among_the_handles`
+- `tracedraw_render::tests::mesh_handles_set_how_far_a_fade_reaches`
+- `tracedraw_render::tests::a_ring_mesh_fills_its_object_and_closes_without_a_crease`
+- `mesh_tool::tests::spokes_and_rings_are_made_coloured_and_changed`
+- `pick_drag_tests::spoke_and_ring_nodes_are_dragged_with_their_copies`
 - `canvas::tests::mesh_grid_curves_stay_smooth_at_every_zoom`
 - `canvas::tests::mesh_tools_draw_smooth_curves_and_keep_straight_edges_cheap`
 - `canvas::tests::mesh_grid_overlay_updates_after_view_and_geometry_changes`
