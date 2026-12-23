@@ -9035,6 +9035,23 @@ impl App {
         }
     }
 
+    /// Leave the text editing before an Undo. A text emptied by a Cut,
+    /// its last step, keeps its place, as the Undo gives its characters
+    /// back: finishing it took a new text away with every step it had,
+    /// the Cut among them, and the Undo then found nothing to undo or
+    /// undid an older edit (#6943).
+    pub(crate) fn leave_text_for_undo(&mut self) {
+        let cut_emptied = self.text_edit.is_some()
+            && self.engine.undo_label() == Some("Cut")
+            && self.edit_text().is_empty();
+        if cut_emptied {
+            self.ime_preedit.clear();
+            self.text_edit = None;
+        } else {
+            self.finish_text();
+        }
+    }
+
     pub fn finish_text(&mut self) {
         self.ime_preedit.clear();
         // A paragraph text frame stays when it is left empty: it is a
@@ -9228,6 +9245,10 @@ impl App {
             if self.text_selection_active() {
                 self.text_delete_forward();
             }
+        } else if self.tool == Tool::Shape && self.delete_chosen_segment() {
+            // A segment clicked on goes, as the Delete key takes it: the
+            // menu row and a key of the user's own for Delete took its end
+            // node instead (#6829).
         } else if self.nodes_chosen() {
             self.delete_selected_nodes();
         } else if !self.selected_guides.is_empty() && self.selection.is_empty() {
@@ -10811,7 +10832,7 @@ impl App {
             return;
         }
         self.curve_steps.clear();
-        self.finish_text();
+        self.leave_text_for_undo();
         if self.undo_duplicate_deselect() {
             return;
         }

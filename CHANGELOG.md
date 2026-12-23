@@ -6,6 +6,11 @@ full, row-by-row status.
 
 ## Unreleased
 
+- Fix: Object > Clip to Frame > Extract Contents leaves the extracted objects selected, ready to move; the empty frame kept the selection, so an arrow key moved it and left the contents behind (#6944).
+- Fix: Undo after cutting every letter of a text just typed gives the letters back; the emptied text was taken away with its Cut, and Undo found nothing to undo or undid an older edit (#6943).
+- Fix: Saving as .cdr (version 16 and later): a text's baseline shift (superscripts, subscripts), the characters' own angle and sideways shift, and its character and word spacing go into the file and come back on opening; they went out as none (#6940, #6942, #6938).
+- Fix: .cdr opening: a version 18 file whose header says `CDRI`, as a file converter writes it, opens; it was "not a CDR file" (#1238).
+- Fix: Shape tool: Edit > Delete, and a key of your own for Delete, take a segment clicked on, as the Delete key does; they took its end node (#6829).
 - Fix: Edit > Repeat does the Transformations panel's Apply again, a move or its copies, on from where the last one left the selection; it said Repeat was not available, or repeated an older drag (#6918).
 - Fix: A clip frame among a symbol's objects can be edited while the symbol is: Edit Contents (the bar, the menu, the key or a Ctrl+click) did nothing there. Finishing it goes back to editing the symbol (#6916).
 - Fix: Wireframe: the Shape tool finds a curve's segment, and a polygon's side, only near the thin line drawn; a thick outline still widened the area that picked it, as the Pick tool no longer does since 0.63.0 (#6818).
