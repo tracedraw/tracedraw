@@ -6,6 +6,9 @@ full, row-by-row status.
 
 ## Unreleased
 
+- Fix: Saving as .cdr: paragraph text with bullets or numbers, which these files get as one artistic text a line, keeps each paragraph's bullet or number before its first line; they were left out (#6937).
+- Fix: Paragraph text in a right-to-left language (Hebrew, Arabic): a space typed after a word moves the caret a space to the left at once; it stayed by the last letter until the next word was typed (#6930).
+- Fix: Objects panel: a click or a right click on the row of an object on a hidden or locked layer no longer selects it, so it can no longer be moved or deleted from the list, as on the drawing (#6931).
 - Fix: Object > Clip to Frame > Extract Contents leaves the extracted objects selected, ready to move; the empty frame kept the selection, so an arrow key moved it and left the contents behind (#6944).
 - Fix: Undo after cutting every letter of a text just typed gives the letters back; the emptied text was taken away with its Cut, and Undo found nothing to undo or undid an older edit (#6943).
 - Fix: Saving as .cdr (version 16 and later): a text's baseline shift (superscripts, subscripts), the characters' own angle and sideways shift, and its character and word spacing go into the file and come back on opening; they went out as none (#6940, #6942, #6938).
