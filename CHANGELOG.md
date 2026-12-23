@@ -6,6 +6,7 @@ full, row-by-row status.
 
 ## Unreleased
 
+- Fix: Shape tool: the rounded corners of curves imported from other programs or made from letters, whose arcs meet their sides a few tenths of a degree off, are found as rounded corners and can be made sharp again; their nodes were taken for sharp corners of their own, and rounding them cut a bump into the curve (#6924).
 - Fix: Saving as .cdr: paragraph text with bullets or numbers, which these files get as one artistic text a line, keeps each paragraph's bullet or number before its first line; they were left out (#6937).
 - Fix: Paragraph text in a right-to-left language (Hebrew, Arabic): a space typed after a word moves the caret a space to the left at once; it stayed by the last letter until the next word was typed (#6930).
 - Fix: Objects panel: a click or a right click on the row of an object on a hidden or locked layer no longer selects it, so it can no longer be moved or deleted from the list, as on the drawing (#6931).
