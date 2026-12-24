@@ -6,6 +6,7 @@ full, row-by-row status.
 
 ## Unreleased
 
+- Fix: Text fitted to a curved path: a letter dragged with the Shape tool follows the path round its bends to where the pointer is, staying on the path and turned with it; the drag was taken along the letter's own direction at the start, so a letter dragged round a curve came off the path (#6996).
 - Fix: A large `.cdr` drawing whose pictures together inflate past 512 MB opens with all of them; the reader cut the compressed block holding them off at 512 MB, so every picture stored after that point was left out (#6964).
 - Fix: A drawing in inches saved as `.cdr` names inches as its units, so another program opening it shows inches in its rulers and fields; every file named millimetres (#6868).
 - Fix: Android: in a picture edited in place (Edit Inside), a finger's tap with the Text tool starts a text and opens the keyboard; a tap that moved a little was dropped, so nothing happened (#6987).
