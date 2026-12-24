@@ -517,6 +517,26 @@ mod tests {
         assert_eq!(fountain(&app, id).stops[2].color.to_rgb8(), [255, 0, 0]);
     }
 
+    /// #6953: the point's bar sets its transparency; the changes of one
+    /// drag are one undo step and the colour stays.
+    #[test]
+    fn the_point_bar_sets_the_points_transparency_in_one_step() {
+        let mut app = App::headless();
+        let id = points_square(&mut app);
+        assert!(!app.set_color_point_opacity(0.5, false), "none chosen");
+        app.selected_effect_node = Some((id, MESH_NODE_BASE));
+        let steps = app.engine.undo_len();
+        assert!(app.set_color_point_opacity(0.8, false));
+        assert!(app.set_color_point_opacity(0.25, true));
+        assert_eq!(app.engine.undo_len(), steps + 1);
+        let f = fountain(&app, id);
+        assert_eq!(f.stops[0].opacity, 0.25);
+        assert_eq!(f.stops[0].color, Color::BLACK);
+        assert_eq!(f.stops[1].opacity, 1.0);
+        app.undo();
+        assert_eq!(fountain(&app, id).stops[0].opacity, 1.0);
+    }
+
     /// #3947: the chosen point's spread is set from the bar (one undo
     /// step, kept to its range) and widens its colour's reach; its ring's
     /// handle sits on the ring; the spreads follow a point added or
