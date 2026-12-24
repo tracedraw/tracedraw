@@ -34,7 +34,13 @@
   `ui::toolbox::tests::heading_for_the_open_list_never_swaps_it`).
   Moving away from the toolbox or clicking elsewhere closes it.
 - A flyout lists its tools vertically: a check mark beside the tool the
-  button shows, the icon, the name and the shortcut at the right.
+  button shows, the icon, the name and the shortcut at the right. The row
+  under the pointer is tinted even while the press that opened the list is
+  still held on its button
+  (`ui::toolbox::tests::the_flyout_highlights_tools_under_a_held_press`).
+  Releasing that press over a row picks the tool on it
+  (`ui::toolbox::tests::releasing_on_a_flyout_tool_after_a_held_open_picks_it`);
+  releasing it on the button keeps the list open.
   Separators split Pick and Freehand Pick from Free Transform; Crop, Knife
   and Segment Delete from Eraser, and the Eraser from Shape Builder
   (#1149); Polygon, Star, Spiral and Common
