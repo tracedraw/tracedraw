@@ -627,12 +627,9 @@ pub fn page_pictures(doc: &Document, max_side: u32) -> Vec<(Vec<u8>, u32, u32)> 
             break;
         };
         let (w, h) = (pm.width(), pm.height());
-        let mut rgba = Vec::with_capacity((w * h * 4) as usize);
-        for p in pm.pixels() {
-            let c = p.demultiply();
-            rgba.extend_from_slice(&[c.red(), c.green(), c.blue(), c.alpha()]);
-        }
-        let png = svg::encode_png(w, h, &rgba);
+        let Ok(png) = pm.encode_png() else {
+            break;
+        };
         if png.is_empty() {
             break;
         }
@@ -648,12 +645,7 @@ pub fn whole_page_picture(doc: &Document, max_side: u32) -> Option<(Vec<u8>, u32
     let page = doc.pages.first()?;
     let pm = tracedraw_render::render_whole_page_image(doc, page.id, f64::from(max_side.max(1)))?;
     let (w, h) = (pm.width(), pm.height());
-    let mut rgba = Vec::with_capacity((w * h * 4) as usize);
-    for p in pm.pixels() {
-        let c = p.demultiply();
-        rgba.extend_from_slice(&[c.red(), c.green(), c.blue(), c.alpha()]);
-    }
-    let png = svg::encode_png(w, h, &rgba);
+    let png = pm.encode_png().ok()?;
     (!png.is_empty()).then_some((png, w, h))
 }
 
@@ -742,14 +734,10 @@ pub fn shadow_pictures(
                 on_page.absorb(parent);
                 if let Some((rect, pm)) = tracedraw_render::render_shadow_image(&on_page, dpi) {
                     let (w, h) = (pm.width(), pm.height());
-                    let mut rgba = Vec::with_capacity((w * h * 4) as usize);
-                    for p in pm.pixels() {
-                        let c = p.demultiply();
-                        rgba.extend_from_slice(&[c.red(), c.green(), c.blue(), c.alpha()]);
-                    }
-                    let png = svg::encode_png(w, h, &rgba);
-                    if !png.is_empty() {
-                        out.push((s.id, rect, png, w, h));
+                    if let Ok(png) = pm.encode_png() {
+                        if !png.is_empty() {
+                            out.push((s.id, rect, png, w, h));
+                        }
                     }
                 }
             }
@@ -1817,5 +1805,62 @@ mod shadow_picture_tests {
             "{rect:?}"
         );
         assert!(shadow_pictures(&doc, 0.0).is_empty());
+    }
+
+    #[test]
+    fn preview_and_shadow_pngs_match_direct_pixmap_encoding() {
+        let mut doc = Document::new("p", Size::new(100.0, 50.0));
+        let mut ids = doc.ids().clone();
+        let mut rect = Shape::new(
+            ids.shape(),
+            ShapeKind::Rect {
+                rect: Rect::new(10.0, 10.0, 60.0, 35.0),
+                radius: 0.0,
+                corners: None,
+            },
+        );
+        rect.fill = Fill::Solid(Color::rgb8(200, 40, 20));
+        rect.shadow = Some(Shadow {
+            offset: Vec2::new(4.0, -4.0),
+            opacity: 0.5,
+            blur: 2.0,
+            color: Color::BLACK,
+            ..Default::default()
+        });
+        doc.pages[0].layers[0].shapes.push(rect);
+        doc.set_ids(ids);
+
+        // Opaque page preview matches direct Pixmap::encode_png output and dimensions.
+        let previews = page_pictures(&doc, 64);
+        assert_eq!(previews.len(), 1);
+        let (png, w, h) = &previews[0];
+        let dpi = 64.0 / (100.0 / 25.4);
+        let expected_pm =
+            tracedraw_render::render_page_image(&doc, doc.pages[0].id, dpi).expect("render page");
+        assert_eq!((*w, *h), (expected_pm.width(), expected_pm.height()));
+        assert_eq!(png, &expected_pm.encode_png().expect("encode page"));
+
+        // Whole-page thumbnail matches direct Pixmap::encode_png output and dimensions.
+        let (whole_png, ww, wh) = whole_page_picture(&doc, 64).expect("whole page picture");
+        let expected_whole =
+            tracedraw_render::render_whole_page_image(&doc, doc.pages[0].id, 64.0)
+                .expect("render whole page");
+        assert_eq!((ww, wh), (expected_whole.width(), expected_whole.height()));
+        assert_eq!(
+            whole_png,
+            expected_whole.encode_png().expect("encode whole page")
+        );
+
+        // Transparent shadow picture matches direct Pixmap::encode_png output and dimensions.
+        let shadows = shadow_pictures(&doc, 96.0);
+        assert_eq!(shadows.len(), 1);
+        let (_, _, sh_png, sw, sh) = &shadows[0];
+        let (_, expected_shadow) = tracedraw_render::render_shadow_image(
+            &doc.pages[0].layers[0].shapes[0],
+            96.0,
+        )
+        .expect("render shadow");
+        assert_eq!((*sw, *sh), (expected_shadow.width(), expected_shadow.height()));
+        assert_eq!(sh_png, &expected_shadow.encode_png().expect("encode shadow"));
     }
 }
