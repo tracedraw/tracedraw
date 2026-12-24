@@ -6,6 +6,7 @@ full, row-by-row status.
 
 ## Unreleased
 
+- Fix: Artistic text ending with a line break (Shift+Enter): the caret on the line before the break is drawn on that line, and clicks and the arrow keys there reach it; the empty line after the break took the whole line's characters, so the caret showed on the empty line, typing went to the line above and the arrows skipped it (#6969).
 - Fix: Opening .cdr: a black and white picture coloured with an outline colour and given no fill shows only its dark pixels, in that colour, over what lies under it; its light pixels were drawn white, covering the artwork under it with white boxes (#6963).
 - Fix: Opening or importing a PDF of scanned black and white pages stored with JBIG2 compression (as many scanners save them) brings in each page's picture; the pictures were not read, so every page came in empty (#6955).
 - Fix: Duplicate repeating what was done to the copy: a copy moved and turned (half round, say) about its own centre makes each next copy move on as far again and turn about its own centre; taken as one turn about a point of the page, every other copy came back onto the original (#6966).

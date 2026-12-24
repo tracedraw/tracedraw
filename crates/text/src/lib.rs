@@ -6609,6 +6609,12 @@ impl FontSystem {
                 // each line break inside it (Shift+Enter).
                 let pieces = split_at_line_breaks(glyphs);
                 let count = pieces.len();
+                // Where the next piece starts: after the line break that
+                // ends the piece before it. The empty line a break at the
+                // text's end leaves started at the paragraph's start, so
+                // the caret on the line before it was drawn on it, and
+                // clicks and arrows there went to the wrong place (#6969).
+                let mut after = para_start;
                 for (k, piece) in pieces.into_iter().enumerate() {
                     let m = line_metrics(&piece, metrics, m_para);
                     let advance = if pi == 0 && k == 0 {
@@ -6620,8 +6626,9 @@ impl FontSystem {
                     let start_char = if k == 0 {
                         para_start
                     } else {
-                        piece.first().map_or(para_start, |g| g.char_idx)
+                        piece.first().map_or(after, |g| g.char_idx)
                     };
+                    after = piece.last().map_or(after, |g| g.char_idx + 1);
                     lines.push(Line {
                         glyphs: piece,
                         hyphen: None,
@@ -9495,6 +9502,18 @@ mod tests {
         assert_eq!(art.lines.len(), 2);
         assert_eq!(art.lines[1].start_char, 3);
         assert!(art.baselines[1].1 < art.baselines[0].1, "under the first");
+        // An artistic text ending with a break: the empty line after it
+        // starts after the break, and the line before it keeps its own
+        // characters (#6969: it started at the paragraph's start, so the
+        // caret on the line before was drawn on the empty one).
+        for text in ["ab\ncd\u{2028}", "ab\u{2028}cd\u{2028}"] {
+            let art = lay(text, None);
+            let lines: Vec<(usize, usize)> = art.lines.iter().map(|l| (l.start_char, l.end_char)).collect();
+            assert_eq!(lines.len(), 3, "{text:?} {lines:?}");
+            assert_eq!(lines[1].0, 3, "{text:?} {lines:?}");
+            assert!(lines[1].1 >= 5, "{text:?} {lines:?}");
+            assert_eq!(lines[2].0, 6, "{text:?} {lines:?}");
+        }
     }
 
     /// Text mixing directions is cut into runs of one level, in text
