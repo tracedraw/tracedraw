@@ -6,6 +6,9 @@ full, row-by-row status.
 
 ## Unreleased
 
+- Fix: Gradient of colour points: a point's bar on the drawing has the transparency slider too, as a gradient line's node bar has; the point's transparency could be set only on the property bar (#6953).
+- Fix: Opening .cdr: a picture cropped by moving one corner along a side keeps its crop; an outline with the picture's own bounds and five points was taken as no crop, and the cut-off corner showed (#6960).
+- Fix: Print merge: removing the last column in Configure Columns removes its records, so numbers entered again give their own count; 100 numbers removed and 50 entered still printed 100 (#6956).
 - Fix: Artistic text ending with a line break (Shift+Enter): the caret on the line before the break is drawn on that line, and clicks and the arrow keys there reach it; the empty line after the break took the whole line's characters, so the caret showed on the empty line, typing went to the line above and the arrows skipped it (#6969).
 - Fix: Opening .cdr: a black and white picture coloured with an outline colour and given no fill shows only its dark pixels, in that colour, over what lies under it; its light pixels were drawn white, covering the artwork under it with white boxes (#6963).
 - Fix: Opening or importing a PDF of scanned black and white pages stored with JBIG2 compression (as many scanners save them) brings in each page's picture; the pictures were not read, so every page came in empty (#6955).
