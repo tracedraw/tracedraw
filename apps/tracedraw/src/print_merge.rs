@@ -1907,6 +1907,27 @@ mod tests {
         assert_eq!(st.rows.len(), MAX_RANGE_RECORDS);
     }
 
+    /// Deleting the last column takes the records with it, so the next
+    /// column makes its own number of them; while another column holds
+    /// the records they stay (#6956).
+    #[test]
+    fn deleting_the_last_column_forgets_the_record_count() {
+        let number = |st: &mut PrintMergeState, name: &str, end: i64| {
+            add_number_field(st, name, 1, 1, 1, NumberFormat::Digits, Some(end));
+        };
+        let mut st = PrintMergeState::default();
+        number(&mut st, "Ticket", 100);
+        st.current = 99;
+        remove_field(&mut st, 0);
+        assert!(st.rows.is_empty());
+        assert_eq!(st.current, 0);
+        number(&mut st, "Ticket", 50);
+        assert_eq!(st.rows.len(), 50);
+        add_field(&mut st, "Name");
+        remove_field(&mut st, 0);
+        assert_eq!(st.rows.len(), 50, "the other column keeps them");
+    }
+
     #[test]
     fn counters_and_short_records_are_filled_in() {
         let v = values(&state());
