@@ -6,6 +6,7 @@ full, row-by-row status.
 
 ## Unreleased
 
+- Fix: Duplicate repeating what was done to the copy: a copy moved and turned (half round, say) about its own centre makes each next copy move on as far again and turn about its own centre; taken as one turn about a point of the page, every other copy came back onto the original (#6966).
 - Fix: Opening .cdr: painterly brush borders listed together before their photos go round the photo each was drawn on, with its own colour and brush; they went round the wrong photos, two round the first one, and round the drawing after a photo that could not be read (#6946).
 - Fix: Shape tool: the rounded corners of curves imported from other programs or made from letters, whose arcs meet their sides a few tenths of a degree off, are found as rounded corners and can be made sharp again; their nodes were taken for sharp corners of their own, and rounding them cut a bump into the curve (#6924).
 - Fix: Saving as .cdr: paragraph text with bullets or numbers, which these files get as one artistic text a line, keeps each paragraph's bullet or number before its first line; they were left out (#6937).
