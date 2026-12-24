@@ -211,6 +211,37 @@ mod tests {
         assert!(app.selection.contains(&outside));
     }
 
+    /// #6981: Ungroup on a group inside the group in focus brings its
+    /// objects out into the outer group, in its place.
+    #[test]
+    fn ungroup_in_focus_takes_apart_an_inner_group() {
+        let mut app = App::headless();
+        let a = rect_at(&mut app, 10.0);
+        let b = rect_at(&mut app, 30.0);
+        let c = rect_at(&mut app, 60.0);
+        app.select(vec![a, b]);
+        app.group_selection();
+        let inner = app.selection[0];
+        app.select(vec![inner, c]);
+        app.group_selection();
+        let outer = app.selection[0];
+        app.bring_into_focus();
+        app.select(vec![inner]);
+        app.ungroup_selection();
+        assert!(app.doc().find_shape(inner).is_none(), "the inner group is gone");
+        let ShapeKind::Group { children } = &app.doc().find_shape(outer).expect("outer").kind else {
+            panic!("outer is a group");
+        };
+        let ids: Vec<ShapeId> = children.iter().map(|s| s.id).collect();
+        assert_eq!(ids.len(), 3, "{ids:?}");
+        assert!(ids.contains(&a) && ids.contains(&b) && ids.contains(&c));
+        let mut sel = app.selection.clone();
+        sel.sort();
+        let mut ab = vec![a, b];
+        ab.sort();
+        assert_eq!(sel, ab);
+    }
+
     /// #5105: a copy made with Duplicate of an object of the group in
     /// focus stays in that group, so it can be picked and edited without
     /// leaving focus mode.
