@@ -8255,6 +8255,10 @@ impl<'a> Ctx<'a> {
                             // 26 file's scaled photograph) is cropped by a
                             // few hundredths of it, far below a fixed 0.05.
                             let tol = (rect.width().max(rect.height()) * 0.0005).max(1e-6);
+                            // The bounds alone do not tell: with a corner
+                            // moved inwards along a side they are still the
+                            // picture's, so the outline must cover its
+                            // whole area too (#6960).
                             let full = b
                                 .map(|b| {
                                     (b.x0 - rect.x0).abs() < tol
@@ -8262,6 +8266,7 @@ impl<'a> Ctx<'a> {
                                         && (b.x1 - rect.x1).abs() < tol
                                         && (b.y1 - rect.y1).abs() < tol
                                         && n <= 5
+                                        && covers(&path, rect, tol)
                                 })
                                 .unwrap_or(true);
                             if !full && !path.elements().is_empty() {
@@ -9165,6 +9170,16 @@ fn renumber(shape: &mut Shape, ids: &mut tracedraw_core::id::IdSource) {
         }
         _ => {}
     }
+}
+
+/// Whether the outline `path`, closed, covers the whole of `rect`, give or
+/// take `tol` along each side. For an outline that lies inside `rect`.
+fn covers(path: &BezPath, rect: Rect, tol: f64) -> bool {
+    let mut closed = path.clone();
+    if !matches!(closed.elements().last(), Some(tracedraw_core::geometry::PathEl::ClosePath)) {
+        closed.close_path();
+    }
+    rect.area() - tracedraw_core::geometry::Shape::area(&closed).abs() <= tol * (rect.width() + rect.height())
 }
 
 fn crop_to_clip_frame(
