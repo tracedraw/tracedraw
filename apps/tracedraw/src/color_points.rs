@@ -331,7 +331,7 @@ pub const CHOSEN_STOP: &str = "chosen_fill_stop";
 /// holds the point's transparency too, and a slider beside the swatch
 /// sets it as on a node's bar, unless Options asks for the picker's alone
 /// (#6953). Hidden while something is dragged. The edits of one drag are
-/// one undo step.
+/// one undo step. The dotted grip at its left drags it aside (#7001).
 pub fn point_bar(app: &mut App, ui: &mut egui::Ui) {
     // The colour node or point chosen on the drawing, so the Properties
     // list of the gradient's colours marks its row (#5128).
@@ -364,14 +364,21 @@ pub fn point_bar(app: &mut App, ui: &mut egui::Ui) {
     let begun = down && ui.data(|d| d.get_temp::<bool>(bar).unwrap_or(false));
     let mut changed_color = false;
     let mut changed_opacity = false;
+    // The dotted grip at its left drags the bar off the point, as a
+    // gradient node's bar has; it keeps that offset from the point. With
+    // no grip the bar sat where the eyedropper or the next point was to
+    // go, and only a change of tool took it away (#7001).
+    let offset_id = bar.with("offset");
+    let mut offset = ui.data(|d| d.get_temp::<egui::Vec2>(offset_id).unwrap_or_default());
     egui::Area::new(bar)
         .order(egui::Order::Foreground)
-        .fixed_pos(at + egui::vec2(-10.0, 12.0))
+        .fixed_pos(at + egui::vec2(-10.0, 12.0) + offset)
         .show(ui.ctx(), |ui| {
             egui::Frame::popup(ui.style())
                 .inner_margin(egui::Margin::symmetric(4, 2))
                 .show(ui, |ui| {
                     ui.horizontal(|ui| {
+                        offset += crate::ui::color_picker::drag_strip(ui, egui::vec2(8.0, 18.0));
                         (changed_color, changed_opacity) =
                             crate::ui::color_picker::color_button_with_transparency(
                                 ui,
@@ -396,6 +403,7 @@ pub fn point_bar(app: &mut App, ui: &mut egui::Ui) {
                     });
                 });
         });
+    ui.data_mut(|d| d.insert_temp(offset_id, offset));
     if changed_color {
         app.set_color_point_color(color, begun);
         ui.data_mut(|d| d.insert_temp(bar, down));

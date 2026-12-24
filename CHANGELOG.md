@@ -6,6 +6,7 @@ full, row-by-row status.
 
 ## Unreleased
 
+- Fix: Gradient of colour points: the bar under a chosen point has the dotted grip at its left, as a gradient node's bar has, so it can be dragged aside and keeps that place; it had none and stayed over the point, in the way of the eyedropper (#7001).
 - Fix: Text fitted to a curved path: a letter dragged with the Shape tool follows the path round its bends to where the pointer is, staying on the path and turned with it; the drag was taken along the letter's own direction at the start, so a letter dragged round a curve came off the path (#6996).
 - Fix: Exporting a selection whose outline is drawn inside the object (outline position Inside) gives the object's own size: a rectangle of 3120 by 1200 px with an 8 px outline inside came out 3136 by 1216 px, as if the outline reached its whole width past the edge on every side (#6962).
 - Fix: A large `.cdr` drawing whose pictures together inflate past 512 MB opens with all of them; the reader cut the compressed block holding them off at 512 MB, so every picture stored after that point was left out (#6964).
