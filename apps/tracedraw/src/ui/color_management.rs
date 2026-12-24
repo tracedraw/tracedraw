@@ -831,12 +831,25 @@ fn undo_applied(app: &mut App, st: &mut ColorManagementState) {
 }
 
 /// OK: the defaults become the settings, then the drawing takes its
-/// profiles (assigned or converted), primary mode and intent.
+/// profiles (assigned or converted), primary mode and intent. The
+/// drawing's mode and intent are set first so the profile conversion and
+/// the colour engine below use the drawing's intent.
 fn apply(app: &mut App, st: &ColorManagementState) {
     app.settings.color = st.defaults.clone();
     app.save_settings();
-    app.apply_color_settings();
+    let mode = if st.doc_primary_rgb {
+        tracedraw_core::document::PrimaryColorMode::Rgb
+    } else {
+        tracedraw_core::document::PrimaryColorMode::Cmyk
+    };
+    let mut md = app.doc().metadata.clone();
+    if md.primary_color_mode != mode || md.rendering_intent != st.doc_intent {
+        md.primary_color_mode = mode;
+        md.rendering_intent = st.doc_intent.clone();
+        app.run(tracedraw_core::Command::SetMetadata { metadata: md });
+    }
     let (Some(rgb), Some(cmyk), Some(gray)) = (&st.doc_rgb, &st.doc_cmyk, &st.doc_gray) else {
+        app.apply_color_settings();
         return;
     };
     let md = app.doc().metadata.clone();
@@ -846,17 +859,8 @@ fn apply(app: &mut App, st: &ColorManagementState) {
         rgb.name() != md.rgb_profile || cmyk.name() != cmyk_now || gray.name() != md.gray_profile;
     if changed {
         app.set_document_profiles(rgb, cmyk, gray, st.convert);
-    }
-    let mut md = app.doc().metadata.clone();
-    let mode = if st.doc_primary_rgb {
-        tracedraw_core::document::PrimaryColorMode::Rgb
     } else {
-        tracedraw_core::document::PrimaryColorMode::Cmyk
-    };
-    if md.primary_color_mode != mode || md.rendering_intent != st.doc_intent {
-        md.primary_color_mode = mode;
-        md.rendering_intent = st.doc_intent.clone();
-        app.run(tracedraw_core::Command::SetMetadata { metadata: md });
+        app.apply_color_settings();
     }
 }
 
@@ -942,6 +946,34 @@ mod tests {
             frame(&ctx, &mut app, true);
             assert!(matches!(app.dialog, Dialog::None));
         }
+    }
+
+    /// The drawing's rendering intent is the one the colour engine is
+    /// installed with, over the settings' one, and a later change to the
+    /// drawing (an undo, another tab) installs the engine again.
+    #[test]
+    fn the_drawings_rendering_intent_reaches_the_colour_engine() {
+        use tracedraw_core::icc::test_profiles as tp;
+        let mut app = App::headless();
+        let profile =
+            tracedraw_core::DocumentProfile::new("Synthetic CMYK", tp::mba_cmyk_profile());
+        app.run(tracedraw_core::Command::SetCmykProfile {
+            profile: Some(profile),
+        });
+        app.settings.color.intent = "Relative colorimetric".into();
+        app.apply_color_settings();
+        assert_eq!(app.color_intent_key, "Relative colorimetric");
+        let mut st = ColorManagementState::default();
+        st.load(&app);
+        st.doc_intent = "Saturation".into();
+        apply(&mut app, &st);
+        assert_eq!(app.doc().metadata.rendering_intent, "Saturation");
+        assert_eq!(app.color_intent_key, "Saturation");
+        let mut md = app.doc().metadata.clone();
+        md.rendering_intent = "Perceptual".into();
+        app.run(tracedraw_core::Command::SetMetadata { metadata: md });
+        app.sync_document_colors();
+        assert_eq!(app.color_intent_key, "Perceptual");
     }
 
     /// #5453: Apply shows the choices on the drawing with the window

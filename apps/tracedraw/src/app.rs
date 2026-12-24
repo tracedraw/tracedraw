@@ -1810,6 +1810,9 @@ pub struct App {
     /// The carried CMYK profile the colour engine was installed with
     /// (its data's address), see `App::sync_document_colors`.
     pub color_profile_key: Option<usize>,
+    /// The rendering intent name the colour engine was installed with,
+    /// see `App::sync_document_colors`.
+    pub color_intent_key: String,
     /// The grey dot gain installed with the colour settings (#4561).
     pub gray_gain_key: f32,
     /// The Transformations docker's page and fields.
@@ -4126,6 +4129,7 @@ impl App {
             font_previews: Default::default(),
             font_generation: tracedraw_text::fonts().generation(),
             color_profile_key: None,
+            color_intent_key: String::new(),
             gray_gain_key: 0.0,
             transform: Default::default(),
             node_selection: Vec::new(),
@@ -5083,7 +5087,7 @@ impl App {
     pub fn apply_color_settings(&mut self) {
         use tracedraw_core::color::{engine, IccEngine};
         use tracedraw_core::icc::{Intent, Profile};
-        let c = &self.settings.color;
+        let c = self.settings.color.clone();
         let load = |path: &str| -> Option<Profile> {
             if path.is_empty() {
                 return None;
@@ -5102,7 +5106,10 @@ impl App {
         let cmyk = carried_cmyk_profile(self.doc())
             .filter(|_| c.open_cmyk == 0)
             .or_else(|| load(&c.cmyk_profile_path));
-        let intent = Intent::from_name(&c.intent).unwrap_or_default();
+        // The drawing's rendering intent, else the settings' one.
+        let intent_name = self.doc_rendering_intent();
+        let intent = Intent::from_name(&intent_name).unwrap_or_default();
+        self.color_intent_key = intent_name;
         let bpc = c.black_point_compensation;
         // CMYK pictures of a `.cdr` file that carries no profile are read
         // through the settings' one too, as its CMYK colours show (#5450).
@@ -5126,17 +5133,32 @@ impl App {
     }
 
     /// Show the active drawing through the CMYK profile it carries, or the
-    /// settings' one when it carries none: called every frame, it installs
-    /// the colour engine again only when the drawing's profile changed
-    /// (another tab, a drawing opened or reverted).
+    /// settings' one when it carries none, and with the drawing's rendering
+    /// intent: called every frame, it installs the colour engine again only
+    /// when the drawing's profile or intent changed (another tab, a drawing
+    /// opened or reverted, an edit undone).
     pub fn sync_document_colors(&mut self) {
         let key = self
             .doc()
             .cmyk_profile
             .as_ref()
             .map(|p| std::sync::Arc::as_ptr(&p.data) as usize);
-        if key != self.color_profile_key || self.gray_dot_gain() != self.gray_gain_key {
+        if key != self.color_profile_key
+            || self.doc_rendering_intent() != self.color_intent_key
+            || self.gray_dot_gain() != self.gray_gain_key
+        {
             self.apply_color_settings();
+        }
+    }
+
+    /// The rendering intent of the active drawing, or the settings' one
+    /// when the drawing names none (empty).
+    pub fn doc_rendering_intent(&self) -> String {
+        let doc = self.doc().metadata.rendering_intent.trim();
+        if doc.is_empty() {
+            self.settings.color.intent.clone()
+        } else {
+            doc.to_string()
         }
     }
 
