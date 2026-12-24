@@ -6,6 +6,7 @@ full, row-by-row status.
 
 ## Unreleased
 
+- Fix: Opening .cdr: a black and white picture coloured with an outline colour and given no fill shows only its dark pixels, in that colour, over what lies under it; its light pixels were drawn white, covering the artwork under it with white boxes (#6963).
 - Fix: Opening or importing a PDF of scanned black and white pages stored with JBIG2 compression (as many scanners save them) brings in each page's picture; the pictures were not read, so every page came in empty (#6955).
 - Fix: Duplicate repeating what was done to the copy: a copy moved and turned (half round, say) about its own centre makes each next copy move on as far again and turn about its own centre; taken as one turn about a point of the page, every other copy came back onto the original (#6966).
 - Fix: Opening .cdr: painterly brush borders listed together before their photos go round the photo each was drawn on, with its own colour and brush; they went round the wrong photos, two round the first one, and round the drawing after a photo that could not be read (#6946).

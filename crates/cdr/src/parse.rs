@@ -878,6 +878,9 @@ struct Ctx<'a> {
     pending_inks: Option<tracedraw_core::picture_inks::PictureInks>,
     /// The palette of the 1-bit picture of the bitmap object just read.
     pending_mono: Option<[[u8; 3]; 2]>,
+    /// The object just read named a fill record of no fill: a 1-bit
+    /// picture's light pixels are then left clear (#6963).
+    pending_no_fill: bool,
     /// The 1-bit pictures already coloured, by the picture they came from
     /// and the two colours: a picture placed many times is coloured once
     /// (#5164).
@@ -1039,6 +1042,7 @@ impl<'a> Ctx<'a> {
             pending_cmyk: false,
             pending_inks: None,
             pending_mono: None,
+            pending_no_fill: false,
             mono_coloured: HashMap::new(),
             clip_groups: HashMap::new(),
             pending_clip: None,
@@ -5656,6 +5660,7 @@ impl<'a> Ctx<'a> {
         self.pending_text_transform = None;
         self.pending_frame_number = None;
         self.pending_length_corners = [false; 4];
+        self.pending_no_fill = false;
         let mut v3_envelope_of: Option<(Affine, Rect, tracedraw_core::envelope::Frame, Affine)> =
             None;
         let chain = trfd
@@ -5781,6 +5786,7 @@ impl<'a> Ctx<'a> {
                     if let Some(fid) = self.reader_at(d, arg.off).u32() {
                         if let Some(f) = self.fills.get(&fid) {
                             fill = f.fill.clone();
+                            self.pending_no_fill = matches!(fill, Fill::None);
                         }
                     }
                 }
@@ -6829,7 +6835,9 @@ impl<'a> Ctx<'a> {
                             }
                         }
                         if let Some(palette) = self.pending_mono.take() {
-                            colour_mono_bitmap(&mut shape, palette, &mut self.mono_coloured);
+                            let clear = std::mem::take(&mut self.pending_no_fill);
+                            let done = &mut self.mono_coloured;
+                            colour_mono_bitmap(&mut shape, palette, clear, done);
                         }
                         if let Some(crop) = self.pending_crop.take() {
                             shape = crop_to_clip_frame(shape, crop, ids);
@@ -8788,13 +8796,21 @@ fn decode_bitmap(
 /// colour for its dark pixels, the fill colour for its light ones, each
 /// kept from the picture when not set. Neither is drawn as an outline
 /// or a fill of its own: a coloured 1-bit picture opened black, framed
-/// by an outline of the colour it had (#3410).
+/// by an outline of the colour it had (#3410). A picture whose object
+/// names a fill of no fill (`clear`) leaves its light pixels clear, so
+/// what lies under it shows: a coloured drawing kept as a black and
+/// white picture in a logo covered the logo in white boxes (#6963).
 ///
 /// Each picture is coloured once for each pair of colours (`done`), and
 /// not at all when its colours stay: a drawing with large 1-bit pictures
 /// placed hundreds of times took minutes to open, each placing
 /// unpacking and packing its picture again (#5164).
-fn colour_mono_bitmap(shape: &mut Shape, palette: [[u8; 3]; 2], done: &mut MonoColoured) {
+fn colour_mono_bitmap(
+    shape: &mut Shape,
+    palette: [[u8; 3]; 2],
+    clear: bool,
+    done: &mut MonoColoured,
+) {
     let ShapeKind::Bitmap { png, .. } = &mut shape.kind else {
         return;
     };
@@ -8805,7 +8821,7 @@ fn colour_mono_bitmap(shape: &mut Shape, palette: [[u8; 3]; 2], done: &mut MonoC
     };
     shape.stroke = None;
     shape.fill = Fill::None;
-    if ink.is_none() && paper.is_none() {
+    if ink.is_none() && paper.is_none() && !clear {
         return;
     }
     let luma = |c: [u8; 3]| 299 * c[0] as u32 + 587 * c[1] as u32 + 114 * c[2] as u32;
@@ -8818,10 +8834,10 @@ fn colour_mono_bitmap(shape: &mut Shape, palette: [[u8; 3]; 2], done: &mut MonoC
     if let Some(c) = paper {
         to[1 - dark] = c;
     }
-    if to == palette {
+    if to == palette && !clear {
         return;
     }
-    let key = (png.as_ptr() as usize, png.len(), to);
+    let key = (png.as_ptr() as usize, png.len(), to, clear);
     if let Some(made) = done.get(&key) {
         *png = made.clone();
         return;
@@ -8837,7 +8853,8 @@ fn colour_mono_bitmap(shape: &mut Shape, palette: [[u8; 3]; 2], done: &mut MonoC
             (0..3).map(|i| (rgb[i] as i32 - q[i] as i32).unsigned_abs()).sum()
         };
         let i = usize::from(near(palette[1]) < near(palette[0]));
-        rgba.extend_from_slice(&[to[i][0], to[i][1], to[i][2], c.alpha()]);
+        let alpha = if clear && i != dark { 0 } else { c.alpha() };
+        rgba.extend_from_slice(&[to[i][0], to[i][1], to[i][2], alpha]);
     }
     // A black and white picture stays one in the colours it is given
     // (#6554), marked so.
@@ -8851,7 +8868,7 @@ fn colour_mono_bitmap(shape: &mut Shape, palette: [[u8; 3]; 2], done: &mut MonoC
 
 /// 1-bit pictures coloured, by the picture's bytes (where they lie and
 /// how many) and the two colours.
-type MonoColoured = HashMap<(usize, usize, [[u8; 3]; 2]), tracedraw_core::SharedBytes>;
+type MonoColoured = HashMap<(usize, usize, [[u8; 3]; 2], bool), tracedraw_core::SharedBytes>;
 
 #[cfg(not(target_arch = "wasm32"))]
 fn bitmap_cpu_slots(logical: usize) -> usize {
@@ -11658,7 +11675,7 @@ pub(crate) mod tests {
                 ..Default::default()
             });
             s.fill = fill;
-            colour_mono_bitmap(&mut s, [[0, 0, 0], [255, 255, 255]], &mut HashMap::new());
+            colour_mono_bitmap(&mut s, [[0, 0, 0], [255, 255, 255]], false, &mut HashMap::new());
             let ShapeKind::Bitmap { png, .. } = &s.kind else {
                 panic!("not a picture")
             };
@@ -11681,6 +11698,44 @@ pub(crate) mod tests {
         let (s, px) = picture(None, Fill::None);
         assert_eq!(px, vec![[0, 0, 0], [255, 255, 255]]);
         assert!(s.stroke.is_none());
+    }
+
+    /// A black and white picture whose object names a fill of no fill
+    /// shows its dark pixels in the outline colour and leaves its light
+    /// ones clear, so the logo under it shows (#6963).
+    #[test]
+    fn a_one_bit_picture_with_no_fill_leaves_its_light_pixels_clear() {
+        let png = encode_png(2, 1, &[0, 0, 0, 255, 255, 255, 255, 255]);
+        let mut s = Shape::new(
+            tracedraw_core::ShapeId(1),
+            ShapeKind::Bitmap {
+                rect: Rect::new(0.0, 0.0, 2.0, 1.0),
+                width_px: 2,
+                height_px: 1,
+                png: png.into(),
+                fx: None,
+            },
+        );
+        s.stroke = Some(tracedraw_core::Stroke {
+            color: Color::rgb8(245, 134, 29),
+            ..Default::default()
+        });
+        colour_mono_bitmap(&mut s, [[0, 0, 0], [255, 255, 255]], true, &mut HashMap::new());
+        let ShapeKind::Bitmap { png, .. } = &s.kind else {
+            panic!("not a picture")
+        };
+        let pm = tiny_skia::Pixmap::decode_png(png).expect("png");
+        let px: Vec<[u8; 4]> = pm
+            .pixels()
+            .iter()
+            .map(|p| {
+                let c = p.demultiply();
+                [c.red(), c.green(), c.blue(), c.alpha()]
+            })
+            .collect();
+        assert_eq!(px[0], [245, 134, 29, 255]);
+        assert_eq!(px[1][3], 0, "the light pixel is clear");
+        assert!(s.stroke.is_none() && matches!(s.fill, Fill::None));
     }
 
     /// #5164: a 1-bit picture placed many times in the same colours is
@@ -11706,7 +11761,7 @@ pub(crate) mod tests {
                 color: c,
                 ..Default::default()
             });
-            colour_mono_bitmap(&mut s, [[0, 0, 0], [255, 255, 255]], done);
+            colour_mono_bitmap(&mut s, [[0, 0, 0], [255, 255, 255]], false, done);
             let ShapeKind::Bitmap { png, .. } = s.kind else {
                 panic!("not a picture")
             };
@@ -15054,7 +15109,7 @@ pub(crate) mod tests {
             color: Color::rgb8(33, 30, 31),
             ..Default::default()
         });
-        colour_mono_bitmap(&mut s, [[0, 0, 0], [255, 255, 255]], &mut HashMap::new());
+        colour_mono_bitmap(&mut s, [[0, 0, 0], [255, 255, 255]], false, &mut HashMap::new());
         let ShapeKind::Bitmap { png, .. } = &s.kind else {
             panic!("a picture")
         };
