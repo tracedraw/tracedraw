@@ -6,6 +6,8 @@ full, row-by-row status.
 
 ## Unreleased
 
+- Fix: An outline set to scale with its object, on an object stretched more one way than the other, stretches with it: stretched to twice its width, its left and right sides grow twice as thick and its top and bottom keep their width. Every side took one width from the mean scale, so the top and bottom grew thicker too (#6975).
+
 ## 0.64.0 (2026-12-24)
 
 - Fix: Gradient of colour points: a point's bar on the drawing has the transparency slider too, as a gradient line's node bar has; the point's transparency could be set only on the property bar (#6953).

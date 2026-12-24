@@ -3982,8 +3982,26 @@ impl Renderer<'_> {
                     _ => None,
                 };
                 let sk = culled.as_ref().or(cut.as_ref()).unwrap_or(sk);
-                self.pixmap
-                    .stroke_path(sk, &paint, &sk_stroke, Transform::identity(), None);
+                // An outline that scales with its object, stretched more
+                // one way than the other: drawn as the object's own outline
+                // stretched with it, thicker across the stretch only. One
+                // width for every side, from the mean scale, thickened the
+                // sides the stretch runs along too (#6975).
+                let stretched = (stroke.scale_with_object
+                    && cut.is_none()
+                    && sk_stroke.width > 0.0
+                    && !self.flags.wireframe)
+                    .then(|| self.stretched_outline(page_path, stroke, transform, &sk_stroke))
+                    .flatten();
+                match stretched {
+                    Some((local, own, t)) => {
+                        self.pixmap.stroke_path(&local, &paint, &own, t, None);
+                    }
+                    None => {
+                        self.pixmap
+                            .stroke_path(sk, &paint, &sk_stroke, Transform::identity(), None);
+                    }
+                }
             }
             for head in tracedraw_core::style::arrowhead_paths(page_path, stroke) {
                 if let Some(hp) = to_sk_path_in(self.screen, &head) {
@@ -6996,6 +7014,47 @@ impl Renderer<'_> {
         Some(pm)
     }
 
+    /// For an outline that scales with its object under a transform
+    /// that stretches more one way than the other: the object's own path,
+    /// the outline at its own width with its dashes, and the transform
+    /// that takes them to the picture, so the stroke stretches with the
+    /// object (#6975). `None` for a transform that keeps shapes (a move,
+    /// turn, mirror or even scale), drawn as before.
+    fn stretched_outline(
+        &self,
+        page_path: &BezPath,
+        stroke: &Stroke,
+        transform: Affine,
+        sk_stroke: &SkStroke,
+    ) -> Option<(SkPath, SkStroke, Transform)> {
+        if !stretches(transform) {
+            return None;
+        }
+        let local = transform.inverse() * page_path;
+        let t = self.screen * transform;
+        let m = t.as_coeffs();
+        let sk_t = Transform::from_row(
+            m[0] as f32, m[1] as f32, m[2] as f32, m[3] as f32, m[4] as f32, m[5] as f32,
+        );
+        let path = to_sk_path_in(Affine::IDENTITY, &local)?;
+        let width = stroke.width as f32;
+        let own = SkStroke {
+            width,
+            // In the object's own units; drawn solid when the picture's
+            // pattern is (too fine to show).
+            dash: sk_stroke.dash.as_ref().and_then(|_| {
+                let mut arr: Vec<f32> =
+                    stroke.dash.iter().map(|d| (*d as f32 * width).max(1e-4)).collect();
+                if arr.len() % 2 == 1 {
+                    arr = [arr.clone(), arr].concat();
+                }
+                StrokeDash::new(arr, 0.0)
+            }),
+            ..sk_stroke.clone()
+        };
+        Some((path, own, sk_t))
+    }
+
     fn stroke_paint(&self, stroke: &Stroke, transform: Affine) -> (Paint<'static>, SkStroke) {
         let mut paint = Paint::default();
         paint.anti_alias = self.flags.anti_alias;
@@ -9594,6 +9653,16 @@ pub fn sk_color(c: Color) -> SkColor {
 pub fn sk_color_alpha(c: Color, opacity: f32) -> SkColor {
     let [r, g, b] = c.to_rgb8();
     SkColor::from_rgba8(r, g, b, (opacity.clamp(0.0, 1.0) * 255.0).round() as u8)
+}
+
+/// Whether `t` stretches shapes more one way than the other (its two
+/// axes come out of unlike lengths or no longer square), as a scale of one
+/// side does; a move, turn, mirror or even scale keeps shapes.
+fn stretches(t: Affine) -> bool {
+    let [a, b, c, d, _, _] = t.as_coeffs();
+    let (x, y, xy) = (a * a + b * b, c * c + d * d, a * c + b * d);
+    let size = x.max(y);
+    size > 1e-18 && ((x - y).abs() > 1e-3 * size || xy.abs() > 1e-3 * size) && (a * d - b * c).abs() > 1e-12
 }
 
 /// An open line with arrowheads cut back under them (page space), on
@@ -18235,6 +18304,40 @@ mod tests {
         assert!(img.pixel(7, 20).unwrap().red() < 60);
         assert!(img.pixel(11, 20).unwrap().blue() > 200);
         assert_eq!(img.pixel(5, 20).unwrap().red(), 255);
+    }
+
+    /// #6975: a box whose outline scales with it, stretched to twice
+    /// its width: its left and right sides grow twice as thick, its top
+    /// and bottom keep their width. One width from the mean scale (1.41)
+    /// thickened the top and bottom too.
+    #[test]
+    fn an_outline_scaling_with_its_object_stretches_one_way_only() {
+        let mut doc = Document::new("t", tracedraw_core::geometry::Size::new(100.0, 100.0));
+        let layer = doc.pages[0].layers[0].id;
+        let id = doc.ids_mut().shape();
+        let mut s = Shape::new(
+            id,
+            ShapeKind::Rect {
+                rect: Rect::new(0.0, 0.0, 20.0, 40.0),
+                radius: 0.0,
+                corners: None,
+            },
+        );
+        let mut st = Stroke::new(Color::BLACK, 4.0);
+        st.scale_with_object = true;
+        s.stroke = Some(st);
+        s.transform = Affine::translate((20.0, 30.0)) * Affine::scale_non_uniform(2.0, 1.0);
+        doc.layer_mut(layer).unwrap().shapes.push(s);
+        let page = doc.pages[0].id;
+        // One pixel a millimetre.
+        let img = render_page_image(&doc, page, 25.4).unwrap();
+        let dark = |x: u32, y: u32| img.pixel(x, y).unwrap().red() < 128;
+        // Across the left side, at mid height (y 50): x 20 +- 4.
+        let left = (0..40).filter(|x| dark(*x, 50)).count();
+        // Across the top, at mid width (x 40): y 30 +- 2.
+        let top = (0..60).filter(|y| dark(40, *y)).count();
+        assert!((7..=9).contains(&left), "left side {left} px");
+        assert!((3..=5).contains(&top), "top {top} px");
     }
 
     /// A dashed hairline is drawn dashed (#2463): along a hairline with
