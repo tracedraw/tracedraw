@@ -6,6 +6,8 @@ full, row-by-row status.
 
 ## Unreleased
 
+## 0.64.0 (2026-12-24)
+
 - Fix: Gradient of colour points: a point's bar on the drawing has the transparency slider too, as a gradient line's node bar has; the point's transparency could be set only on the property bar (#6953).
 - Fix: Opening .cdr: a picture cropped by moving one corner along a side keeps its crop; an outline with the picture's own bounds and five points was taken as no crop, and the cut-off corner showed (#6960).
 - Fix: Print merge: removing the last column in Configure Columns removes its records, so numbers entered again give their own count; 100 numbers removed and 50 entered still printed 100 (#6956).
@@ -33,10 +35,10 @@ full, row-by-row status.
 - Fix: Text > Convert to Artistic Text keeps the lines a paragraph text's frame gave it, each wrapped line ending in a line break; the text ran on in one long line (#6901).
 - Fix: PDF import: a lattice-form shading (type 5) comes in as a mesh fill with its vertices' colours; it came in flat grey (#6896).
 - Fix: .cdr opening (version 15): a linear fountain fill on an object bent by an envelope keeps its colours where the file places them; the run came out shifted by the object's matrices before the envelope (#6524).
-- Fix: Objects docker: an object in a group inside a clip frame drags out of it onto the layer, the rest of the group staying inside, and changes place within its group; the drag did nothing (#6803).
+- Fix: Objects panel: an object in a group inside a clip frame drags out of it onto the layer, the rest of the group staying inside, and changes place within its group; the drag did nothing (#6803).
 - Fix: Saving as .cdr: a text fitted to a path, which these files get as the outlines of its letters, is named in the status once the file is saved, as mesh fills are; it became curves without a word (#6812).
 - Fix: .cdr opening: a text spaced in percent of the character height in a face that measures its lines by its typographic ascent and descent (FreeSans, Caladea and many others) keeps its line spacing; since 0.63.0 its lines came out a sixth or so too close, compressed spacing crushing them on top of each other (#6845).
-- Fix: Export docker: a slice's area link (Show it in the drawing) keeps the selection, brings the slice into view and shades it on the drawing for a moment; it only went to the page, which cleared the selection, and did not show which part of the page the slice was (#6860).
+- Fix: Export panel: a slice's area link (Show it in the drawing) keeps the selection, brings the slice into view and shades it on the drawing for a moment; it only went to the page, which cleared the selection, and did not show which part of the page the slice was (#6860).
 - Fix: Drawing and page tabs: a name in Arabic or Hebrew reads from right to left on its tab, its first word on the right, as in the menus; the tab showed its words from left to right (#6851).
 - Fix: Drawing speed: objects with a conical, square or diamond fountain fill redraw faster, as their colours along the fill are worked out once instead of again for every pixel; with CMYK colours and a colour profile the gain is larger (#6877).
 - Fix: View > Proof Colors: a grey picture (a grey gradient) proofed with Map gray to CMYK black on and a CMYK profile shows its greys smooth; it showed bands, as each grey was mixed with the proof of colours next to it (#6865).
