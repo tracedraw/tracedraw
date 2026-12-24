@@ -12124,6 +12124,9 @@ impl App {
             };
             let mut previews = cdr_previews(doc);
             previews.embed_fonts = self.cdr_embed_fonts;
+            // The rulers of a reader that opens the file show the
+            // drawing's units (#6868).
+            previews.inches = self.units == Units::Inches;
             Ok(tracedraw_cdr::write::document_to_cdr_version_with(
                 doc,
                 self.cdr_save_version(),
@@ -15225,6 +15228,8 @@ pub(crate) fn cdr_previews(doc: &tracedraw_core::Document) -> tracedraw_cdr::wri
         // Paragraph text goes out as lines: the other program hung on
         // TraceDraw's paragraph frames (#1698).
         paragraph_frames: false,
+        // The caller sets the drawing's units (#6868).
+        inches: false,
     }
 }
 

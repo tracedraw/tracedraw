@@ -106,6 +106,10 @@ pub struct Previews {
     /// line, as before 0.33, until a layout of the frame records is
     /// confirmed in that program.
     pub paragraph_frames: bool,
+    /// The drawing's units are inches: the configuration record names
+    /// them for the rulers of a reader that opens the file (#6868);
+    /// millimetres otherwise.
+    pub inches: bool,
 }
 
 /// A PNG file and its size in pixels.
@@ -155,6 +159,7 @@ pub fn document_to_cdr_version_with(doc: &Document, version: u16, previews: &Pre
     w.tech = fonts::face_tech(&previews.fonts, previews.embed_fonts);
     w.embed_fonts = previews.embed_fonts;
     w.paragraph_frames = previews.paragraph_frames;
+    w.inches = previews.inches;
     let mut tree = w.document(doc);
     let font_ids = w.fonts.clone();
     if !v.zip() {
@@ -2757,6 +2762,59 @@ fn mcfg(v: Ver, w_mm: f64, h_mm: f64) -> Vec<u8> {
     mcfg_9_11(v, w_mm, h_mm)
 }
 
+/// [`mcfg`] for a drawing whose units are inches when `inches` holds
+/// (#6868): the horizontal and vertical ruler units take the inch code
+/// (1; 2 is millimetres, the public notes' codes) where each version's
+/// record holds them, and the version 13 to 20 record's two scales at
+/// 869 the 2540 files of an inch drawing hold there (1000 metric). The
+/// grid, nudge and duplicate distances keep their values. Other units
+/// are written as millimetres, as before.
+fn mcfg_with_units(v: Ver, w_mm: f64, h_mm: f64, inches: bool) -> Vec<u8> {
+    if !inches {
+        return mcfg(v, w_mm, h_mm);
+    }
+    const INCH: u16 = 1;
+    let inch_21 = |r: &mut Vec<u8>| {
+        put(r, 704, &INCH.to_le_bytes());
+        put(r, 706, &INCH.to_le_bytes());
+    };
+    let inch_13 = |r: &mut Vec<u8>| {
+        inch_21(r);
+        put(r, 869, &2540u32.to_le_bytes());
+        put(r, 873, &2540u32.to_le_bytes());
+    };
+    if v.0 >= 21 {
+        let mut r = mcfg_21(w_mm, h_mm);
+        inch_21(&mut r);
+        return r;
+    }
+    if v.tagged() {
+        let mut r = mcfg_13(w_mm, h_mm);
+        inch_13(&mut r);
+        return r;
+    }
+    if v.0 == 12 {
+        let mut r13 = mcfg_13(w_mm, h_mm);
+        inch_13(&mut r13);
+        return mcfg_12_of(&r13);
+    }
+    let mut r = if v.0 <= 8 {
+        mcfg_7_8(v, w_mm, h_mm)
+    } else {
+        mcfg_9_11(v, w_mm, h_mm)
+    };
+    // Version 8 at 48 and 50; version 7 holds 16 bytes more before them;
+    // versions 9 to 11 at 416 and 418.
+    let at = match v.0 {
+        7 => 64,
+        8 => 48,
+        _ => 416,
+    };
+    put(&mut r, at, &INCH.to_le_bytes());
+    put(&mut r, at + 2, &INCH.to_le_bytes());
+    r
+}
+
 /// The configuration record of versions 13 to 20 (8323 bytes, tag 1300):
 /// files of those versions store the version 21 record with two more
 /// blocks, 8 bytes at 869 (a scale of 1000 twice for a metric drawing,
@@ -2823,6 +2881,11 @@ fn mcfg_13(w_mm: f64, h_mm: f64) -> Vec<u8> {
 /// flags) and with a few more zero fields. The steps go through the
 /// version 13 record: keep, skip or add zeros.
 fn mcfg_12(w_mm: f64, h_mm: f64) -> Vec<u8> {
+    mcfg_12_of(&mcfg_13(w_mm, h_mm))
+}
+
+/// [`mcfg_12`] from a version 13 record `r13`.
+fn mcfg_12_of(r13: &[u8]) -> Vec<u8> {
     enum Step {
         Keep(usize),
         Skip(usize),
@@ -2873,7 +2936,6 @@ fn mcfg_12(w_mm: f64, h_mm: f64) -> Vec<u8> {
         Keep(560),
         Skip(4),
     ];
-    let r13 = mcfg_13(w_mm, h_mm);
     let mut out = Vec::with_capacity(8152);
     let mut at = 0usize;
     for step in STEPS {
@@ -5071,6 +5133,8 @@ struct Writer<'a> {
     /// Write paragraph text as paragraph text (see
     /// [`Previews::paragraph_frames`]).
     paragraph_frames: bool,
+    /// See [`Previews::inches`].
+    inches: bool,
     split_families: HashMap<(String, bool), Option<(String, u16)>>,
     /// What [`fonts::drawn_style`] said for each face the runs name.
     drawn_styles: HashMap<(String, bool, bool), Option<(u16, bool)>>,
@@ -5255,6 +5319,7 @@ impl<'a> Writer<'a> {
             faces: &[],
             embed_fonts: false,
             paragraph_frames: false,
+            inches: false,
             split_families: HashMap::new(),
             drawn_styles: HashMap::new(),
             drawing_effects: 0,
@@ -5533,7 +5598,10 @@ impl<'a> Writer<'a> {
         if !v.redirects() {
             docl.push(chunk(b"pfrd", vec![0; if v.tagged() { 2 } else { 1 }]));
         }
-        docl.push(chunk(b"mcfg", mcfg(v, first.width, first.height)));
+        docl.push(chunk(
+            b"mcfg",
+            mcfg_with_units(v, first.width, first.height, self.inches),
+        ));
         if v.redirects() {
             docl.push(chunk(b"pref", pref()));
         }

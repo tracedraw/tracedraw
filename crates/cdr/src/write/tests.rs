@@ -3073,6 +3073,38 @@ fn records_of_versions_13_to_20_are_the_version_21_one_with_two_blocks() {
     }
 }
 
+/// #6868: a drawing in inches names inches as its ruler units in the
+/// configuration record of every version, where the record of a metric
+/// drawing names millimetres, and changes nothing else but the version
+/// 13 to 20 scales of an inch drawing.
+#[test]
+fn a_drawing_in_inches_names_inches_as_its_ruler_units() {
+    let u16_at = |r: &[u8], at: usize| u16::from_le_bytes([r[at], r[at + 1]]);
+    for v in 7u16..=NEWEST_VERSION {
+        let mm = mcfg_with_units(Ver(v), 215.9, 279.4, false);
+        let inch = mcfg_with_units(Ver(v), 215.9, 279.4, true);
+        assert_eq!(mm, mcfg(Ver(v), 215.9, 279.4), "{v}");
+        assert_eq!(mm.len(), inch.len(), "{v}");
+        let at = match v {
+            7 => 64,
+            8 => 48,
+            9..=11 => 416,
+            _ => 704,
+        };
+        assert_eq!((u16_at(&mm, at), u16_at(&mm, at + 2)), (2, 2), "{v}: millimetres");
+        assert_eq!((u16_at(&inch, at), u16_at(&inch, at + 2)), (1, 1), "{v}: inches");
+        let changed: Vec<usize> = (0..mm.len()).filter(|&i| mm[i] != inch[i]).collect();
+        let scales = changed.iter().filter(|&&i| i != at && i != at + 2).count();
+        match v {
+            // The two scales: 1000 (e8 03) becomes 2540 (ec 09).
+            13..=20 => assert_eq!(scales, 4, "{v}: {changed:?}"),
+            _ => assert_eq!(scales, 0, "{v}: {changed:?}"),
+        }
+    }
+    let r13 = mcfg_with_units(Ver(13), 215.9, 279.4, true);
+    assert_eq!(&r13[869..877], &[0xec, 9, 0, 0, 0xec, 9, 0, 0]);
+}
+
 #[test]
 fn the_version_12_record_keeps_the_page_and_settings_of_version_13() {
     let r12 = mcfg(Ver(12), 500.0, 500.0);

@@ -7,6 +7,7 @@ full, row-by-row status.
 ## Unreleased
 
 - Fix: A large `.cdr` drawing whose pictures together inflate past 512 MB opens with all of them; the reader cut the compressed block holding them off at 512 MB, so every picture stored after that point was left out (#6964).
+- Fix: A drawing in inches saved as `.cdr` names inches as its units, so another program opening it shows inches in its rulers and fields; every file named millimetres (#6868).
 - Fix: Android: in a picture edited in place (Edit Inside), a finger's tap with the Text tool starts a text and opens the keyboard; a tap that moved a little was dropped, so nothing happened (#6987).
 - Fix: Object > Ungroup on a group inside another group (picked in the group in focus) brings its objects out into the outer group, in its place; it did nothing (#6981).
 - Fix: Edit > Select All (Ctrl+A) with a group in focus takes the group's own objects, as a selection box drawn there does; it took every object on the page, those outside the group too (#6985).
