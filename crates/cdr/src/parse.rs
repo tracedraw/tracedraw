@@ -14798,6 +14798,53 @@ pub(crate) mod tests {
         }
     }
 
+    /// #6960: a crop with one corner moved along the bottom side has the
+    /// picture's own bounds and as many points as the whole box.
+    #[test]
+    fn a_crop_with_the_bounds_of_the_picture_still_crops() {
+        let mut bmp = u32s(&[42]);
+        bmp.extend_from_slice(&[0; 50]);
+        bmp.extend_from_slice(&u32s(&[5, 0, 2, 2, 0, 24, 0, 16]));
+        bmp.extend_from_slice(&[0; 32]);
+        bmp.extend_from_slice(&[0, 0, 255, 0, 255, 0, 0, 0]);
+        bmp.extend_from_slice(&[255, 0, 0, 255, 255, 255, 0, 0]);
+        let object = |left: i32| {
+            let mut c = i32s(&[0, 0, 254_000, 254_000]);
+            c.extend_from_slice(&[0; 32]);
+            c.extend_from_slice(&u32s(&[42]));
+            c.extend_from_slice(&[0; 20]);
+            c.extend_from_slice(&u32s(&[5]));
+            c.extend_from_slice(&i32s(&[
+                left, 0, 254_000, 0, 254_000, 254_000, 0, 254_000, left, 0,
+            ]));
+            c.extend_from_slice(&[0x0c, 0x44, 0x44, 0x44, 0x48]);
+            list(
+                b"obj ",
+                &chunk(b"loda", &loda(OBJ_BITMAP, &[(ARG_COORDS, c)])),
+            )
+        };
+        let body = [
+            chunk(b"mcfg", &mcfg(13, 2_540_000, 2_540_000)),
+            chunk(b"bmp ", &bmp),
+            list(b"page", &list(b"layr", &[object(100_000), object(0)].concat())),
+        ]
+        .concat();
+        let (doc, rep) = parse(&riff(b"CDRD", &body), 13);
+        assert_eq!(rep.shapes, 2, "{:?}", rep.warnings);
+        // File order is front to back: the whole box is drawn first.
+        let shapes = &doc.pages[0].layers[0].shapes;
+        assert!(
+            matches!(shapes[0].kind, ShapeKind::Bitmap { .. }),
+            "{:?}",
+            shapes[0].kind
+        );
+        assert!(
+            matches!(shapes[1].kind, ShapeKind::ClipFrame { .. }),
+            "{:?}",
+            shapes[1].kind
+        );
+    }
+
     #[test]
     fn a_crop_of_a_few_hundredths_of_a_small_picture_still_crops() {
         // Same bitmap as the test below, placed in a 25.4 mm square.
