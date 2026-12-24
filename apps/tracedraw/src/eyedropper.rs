@@ -3251,7 +3251,7 @@ mod tests {
             .cloned()
             .expect("read");
         assert_eq!(r.color, c);
-        assert_eq!(r.name, name);
+        assert_eq!(r.name, crate::palette::shown_color_name(&name, c));
         assert!(r.lines[0].starts_with("C:"), "{:?}", r.lines);
         assert_eq!(r.lines.len(), 5, "C, M, Y, K, hex: {:?}", r.lines);
         assert_eq!(r.lines[4], c.to_hex().to_uppercase());

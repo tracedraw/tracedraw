@@ -1711,8 +1711,10 @@ pub(crate) fn drawing_window(app: &mut App, ui: &mut Ui, full: egui::Rect) {
             }
         }
         // A colour eyedropper waiting to sample: the colour under the
-        // pointer beside it (#990).
-        let picker = crate::ui::color_picker::picking(ui.ctx());
+        // pointer beside it (#990). A picker's eyedropper on Windows has
+        // the desktop sampler's own box and pointer over the whole screen.
+        let picker = crate::ui::color_picker::picking(ui.ctx())
+            && !crate::screen_sample::desktop_picker_active();
         if let (true, Some(at), Some(p)) = (
             (picker || app.color_readout_wanted(ctrl)) && !primary && !middle,
             pos,

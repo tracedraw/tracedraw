@@ -21544,7 +21544,8 @@ fn the_colour_eyedropper_reads_out_the_colour_under_the_pointer() {
     readout_texts(&ctx, &mut app, vec![Event::PointerMoved(over)]);
     let texts = readout_texts(&ctx, &mut app, Vec::new());
     let hex = c.to_hex().to_uppercase();
-    assert!(texts.contains(&name), "{texts:?}");
+    let shown = crate::palette::shown_color_name(&name, c);
+    assert!(texts.contains(&shown), "{texts:?}");
     assert!(texts.contains(&hex), "{texts:?}");
     assert!(texts.iter().any(|t| t.starts_with("C:")), "{texts:?}");
     // Off the objects: nothing to read.
