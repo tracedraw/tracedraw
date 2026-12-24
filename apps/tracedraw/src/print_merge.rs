@@ -749,7 +749,9 @@ pub fn add_random_field(
     }
 }
 
-/// Remove field `i` and its cells.
+/// Remove field `i` and its cells. With the last field the records go
+/// too: kept empty, a column added afterwards took their count instead of
+/// making its own (#6956).
 pub fn remove_field(st: &mut PrintMergeState, i: usize) {
     if i >= st.headers.len() {
         return;
@@ -762,6 +764,11 @@ pub fn remove_field(st: &mut PrintMergeState, i: usize) {
         if i < row.len() {
             row.remove(i);
         }
+    }
+    if st.headers.is_empty() {
+        st.rows.clear();
+        st.current = 0;
+        st.cells = None;
     }
 }
 
