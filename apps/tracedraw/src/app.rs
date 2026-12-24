@@ -9265,6 +9265,12 @@ impl App {
         if self.focus_shape_on_page().is_none() {
             self.adopt_whole_spread();
         }
+        // With a group in focus, its own members, as a selection box drawn
+        // there takes them (#4600); the whole page was taken (#6985).
+        if let Some(members) = self.focus_group_members_on_page() {
+            self.select(members.iter().map(|s| s.id).collect());
+            return;
+        }
         let ids = self.selectable_ids();
         self.select(ids);
     }

@@ -192,6 +192,25 @@ mod tests {
         assert_eq!(app.selection, vec![group]);
     }
 
+    /// #6985: Select All with a group in focus takes the group's own
+    /// members, as a selection box there does, and nothing outside it.
+    #[test]
+    fn select_all_in_a_group_in_focus_takes_its_members() {
+        let mut app = App::headless();
+        let a = rect_at(&mut app, 10.0);
+        let b = rect_at(&mut app, 30.0);
+        let outside = rect_at(&mut app, 60.0);
+        app.select(vec![a, b]);
+        app.group_selection();
+        app.bring_into_focus();
+        app.select_all();
+        assert_eq!(app.selection, vec![a, b]);
+        app.exit_focus();
+        app.select_all();
+        assert_eq!(app.selection.len(), 2);
+        assert!(app.selection.contains(&outside));
+    }
+
     /// #5105: a copy made with Duplicate of an object of the group in
     /// focus stays in that group, so it can be picked and edited without
     /// leaving focus mode.

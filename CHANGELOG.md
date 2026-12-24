@@ -6,6 +6,7 @@ full, row-by-row status.
 
 ## Unreleased
 
+- Fix: Edit > Select All (Ctrl+A) with a group in focus takes the group's own objects, as a selection box drawn there does; it took every object on the page, those outside the group too (#6985).
 - Fix: An outline set to scale with its object, on an object stretched more one way than the other, stretches with it: stretched to twice its width, its left and right sides grow twice as thick and its top and bottom keep their width. Every side took one width from the mean scale, so the top and bottom grew thicker too (#6975).
 
 ## 0.64.0 (2026-12-24)
