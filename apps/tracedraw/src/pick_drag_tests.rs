@@ -35548,6 +35548,41 @@ fn combine_live_inside_a_group_leaves_picking_working() {
     }
 }
 
+/// Select All while a group is in focus takes its members, as a
+/// marquee already does there (#6985): it took the whole page instead.
+#[test]
+fn select_all_while_a_group_is_in_focus_takes_only_its_members() {
+    let (ctx, mut app, a) = setup();
+    let b = app
+        .new_shape(ShapeKind::Rect {
+            rect: Rect::new(40.0, 20.0, 90.0, 60.0),
+            radius: 0.0,
+            corners: None,
+        })
+        .expect("rect");
+    let other = app
+        .new_shape(ShapeKind::Rect {
+            rect: Rect::new(100.0, 100.0, 120.0, 120.0),
+            radius: 0.0,
+            corners: None,
+        })
+        .expect("rect");
+    for _ in 0..2 {
+        frame(&ctx, &mut app, Vec::new(), Modifiers::NONE);
+    }
+    app.select(vec![a, b]);
+    app.group_selection();
+    let group = app.selection[0];
+    app.focus_on(group);
+    app.select_all();
+    let mut got = app.selection.clone();
+    got.sort();
+    let mut want = vec![a, b];
+    want.sort();
+    assert_eq!(got, want, "{:?}", app.selection);
+    assert!(!app.selection.contains(&other));
+}
+
 /// Two objects merged with Effects > Merge Shapes (#4351): one of them
 /// moved inside the merge, by Ctrl+drag or after a double click into the
 /// group, goes back where it was with one Ctrl+Z.
