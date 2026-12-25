@@ -6,6 +6,7 @@ full, row-by-row status.
 
 ## Unreleased
 
+- Fix: Table borders end square, so the outer corners of a table are whole; the top and side lines ended flat and met only at their middles, leaving a notch at each corner (seen on `.cdr` tables) (#7009).
 - Fix: Contour tool on text (and on text turned to curves): a drag from the edge into the letters makes an inside contour and a drag out of them an outside one; the side was read from the distance to the middle of the whole line, so on a long line a drag in that drifted sideways made an outside contour (#7012).
 - Fix: A `.cdr` drawing whose block of pictures declares more than 3 GiB (up to the 4 GiB its size field can hold) opens with all of them when there is the free memory for it; the block was cut off at 3 GiB, and pictures stored past that were left out. When free memory sets a lower limit, the log names the declared size and the limit (#6964).
 - Fix: Windows: the Explorer preview pane starts reading the installed fonts as soon as it is asked for a preview, as the thumbnails do, so the first drawing with text it shows does not wait for the whole font scan (#7015).
