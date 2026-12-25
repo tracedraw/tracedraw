@@ -4287,9 +4287,13 @@ mod curves_and_target_tests {
         // Four cell fills, one text, one border.
         let fills = pieces.iter().filter(|s| s.fill == red).count();
         assert_eq!(fills, 4);
+        // The lines end square, so the curve looks as the table did
+        // (#7009).
+        let mut squared = border.clone();
+        squared.cap = tracedraw_core::style::LineCap::Square;
         let borders: Vec<_> = pieces
             .iter()
-            .filter(|s| s.stroke.as_ref() == Some(&border))
+            .filter(|s| s.stroke.as_ref() == Some(&squared))
             .collect();
         assert_eq!(borders.len(), 1);
         assert_eq!(borders[0].fill, Fill::None);
