@@ -107,30 +107,58 @@ pub fn object_info(app: &App) -> String {
     }
 }
 
-thread_local! {
-    /// The area text of the selection last asked for, by drawing,
-    /// revision and selection: worked out once, not every frame.
-    static AREA_TEXT: std::cell::RefCell<Option<((u64, u64, Vec<ShapeId>), String)>> =
-        const { std::cell::RefCell::new(None) };
-}
-
 /// "Area 0.2919 m² · Box area 0.3716 m²": what the selected objects
 /// cover and the area of their boxes, added up, in the drawing's units
 /// through the drawing scale (#5508).
 fn selection_area_text(app: &App) -> String {
-    let key = (app.engine.instance(), app.engine.revision(), app.selection.clone());
-    if let Some(t) = AREA_TEXT.with(|c| c.borrow().as_ref().filter(|(k, _)| *k == key).map(|(_, t)| t.clone())) {
-        return t;
+    let summary = app.from_selection("status_area", area_summary);
+    area_line_summary(app.units, *summary)
+}
+
+#[derive(Clone, Copy, Default)]
+struct AreaSummary {
+    objects: usize,
+    box_area: f64,
+    filled_area: f64,
+    closed: usize,
+}
+
+fn area_summary(shapes: &[tracedraw_core::Shape]) -> AreaSummary {
+    let mut out = AreaSummary::default();
+    for s in shapes {
+        if crate::dimensions::is_dimension(s) {
+            continue;
+        }
+        let b = s.bounds();
+        if !b.is_finite() {
+            continue;
+        }
+        out.objects += 1;
+        out.box_area += b.width() * b.height();
+        if let Some(a) = crate::ui::dockers::selection_area_mm2(s) {
+            out.filled_area += a;
+            out.closed += 1;
+        }
     }
-    let sizes = crate::sizes::object_sizes(&app.selected_rc());
-    let text = area_line(app.units, &sizes);
-    AREA_TEXT.with(|c| *c.borrow_mut() = Some((key, text.clone())));
-    text
+    out
 }
 
 /// The area line for `sizes`: the area covered by the closed objects
 /// (when any) and the box area.
+#[cfg(test)]
 pub(crate) fn area_line(units: crate::app::Units, sizes: &crate::sizes::ObjectSizes) -> String {
+    area_line_summary(
+        units,
+        AreaSummary {
+            objects: sizes.objects,
+            box_area: sizes.box_area,
+            filled_area: sizes.filled_area,
+            closed: sizes.closed,
+        },
+    )
+}
+
+fn area_line_summary(units: crate::app::Units, sizes: AreaSummary) -> String {
     if sizes.objects == 0 {
         return String::new();
     }
@@ -138,7 +166,13 @@ pub(crate) fn area_line(units: crate::app::Units, sizes: &crate::sizes::ObjectSi
     if sizes.closed > 0 {
         trf(
             "status.area_and_box",
-            &[("area", &crate::sizes::area_text(units, sizes.filled_area, true)), ("box", &boxes)],
+            &[
+                (
+                    "area",
+                    &crate::sizes::area_text(units, sizes.filled_area, true),
+                ),
+                ("box", &boxes),
+            ],
         )
     } else {
         trf("status.box_area", &[("box", &boxes)])
@@ -161,18 +195,21 @@ fn object_info_plain(app: &App) -> String {
         }
         return tr("status.editing_text");
     }
+    if app.selection.is_empty() {
+        return String::new();
+    }
     let shapes = app.selected_rc();
-    // An object inside a group is on its group's layer.
-    let layer_of = |id| {
-        let doc = app.doc();
-        doc.top_level_of(id)
-            .and_then(|top| doc.shape(top).ok())
-            .map(|(l, _)| l.name.clone())
-            .unwrap_or_default()
-    };
     match shapes.as_slice() {
         [] => String::new(),
         [s] => {
+            // An object inside a group is on its group's layer.
+            let layer_of = |id| {
+                let doc = app.doc();
+                doc.top_level_of(id)
+                    .and_then(|top| doc.shape(top).ok())
+                    .map(|(l, _)| l.name.clone())
+                    .unwrap_or_default()
+            };
             if app.tool == Tool::Shape {
                 if let ShapeKind::Path { path, .. } = &s.kind {
                     // The nodes the Shape tool shows (a closed curve's start
@@ -257,28 +294,138 @@ fn object_info_plain(app: &App) -> String {
             )
         }
         many => {
-            // The layer of each object on a layer, from one pass (a search
-            // of the drawing for each made Select All slow, #367).
-            let mut on_layer: std::collections::HashMap<tracedraw_core::ShapeId, &str> =
-                std::collections::HashMap::new();
-            for l in app.doc().all_layers() {
-                for s in &l.shapes {
-                    on_layer.entry(s.id).or_insert(l.name.as_str());
-                }
-            }
-            let layer_of = |id| match on_layer.get(&id) {
-                Some(name) => name.to_string(),
-                None => layer_of(id),
-            };
-            let first = layer_of(many[0].id);
-            let same = many.iter().all(|s| layer_of(s.id) == first);
-            let n = many.len().to_string();
-            if same {
-                trf("status.n_selected_on_layer", &[("n", &n), ("l", &first)])
-            } else {
-                trf("status.n_selected_on_layers", &[("n", &n)])
+            let count = many.len();
+            let layer = app.from_selection("status_many_layer", |selected| {
+                common_layer_name(app.doc(), selected)
+            });
+            let n = count.to_string();
+            match layer.as_deref() {
+                Some(name) => trf("status.n_selected_on_layer", &[("n", &n), ("l", name)]),
+                None => trf("status.n_selected_on_layers", &[("n", &n)]),
             }
         }
+    }
+}
+
+enum Remaining {
+    Small(Vec<ShapeId>),
+    Large(std::collections::HashSet<ShapeId>),
+}
+
+impl Remaining {
+    fn from_shapes(shapes: &[tracedraw_core::Shape]) -> Self {
+        if shapes.len() <= 16 {
+            Self::Small(shapes.iter().map(|s| s.id).collect())
+        } else {
+            Self::Large(shapes.iter().map(|s| s.id).collect())
+        }
+    }
+
+    fn take(&mut self, id: ShapeId) -> bool {
+        match self {
+            Self::Small(ids) => {
+                let before = ids.len();
+                ids.retain(|&x| x != id);
+                ids.len() != before
+            }
+            Self::Large(ids) => ids.remove(&id),
+        }
+    }
+
+    fn is_empty(&self) -> bool {
+        match self {
+            Self::Small(ids) => ids.is_empty(),
+            Self::Large(ids) => ids.is_empty(),
+        }
+    }
+}
+
+struct LayerProbe<'a> {
+    remaining: Remaining,
+    common: Option<&'a str>,
+}
+
+impl<'a> LayerProbe<'a> {
+    fn visit(&mut self, id: ShapeId, layer_name: &'a str) -> std::ops::ControlFlow<Option<String>> {
+        if !self.remaining.take(id) {
+            return std::ops::ControlFlow::Continue(());
+        }
+        match self.common {
+            None => self.common = Some(layer_name),
+            Some(first) if first == layer_name => {}
+            Some(_) => return std::ops::ControlFlow::Break(None),
+        }
+        if self.remaining.is_empty() {
+            return std::ops::ControlFlow::Break(self.common.map(str::to_string));
+        }
+        std::ops::ControlFlow::Continue(())
+    }
+
+    fn walk_nested(
+        &mut self,
+        s: &tracedraw_core::Shape,
+        layer_name: &'a str,
+        depth: usize,
+    ) -> std::ops::ControlFlow<Option<String>> {
+        if depth > 0 {
+            self.visit(s.id, layer_name)?;
+        }
+        if depth > 512 {
+            return std::ops::ControlFlow::Continue(());
+        }
+        match &s.kind {
+            ShapeKind::Group { children } => {
+                for c in children {
+                    self.walk_nested(c, layer_name, depth + 1)?;
+                }
+            }
+            ShapeKind::ClipFrame { frame, contents } => {
+                self.walk_nested(frame, layer_name, depth + 1)?;
+                for c in contents {
+                    self.walk_nested(c, layer_name, depth + 1)?;
+                }
+            }
+            _ => {}
+        }
+        std::ops::ControlFlow::Continue(())
+    }
+}
+
+/// Shared layer name when every shape in `selected` belongs to a layer with
+/// the same name (nested shapes resolved through their owning root), or
+/// `None` when shapes span layers with different names.
+fn common_layer_name(
+    doc: &tracedraw_core::Document,
+    selected: &[tracedraw_core::Shape],
+) -> Option<String> {
+    let mut probe = LayerProbe {
+        remaining: Remaining::from_shapes(selected),
+        common: None,
+    };
+
+    for layer in doc.all_layers() {
+        let name = layer.name.as_str();
+        for s in &layer.shapes {
+            if let std::ops::ControlFlow::Break(out) = probe.visit(s.id, name) {
+                return out;
+            }
+        }
+    }
+
+    if !probe.remaining.is_empty() {
+        for layer in doc.all_layers() {
+            let name = layer.name.as_str();
+            for s in &layer.shapes {
+                if let std::ops::ControlFlow::Break(out) = probe.walk_nested(s, name, 0) {
+                    return out;
+                }
+            }
+        }
+    }
+
+    match probe.common {
+        None | Some("") => Some(String::new()),
+        Some(_) => None,
     }
 }
 
@@ -1380,6 +1527,226 @@ mod tests {
         app.units = crate::app::Units::Points;
         assert!(outline_text(&app, &s).ends_with("0.567 pt"));
         assert_eq!(outline_text(&app, &None), "None");
+    }
+
+    #[test]
+    fn multi_selection_status_handles_nested_and_distinct_layers_with_same_name() {
+        crate::i18n::set_language("en");
+        let mut app = App::headless();
+        let page = app.page;
+        let rect = ShapeKind::Rect {
+            rect: PRect::new(0.0, 0.0, 10.0, 10.0),
+            radius: 0.0,
+            corners: None,
+        };
+        let a = app.new_shape(rect.clone()).expect("a");
+        let b = app.new_shape(rect.clone()).expect("b");
+        app.select(vec![a, b]);
+        assert_eq!(object_info(&app), "2 Objects Selected on Layer 1");
+
+        // Distinct layers that share an identical name still report that layer name.
+        app.run(tracedraw_core::Command::AddLayer {
+            page,
+            name: "Layer 1".into(),
+        });
+        let same_name_layer = app.doc().page(page).expect("page").layers[1].id;
+        app.run(tracedraw_core::Command::Reorder {
+            shape: b,
+            layer: same_name_layer,
+            index: 0,
+        });
+        assert_ne!(
+            app.doc().page(page).expect("page").layers[0].id,
+            same_name_layer
+        );
+        assert_eq!(object_info(&app), "2 Objects Selected on Layer 1");
+
+        // Moving one object onto a differently named layer reports multiple layers.
+        app.run(tracedraw_core::Command::RenameLayer {
+            layer: same_name_layer,
+            name: "Layer 2".into(),
+        });
+        assert_eq!(object_info(&app), "2 Objects Selected on Multiple Layers");
+
+        // Nested objects inside groups and clip frames resolve through their owning root.
+        let layer1 = app.doc().page(page).expect("page").layers[0].id;
+        let g1 = app.new_shape(rect.clone()).expect("g1");
+        let g2 = app.new_shape(rect.clone()).expect("g2");
+        app.run(tracedraw_core::Command::Group {
+            shapes: vec![g1, g2],
+        });
+        // `new_shape` added to the newly created Layer 2 (`same_name_layer`).
+        app.select(vec![b, g1]);
+        assert_eq!(object_info(&app), "2 Objects Selected on Layer 2");
+        app.select(vec![a, g1]);
+        assert_eq!(object_info(&app), "2 Objects Selected on Multiple Layers");
+
+        let frame = app.new_shape(rect.clone()).expect("frame");
+        let clip_child = app.new_shape(rect.clone()).expect("clip_child");
+        app.run(tracedraw_core::Command::Reorder {
+            shape: frame,
+            layer: layer1,
+            index: 0,
+        });
+        app.run(tracedraw_core::Command::Reorder {
+            shape: clip_child,
+            layer: layer1,
+            index: 0,
+        });
+        app.run(tracedraw_core::Command::PlaceInside {
+            contents: vec![clip_child],
+            frame,
+        });
+        app.select(vec![a, clip_child]);
+        assert_eq!(object_info(&app), "2 Objects Selected on Layer 1");
+        app.select(vec![g1, clip_child]);
+        assert_eq!(object_info(&app), "2 Objects Selected on Multiple Layers");
+
+        // Larger selections (> 16) take the HashSet path and still resolve accurately.
+        let mut many: Vec<ShapeId> = (0..20)
+            .map(|_| app.new_shape(rect.clone()).expect("many"))
+            .collect();
+        app.select(many.clone());
+        assert_eq!(object_info(&app), "20 Objects Selected on Layer 2");
+        many.push(a);
+        app.select(many);
+        assert_eq!(object_info(&app), "21 Objects Selected on Multiple Layers");
+    }
+
+    #[test]
+    fn multi_selection_status_invalidates_on_layer_unit_and_scale_changes() {
+        crate::i18n::set_language("en");
+        let mut app = App::headless();
+        let page = app.page;
+        let layer1 = app.doc().page(page).expect("page").layers[0].id;
+        let rect = ShapeKind::Rect {
+            rect: PRect::new(0.0, 0.0, 100.0, 100.0),
+            radius: 0.0,
+            corners: None,
+        };
+        let a = app.new_shape(rect.clone()).expect("a");
+        let b = app.new_shape(rect).expect("b");
+        app.select(vec![a, b]);
+
+        // Status area off by default: area text is omitted.
+        app.settings.status_area = false;
+        assert_eq!(object_info(&app), "2 Objects Selected on Layer 1");
+
+        // Enabling status area computes and appends the area line in current units.
+        app.settings.status_area = true;
+        app.units = crate::app::Units::Millimeters;
+        let mm_info = object_info(&app);
+        assert!(
+            mm_info.starts_with("2 Objects Selected on Layer 1"),
+            "{mm_info}"
+        );
+        assert!(mm_info.contains("0.0200 m"), "{mm_info}");
+        assert!(!mm_info.contains("ft"), "{mm_info}");
+
+        // Switching units updates the formatted area without changing selection or revision.
+        app.units = crate::app::Units::Inches;
+        let in_info = object_info(&app);
+        assert!(in_info.contains("ft"), "{in_info}");
+
+        // Switching drawing scale updates the formatted area numbers.
+        crate::app::set_drawing_scale(10.0);
+        let scaled_info = object_info(&app);
+        assert!(scaled_info.contains("2.0000 m"), "{scaled_info}");
+        crate::app::set_drawing_scale(1.0);
+
+        // Renaming the layer invalidates the cached layer summary; undo/redo restores it.
+        app.run(tracedraw_core::Command::RenameLayer {
+            layer: layer1,
+            name: "Artwork".into(),
+        });
+        assert!(
+            object_info(&app).starts_with("2 Objects Selected on Artwork"),
+            "{}",
+            object_info(&app)
+        );
+        app.undo();
+        assert!(
+            object_info(&app).starts_with("2 Objects Selected on Layer 1"),
+            "{}",
+            object_info(&app)
+        );
+        app.redo();
+        assert!(
+            object_info(&app).starts_with("2 Objects Selected on Artwork"),
+            "{}",
+            object_info(&app)
+        );
+
+        // Language changes affect the formatted output.
+        let de_info = crate::i18n::with_thread_language("de", || object_info(&app));
+        assert_ne!(de_info, object_info(&app));
+    }
+
+    /// Frame times of multi-selection status queries on 160,000 roots (#6815):
+    /// `cargo test --release -p tracedraw --lib -- --ignored frame_times_of_multi_selection_status --nocapture`.
+    #[test]
+    #[ignore]
+    fn frame_times_of_multi_selection_status() {
+        crate::i18n::set_language("en");
+        let mut app = App::headless();
+        let mut doc = app.doc().clone();
+        let rect = tracedraw_core::ShapeKind::Rect {
+            rect: PRect::new(0.0, 0.0, 10.0, 10.0),
+            radius: 0.0,
+            corners: None,
+        };
+        let mut layer1_ids = Vec::with_capacity(80_000);
+        let mut all_ids = Vec::with_capacity(160_000);
+        let mut l2 = tracedraw_core::Layer::new(tracedraw_core::LayerId(900_001), "Layer 2");
+        for i in 0..80_000u64 {
+            let id1 = ShapeId(1_000_000 + i);
+            doc.pages[0].layers[0]
+                .shapes
+                .push(tracedraw_core::Shape::new(id1, rect.clone()));
+            layer1_ids.push(id1);
+            all_ids.push(id1);
+
+            let id2 = ShapeId(2_000_000 + i);
+            l2.shapes
+                .push(tracedraw_core::Shape::new(id2, rect.clone()));
+            all_ids.push(id2);
+        }
+        doc.pages[0].layers.push(l2);
+        app.engine = tracedraw_core::Engine::new(doc);
+
+        let measure = |label: &str, app: &mut App, sel: Vec<ShapeId>, area: bool| {
+            app.settings.status_area = area;
+            app.select(sel);
+            let t0 = web_time::Instant::now();
+            let first = object_info(app);
+            let first_dur = t0.elapsed();
+            let t1 = web_time::Instant::now();
+            let mut sum_len = 0usize;
+            for _ in 0..100 {
+                sum_len += object_info(app).len();
+            }
+            let repaints_dur = t1.elapsed();
+            assert!(!first.is_empty() && sum_len > 0);
+            eprintln!(
+                "{label}: first={first_dur:?}, 100 repaints={repaints_dur:?} ({:?}/call), text={first}",
+                repaints_dur / 100
+            );
+        };
+
+        let two_same = vec![layer1_ids[79_998], layer1_ids[79_999]];
+        measure("2_same_layer_no_area", &mut app, two_same.clone(), false);
+        measure("2_same_layer_with_area", &mut app, two_same, true);
+        let two_diff = vec![layer1_ids[0], all_ids[1]];
+        measure("2_diff_layer_no_area", &mut app, two_diff, false);
+        measure(
+            "160k_same_layer_no_area",
+            &mut app,
+            layer1_ids.clone(),
+            false,
+        );
+        measure("160k_same_layer_with_area", &mut app, layer1_ids, true);
+        measure("160k_all_layers_no_area", &mut app, all_ids.clone(), false);
+        measure("160k_all_layers_with_area", &mut app, all_ids, true);
     }
 }
 
