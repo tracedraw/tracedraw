@@ -45,6 +45,28 @@ As mudanças de cada comando são um passo de desfazer. O que ele imprime
 vai para a saída do painel [[docker.scripts]]. Quando um comando para com
 erro, a barra de status diz o motivo, e o que ele fez antes do erro fica.
 
+## Painel externo {#external-panel}
+
+Um plugin pode acrescentar uma linha que inicia um programa seu e o
+ancora como um painel, do mesmo jeito que [Painel externo](external-panel.md)
+já ancora um à mão. Ele declara `externalPanel` em vez de (ou além de)
+`commands`:
+
+```js
+const TraceDrawPlugin = {
+  name: 'Meu programa',
+  externalPanel: { name: 'Abrir meu programa', link: 'meuprograma://painel/' },
+};
+```
+
+Escolher a linha abre `link` (o endereço do seu próprio programa, do
+tipo que o Windows ou o macOS já entregam ao programa registrado para
+ele) e mostra "Abrindo..." até esse programa se ancorar sozinho. Na
+primeira vez que um endereço é aberto, ele pergunta antes, já que isso
+alcança fora do TraceDraw; depois disso abre na hora. Precisa de
+[[options.mcp_window]] ligado, já que um programa só pode se reconectar
+por esse mesmo link.
+
 ## O Gerenciador de plugins {#manager}
 
 [[menu.tools > menu.tools.plugins > menu.tools.plugin_manager]] lista os
