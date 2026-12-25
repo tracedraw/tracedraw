@@ -2639,8 +2639,11 @@ impl Command {
                 }
             }
             Command::Ungroup { group } => {
-                let (layer_id, idx) = doc.locate(*group)?;
-                let g = doc.layer_mut(layer_id)?.shapes.remove(idx);
+                // Wherever it lies, a layer or another group (#6981: it
+                // only looked on a layer, so Ungroup on a group nested
+                // inside another group did nothing).
+                let (holder, idx) = holder_of(doc, *group).ok_or(Error::ShapeNotFound(*group))?;
+                let g = holder_list(doc, holder)?.remove(idx);
                 // The group's perspective and envelopes stay on each of its
                 // objects, which are drawn as they were (#674, #3714); its
                 // other effects go.
@@ -2695,9 +2698,9 @@ impl Command {
                     // Not a group: put it back untouched.
                     other => vec![Shape { kind: other, ..g }],
                 };
-                let layer = doc.layer_mut(layer_id)?;
+                let container = holder_list(doc, holder)?;
                 for (k, piece) in pieces.into_iter().enumerate() {
-                    layer.shapes.insert(idx + k, piece);
+                    container.insert(idx + k, piece);
                 }
             }
         }
@@ -6217,6 +6220,45 @@ mod tests {
             "the copy has ids of its own"
         );
         assert!(!doc.find_shape(group).unwrap().is_clip_frame_of_group());
+    }
+
+    /// Ungroup on a group nested inside another group did nothing: it
+    /// only looked for the group on a layer. The inner group's objects
+    /// now stay inside the outer group, where the inner group was
+    /// (#6981).
+    #[test]
+    fn ungroup_works_on_a_group_inside_a_group() {
+        let mut doc = Document::default();
+        let layer = doc.pages[0].layers[0].id;
+        let a = rect(&mut doc, 0.0);
+        let b = rect(&mut doc, 20.0);
+        let (ia, ib) = (a.id, b.id);
+        Command::AddShape { layer, shape: a }
+            .apply(&mut doc)
+            .unwrap();
+        Command::AddShape { layer, shape: b }
+            .apply(&mut doc)
+            .unwrap();
+        Command::Group {
+            shapes: vec![ia, ib],
+        }
+        .apply(&mut doc)
+        .unwrap();
+        let inner = doc.layer(layer).unwrap().shapes[0].id;
+        Command::Group {
+            shapes: vec![inner],
+        }
+        .apply(&mut doc)
+        .unwrap();
+        let outer = doc.layer(layer).unwrap().shapes[0].id;
+        Command::Ungroup { group: inner }.apply(&mut doc).unwrap();
+        let o = &doc.layer(layer).unwrap().shapes[0];
+        assert_eq!(o.id, outer, "the outer group stays");
+        let ShapeKind::Group { children } = &o.kind else {
+            panic!("a group");
+        };
+        let ids: Vec<_> = children.iter().map(|c| c.id).collect();
+        assert_eq!(ids, vec![ia, ib], "the objects land inside the outer group");
     }
 
     /// Break Apart on a clip frame whose frame is a curve of several
