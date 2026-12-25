@@ -79,6 +79,11 @@ pub(crate) struct Previewer {
 impl Previewer {
     pub(crate) fn new() -> Self {
         LIVE.fetch_add(1, Ordering::SeqCst);
+        // Started early, as the thumbnail provider already does (#5716):
+        // reading the system fonts can take minutes, and otherwise the
+        // first drawing with text found that out only once its page was
+        // asked for, on the worker thread DoPreview starts below (#7015).
+        tracedraw_text::load_in_background();
         Previewer {
             data: RefCell::new(None),
             parent: Cell::new(HWND::default()),
