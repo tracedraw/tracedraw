@@ -380,6 +380,12 @@ fn inflate_cmpr(
     // this one block, and cut off at the usual ceiling it lost them.
     let declared = u32le(buf, pos + 4).unwrap_or(0) as u64;
     let max = cmpr_limit(declared, cap);
+    if max < declared {
+        log::warn!(
+            "cmpr block at {first} declares {declared} bytes; read only up to {max} \
+             (what free memory allows): objects past that are left out"
+        );
+    }
     let Some(chunks) = inflate_cpng_max(buf, first, second.min(end), max) else {
         log::warn!("cmpr block at {first} could not be inflated");
         return Vec::new();
@@ -423,11 +429,15 @@ fn inflate_cmpr(
 }
 
 /// How far a `cmpr` chunk stream declared `declared` bytes long may
-/// inflate: as far as a data member of that size may
-/// ([`crate::container::member_limit`]), and never past `cap`, what the
-/// whole file may inflate to.
+/// inflate: as far as it declares (at least the usual ceiling), and never
+/// past `cap`, what the whole file may inflate to. Its size field is 32
+/// bits, so it never asks for more than 4 GiB; the ceiling of a data
+/// member (3 GiB) cut a 3.96 GiB block of pictures short (#6964).
 fn cmpr_limit(declared: u64, cap: u64) -> u64 {
-    crate::container::member_limit(declared).min(cap)
+    declared
+        .min(u64::from(u32::MAX))
+        .max(crate::container::MAX_STREAM)
+        .min(cap)
 }
 
 /// Inflate one `CPng` block in `buf[start..end]`.
@@ -488,17 +498,20 @@ mod tests {
     }
 
     /// #6964: a chunk stream declaring more than the usual ceiling
-    /// inflates as far as it declares, up to the data ceiling and the
-    /// file's whole cap; a small one keeps the usual ceiling.
+    /// inflates as far as it declares, up to the file's whole cap; a
+    /// small one keeps the usual ceiling.
     #[test]
     fn a_large_chunk_stream_inflates_as_far_as_it_declares() {
-        use crate::container::{MAX_DATA_STREAM, MAX_STREAM};
+        use crate::container::MAX_STREAM;
         let big = 900 << 20;
         assert_eq!(cmpr_limit(big, 8 << 30), big);
         assert_eq!(cmpr_limit(big, 1 << 30), big);
         assert_eq!(cmpr_limit(big, 600 << 20), 600 << 20);
         assert_eq!(cmpr_limit(1000, 8 << 30), MAX_STREAM);
-        assert_eq!(cmpr_limit(u32::MAX as u64, 8 << 30), MAX_DATA_STREAM);
+        // Past the 3 GiB of a data member: a 3.96 GiB block reads whole.
+        assert_eq!(cmpr_limit(4_247_471_950, 8 << 30), 4_247_471_950);
+        assert_eq!(cmpr_limit(u32::MAX as u64, 8 << 30), u32::MAX as u64);
+        assert_eq!(cmpr_limit(4_247_471_950, 2 << 30), 2 << 30);
     }
 
     #[test]
