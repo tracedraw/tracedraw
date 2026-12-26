@@ -309,6 +309,8 @@ mod shadow_split_tests;
 mod shape_builder;
 mod shape_tool;
 #[cfg(test)]
+mod crossing_curves_tests;
+#[cfg(test)]
 mod shaping_tests;
 mod shelf;
 mod shortcuts;
