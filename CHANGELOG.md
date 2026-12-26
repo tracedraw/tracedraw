@@ -6,6 +6,7 @@ full, row-by-row status.
 
 ## Unreleased
 
+- Fix: Menus, the menu after a right-button drag and the question about saving changes in Chinese, Japanese and Korean show each command's letter in brackets after it, the letter the English command uses: 文件(F), 编辑(E), 是(Y), 否(N). Alt and that letter open a menu, the letter picks a row of an open menu or a button; labels with no Latin letter had none (#7034).
 - Fix: Font list on the property bar: the selected text shows the family under the pointer only while the pointer is on the list, and goes back to its own font when the pointer leaves it or the list closes; the last family passed over stayed on the text, and a click on the drawing that closed the list left it there (#7035, #7037).
 - Fix: Copy All Properties from a text onto a text (right-button drag) gives the size the text shows, also when it was scaled with the Pick tool; the target took the font size from before the scaling. Copy Properties From does the same (#7036).
 - Fix: Color Styles > New from Selection: a change to the styles made this way recolours the objects they were made from (and those a style is given to afterwards), not every object of the drawing in that colour. Styles made from the whole drawing still follow every object of their colour (#7039).
