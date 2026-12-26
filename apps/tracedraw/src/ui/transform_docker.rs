@@ -758,6 +758,12 @@ fn label(ui: &mut Ui, key: &str) {
 
 /// Draw the docker.
 pub fn transformations(app: &mut App, ui: &mut Ui) {
+    // The field that had the keyboard as the frame began: Enter there
+    // applies, as the Apply button does (#7043).
+    let typing_in = ui
+        .ctx()
+        .memory(|m| m.focused())
+        .filter(|&id| egui::TextEdit::load_state(ui.ctx(), id).is_some());
     let bounds = target_bounds(app);
     let origin = app.ruler_origin();
     let selection = app.selection.clone();
@@ -1039,7 +1045,15 @@ pub fn transformations(app: &mut App, ui: &mut Ui) {
         app.reset_pivot();
         app.transform.pivot = None;
     }
-    if clicked {
+    // Enter typed in one of the docker's own fields (its value taken
+    // above, as the field let go of the keyboard).
+    let docker = ui.min_rect();
+    let entered = has
+        && ui.input(|i| i.key_pressed(egui::Key::Enter))
+        && typing_in
+            .and_then(|id| ui.ctx().read_response(id))
+            .is_some_and(|r| docker.contains_rect(r.rect));
+    if clicked || entered {
         apply(app);
     }
     if app.transform.tab == TransformTab::Skew {
@@ -1134,6 +1148,100 @@ mod tests {
         let ctx = crate::theme::ui_context();
         let mut out = ctx.run_ui(Default::default(), |ui| transformations(&mut app, ui));
         out.textures_delta.clear();
+    }
+
+    /// #7043: Enter in one of the docker's fields applies, as the Apply
+    /// button does; the value typed is the one used.
+    #[test]
+    fn enter_in_a_field_applies() {
+        let mut app = App::headless();
+        square(&mut app);
+        let ctx = crate::theme::ui_context();
+        ctx.enable_accesskit();
+        let mut t = 0.0;
+        let mut frame = |app: &mut App, events: Vec<egui::Event>| {
+            t += 0.1;
+            let mut out = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(400.0, 900.0),
+                    )),
+                    events,
+                    time: Some(t),
+                    ..Default::default()
+                },
+                |ui| {
+                    egui::Area::new(egui::Id::new("docker"))
+                        .fixed_pos(egui::pos2(10.0, 10.0))
+                        .show(ui.ctx(), |ui| {
+                            ui.set_width(300.0);
+                            transformations(app, ui)
+                        });
+                },
+            );
+            out.textures_delta.clear();
+            let mut fields: Vec<egui::Rect> = out
+                .platform_output
+                .accesskit_update
+                .map(|u| {
+                    u.nodes
+                        .iter()
+                        .filter(|(_, n)| n.role() == egui::accesskit::Role::TextInput)
+                        .filter_map(|(_, n)| n.bounds())
+                        .map(|b| {
+                            egui::Rect::from_min_max(
+                                egui::pos2(b.x0 as f32, b.y0 as f32),
+                                egui::pos2(b.x1 as f32, b.y1 as f32),
+                            )
+                        })
+                        .collect()
+                })
+                .unwrap_or_default();
+            fields.sort_by(|a, b| (a.min.y, a.min.x).partial_cmp(&(b.min.y, b.min.x)).unwrap());
+            fields
+        };
+        app.transform.tab = TransformTab::Position;
+        let mut fields = Vec::new();
+        for _ in 0..3 {
+            fields = frame(&mut app, vec![]);
+        }
+        let x = *fields.first().expect("the X field");
+        let before = bounds(&app);
+        let click = |pressed| egui::Event::PointerButton {
+            pos: x.center(),
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        };
+        frame(&mut app, vec![egui::Event::PointerMoved(x.center())]);
+        frame(&mut app, vec![click(true)]);
+        frame(&mut app, vec![click(false)]);
+        let key = |key, pressed| egui::Event::Key {
+            key,
+            physical_key: None,
+            pressed,
+            repeat: false,
+            modifiers: egui::Modifiers::NONE,
+        };
+        // The field's text selected, then 7 typed and Enter.
+        frame(
+            &mut app,
+            vec![egui::Event::Key {
+                key: egui::Key::A,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: egui::Modifiers::COMMAND,
+            }],
+        );
+        frame(&mut app, vec![egui::Event::Text("7".into())]);
+        assert_eq!(bounds(&app).x0, before.x0, "typing alone moves nothing");
+        frame(&mut app, vec![key(egui::Key::Enter, true), key(egui::Key::Enter, false)]);
+        frame(&mut app, vec![]);
+        let after = bounds(&app);
+        assert!((after.x0 - before.x0 - 7.0).abs() < 1e-6, "{before:?} -> {after:?}");
+        assert!((after.y0 - before.y0).abs() < 1e-6);
     }
 
     #[test]

@@ -2656,7 +2656,6 @@ impl App {
     pub fn copy_properties_from_shape(&mut self, source: ShapeId, src: &Shape) {
         use crate::copy_props::{
             clear_character_outlines, fill_commands, kind_after, shown_fill, shown_stroke,
-            with_character_format,
         };
         let c = self.copy_properties_choice;
         let targets: Vec<Shape> = self
@@ -2715,9 +2714,11 @@ impl App {
                         // characters' own colours let go).
                         let now = kind_after(&cmds, t);
                         let mut kind = now.clone();
+                        // The size as it shows (#7036).
+                        let ratio = self.text_scale(src.id) / self.text_scale(t.id);
                         if let ShapeKind::Text { spans, .. } = &mut kind {
                             for sp in spans.iter_mut() {
-                                *sp = with_character_format(sp, f);
+                                *sp = crate::copy_props::with_shown_character_format(sp, f, ratio);
                             }
                             if kind != now {
                                 cmds.push(Command::SetShapeKind { shape: t.id, kind });

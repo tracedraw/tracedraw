@@ -7290,6 +7290,22 @@ fn a_three_point_curve_continues_and_closes_the_selected_curve() {
     assert_eq!(shape_count(&app), before + 2);
 }
 
+/// #7032: a 3-point curve of its own takes the fill of new objects, as
+/// the curves of the other curve tools do; it was always left unfilled.
+#[test]
+fn a_three_point_curve_takes_the_default_fill() {
+    let (ctx, mut app, first) = setup();
+    app.select(vec![first]);
+    app.delete_selection();
+    let blue = tracedraw_core::Fill::Solid(tracedraw_core::Color::rgb8(0, 0, 255));
+    app.change_defaults(&crate::defaults::DefaultChange::Fill(blue.clone()), [true, false, false]);
+    app.set_tool(Tool::ThreePointCurve);
+    pull(&ctx, &mut app, Point::new(100.0, 150.0), Point::new(160.0, 150.0));
+    click_page(&ctx, &mut app, Point::new(130.0, 170.0));
+    let id = app.selection[0];
+    assert_eq!(app.doc().find_shape(id).expect("curve").fill, blue);
+}
+
 /// Options > Tools > Curves > Join at either end of the chord (#5342):
 /// a chord started away from the selected curve that ends on one of its
 /// end nodes continues that curve; one that ends away from it makes a
