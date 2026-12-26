@@ -465,6 +465,15 @@ pub fn draw_canvas(app: &App, painter: &Painter, rect: ERect) {
             }
         }
     }
+    // The Pen over the open end of a curve it would go on from: the end
+    // node shows, on a curve that is not selected too (#7059).
+    if matches!(app.drag, Drag::None) {
+        if let Some(end) = app.pointer_page.and_then(|p| app.open_end_taken_up_at(p)) {
+            let r = ERect::from_center_size(view.to_screen(end), egui::vec2(7.0, 7.0));
+            painter.rect_filled(r.expand(1.0), 0.0, Color32::WHITE);
+            painter.rect_filled(r, 0.0, Tokens::SELECTION);
+        }
+    }
     // Fit Text to Path waiting for its path: the text on the one near.
     if app.pending_text_path {
         if let Some(p) = app.pointer_page {

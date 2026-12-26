@@ -251,6 +251,18 @@ impl App {
             })
     }
 
+    /// The end node (page) of the open curve a press of the Pen, Bezier
+    /// or Curvature Pen tool at `p` would go on from, while no curve is
+    /// being drawn: the pointer shows the join sign there and the canvas
+    /// marks the node, whether the curve is selected or not (#7059).
+    pub(crate) fn open_end_taken_up_at(&self, p: Point) -> Option<Point> {
+        let takes_up = matches!(self.tool, crate::tools::Tool::Bezier | crate::tools::Tool::Pen | crate::tools::Tool::CurvaturePen);
+        if !takes_up || self.curve.is_some() || self.pen_editing {
+            return None;
+        }
+        self.open_end_at(p).map(|(_, end, _)| end)
+    }
+
     /// The open B-spline a B-Spline tool press at `p` (page) takes up
     /// again (#5332): the selected curve's, else the topmost visible,
     /// unlocked open B-spline on the page with an end there. The curve,
