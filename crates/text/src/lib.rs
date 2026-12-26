@@ -6694,8 +6694,21 @@ impl FontSystem {
                 let mut a = ps.line_step(m.char_height_for(ps), m.size);
                 if first {
                     // In percent of the character height, the space
-                    // follows the line's font (#2613).
-                    a += ps.space_before_mm(m.char_height_for(ps));
+                    // follows the line's font (#2613), and it is the
+                    // whole way down from the line before, in place of
+                    // the line spacing: 100 % is one character height
+                    // whatever the line spacing, below 100 % the lines
+                    // close up, 0 % sets the first line on the last one's
+                    // baseline (#7029: it was added to the line spacing,
+                    // so under 200 % spacing nothing below 200 % changed
+                    // anything).
+                    match ps
+                        .space_before_pct
+                        .filter(|p| p.is_finite() && ps.leading_unit == tracedraw_core::LeadingUnit::PercentCharHeight)
+                    {
+                        Some(p) => a = (p / 100.0 * m.char_height_for(ps)).max(0.0),
+                        None => a += ps.space_before_mm(m.char_height_for(ps)),
+                    }
                     if pp != pi {
                         a += style_of(pp).1.space_after_mm(m.char_height_for(&style_of(pp).1));
                     }
@@ -12028,6 +12041,48 @@ mod tests {
                 "{size}: {after} {plain}"
             );
         }
+    }
+
+    /// #7029: the space before a paragraph in percent of the character
+    /// height is the whole way down from the line before, in place of the
+    /// line spacing: under 200 % line spacing, before 100 % is one
+    /// character height, 50 % half of it and 0 % the same baseline.
+    #[test]
+    fn space_before_in_percent_takes_the_place_of_the_line_spacing() {
+        if !has_fonts() {
+            return;
+        }
+        let f = fonts();
+        let gap = |leading: f64, before: Option<f64>| {
+            let mut kind = tracedraw_core::ShapeKind::Text {
+                spans: vec![span("one\ntwo")],
+                origin: Point::ZERO,
+                frame: Some(Size::new(100.0, 200.0)),
+                align: TextAlign::Left,
+                para: ParagraphStyle {
+                    leading_pct: leading,
+                    leading_unit: tracedraw_core::LeadingUnit::PercentCharHeight,
+                    ..ParagraphStyle::default()
+                },
+                on_path: None,
+            };
+            tracedraw_core::paragraphs::edit_paragraph_formats(&mut kind, Some((4, 4)), |p| {
+                p.space_before_pct = before;
+            });
+            let tracedraw_core::ShapeKind::Text { spans, para, .. } = &kind else {
+                unreachable!()
+            };
+            let l = frame_layout(f, spans, para, 100.0);
+            assert_eq!(l.baselines.len(), 2);
+            l.baselines[0].1 - l.baselines[1].1
+        };
+        let single = gap(100.0, None);
+        assert!(single > 0.0);
+        assert!((gap(200.0, None) - 2.0 * single).abs() < 1e-6);
+        assert!((gap(200.0, Some(100.0)) - single).abs() < 1e-6);
+        assert!((gap(200.0, Some(50.0)) - 0.5 * single).abs() < 1e-6);
+        assert!(gap(200.0, Some(0.0)).abs() < 1e-6);
+        assert!((gap(200.0, Some(300.0)) - 3.0 * single).abs() < 1e-6);
     }
 
     fn wrap_square(

@@ -2471,8 +2471,10 @@ pub struct ParagraphStyle {
     pub space_after: f64,
     /// The space before and after each paragraph in percent of the
     /// character height (the font's line height), as the reference
-    /// program gives them with "% of Char. height": before 100 % is no
-    /// room beyond the line spacing, after 0 % none. Set, they take the
+    /// program gives them with "% of Char. height": before is the whole
+    /// way down to the paragraph's first line from the line before, in
+    /// place of the line spacing (100 % one character height, #7029),
+    /// after 0 % none. Set, they take the
     /// place of `space_before` and `space_after` and follow the text's
     /// size (#2613). Not in older files.
     #[serde(skip_serializing_if = "Option::is_none")]
