@@ -6,6 +6,14 @@ full, row-by-row status.
 
 ## Unreleased
 
+- Fix: Create Boundary and Weld on many crossing curves (some seventy open and closed curves, ellipses and a group; for Weld, after Convert Outline to Object) froze the program: the objects were joined one at a time, and every join left slivers that the next had to work through. They are joined in one pass now, and so are the cutting objects of Trim, Front Minus Back and Back Minus Front (#7053, #7054).
+- Fix: Shape Builder over a drawing with many open curves: each move of the pointer rebuilt the curves of every part the open curves cut the region into, to keep the one under the pointer. Only that part is rebuilt now, which makes the hover several times quicker (#7055).
+- Fix: Recovery after a freeze brought back an old state. A backup copy is written before a shaping command on ten or more objects, the automatic backup also comes after a hundred changes, and the recovery dialog shows the date and time of each copy (#7060).
+- Fix: Contour of a group of open curves: each open curve gets a band round its line, as a single open curve does; the contour joined the open ends with straight lines across the drawing (#7058).
+- Fix: Contour with mitred corners goes round a smooth node that bends tightly; it drew a spike there, with steps and loose pieces where spikes crossed, and facets round gentler bends. Corners stay mitred (#7057).
+- Fix: Smooth takes a short spike, step or notch off a curve in a few passes, at a light Rate too, and leaves the good curve beside it where it was; the spike barely changed, the curve beside it bent towards it and a step became a wave (#7056).
+- Fix: Pen, Bezier and Curvature Pen over the open end of a curve that is not selected: the pointer shows the join sign and the end node is marked, as a press there goes on from that curve; nothing showed until the curve was selected with another tool (#7059).
+- Fix: Objects panel: the automatic names "Area Fill" and "Outline" show in the language of the interface (#7062).
 - Fix: Clip frame bar: Extract Contents left the empty frame selected, while the menu and the right-click menu select the contents, and it did not follow Options > Clip Frames. The bar now does the same as the menus (#7050).
 - Fix: Data Merge > Add Column, Number: ticking Ending value with Continually increment value clear left the end field greyed out. Ticking Ending value now ticks Continually increment value too, so the end can be typed (#7051).
 - Fix: macOS: the Quick Look thumbnail extension (Finder thumbnails for `.tdraw` and `.cdr` files) failed to link on the build machines, so the app shipped without it: a colour code at the end of the list of system libraries reached the linker as part of a library name. The list is now passed as plain text (#6846).
