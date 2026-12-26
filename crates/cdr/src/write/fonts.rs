@@ -709,6 +709,53 @@ fn plan(
             embedded,
         });
     }
+    out.sort_by_key(|p| p.number);
+    // Variable fonts and fonts without a static face file (`!p.info.own`)
+    // can draw weights or styles in `fntt` and style strings via `uses` that
+    // differ from their `0x40` entry; add matching entries so
+    // `font/fontTable.dat` describes every face used while keeping single-face
+    // static fonts (`#5830`) to their one file entry.
+    let mut extra: Vec<Planned> = Vec::new();
+    for &(id, run_flags) in uses {
+        let face_bits = run_flags & !UNDERLINE_FLAG;
+        let covered = out
+            .iter()
+            .chain(extra.iter())
+            .any(|p| p.number == id && p.info.flags == face_bits);
+        if covered {
+            continue;
+        }
+        let Some(template) = out.iter().rev().find(|p| p.number == id && !p.info.own) else {
+            continue;
+        };
+        let style = flags_style_name(face_bits).unwrap_or_else(|| template.info.style.clone());
+        let inf = FaceInfo {
+            flags: face_bits,
+            requested: face_bits,
+            own: template.info.own,
+            panose: template.info.panose,
+            kind: template.info.kind,
+            postscript: template.info.postscript.clone(),
+            version: template.info.version.clone(),
+            style,
+            embeddable: false,
+            eot: None,
+        };
+        extra.push(Planned {
+            face: template.face,
+            info: inf,
+            family: template.family.clone(),
+            number: id,
+            embedded: false,
+            requested: vec![face_bits],
+            table_flags: face_bits,
+            record_flags: vec![face_bits],
+        });
+    }
+    if !extra.is_empty() {
+        out.extend(extra);
+        out.sort_by_key(|p| p.number);
+    }
     // The underline bit: in the entry when every run drawn by the face is
     // underlined, in a record for each way the runs are.
     for p in &mut out {
@@ -725,6 +772,36 @@ fn plan(
         }
     }
     out
+}
+
+/// Human-readable style name for weight/slant flags of a font without a
+/// matching static face (e.g. a variable font at an explicit weight axis).
+fn flags_style_name(flags: u32) -> Option<String> {
+    let low = flags & 0x3_ffff;
+    if low == 0 || !low.is_power_of_two() {
+        return None;
+    }
+    let bit = low.trailing_zeros();
+    let weight = (bit / 2 + 1) * 100;
+    let italic = bit % 2 == 1;
+    let name = match (weight, italic) {
+        (400, false) => return Some("Regular".to_string()),
+        (400, true) => return Some("Italic".to_string()),
+        (100, _) => "Thin",
+        (200, _) => "ExtraLight",
+        (300, _) => "Light",
+        (500, _) => "Medium",
+        (600, _) => "SemiBold",
+        (700, _) => "Bold",
+        (800, _) => "ExtraBold",
+        (900, _) => "Black",
+        _ => return None,
+    };
+    Some(if italic {
+        format!("{name} Italic")
+    } else {
+        name.to_string()
+    })
 }
 
 /// What the `font` records of the drawing say about each face (see

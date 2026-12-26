@@ -12887,3 +12887,77 @@ fn old_versions_keep_thai_and_cyrillic_text_in_their_fonts_code_page() {
     assert_eq!(super::old_text_bytes("สวัสดี", Some(0)), None);
     assert_eq!(super::old_text_bytes("abc", Some(222)).map(|(_, c)| c), Some(None));
 }
+
+/// Variable font weight axes (such as `wght = 600` -> `0x400`) and
+/// fonts without a static face file (`data: None`) get entries in
+/// `font/fontTable.dat` matching the drawing's `font` records.
+#[test]
+fn variable_font_and_missing_file_styles_match_font_table() {
+    use std::io::Read;
+    const QUICKSAND: &[u8] = include_bytes!("../../../../crates/text/testdata/Quicksand-VF.ttf");
+
+    let u32_at = |b: &[u8], at: usize| u32::from_le_bytes(b[at..at + 4].try_into().expect("u32"));
+    let u16_at = |b: &[u8], at: usize| u16::from_le_bytes(b[at..at + 2].try_into().expect("u16"));
+
+    let mut ids = tracedraw_core::id::IdSource::default();
+    let mut vf_semi = TextSpan::new("Variable", "Quicksand", 16.0);
+    vf_semi.set_variation("wght", Some(600.0));
+    let mut vf_bold = TextSpan::new("Bold", "Quicksand", 16.0);
+    vf_bold.bold = true;
+    let mut missing = TextSpan::new("Missing", "UninstalledFamily", 16.0);
+    missing.bold = true;
+    let doc = doc_with(vec![
+        text_shape(&mut ids, vec![vf_semi, vf_bold], TextAlign::Left),
+        text_shape(&mut ids, vec![missing], TextAlign::Left),
+    ]);
+
+    for embed in [false, true] {
+        let previews = Previews {
+            fonts: vec![
+                FontFace {
+                    family: "Quicksand".into(),
+                    bold: false,
+                    italic: false,
+                    data: Some(std::sync::Arc::new(QUICKSAND.to_vec())),
+                },
+                FontFace {
+                    family: "UninstalledFamily".into(),
+                    bold: false,
+                    italic: false,
+                    data: None,
+                },
+            ],
+            embed_fonts: embed,
+            ..Default::default()
+        };
+        let bytes = document_to_cdr_version_with(&doc, NEWEST_VERSION, &previews);
+        let (_, tree, riff) = chunk_ids(&bytes);
+        let mut records = Vec::new();
+        tree.root.walk(&mut |ch, _| {
+            if ch.id_str() == "font" {
+                let d = tree.data(&riff, ch);
+                records.push((u16_at(d, 0), u32_at(d, 4)));
+            }
+        });
+        let mut z = zip::ZipArchive::new(std::io::Cursor::new(&bytes)).expect("zip");
+        let mut table = Vec::new();
+        z.by_name("font/fontTable.dat")
+            .expect("table")
+            .read_to_end(&mut table)
+            .expect("read");
+        let mut entries = Vec::new();
+        let mut at = 12;
+        for _ in 0..u32_at(&table, 8) {
+            let size = u32_at(&table, at + 4) as usize;
+            let e = &table[at + 8..at + 8 + size];
+            entries.push((u16_at(e, 0), u32_at(e, 4)));
+            at += 8 + size;
+        }
+        for (id, flags) in &records {
+            assert!(
+                entries.iter().any(|(n, f)| n == id && f == flags),
+                "embed {embed}: record ({id}, {flags:#x}) missing from fontTable.dat: {entries:x?}"
+            );
+        }
+    }
+}
