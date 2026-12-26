@@ -33,6 +33,9 @@ if [ -f "$BIN/libtracedraw_thumbnailer.a" ]; then
   sed "s/__VERSION__/$VERSION/g" "$QL/Info.plist" > "$APPEX/Contents/Info.plist"
   SWIFT_ARCH=$([[ "$ARCH" == arm64 ]] && echo arm64 || echo x86_64)
   NATIVE=$(cat "$BIN/tracedraw_ql_libs.txt" 2>/dev/null || echo "-lSystem -lc -lm -liconv -framework CoreFoundation -framework Security")
+  # Terminal colour codes left in the list made the linker look for a
+  # library "m\e[0m" and the extension never linked (#6846).
+  NATIVE=$(printf '%s' "$NATIVE" | perl -pe 's/\e\[[0-9;]*m//g')
   # The compiler's own words go to the log and, cut short, to the
   # annotation of a failure, which shows without the job's log (#6846).
   QL_LOG="$ROOT/dist/quicklook-build.log"

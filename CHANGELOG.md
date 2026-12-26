@@ -6,6 +6,7 @@ full, row-by-row status.
 
 ## Unreleased
 
+- Fix: macOS: the Quick Look thumbnail extension (Finder thumbnails for `.tdraw` and `.cdr` files) failed to link on the build machines, so the app shipped without it: a colour code at the end of the list of system libraries reached the linker as part of a library name. The list is now passed as plain text (#6846).
 - Fix: `.cdr` files written by early Windows versions (an exchange drawing with 16-bit coordinates, packed) opened as an empty A4 page. Their curves, colours, outlines, layers and groups are read now, at their size and centred on the page (#7025).
 - Fix: PDF export of an object with a gradient transparency of dark greys (a faint object): the mask's greys went out converted to ink, a 12% grey as 100% black, which made the object vanish in the PDF. The mask now keeps each grey's value, so the PDF fades the object as the drawing window does (#7028).
 - Fix: Print > Layout: the Landscape box did nothing when the General tab's Orientation was set to Portrait or Landscape (also when remembered from the last print or set by the printer's own settings). Ticking it now turns the sheet and that setting with it (#7024).
