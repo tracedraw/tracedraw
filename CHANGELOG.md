@@ -6,6 +6,8 @@ full, row-by-row status.
 
 ## Unreleased
 
+- Fix: Clip frame bar: Extract Contents left the empty frame selected, while the menu and the right-click menu select the contents, and it did not follow Options > Clip Frames. The bar now does the same as the menus (#7050).
+- Fix: Data Merge > Add Column, Number: ticking Ending value with Continually increment value clear left the end field greyed out. Ticking Ending value now ticks Continually increment value too, so the end can be typed (#7051).
 - Fix: macOS: the Quick Look thumbnail extension (Finder thumbnails for `.tdraw` and `.cdr` files) failed to link on the build machines, so the app shipped without it: a colour code at the end of the list of system libraries reached the linker as part of a library name. The list is now passed as plain text (#6846).
 - Fix: `.cdr` files written by early Windows versions (an exchange drawing with 16-bit coordinates, packed) opened as an empty A4 page. Their curves, colours, outlines, layers and groups are read now, at their size and centred on the page (#7025).
 - Fix: PDF export of an object with a gradient transparency of dark greys (a faint object): the mask's greys went out converted to ink, a 12% grey as 100% black, which made the object vanish in the PDF. The mask now keeps each grey's value, so the PDF fades the object as the drawing window does (#7028).
