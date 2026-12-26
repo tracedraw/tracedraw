@@ -1370,6 +1370,19 @@ pub struct NumberForm {
     pub format: crate::print_merge::NumberFormat,
 }
 
+impl NumberForm {
+    /// Tick or clear Ending value. An end value needs the number to count
+    /// up, so ticking it ticks Continually increment value too: with that
+    /// box clear the end field stayed greyed out and could not be typed
+    /// in (#7051).
+    pub fn set_use_end(&mut self, on: bool) {
+        self.use_end = on;
+        if on {
+            self.increment = true;
+        }
+    }
+}
+
 impl Default for NumberForm {
     fn default() -> Self {
         NumberForm {
@@ -9337,8 +9350,14 @@ fn print_merge_dialog(app: &mut App, ctx: &Context, st: &mut PrintMergeState, cl
                         .rich_tip_always(crate::ui::tips::keyed("merge.step"));
                     });
                     ui.horizontal(|ui| {
-                        ui.checkbox(&mut f.use_end, tr("merge.end_value"))
-                            .rich_tip(crate::ui::tips::keyed("merge.end_value"));
+                        let mut use_end = f.use_end;
+                        if ui
+                            .checkbox(&mut use_end, tr("merge.end_value"))
+                            .rich_tip(crate::ui::tips::keyed("merge.end_value"))
+                            .changed()
+                        {
+                            f.set_use_end(use_end);
+                        }
                         ui.add_enabled(
                             f.use_end && f.increment,
                             crate::ui::field::NumField::new(&mut f.end),
@@ -14308,5 +14327,24 @@ mod printer_paper_tests {
         };
         st.set_landscape(true);
         assert_eq!((st.orientation, st.landscape_now()), (0, true));
+    }
+}
+
+#[cfg(test)]
+mod merge_number_form_tests {
+    use super::NumberForm;
+
+    /// #7051: Ending value ticked with Continually increment value clear
+    /// left the end field greyed out; ticking it now ticks the counter.
+    #[test]
+    fn ticking_ending_value_makes_the_number_count_up() {
+        let mut f = NumberForm {
+            increment: false,
+            ..Default::default()
+        };
+        f.set_use_end(true);
+        assert!(f.use_end && f.increment);
+        f.set_use_end(false);
+        assert!(!f.use_end && f.increment, "clearing it leaves the counter");
     }
 }
