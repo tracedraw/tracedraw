@@ -28,6 +28,7 @@ mod bitmap_effects;
 mod blend_record;
 pub mod check;
 pub mod cmx;
+pub mod cmx16;
 pub mod container;
 mod kept_blends;
 mod kept_data;
@@ -453,6 +454,9 @@ fn open_buffer_keeping(
 ) -> Result<(tracedraw_core::Document, ParseReport, RawTable)> {
     if cmx::is_cmx(&bytes) {
         return cmx::open_bytes(&bytes, title).map(|(d, r)| (d, r, RawTable::default()));
+    }
+    if cmx16::is_cmx16(&bytes) {
+        return cmx16::open_bytes(&bytes, title).map(|(d, r)| (d, r, RawTable::default()));
     }
     if wl::is_wl(&bytes) {
         return wl::open_bytes(&bytes, title).map(|(d, r)| (d, r, RawTable::default()));
