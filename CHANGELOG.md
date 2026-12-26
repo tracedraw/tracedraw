@@ -6,6 +6,7 @@ full, row-by-row status.
 
 ## Unreleased
 
+- Fix: Space before a paragraph in percent of the character height is the whole way down from the line before, in place of the line spacing, so values below the line spacing work: under 200 % line spacing, 100 % puts the paragraph one character height below and 0 % on the same baseline; it was added to the line spacing, so nothing below it changed anything (#7029).
 - Fix: Table borders end square, so the outer corners of a table are whole; the top and side lines ended flat and met only at their middles, leaving a notch at each corner (seen on `.cdr` tables) (#7009).
 - Fix: Contour tool on text (and on text turned to curves): a drag from the edge into the letters makes an inside contour and a drag out of them an outside one; the side was read from the distance to the middle of the whole line, so on a long line a drag in that drifted sideways made an outside contour (#7012).
 - Fix: A `.cdr` drawing whose block of pictures declares more than 3 GiB (up to the 4 GiB its size field can hold) opens with all of them when there is the free memory for it; the block was cut off at 3 GiB, and pictures stored past that were left out. When free memory sets a lower limit, the log names the declared size and the limit (#6964).
