@@ -142,8 +142,7 @@ pub fn show(app: &mut App, ctx: &Context) {
                             app.select_clip_contents(clip);
                         }
                         if button(ui, "clip.extract") {
-                            app.extract_keeping_frame(clip);
-                            app.select(vec![clip]);
+                            extract(app, clip);
                         }
                         let locked = app.clip_frame_locked(clip);
                         if ui
@@ -165,6 +164,15 @@ pub fn show(app: &mut App, ctx: &Context) {
                     });
                 });
         });
+}
+
+/// The bar's Extract Contents: the same command as the menu's and the
+/// right-click menu's, so the contents come out selected and Options >
+/// Clip Frames is followed; the bar left the empty frame selected
+/// instead (#7050).
+fn extract(app: &mut App, clip: tracedraw_core::ShapeId) {
+    app.select(vec![clip]);
+    app.extract_clip_contents();
 }
 
 /// The Fit Contents button and its list, fitting each of `clips`.
@@ -246,6 +254,27 @@ mod tests {
     use super::*;
     use tracedraw_core::geometry::Rect;
     use tracedraw_core::{Color, Command, Fill, Shape};
+
+    /// #7050: Extract Contents on the bar leaves the contents selected,
+    /// as the menu and the right-click menu do; it selected the frame.
+    #[test]
+    fn the_bars_extract_leaves_the_contents_selected() {
+        let mut app = App::headless();
+        let layer = app.active_layer().unwrap();
+        let add = |app: &mut App, r: Rect| {
+            let id = app.engine.new_shape_id();
+            let s = Shape::new(id, ShapeKind::Rect { rect: r, radius: 0.0, corners: None });
+            app.run(Command::AddShape { layer, shape: s });
+            id
+        };
+        let frame = add(&mut app, Rect::new(0.0, 0.0, 40.0, 40.0));
+        let inside = add(&mut app, Rect::new(5.0, 5.0, 20.0, 20.0));
+        app.place_inside(vec![inside], frame);
+        let clip = app.doc().top_level_of(inside).expect("a clip frame");
+        extract(&mut app, clip);
+        assert_eq!(app.selection, vec![inside]);
+        assert!(app.clip_frame_is_empty(clip));
+    }
 
     /// #6295: in a narrow drawing window (a phone held upright) the clip
     /// frame bar stays inside it, its buttons on more rows, instead of
