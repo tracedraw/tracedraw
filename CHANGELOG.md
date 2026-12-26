@@ -6,6 +6,10 @@ full, row-by-row status.
 
 ## Unreleased
 
+- Fix: `.cdr` files written by early Windows versions (an exchange drawing with 16-bit coordinates, packed) opened as an empty A4 page. Their curves, colours, outlines, layers and groups are read now, at their size and centred on the page (#7025).
+- Fix: PDF export of an object with a gradient transparency of dark greys (a faint object): the mask's greys went out converted to ink, a 12% grey as 100% black, which made the object vanish in the PDF. The mask now keeps each grey's value, so the PDF fades the object as the drawing window does (#7028).
+- Fix: Print > Layout: the Landscape box did nothing when the General tab's Orientation was set to Portrait or Landscape (also when remembered from the last print or set by the printer's own settings). Ticking it now turns the sheet and that setting with it (#7024).
+- Fix: Android: Save As over an existing `.cdr` (or another type the system knows by its extension) under the same name saved "Nota.cdr (1)" beside it. The save picker is told the system's type for the extension, so a new name keeps its extension at the end ("Nota (1).cdr") (#7047).
 - Fix: Three or more PDFs dropped on the drawing together, each asking how to read its text: once the first was answered, TraceDraw stopped responding and had to be closed. Each now asks in its turn and all of them come in (#7017).
 - Fix: Menus, the menu after a right-button drag and the question about saving changes in Chinese, Japanese and Korean show each command's letter in brackets after it, the letter the English command uses: 文件(F), 编辑(E), 是(Y), 否(N). Alt and that letter open a menu, the letter picks a row of an open menu or a button; labels with no Latin letter had none (#7034).
 - Fix: Font list on the property bar: the selected text shows the family under the pointer only while the pointer is on the list, and goes back to its own font when the pointer leaves it or the list closes; the last family passed over stayed on the text, and a click on the drawing that closed the list left it there (#7035, #7037).
