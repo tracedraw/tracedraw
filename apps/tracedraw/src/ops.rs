@@ -2401,6 +2401,10 @@ impl App {
     }
 }
 
+/// From this many selected objects on, a shaping command is given a
+/// recovery copy of the drawing first (#7060).
+const HEAVY_SELECTION: usize = 10;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Shaping {
     Weld,
@@ -2845,6 +2849,10 @@ impl App {
             self.pending_shaping = Some((op, leave_source, leave_target));
             self.status = crate::i18n::tr("status.click_shaping_target");
             return;
+        }
+        // Many objects can take a while: a recovery copy first (#7060).
+        if self.selection.len() >= HEAVY_SELECTION {
+            self.backup_before_heavy();
         }
         self.shaping_with(op, leave_source, leave_target);
     }

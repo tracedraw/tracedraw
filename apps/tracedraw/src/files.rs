@@ -767,6 +767,20 @@ pub fn exists(path: impl AsRef<Path>) -> bool {
     (ANDROID && is_document_path(path)) || path.is_file()
 }
 
+/// When a file on disk was last written, in seconds since 1970; `None`
+/// where that is not known (a browser's storage, a missing file).
+pub fn modified_secs(path: impl AsRef<Path>) -> Option<u64> {
+    if WEB {
+        return None;
+    }
+    std::fs::metadata(path.as_ref())
+        .and_then(|m| m.modified())
+        .ok()?
+        .duration_since(std::time::UNIX_EPOCH)
+        .ok()
+        .map(|d| d.as_secs())
+}
+
 /// Write a file, creating its folder first (auto-backups). In a browser
 /// only the auto-backup folder ([`WEB_BACKUP_DIR`]) is written.
 pub fn write_creating(path: impl AsRef<Path>, bytes: impl AsRef<[u8]>) -> std::io::Result<()> {

@@ -1108,6 +1108,10 @@ pub fn undo_memory() -> usize {
     }
 }
 
+/// The auto-backup also runs once a drawing has had this many changes
+/// since its last one, without waiting for its minutes (#7060).
+const BACKUP_AFTER_CHANGES: u64 = 100;
+
 /// Auto-backups being written on a thread: the folder, and each file's
 /// name and the drawing's state it holds with how its write went.
 struct AutoBackupJob {
@@ -12368,7 +12372,13 @@ impl App {
         }
         let due = std::time::Duration::from_secs(u64::from(b.minutes.max(1)) * 60);
         let last = *self.last_auto_backup.get_or_insert(now);
-        if now.duration_since(last) < due {
+        let since = now.duration_since(last);
+        // Not by the clock alone: after many changes too, so a long
+        // interval does not leave an hour's drawing with no copy (#7060).
+        // Never more often than once a minute.
+        let many_changes = since >= std::time::Duration::from_secs(60)
+            && self.changes_since_backup() >= BACKUP_AFTER_CHANGES;
+        if since < due && !many_changes {
             return false;
         }
         self.last_auto_backup = Some(now);
@@ -12379,6 +12389,47 @@ impl App {
         if crate::files::WEB {
             return self.write_backups_now(&dir);
         }
+        self.start_backup_job(dir);
+        false
+    }
+
+    /// How many changes the active drawing has had since its last
+    /// auto-backup (since it was opened, with none yet); 0 when it has
+    /// no unsaved changes.
+    fn changes_since_backup(&self) -> u64 {
+        if !self.has_document() || !self.engine.is_dirty() {
+            return 0;
+        }
+        let (instance, revision) = (self.engine.instance(), self.engine.revision());
+        match self.backed_up.get(&self.backup_file(None)) {
+            Some((i, r)) if *i == instance => revision.saturating_sub(*r),
+            _ => revision,
+        }
+    }
+
+    /// A command that may take long on a large selection is about to
+    /// run (Weld, Create Boundary and the other Combine Shapes commands
+    /// on ten objects or more): the drawings with unsaved changes are
+    /// backed up now, whatever the clock says, on the auto-backup's
+    /// thread, so the command does not wait for it. Should the program
+    /// stop in the command, what comes back is the drawing as it was
+    /// just before it, not as it was minutes ago (#7060).
+    pub fn backup_before_heavy(&mut self) {
+        // A browser writes on the spot, which would hold the command up.
+        if !self.settings.backup.auto || crate::files::WEB || self.auto_backup_job.is_some() {
+            return;
+        }
+        let Some(dir) = self.auto_backup_dir() else {
+            return;
+        };
+        if self.start_backup_job(dir) {
+            self.last_auto_backup = Some(web_time::Instant::now());
+        }
+    }
+
+    /// Start writing the due auto-backups into `dir` on a thread. True
+    /// when there was one to write and the thread started.
+    fn start_backup_job(&mut self, dir: PathBuf) -> bool {
         // Copies of the drawings (pictures are shared, not copied) go to
         // a thread that writes them as they are made, so the window does
         // not stop while a large drawing is written.
@@ -12396,6 +12447,14 @@ impl App {
         if jobs.is_empty() {
             return false;
         }
+        // The session's record names the files before they are written:
+        // if the program stops before this thread is heard from again,
+        // the copies it wrote are still found at the next start.
+        if let Some(s) = self.session.as_mut().filter(|s| s.dir() == dir) {
+            for (name, _, _) in &jobs {
+                s.wrote(name, crate::recovery::now_secs());
+            }
+        }
         let to = dir.clone();
         let thread = std::thread::Builder::new()
             .name("auto-backup".into())
@@ -12408,10 +12467,15 @@ impl App {
                     .collect()
             });
         match thread {
-            Ok(thread) => self.auto_backup_job = Some(AutoBackupJob { dir, thread }),
-            Err(e) => log::warn!("auto-backup not started: {e}"),
+            Ok(thread) => {
+                self.auto_backup_job = Some(AutoBackupJob { dir, thread });
+                true
+            }
+            Err(e) => {
+                log::warn!("auto-backup not started: {e}");
+                false
+            }
         }
-        false
     }
 
     /// The auto-backup folder: Options > Save's or the default one; in a
@@ -18192,6 +18256,81 @@ mod tests {
             backups: vec![path],
         }]);
         assert_eq!(back.doc().title, "שָׁלוֹם");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// #7060: a Combine Shapes command on many objects is given a
+    /// recovery copy of the drawing first, whatever the auto-backup's
+    /// minutes, and the session's record names it at once, so it is found
+    /// even if the program never gets back from the command.
+    #[test]
+    fn a_heavy_shaping_command_backs_the_drawing_up_first() {
+        let dir =
+            std::env::temp_dir().join(format!("tracedraw-heavy-{}", crate::recovery::new_id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let mut app = App::headless();
+        app.settings.backup.auto_dir = Some(dir.clone());
+        app.settings.backup.minutes = 20;
+        app.session_tick(crate::recovery::now_secs());
+        assert!(!app.auto_backup_tick(web_time::Instant::now()));
+        let ids: Vec<ShapeId> = (0..12)
+            .map(|i| {
+                let x = 6.0 * f64::from(i);
+                rect_shape(&mut app, Rect::new(x, 0.0, x + 10.0, 10.0), true)
+            })
+            .collect();
+        // A few objects: no copy.
+        app.select(ids[..3].to_vec());
+        app.shaping(crate::ops::Shaping::Intersect);
+        assert!(app.auto_backup_job.is_none());
+        app.undo();
+        app.select(ids);
+        app.shaping(crate::ops::Shaping::Weld);
+        let marker = app.session.as_ref().expect("a session").marker();
+        let record = std::fs::read_to_string(&marker).expect("the session's record");
+        assert!(record.contains("AutoBackup_of_"), "{record}");
+        assert!(app.finish_auto_backup(true), "a copy was written");
+        let copy = app
+            .session
+            .as_ref()
+            .and_then(|s| s.backups().first().cloned())
+            .expect("a backup");
+        let back = std::fs::read(dir.join(copy)).expect("the copy");
+        let doc = tracedraw_core::Document::from_tdraw_bytes(&back).expect("a drawing");
+        // The drawing as it was before the weld: its twelve rectangles.
+        assert_eq!(doc.pages[0].layers.iter().map(|l| l.shapes.len()).sum::<usize>(), 12);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// #7060: with a long interval set, the auto-backup also runs once
+    /// the drawing has had many changes, a minute or more after the last.
+    #[test]
+    fn many_changes_bring_the_auto_backup_forward() {
+        let dir =
+            std::env::temp_dir().join(format!("tracedraw-changes-{}", crate::recovery::new_id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let mut app = App::headless();
+        app.settings.backup.auto_dir = Some(dir.clone());
+        app.settings.backup.minutes = 20;
+        let t0 = web_time::Instant::now();
+        let at = |secs: u64| t0 + std::time::Duration::from_secs(secs);
+        assert!(!app.auto_backup_tick(t0));
+        for i in 0..5 {
+            rect_shape(&mut app, Rect::new(0.0, 0.0, 10.0 + f64::from(i), 10.0), true);
+        }
+        // A few changes: only the clock counts.
+        app.auto_backup_tick(at(61));
+        assert!(app.auto_backup_job.is_none());
+        while app.changes_since_backup() < BACKUP_AFTER_CHANGES {
+            rect_shape(&mut app, Rect::new(0.0, 0.0, 10.0, 10.0), true);
+        }
+        // Not within a minute of the last look at the clock.
+        app.auto_backup_tick(at(30));
+        assert!(app.auto_backup_job.is_none());
+        app.auto_backup_tick(at(61));
+        assert!(app.auto_backup_job.is_some(), "started by the changes");
+        assert!(app.finish_auto_backup(true));
+        assert_eq!(app.changes_since_backup(), 0);
         let _ = std::fs::remove_dir_all(&dir);
     }
 

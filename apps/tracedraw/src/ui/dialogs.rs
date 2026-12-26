@@ -3842,8 +3842,7 @@ pub fn show(app: &mut App, ctx: &Context) {
             let names: Vec<String> = found
                 .iter()
                 .flat_map(|f| &f.backups)
-                .filter_map(|p| p.file_stem().map(|s| s.to_string_lossy().to_string()))
-                .map(|s| s.trim_start_matches("AutoBackup_of_").to_string())
+                .filter_map(|p| crate::recovery::backup_label(p))
                 .collect();
             let text = trf(
                 "dialog.recover_question",
