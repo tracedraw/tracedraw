@@ -11150,6 +11150,7 @@ fn palette_inks_and_styles_open_again() {
         name: "Brand red".into(),
         color: Color::rgb8(200, 30, 30),
         harmony: None,
+        objects: None,
     }];
     doc.object_styles = vec![ObjectStyle {
         name: "Card".into(),

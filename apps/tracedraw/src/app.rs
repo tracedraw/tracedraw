@@ -2820,6 +2820,10 @@ pub struct App {
     pub fill_node: Option<usize>,
     /// A font shown in the drawing while a font list points at it.
     pub live_font: Option<crate::ui::font_list::LiveFont>,
+    /// The list that shows [`Self::live_font`] was drawn this frame: a
+    /// preview whose list went away with it (the bar changed when a
+    /// click on the drawing took the selection away) ends (#7035).
+    pub live_font_seen: bool,
     /// A transparency merge mode shown on the selection while the list
     /// points at it, and the one in use before (#4469).
     pub live_merge: Option<(tracedraw_core::live::MergeMode, tracedraw_core::live::MergeMode, egui::Id)>,
@@ -2971,6 +2975,8 @@ pub struct App {
     pub quit_after_closing: bool,
     /// Close the window on the next frame.
     pub quit_now: bool,
+    /// The Android activity was asked to finish (#7031).
+    pub quit_sent: bool,
     /// Share of the drawing window's bottom row given to the page tabs
     /// (the rest is the horizontal scrollbar); set with the splitter.
     pub page_tabs_fraction: f32,
@@ -4537,6 +4543,7 @@ impl App {
             blend_rotation: 0.0,
             fill_node: None,
             live_font: None,
+            live_font_seen: false,
             live_merge: None,
             live_merge_was: None,
             live_arrow: None,
@@ -4599,6 +4606,7 @@ impl App {
             closing_all: false,
             quit_after_closing: false,
             quit_now: false,
+            quit_sent: false,
             page_tabs_fraction: 0.45,
             page_tabs_first: 0,
             picked_pages: Vec::new(),
@@ -8570,13 +8578,11 @@ impl App {
                     self.select(Vec::new());
                 }
                 let joined = self.join_candidate().map(|c| c.id);
+                // A curve of its own takes the fill and outline of new
+                // curves, as the other curve tools' do; it was always
+                // left without a fill, so a default fill never came
+                // (#7032).
                 if let Some(id) = self.add_drawn_line(path) {
-                    if joined != Some(id) {
-                        self.run(Command::SetFill {
-                            shapes: vec![id],
-                            fill: Fill::None,
-                        });
-                    }
                     self.select(vec![id]);
                     if joined != Some(id) {
                         self.add_parallel_lines(id);

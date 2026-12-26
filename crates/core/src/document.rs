@@ -7170,6 +7170,11 @@ pub struct ColorStyle {
     pub color: crate::Color,
     #[serde(default)]
     pub harmony: Option<String>,
+    /// The objects that follow the style when it changes, as when it was
+    /// made from them (Color Styles > New from Selection) or given to
+    /// them; `None`: every object of that colour (#7039).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub objects: Option<Vec<ShapeId>>,
 }
 
 /// The data key of a clip frame whose transparency fades the frame's own

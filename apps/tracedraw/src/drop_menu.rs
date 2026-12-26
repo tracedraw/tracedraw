@@ -634,9 +634,12 @@ impl App {
                 if let Some(f) = from.iter().find(|sp| !sp.text.is_empty()).or(from.first()) {
                     let now = crate::copy_props::kind_after(&cmds, &targets[0]);
                     let mut kind = now.clone();
+                    // The size as it shows, also on a text scaled with the
+                    // Pick tool (#7036).
+                    let ratio = self.text_scale(src.id) / self.text_scale(target);
                     if let tracedraw_core::document::ShapeKind::Text { spans, .. } = &mut kind {
                         for sp in spans.iter_mut() {
-                            *sp = crate::copy_props::with_character_format(sp, f);
+                            *sp = crate::copy_props::with_shown_character_format(sp, f, ratio);
                         }
                         if kind != now {
                             cmds.push(Command::SetShapeKind {
@@ -1259,6 +1262,47 @@ mod tests {
             panic!("not a text");
         };
         assert_eq!(spans[0].font_family, "Arial", "one undo step");
+    }
+
+    /// #7036: a source text scaled with the Pick tool gives the size it
+    /// shows, not its font size from before the scaling.
+    #[test]
+    fn copy_all_properties_gives_the_size_a_scaled_text_shows() {
+        use tracedraw_core::geometry::Affine;
+        use tracedraw_core::{Point, TextSpan};
+        let text = |app: &mut App, span: TextSpan, at: f64| {
+            app.new_shape(ShapeKind::Text {
+                spans: vec![span],
+                origin: Point::new(at, 100.0),
+                frame: None,
+                align: tracedraw_core::TextAlign::Left,
+                para: Default::default(),
+                on_path: None,
+            })
+            .expect("a text")
+        };
+        let mut app = App::headless();
+        let a = text(&mut app, TextSpan::new("Big", "Georgia", 20.0), 20.0);
+        let b = text(&mut app, TextSpan::new("small", "Arial", 12.0), 200.0);
+        app.run(Command::TransformShapes {
+            shapes: vec![a],
+            transform: Affine::scale(2.0),
+        });
+        assert!((app.text_scale(a) - 2.0).abs() < 1e-9);
+        app.select(vec![a]);
+        let menu = DropMenu {
+            screen: egui::Pos2::ZERO,
+            offset: Vec2::new(180.0, 0.0),
+            target: Some(b),
+            fit_text_at: None,
+        };
+        app.drop_action(menu, DropAction::CopyProperties);
+        let s = app.doc().find_shape(b).expect("b").clone();
+        let ShapeKind::Text { spans, .. } = &s.kind else {
+            panic!("not a text");
+        };
+        assert_eq!(spans[0].font_family, "Georgia");
+        assert!((spans[0].size_pt - 40.0).abs() < 1e-6, "{}", spans[0].size_pt);
     }
 }
 

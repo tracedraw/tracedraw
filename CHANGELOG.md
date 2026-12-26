@@ -6,6 +6,12 @@ full, row-by-row status.
 
 ## Unreleased
 
+- Fix: Font list on the property bar: the selected text shows the family under the pointer only while the pointer is on the list, and goes back to its own font when the pointer leaves it or the list closes; the last family passed over stayed on the text, and a click on the drawing that closed the list left it there (#7035, #7037).
+- Fix: Copy All Properties from a text onto a text (right-button drag) gives the size the text shows, also when it was scaled with the Pick tool; the target took the font size from before the scaling. Copy Properties From does the same (#7036).
+- Fix: Color Styles > New from Selection: a change to the styles made this way recolours the objects they were made from (and those a style is given to afterwards), not every object of the drawing in that colour. Styles made from the whole drawing still follow every object of their colour (#7039).
+- Fix: The 3-point curve takes the fill of new objects, as the other curve tools do; it always came out without a fill (#7032).
+- Fix: Transformations: Enter in one of the docker's fields applies, as the Apply button does (#7043).
+- Fix: Android: File > Exit closes the app; it went back to the Welcome Screen and stayed running in the background (#7031).
 - Fix: Space before a paragraph in percent of the character height is the whole way down from the line before, in place of the line spacing, so values below the line spacing work: under 200 % line spacing, 100 % puts the paragraph one character height below and 0 % on the same baseline; it was added to the line spacing, so nothing below it changed anything (#7029).
 - Fix: Table borders end square, so the outer corners of a table are whole; the top and side lines ended flat and met only at their middles, leaving a notch at each corner (seen on `.cdr` tables) (#7009).
 - Fix: Contour tool on text (and on text turned to curves): a drag from the edge into the letters makes an inside contour and a drag out of them an outside one; the side was read from the distance to the middle of the whole line, so on a long line a drag in that drifted sideways made an outside contour (#7012).
