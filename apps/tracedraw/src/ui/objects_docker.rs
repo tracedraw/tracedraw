@@ -227,7 +227,10 @@ enum Look {
 /// The label an object shows: its name, else what it is.
 pub fn object_label(s: &Shape) -> String {
     match s.name.as_deref().map(str::trim) {
-        Some(n) if !n.is_empty() => n.to_string(),
+        Some(n) if !n.is_empty() => match automatic_name_key(n) {
+            Some(key) => tr(key),
+            None => n.to_string(),
+        },
         _ => {
             let kind = match &s.kind {
                 // A bitmap shows its colour mode too, as in the status
@@ -243,6 +246,17 @@ pub fn object_label(s: &Shape) -> String {
             };
             crate::ui::dockers::tagged_kind(s, kind)
         }
+    }
+}
+
+/// The text key of a name the program gave by itself. Such a name is
+/// stored in English so that the file reads the same everywhere; the
+/// row shows it in the language of the interface (#7062).
+fn automatic_name_key(name: &str) -> Option<&'static str> {
+    match name {
+        "Area Fill" => Some("tool.area_fill"),
+        "Outline" => Some("docker.outline"),
+        _ => None,
     }
 }
 
@@ -6161,6 +6175,28 @@ pub(crate) mod tests {
         assert_eq!(object_label(&s), "Water");
         s.name = Some("   ".into());
         assert_eq!(object_label(&s), "Rectangle");
+    }
+
+    /// The names the program gives by itself (an area fill, an outline
+    /// made into an object) show in the language of the interface; a
+    /// name the person typed stays as typed (#7062).
+    #[test]
+    fn automatic_names_show_in_the_language_of_the_interface() {
+        let mut s = Shape::new(ShapeId(1), rect_kind());
+        crate::i18n::with_thread_language("pt-BR", || {
+            for (stored, key) in [("Area Fill", "tool.area_fill"), ("Outline", "docker.outline")] {
+                s.name = Some(stored.into());
+                let shown = object_label(&s);
+                assert_eq!(shown, crate::i18n::tr_in("pt-BR", key));
+                assert_ne!(shown, stored, "{stored} stayed in English");
+            }
+            s.name = Some("Outline of the logo".into());
+            assert_eq!(object_label(&s), "Outline of the logo");
+        });
+        crate::i18n::with_thread_language("en", || {
+            s.name = Some("Area Fill".into());
+            assert_eq!(object_label(&s), "Area Fill");
+        });
     }
 
     /// A bitmap's row names its colour mode, as the status bar does
