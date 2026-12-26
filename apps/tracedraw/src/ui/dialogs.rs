@@ -1035,6 +1035,25 @@ impl PrintState {
         }
     }
 
+    /// Whether the sheet prints turned: the General tab's Orientation when
+    /// it is Portrait or Landscape, else the Layout tab's Landscape box.
+    pub fn landscape_now(&self) -> bool {
+        match self.orientation {
+            1 => false,
+            2 => true,
+            _ => self.landscape,
+        }
+    }
+
+    /// Tick or clear the Layout tab's Landscape box; a fixed Orientation
+    /// on the General tab follows it (#7024).
+    pub fn set_landscape(&mut self, landscape: bool) {
+        self.landscape = landscape;
+        if self.orientation != 0 {
+            self.orientation = if landscape { 2 } else { 1 };
+        }
+    }
+
     /// The sheet for pages like `page`: portrait or landscape as the
     /// General tab's Orientation says, or as the Layout tab's Landscape box
     /// when it matches the layout.
@@ -7776,10 +7795,21 @@ pub(crate) fn print_layout_fields(app: &App, ui: &mut Ui, st: &mut PrintState) {
                                     }
                                 }
                             });
-                        ui.add_enabled(
-                            st.sheet > 0,
-                            egui::Checkbox::new(&mut st.landscape, tr("print.landscape")),
-                        );
+                        // The box shows the sheet as it prints: with the
+                        // General tab's Orientation set to Portrait or
+                        // Landscape (also by the printer's own settings),
+                        // ticking it turns that setting too, else it did
+                        // nothing (#7024).
+                        let mut landscape = st.landscape_now();
+                        if ui
+                            .add_enabled(
+                                st.sheet > 0,
+                                egui::Checkbox::new(&mut landscape, tr("print.landscape")),
+                            )
+                            .changed()
+                        {
+                            st.set_landscape(landscape);
+                        }
                     });
                     ui.end_row();
                     tile_rows(app, ui, st);
@@ -14251,5 +14281,32 @@ mod printer_paper_tests {
             st.sheet_size_for(Size::new(210.0, 297.0)),
             Some(Size::new(3000.0, 1067.0))
         );
+    }
+
+    #[test]
+    fn the_landscape_box_turns_the_sheet_with_a_fixed_orientation() {
+        // Portrait chosen on the General tab (or remembered from the last
+        // print): the Layout tab's Landscape box still turns the sheet.
+        let mut st = PrintState {
+            sheet: 1,
+            orientation: 1,
+            ..Default::default()
+        };
+        let upright = st.sheet_size_for(Size::new(210.0, 297.0)).unwrap();
+        assert!(!st.landscape_now());
+        st.set_landscape(true);
+        assert!(st.landscape_now());
+        assert_eq!(st.orientation, 2);
+        let turned = st.sheet_size_for(Size::new(210.0, 297.0)).unwrap();
+        assert_eq!(turned, Size::new(upright.height, upright.width));
+        st.set_landscape(false);
+        assert_eq!(st.orientation, 1);
+        // As the pages are: only the box changes.
+        let mut st = PrintState {
+            sheet: 1,
+            ..Default::default()
+        };
+        st.set_landscape(true);
+        assert_eq!((st.orientation, st.landscape_now()), (0, true));
     }
 }
