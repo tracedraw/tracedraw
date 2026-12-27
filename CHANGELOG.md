@@ -6,6 +6,7 @@ full, row-by-row status.
 
 ## Unreleased
 
+- Fix: Mask Outside Page: the outline of a selected line stays drawn over the mask when the view is zoomed in on its middle. A segment with both ends outside the window was left out, even when it crossed the window (#6815).
 - Fix: Status bar: with two or more objects selected, the layer they are on is looked up once for a selection, not on every frame. Every layer and object of the drawing was walked on each frame for it, which weighed on large drawings (#6815).
 - Fix: Save as `.cdr`: the page previews, the thumbnail and the drop shadow pictures the file takes are encoded from the picture as drawn, without two more copies of its pixels. Making a drop shadow's picture takes half the memory it did (#6599).
 - Fix: Save Drawing (Save and Save As) on Windows: a shortcut to a folder, as many folders on the desktop are, lists as a folder and opens the folder it leads to. The list showed real folders only, so those folders could not be reached from the dialog (#7095).
