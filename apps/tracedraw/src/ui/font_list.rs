@@ -907,7 +907,10 @@ fn font_list_with(
         egui::Popup::close_id(&ctx, popup_id);
         st.typed = None;
         st.expanded = None;
-        if by_enter {
+        // With a text being typed, the keyboard goes back to the text:
+        // the letters typed after a family was clicked went into this
+        // box (#7117).
+        if by_enter || app.text_edit.is_some() {
             field.surrender_focus();
         } else {
             // A family clicked in the list: the field keeps the keyboard,
@@ -2668,7 +2671,33 @@ mod live_tests {
     /// field let it go and the arrows nudged the selected text instead.
     #[test]
     fn a_family_clicked_in_the_list_keeps_the_arrows_in_the_field() {
+        a_family_is_clicked_in_the_list(false);
+    }
+
+    /// With a text being typed, a family clicked in the list gives the
+    /// keyboard back to the text: the next letters went into the font
+    /// box (#7117).
+    #[test]
+    fn a_family_clicked_while_typing_gives_the_keyboard_back_to_the_text() {
+        a_family_is_clicked_in_the_list(true);
+    }
+
+    fn a_family_is_clicked_in_the_list(typing: bool) {
         let mut app = App::headless();
+        if typing {
+            let id = app
+                .new_shape(tracedraw_core::ShapeKind::Text {
+                    spans: vec![tracedraw_core::TextSpan::new("Text", "Arial", 24.0)],
+                    origin: Point::new(10.0, 10.0),
+                    frame: None,
+                    align: Default::default(),
+                    para: Default::default(),
+                    on_path: None,
+                })
+                .expect("text");
+            app.begin_text_edit(id);
+            assert!(app.text_edit.is_some());
+        }
         let ctx = crate::theme::ui_context();
         let current = std::cell::RefCell::new(app.text_font.clone());
         let base = egui::Id::new("font_bar").with(("font_list", "click_keys"));
@@ -2749,6 +2778,10 @@ mod live_tests {
         let row = rows.get(rows.len() / 2).copied().expect("rows of the list");
         let picked = click(&mut app, row.center()).expect("a family clicked");
         assert!(!egui::Popup::is_id_open(&ctx, popup), "the list closes");
+        if typing {
+            assert_eq!(ctx.memory(|m| m.focused()), None, "the text takes the typing");
+            return;
+        }
         assert_eq!(ctx.memory(|m| m.focused()), Some(base.with("field")));
         // Down: the family after the one clicked, the list still closed.
         let next = run(
