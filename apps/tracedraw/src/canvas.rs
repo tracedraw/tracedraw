@@ -1800,12 +1800,47 @@ fn mask_outside_pages(app: &App, painter: &Painter, rect: ERect, paper: ERect) {
     let view = &app.view;
     let seen = rect.expand(2.0);
     for line in app.selected_outlines().iter() {
-        let pts: Vec<Pos2> = line.iter().map(|p| view.to_screen(*p)).collect();
-        for w in pts.windows(2) {
-            if seen.contains(w[0]) || seen.contains(w[1]) {
-                painter.line_segment([w[0], w[1]], stroke);
+        // Point by point, with no list of the line's points on screen
+        // made for each frame (#6815).
+        let mut before: Option<Pos2> = None;
+        for p in line.iter() {
+            let at = view.to_screen(*p);
+            if let Some(from) = before {
+                if segment_may_show(seen, from, at) {
+                    painter.line_segment([from, at], stroke);
+                }
             }
+            before = Some(at);
         }
+    }
+}
+
+/// Whether the segment from `a` to `b` can show in `seen`: its box
+/// meets it. Asking only whether an end is inside left out a long
+/// segment that crosses the window with both ends outside it, so the
+/// outline of a selected line vanished over the mask once the view was
+/// zoomed in on its middle (#6815).
+fn segment_may_show(seen: ERect, a: Pos2, b: Pos2) -> bool {
+    a.x.min(b.x) <= seen.max.x && a.x.max(b.x) >= seen.min.x && a.y.min(b.y) <= seen.max.y && a.y.max(b.y) >= seen.min.y
+}
+
+#[cfg(test)]
+mod mask_outline_tests {
+    use super::*;
+
+    #[test]
+    fn an_outline_segment_crossing_the_window_is_drawn() {
+        let seen = ERect::from_min_max(Pos2::new(0.0, 0.0), Pos2::new(800.0, 600.0));
+        // Both ends outside, the middle across the window.
+        assert!(segment_may_show(seen, Pos2::new(-500.0, 300.0), Pos2::new(1500.0, 300.0)));
+        assert!(segment_may_show(seen, Pos2::new(400.0, -900.0), Pos2::new(400.0, 900.0)));
+        assert!(segment_may_show(seen, Pos2::new(-100.0, -100.0), Pos2::new(900.0, 700.0)));
+        // An end inside, as before.
+        assert!(segment_may_show(seen, Pos2::new(10.0, 10.0), Pos2::new(-50.0, -50.0)));
+        // Wholly to one side: left out.
+        assert!(!segment_may_show(seen, Pos2::new(-500.0, 300.0), Pos2::new(-10.0, 900.0)));
+        assert!(!segment_may_show(seen, Pos2::new(100.0, 700.0), Pos2::new(700.0, 650.0)));
+        assert!(!segment_may_show(seen, Pos2::new(900.0, -50.0), Pos2::new(1900.0, 650.0)));
     }
 }
 
