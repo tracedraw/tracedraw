@@ -2472,7 +2472,8 @@ impl<'a> Ctx<'a> {
     /// layout is the body of a record tagged 1300 (0x514) with its length,
     /// after other tagged records such as 1600 (0x640): a version 22 file
     /// has a 16-byte 1600 record and a 36-byte 1300 record whose last u32
-    /// names the image.
+    /// names the image, and which starts with the tile's width and
+    /// height, without the pattern id before them.
     fn read_image_fill(&mut self, body: &'a [u8], id: u32, ftype: u16) -> Option<Fill> {
         let v = self.v;
         // The layout at `pos`: (image id, tile width, flags). In a record
@@ -2480,8 +2481,16 @@ impl<'a> Ctx<'a> {
         let layout_at = |pos: usize, len: Option<usize>| -> Option<(u32, u32, u32, u8)> {
             let mut r = self.reader_at(body, pos);
             let first = r.uint()?;
-            let w = r.uint()?;
-            let h = r.uint()?;
+            // A record with its length starts with the tile's width and
+            // height; the image id is only at its end (#7065: 181.1163
+            // and 148.8416 mm first, the size of the rectangle the tile
+            // covers; read one word on, the height stood for the width
+            // and the tile came out 148.84 mm wide, too small for its
+            // rectangle, so its edges showed across the object).
+            let (w, h) = match len {
+                Some(_) => (first, r.uint()?),
+                None => (r.uint()?, r.uint()?),
+            };
             r.skip(4); // tile offsets (before 9) or unknown
             let _rcp = r.u16()?;
             let flags = r.u8()?;
@@ -19483,6 +19492,43 @@ pub(crate) mod tests {
         assert_eq!(ctx.report.warnings.len(), 1);
     }
 
+    /// #7065: a record with its length starts with the tile's width and
+    /// height. The words are those of a version 27 file, the picture of a
+    /// drop shadow as a bitmap pattern over a rectangle of 181.1163 by
+    /// 148.8416 mm: read one word on, the tile was 148.8416 mm wide and
+    /// its edges crossed the rectangle.
+    #[test]
+    fn a_tagged_bitmap_fill_starts_with_its_tile_size() {
+        let mut p = u32s(&[0x640, 16, 0, 500_000, 500_000, 0]);
+        p.extend_from_slice(&u32s(&[0x514, 36, 1_811_163, 1_488_416, 0, 0x0004_0000]));
+        p.extend_from_slice(&i32s(&[-905_581, 1_289_423, 905_581, -198_992]));
+        p.extend_from_slice(&u32s(&[4]));
+        p.extend_from_slice(&[0; 12]);
+        let mut fild = u32s(&[194, 1300, (p.len() + 2) as u32]);
+        fild.extend_from_slice(&u16s(&[9]));
+        fild.extend_from_slice(&p);
+        let main = riff(
+            b"CDRV",
+            &[chunk(b"bmp ", &bmp_2x2(4)), chunk(b"fild", &fild)].concat(),
+        );
+        let tree = crate::riff::parse(&main).unwrap();
+        let mut ctx = Ctx::new(&main, &tree, 27);
+        ctx.read_bitmap(tree.root.find(b"bmp ").unwrap());
+        ctx.read_fill(tree.root.find(b"fild").unwrap());
+        assert!(ctx.report.warnings.is_empty(), "{:?}", ctx.report.warnings);
+        match &ctx.fills[&194].fill {
+            Fill::Pattern(Pattern::Bitmap {
+                size_mm, placement, ..
+            }) => {
+                assert!((size_mm - 181.1163).abs() < 1e-9, "{size_mm}");
+                let tile = placement.size.expect("a tile size");
+                assert!((tile.width - 181.1163).abs() < 1e-9, "{tile:?}");
+                assert!((tile.height - 148.8416).abs() < 1e-9, "{tile:?}");
+            }
+            other => panic!("{other:?}"),
+        }
+    }
+
     #[test]
     fn bitmap_fills_in_tagged_records() {
         // As in a version 22 file: a 1600 record of 16 bytes, then a 1300
@@ -19524,7 +19570,8 @@ pub(crate) mod tests {
             ctx.read_fill(c);
         }
         assert!(ctx.report.warnings.is_empty(), "{:?}", ctx.report.warnings);
-        for (fill, size) in [(1, 50.0), (2, 25.4)] {
+        // The tagged record starts with the tile's width (#7065).
+        for (fill, size) in [(1, 68.2203), (2, 25.4)] {
             match &ctx.fills[&fill].fill {
                 Fill::Pattern(Pattern::Bitmap { size_mm, .. }) => {
                     assert!((size_mm - size).abs() < 1e-9, "{fill}: {size_mm}");
