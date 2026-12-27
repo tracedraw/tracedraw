@@ -6,6 +6,8 @@ full, row-by-row status.
 
 ## Unreleased
 
+## 0.64.1 (2026-12-27)
+
 - Fix: Mask Outside Page: with a large selection, the selected objects in the window are outlined first. The outlines are made up to a limit of points in the order of the selection, so objects far from the window used it up and those in view got none (#6815).
 - Fix: Status bar: the selection's area (Options > Display) follows a change of the drawing units at once. It stayed in the old units until the selection or the drawing changed (#6815).
 - Fix: Mask Outside Page: the outline of a selected line stays drawn over the mask when the view is zoomed in on its middle. A segment with both ends outside the window was left out, even when it crossed the window (#6815).
@@ -20,7 +22,7 @@ full, row-by-row status.
 - Fix: Color Eyedropper on a photo cropped in a clip frame (or in a group) that has Image Adjustments or another bitmap effect: the colour picked is the one the page shows. It was the photo's colour from before the effect, so a photo made lighter gave colours that were too dark (#7021).
 - Fix: `.cdr` files: a bitmap pattern whose tile is not square (as a fill or as a transparency) came in with a tile of the wrong size: in files of version 13 and later the tile's height was read as its width. A drop shadow that the file keeps as a picture showed above and beside its object in pieces; it now lies where the file has it (#7065).
 - Fix: Create Boundary and Weld on many crossing curves (some seventy open and closed curves, ellipses and a group; for Weld, after Convert Outline to Object) froze the program: the objects were joined one at a time, and every join left slivers that the next had to work through. They are joined in one pass now, and so are the cutting objects of Trim, Front Minus Back and Back Minus Front (#7053, #7054).
-- Fix: Shape Builder over a drawing with many open curves: each move of the pointer rebuilt the curves of every part the open curves cut the region into, to keep the one under the pointer. Only that part is rebuilt now, which makes the hover several times quicker (#7055).
+- Fix: merging overlapping parts with a drag over a drawing with many open curves: each move of the pointer rebuilt the curves of every part the open curves cut the region into, to keep the one under the pointer. Only that part is rebuilt now, which makes the hover several times quicker (#7055).
 - Fix: Recovery after a freeze brought back an old state. A backup copy is written before a shaping command on ten or more objects, the automatic backup also comes after a hundred changes, and the recovery dialog shows the date and time of each copy (#7060).
 - Fix: Contour of a group of open curves: each open curve gets a band round its line, as a single open curve does; the contour joined the open ends with straight lines across the drawing (#7058).
 - Fix: Contour with mitred corners goes round a smooth node that bends tightly; it drew a spike there, with steps and loose pieces where spikes crossed, and facets round gentler bends. Corners stay mitred (#7057).
@@ -40,7 +42,7 @@ full, row-by-row status.
 - Fix: Copy All Properties from a text onto a text (right-button drag) gives the size the text shows, also when it was scaled with the Pick tool; the target took the font size from before the scaling. Copy Properties From does the same (#7036).
 - Fix: Color Styles > New from Selection: a change to the styles made this way recolours the objects they were made from (and those a style is given to afterwards), not every object of the drawing in that colour. Styles made from the whole drawing still follow every object of their colour (#7039).
 - Fix: The 3-point curve takes the fill of new objects, as the other curve tools do; it always came out without a fill (#7032).
-- Fix: Transformations: Enter in one of the docker's fields applies, as the Apply button does (#7043).
+- Fix: Transformations: Enter in one of the panel's fields applies, as the Apply button does (#7043).
 - Fix: Android: File > Exit closes the app; it went back to the Welcome Screen and stayed running in the background (#7031).
 - Fix: Space before a paragraph in percent of the character height is the whole way down from the line before, in place of the line spacing, so values below the line spacing work: under 200 % line spacing, 100 % puts the paragraph one character height below and 0 % on the same baseline; it was added to the line spacing, so nothing below it changed anything (#7029).
 - Fix: Table borders end square, so the outer corners of a table are whole; the top and side lines ended flat and met only at their middles, leaving a notch at each corner (seen on `.cdr` tables) (#7009).
