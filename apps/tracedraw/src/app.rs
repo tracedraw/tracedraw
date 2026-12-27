@@ -1764,9 +1764,12 @@ pub struct App {
     /// The selection's outlines flattened for Mask Outside Page, with the
     /// gathered selection and the zoom they were made for (see
     /// [`App::selected_outlines`]).
+    /// With them, the part of the page they hold good for when the
+    /// point limit left objects out: none when every object is in.
     #[allow(clippy::type_complexity)]
-    pub outline_cache:
-        std::cell::RefCell<Option<(std::rc::Rc<Vec<Shape>>, u32, std::rc::Rc<Vec<Vec<Point>>>)>>,
+    pub outline_cache: std::cell::RefCell<
+        Option<(std::rc::Rc<Vec<Shape>>, u32, std::rc::Rc<Vec<Vec<Point>>>, Option<Rect>)>,
+    >,
     /// Where the canvas began on screen when it was last drawn, so the
     /// drawing stays put in its window when the window moves (see
     /// `App::anchor_view`).
@@ -7521,9 +7524,20 @@ impl App {
     pub fn selected_outlines(&self) -> std::rc::Rc<Vec<Vec<Point>>> {
         let shapes = self.selected_rc();
         let zoom = self.view.zoom.to_bits();
+        // The part of the page in the window, when the canvas has been
+        // drawn.
+        let seen = self
+            .canvas_rect
+            .is_positive()
+            .then(|| self.view.visible_page_rect(self.canvas_rect));
         if let Ok(cache) = self.outline_cache.try_borrow() {
-            if let Some((s, z, lines)) = cache.as_ref() {
-                if *z == zoom && std::rc::Rc::ptr_eq(s, &shapes) {
+            if let Some((s, z, lines, good_for)) = cache.as_ref() {
+                let holds = match (good_for, seen) {
+                    (None, _) => true,
+                    (Some(g), Some(v)) => g.x0 <= v.x0 && g.y0 <= v.y0 && g.x1 >= v.x1 && g.y1 >= v.y1,
+                    (Some(_), None) => false,
+                };
+                if *z == zoom && std::rc::Rc::ptr_eq(s, &shapes) && holds {
                     return lines.clone();
                 }
             }
@@ -7532,7 +7546,25 @@ impl App {
         let tolerance = 0.25 / f64::from(self.view.zoom.max(1e-6));
         let mut lines: Vec<Vec<Point>> = Vec::new();
         let mut count = 0usize;
-        'shapes: for s in shapes.iter() {
+        // The objects in or near the window first, the others after
+        // them: in selection order alone, objects far off the window
+        // used up the point limit and those in view got no outline
+        // (#6815). "Near" is half a window more on each side, so a short
+        // pan needs nothing new.
+        let near = seen.map(|v| v.inflate(v.width() * 0.5, v.height() * 0.5));
+        let in_view = |s: &Shape| match near {
+            None => true,
+            Some(n) => {
+                // A symbol instance's box is a placeholder: always in.
+                let b = s.bounds();
+                Self::holds_symbol_instance(s)
+                    || !(b.x0.is_finite() && b.y0.is_finite() && b.x1.is_finite() && b.y1.is_finite())
+                    || (b.x0 <= n.x1 && b.x1 >= n.x0 && b.y0 <= n.y1 && b.y1 >= n.y0)
+            }
+        };
+        let (first, after): (Vec<&Shape>, Vec<&Shape>) = shapes.iter().partition(|s| in_view(s));
+        let mut all_in = true;
+        'shapes: for s in first.into_iter().chain(after) {
             let mut line: Vec<Point> = Vec::new();
             let mut start = None;
             let mut done = Vec::new();
@@ -7569,13 +7601,17 @@ impl App {
                 count += l.len();
                 lines.push(l);
                 if count >= SELECTED_OUTLINE_POINTS {
+                    all_in = false;
                     break 'shapes;
                 }
             }
         }
         let lines = std::rc::Rc::new(lines);
+        // With objects left out, the lines hold good while the window
+        // stays in the part looked at first.
+        let good_for = if all_in { None } else { near };
         if let Ok(mut cache) = self.outline_cache.try_borrow_mut() {
-            *cache = Some((shapes, zoom, lines.clone()));
+            *cache = Some((shapes, zoom, lines.clone(), good_for));
         }
         lines
     }

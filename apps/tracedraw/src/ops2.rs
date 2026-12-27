@@ -8686,6 +8686,58 @@ mod tests {
         app.cancel_symbol_edit();
     }
 
+    /// #6815: with more outline points selected than Mask Outside Page
+    /// draws, the objects in the window come first, wherever they are in
+    /// the selection.
+    #[test]
+    fn selected_outlines_take_the_objects_in_the_window_first() {
+        let mut app = App::headless();
+        app.canvas_rect = egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(800.0, 600.0));
+        let here = app.view.to_page(egui::pos2(400.0, 300.0));
+        let window = app.view.visible_page_rect(app.canvas_rect);
+        // Far from the window: zigzags of 6,000 points each, more points
+        // together than the limit.
+        let far = window.width() * 20.0;
+        let mut ids = Vec::new();
+        for n in 0..(crate::app::SELECTED_OUTLINE_POINTS / 6000 + 2) {
+            let mut path = tracedraw_core::geometry::BezPath::new();
+            let y = here.y + n as f64;
+            path.move_to((here.x + far, y));
+            for i in 1..6000 {
+                path.line_to((here.x + far + f64::from(i) * 0.01, y + f64::from(i % 2)));
+            }
+            ids.push(app.new_shape(ShapeKind::Path { path, closed: false }).expect("path"));
+        }
+        // In the window, and last in the selection.
+        let seen = app
+            .new_shape(ShapeKind::Rect {
+                rect: kurbo::Rect::new(here.x - 5.0, here.y - 5.0, here.x + 5.0, here.y + 5.0),
+                radius: 0.0,
+                corners: None,
+            })
+            .expect("rect");
+        ids.push(seen);
+        app.select(ids);
+        let in_window = |lines: &Vec<Vec<Point>>| {
+            lines
+                .iter()
+                .flatten()
+                .filter(|p| (p.x - here.x).abs() < 6.0 && (p.y - here.y).abs() < 6.0)
+                .count()
+        };
+        let lines = app.selected_outlines();
+        assert_eq!(in_window(&lines), 5, "the rectangle in the window is outlined");
+        // A short pan: the same lines, nothing made again.
+        app.view.pan(egui::vec2(100.0, 0.0));
+        assert!(std::rc::Rc::ptr_eq(&lines, &app.selected_outlines()));
+        // The window over the far objects: their lines, made for there.
+        app.view.pan(egui::vec2(-100.0, 0.0));
+        app.view.pan(egui::vec2(-(far as f32) * app.view.zoom, 0.0));
+        let there = app.selected_outlines();
+        assert!(!std::rc::Rc::ptr_eq(&lines, &there));
+        assert!(there.iter().flatten().any(|p| p.x > here.x + far - 1.0));
+    }
+
     /// #3437: a selected instance is outlined by its symbol's objects,
     /// not a 10 x 10 placeholder, and a group holding one is picked over
     /// them; Cancel beside Finish leaves the symbol as it was; Duplicate
