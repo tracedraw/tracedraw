@@ -5127,7 +5127,51 @@ pub fn carry_effects<'a>(effects: impl IntoIterator<Item = &'a mut Effect>, t: A
     // A turn and an even scale, or that and a mirror.
     let similar = (near(a, d) && near(b, -c)) || (near(a, -d) && near(b, c));
     let mirrors = a * d - b * c < 0.0;
+    // The way a mirror turns a direction on the page: mirrored as the
+    // object is, its length kept. An even mirror (with a turn or not)
+    // takes it along whole; a stretch through a mirror flips the sides
+    // it flips.
+    let mirrored = |v: Vec2| -> Vec2 {
+        if !mirrors {
+            return v;
+        }
+        let w = if similar {
+            Vec2::new(a * v.x + c * v.y, b * v.x + d * v.y) / scale
+        } else if near(b, 0.0) && near(c, 0.0) {
+            Vec2::new(v.x * a.signum(), v.y * d.signum())
+        } else {
+            v
+        };
+        if w.x.is_finite() && w.y.is_finite() {
+            w
+        } else {
+            v
+        }
+    };
     for e in effects {
+        match e {
+            // A mirrored object casts its block shadow, and runs its
+            // extrusion, the mirrored way: the whole of what it draws is
+            // the mirror image, in the same place. Left as they were, the
+            // body stayed on its old side of the mirrored object, so the
+            // whole moved aside by the body's reach (#7081).
+            Effect::BlockShadow { offset, .. } => *offset = mirrored(*offset),
+            Effect::Extrude {
+                depth,
+                vanishing,
+                on_object,
+                ..
+            } => {
+                *depth = mirrored(*depth);
+                if let (true, false, Some(v)) = (mirrors, *on_object, vanishing.as_mut()) {
+                    let p = t * *v;
+                    if p.x.is_finite() && p.y.is_finite() {
+                        *v = p;
+                    }
+                }
+            }
+            _ => {}
+        }
         if let Effect::Symmetry { center, angle, .. } = e {
             let p = t * *center;
             if !(p.x.is_finite() && p.y.is_finite()) {
