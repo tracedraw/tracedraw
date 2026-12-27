@@ -6,6 +6,8 @@ full, row-by-row status.
 
 ## Unreleased
 
+- Fix: Status bar: the length of a selected curve is the one the Properties panel shows as its perimeter or length. The status bar measured along short straight pieces laid over the curve, so a 100 mm circle turned into curves said 314.113 mm there and 314.203 mm in the panel (#7111).
+
 ## 0.64.1 (2026-12-27)
 
 - Fix: Mask Outside Page: with a large selection, the selected objects in the window are outlined first. The outlines are made up to a limit of points in the order of the selection, so objects far from the window used it up and those in view got none (#6815).
