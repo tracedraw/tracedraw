@@ -52,6 +52,10 @@ fn contours_within(path: &BezPath, tol: f64) -> Vec<Vec<[f64; 2]>> {
     if cur.len() >= 3 {
         out.push(cur);
     }
+    // A contour with a point that is no number (a coordinate left without
+    // a value, or beyond any page) has no area to work with, and the
+    // polygon operations stop the program when they meet one (#7084).
+    out.retain(|c| c.iter().all(|q| q[0].is_finite() && q[1].is_finite()));
     out
 }
 
@@ -1876,6 +1880,7 @@ pub fn filled_area(path: &BezPath, fill: FillRule) -> f64 {
     if cur.len() >= 3 {
         rings.push(cur);
     }
+    rings.retain(|c| c.iter().all(|q| q[0].is_finite() && q[1].is_finite()));
     let clean = rings.simplify_shape(match fill {
         FillRule::EvenOdd => IFill::EvenOdd,
         FillRule::NonZero => IFill::NonZero,
@@ -2674,6 +2679,8 @@ fn polylines(path: &BezPath, tol: f64) -> Vec<(Vec<Point>, bool)> {
     if cur.len() >= 2 {
         lines.push((cur, false));
     }
+    // A line with a point that is no number is left out (#7084).
+    lines.retain(|(l, _)| l.iter().all(|q| q.is_finite()));
     lines
 }
 
@@ -7251,6 +7258,56 @@ mod contour_step_tests {
             let area = filled_area(&out, FillRule::NonZero);
             let want = 1100.0 * side * side;
             assert!((area - want).abs() < want * 1e-3, "{d}: area {area}, not {want}");
+        }
+    }
+}
+
+#[cfg(test)]
+mod not_a_number_tests {
+    use super::*;
+
+    /// #7084: an outline with a point that is no number (or one beyond
+    /// any page) stopped the program in every operation that works with
+    /// areas, again at each redraw. Such a contour is left out now: the
+    /// operations give what the rest of the outlines make.
+    #[test]
+    fn a_point_that_is_no_number_does_not_stop_the_operations() {
+        use kurbo::Shape as _;
+        let good = kurbo::Rect::new(1.0, 1.0, 5.0, 5.0).to_path(0.1);
+        for v in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+            let mut bad = BezPath::new();
+            bad.move_to((0.0, 0.0));
+            bad.line_to((10.0, v));
+            bad.line_to((10.0, 10.0));
+            bad.line_to((0.0, 10.0));
+            bad.close_path();
+            let b = &bad;
+            // With the bad contour left out, the good one is all there is.
+            let welded = overlay(b, &good, Op::Weld);
+            assert!((filled_area(&welded, FillRule::EvenOdd) - 16.0).abs() < 1e-6);
+            let whole = weld_all(&[
+                (bad.clone(), FillRule::EvenOdd),
+                (good.clone(), FillRule::EvenOdd),
+            ]);
+            assert!((filled_area(&whole, FillRule::EvenOdd) - 16.0).abs() < 1e-6);
+            assert!(overlay(&good, b, Op::Trim).elements().len() > 3);
+            assert_eq!(filled_area(b, FillRule::EvenOdd), 0.0);
+            assert!(offset(b, 1.0).elements().is_empty());
+            assert!(offset_smooth(b, 1.0, 0.5, Join::Round, FillRule::EvenOdd)
+                .elements()
+                .is_empty());
+            assert!(offset_polygon(b, 1.0).elements().is_empty());
+            assert!(open_offset_band(b, 1.0, Join::Round).elements().is_empty());
+            assert!(oriented_area(b, FillRule::EvenOdd).elements().is_empty());
+            assert!(simplify(b).elements().is_empty());
+            assert!(outer_cover(b, 0.0).elements().is_empty());
+            // These only have to come back.
+            sweep(b, Vec2::new(1.0, 1.0), FillRule::EvenOdd);
+            calligraphic_band(b, 1.0, 1.0, 30.0);
+            combine_areas(&[bad.clone(), good.clone()], CombineMode::Weld);
+            divide_pieces(&[bad.clone(), good.clone()]);
+            visible_parts(&[bad.clone(), good.clone()]);
+            overlay_parts(b, &good, Op::Intersect);
         }
     }
 }
