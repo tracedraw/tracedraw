@@ -9,6 +9,7 @@ full, row-by-row status.
 - Fix: .cdr: a rectangle saved in a file of versions 15 to 20 opens in TraceDraw as a rectangle again, so its corners can still be rounded. Those versions get the rectangle as the curve it draws, and it opened as a curve (#7117).
 - Fix: Font list: a family clicked in the list while a text is being typed gives the keyboard back to the text. The font box kept it, so the letters typed next went into the box (#7117).
 - Fix: Status bar: the length of a selected curve is the one the Properties panel shows as its perimeter or length. The status bar measured along short straight pieces laid over the curve, so a 100 mm circle turned into curves said 314.113 mm there and 314.203 mm in the panel (#7111).
+- Fix: .cdr: an object paragraph text wraps round opens with the wrap style the file gives it. The seven styles (along the outline or the bounding box, with the text on the left, on the right or on both sides, and above and below) were read one place off, and an object with the first one had the text run under it (#7132).
 
 ## 0.64.1 (2026-12-27)
 
