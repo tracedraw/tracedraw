@@ -6,6 +6,8 @@ full, row-by-row status.
 
 ## Unreleased
 
+- Fix: Mask Outside Page: with a large selection, the selected objects in the window are outlined first. The outlines are made up to a limit of points in the order of the selection, so objects far from the window used it up and those in view got none (#6815).
+- Fix: Status bar: the selection's area (Options > Display) follows a change of the drawing units at once. It stayed in the old units until the selection or the drawing changed (#6815).
 - Fix: Mask Outside Page: the outline of a selected line stays drawn over the mask when the view is zoomed in on its middle. A segment with both ends outside the window was left out, even when it crossed the window (#6815).
 - Fix: Status bar: with two or more objects selected, the layer they are on is looked up once for a selection, not on every frame. Every layer and object of the drawing was walked on each frame for it, which weighed on large drawings (#6815).
 - Fix: Save as `.cdr`: the page previews, the thumbnail and the drop shadow pictures the file takes are encoded from the picture as drawn, without two more copies of its pixels. Making a drop shadow's picture takes half the memory it did (#6599).
