@@ -3976,7 +3976,7 @@ const OVERFLOW_RED: Color32 = Color32::from_rgb(220, 30, 30);
 
 /// The colour of a paragraph frame's dashed line: red when its text does
 /// not fit, black while it is being edited, blue while selected, else
-/// grey (Text > Show Text Frames).
+/// grey (Options > Text > Show Text Frames).
 pub(crate) fn text_frame_color(f: &crate::text_frames::ShownFrame) -> Color32 {
     if f.overflow {
         OVERFLOW_RED

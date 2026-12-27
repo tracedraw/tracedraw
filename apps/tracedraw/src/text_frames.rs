@@ -4,7 +4,7 @@
 //! slanting, mirroring and moving act on the whole text as before. While
 //! a handle is dragged the text flows anew in the frame it would get, so
 //! the outline shows the lines the release makes (#1327). Frames show as
-//! dashed lines (Text > Show Text Frames). See docs/behavior/text.md.
+//! dashed lines (Options > Text > Show Text Frames). See docs/behavior/text.md.
 
 use crate::app::App;
 use std::collections::{HashMap, HashSet};
@@ -856,7 +856,7 @@ impl App {
 
     /// The paragraph text frames to show, in page space, each with whether
     /// it is chosen (selected or edited): every frame on the page with
-    /// Text > Show Text Frames, else those of the selected texts and the
+    /// Options > Text > Show Text Frames, else those of the selected texts and the
     /// text being edited; the selected frames being dragged take `preview`
     /// (resized for a scale, else moved, turned or slanted with the
     /// selection).
