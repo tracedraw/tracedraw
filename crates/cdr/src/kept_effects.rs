@@ -35,9 +35,19 @@ use tracedraw_core::{
 /// The package member holding the objects.
 pub const MEMBER: &str = "tracedraw/effects.json";
 
-/// The most the member may inflate to when read: an object's source can
-/// hold a picture, so more than the blends' member.
-pub(crate) const MAX_MEMBER: u64 = 64 << 20;
+/// The most the member may inflate to when read. Each object's source
+/// holds its pictures (a photo with a shadow or an adjustment, a pattern
+/// made of a photo, once for every object filled with it), so the member
+/// of a drawing with large photos is far larger than the blends': as
+/// much as the pictures of the drawing may take. At 64 MiB the member of
+/// such a drawing was left out, and every pattern fill opened as one
+/// colour and every effect as the loose objects it was drawn as (#7083,
+/// #7085).
+pub(crate) const MAX_MEMBER: u64 = if cfg!(target_pointer_width = "64") {
+    crate::container::MAX_DATA_STREAM
+} else {
+    crate::container::MAX_STREAM
+};
 
 /// The layout of [`MEMBER`]; a reader skips a member of a later one.
 const FORMAT: u32 = 1;

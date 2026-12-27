@@ -12888,3 +12888,61 @@ fn old_versions_keep_thai_and_cyrillic_text_in_their_fonts_code_page() {
     assert_eq!(super::old_text_bytes("สวัสดี", Some(0)), None);
     assert_eq!(super::old_text_bytes("abc", Some(222)).map(|(_, c)| c), Some(None));
 }
+
+/// #7083, #7085: a drawing whose kept objects hold large pictures (a
+/// pattern made of a photo, on many objects) opens again as it was
+/// saved. The package's member with the objects was left out when it
+/// came to more than 64 MiB, without a word: every pattern fill opened
+/// as one grey, every effect as the loose objects it was drawn as.
+#[test]
+fn kept_objects_with_large_pictures_open_again_as_saved() {
+    use tracedraw_core::style::{Pattern, PatternPlacement};
+    // A picture that does not compress: about 1.2 MB as PNG.
+    let mut pm = tiny_skia::Pixmap::new(600, 600).unwrap();
+    let mut x = 0x2545_f491_4f6c_dd1du64;
+    for p in pm.data_mut().chunks_exact_mut(4) {
+        x ^= x << 13;
+        x ^= x >> 7;
+        x ^= x << 17;
+        p.copy_from_slice(&[x as u8, (x >> 8) as u8, (x >> 16) as u8, 255]);
+    }
+    let png: tracedraw_core::SharedBytes = pm.encode_png().unwrap().into();
+    assert!(png.len() > 1_000_000, "{}", png.len());
+    let mut doc = Document::new("w", Size::new(200.0, 100.0));
+    let mut ids = doc.ids().clone();
+    let tile = Shape::new(
+        ids.shape(),
+        ShapeKind::Bitmap {
+            rect: Rect::new(0.0, 0.0, 50.0, 50.0),
+            width_px: 600,
+            height_px: 600,
+            png: png.clone(),
+            fx: None,
+        },
+    );
+    let fill = Fill::Pattern(Pattern::Vector {
+        shapes: vec![tile],
+        tile: Size::new(50.0, 50.0),
+        placement: PatternPlacement::default(),
+    });
+    let n = 60;
+    for i in 0..n {
+        let mut r = Shape::new(
+            ids.shape(),
+            ShapeKind::Rect {
+                rect: Rect::new(i as f64, 10.0, i as f64 + 30.0, 40.0),
+                radius: 0.0,
+                corners: None,
+            },
+        );
+        r.fill = fill.clone();
+        doc.pages[0].layers[0].shapes.push(r);
+    }
+    doc.set_ids(ids);
+    let bytes = document_to_cdr_version(&doc, 20);
+    let (back, rep) = crate::open_bytes(&bytes, "back").expect("reads back");
+    assert_eq!(rep.skipped_objects, 0, "{:?}", rep.warnings);
+    let read = &back.pages[0].layers[0].shapes;
+    assert_eq!(read.len(), n);
+    assert!(read.iter().all(|s| s.fill == fill), "the pattern fills are back");
+}

@@ -522,10 +522,16 @@ fn finish_open<R: Read + Seek>(
     }
     let root = riff::parse_with_buffers(&riff, externals, version.0)?;
     let cmyk_profile = archive.as_deref_mut().and_then(container::zip_cmyk_profile);
-    let mut member = |name, limit| {
-        archive
-            .as_deref_mut()
-            .and_then(|zip| container::zip_own_member(zip, name, limit))
+    // A member the package has and that could not be read whole: what
+    // it keeps opens as drawn, and the report says so (#7083).
+    let mut left_out: Vec<&str> = Vec::new();
+    let mut member = |name: &'static str, limit| {
+        let zip = archive.as_deref_mut()?;
+        let read = container::zip_own_member(zip, name, limit);
+        if read.is_none() && zip.by_name(name).is_ok() {
+            left_out.push(name);
+        }
+        read
     };
     // Blends TraceDraw saved as groups open live again (#986).
     let kept = member(kept_blends::MEMBER, kept_blends::MAX_MEMBER)
@@ -552,6 +558,11 @@ fn finish_open<R: Read + Seek>(
             .is_some_and(container::zip_previews_show_spreads),
     );
     doc_report.0.title = title.to_string();
+    for name in left_out {
+        doc_report.1.warnings.push(format!(
+            "{name} is too large to read: the effects, fills and data it keeps open as they were drawn"
+        ));
+    }
     let named_inks = spot::name_library_inks(&mut doc_report.0, &named_spots);
     if !named_inks.is_empty() {
         let left = doc_report.0.inks.len() - named_inks.len();
