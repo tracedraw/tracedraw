@@ -6,6 +6,7 @@ full, row-by-row status.
 
 ## Unreleased
 
+- Fix: Print Preview: the artwork dragged over the sheet followed the pointer in jumps when the drawing has large photos: every step of the drag made the sheets and drew the whole sheet again. The sheet's picture now moves with the pointer, and the sheets are made once, when the button is let go (#7082).
 - Fix: Mirror on an object with a block shadow or an extrusion moved it aside (to the left mirrored across, down mirrored top to bottom): the object flipped, and the shadow or the body stayed on its old side. The shadow's direction, the extrusion's depth and its vanishing point on the page are mirrored with the object now, so all it draws is the mirror image, in place (#7081).
 - Fix: `.cdr` files saved here with large photos: opened again, every pattern fill made from objects showed as one grey, and shadows, block shadows and other effects came back as loose objects and pictures, no longer editable. The part of the file that keeps these objects for TraceDraw was left out, without a message, when it held more than 64 MB. It is read now whatever the drawing's photos take (files already saved open right too), and the opening report says so if it ever cannot be read (#7083, #7085).
 - Fix: an outline with a point that is not a number stopped the program with "Invalid adapter bounds: CoordinatesOutOfRange", again at every redraw. Such a contour is left out of the operations that work with areas, and the rest of the drawing draws (#7084).
