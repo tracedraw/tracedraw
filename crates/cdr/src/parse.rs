@@ -6197,29 +6197,25 @@ impl<'a> Ctx<'a> {
         shape.visible = !hidden;
         // Paragraph text keeps away from an object that wraps it (#4142):
         // the text ran under such objects.
-        // A version 27 file keeps no style for the first one, round both
-        // sides, and names only the room kept free (#1238: a picture at
-        // the right edge of its frame, the text beside it on its left in
-        // the program that saved it, left running under it).
-        let wrap_style = wrap_style.or(wrap_offset.map(|_| 1));
-        if let Some(code) = wrap_style.filter(|&c| c != 0) {
+        // The styles count from 0 in the order the list shows them: the
+        // outline with the text on the object's left, on its right, round
+        // both sides, then the bounding box the same three ways, then
+        // above and below. A version 27 test sheet has one object of each
+        // style with its name beside it (#7132). The first one is 0, and a
+        // file may leave it out and name only the room kept free (#1238: a
+        // picture at the right edge of its frame, the text beside it on
+        // its left).
+        let wrap_style = wrap_style.or(wrap_offset.map(|_| 0));
+        if let Some(code) = wrap_style {
             use tracedraw_core::text_flow::{TextWrap, WrapMode, WrapSide};
-            // 1 to 3 along the outline, 4 to 7 along the bounding box;
-            // round both sides, then the left, then the right, then above
-            // and below (1, 2 and 4 seen, #4142 and #4162). 3 puts the text
-            // on the object's left as well: a version 27 picture at the
-            // right edge of its frame with 3 has the lines beside it on its
-            // left in the program that saved it, where text on its right
-            // alone would have run below it (#1238); so it goes round both
-            // sides until a file shows it on one side only.
             let (mode, side) = match code {
-                1 => (WrapMode::Contour, WrapSide::Straddle),
-                2 => (WrapMode::Contour, WrapSide::Left),
-                3 => (WrapMode::Contour, WrapSide::Straddle),
-                4 => (WrapMode::Square, WrapSide::Straddle),
-                5 => (WrapMode::Square, WrapSide::Left),
-                6 => (WrapMode::Square, WrapSide::Right),
-                7 => (WrapMode::Square, WrapSide::AboveBelow),
+                0 => (WrapMode::Contour, WrapSide::Left),
+                1 => (WrapMode::Contour, WrapSide::Right),
+                2 => (WrapMode::Contour, WrapSide::Straddle),
+                3 => (WrapMode::Square, WrapSide::Left),
+                4 => (WrapMode::Square, WrapSide::Right),
+                5 => (WrapMode::Square, WrapSide::Straddle),
+                6 => (WrapMode::Square, WrapSide::AboveBelow),
                 _ => {
                     self.report.warn(format!(
                         "text wrap style {code} not read; the text wraps round both sides"
@@ -13995,7 +13991,9 @@ pub(crate) mod tests {
 
     /// An object the file has paragraph text wrap round (arguments 13001
     /// and 13000, a version 20 file of #4142) wraps it, with the room the
-    /// file keeps free; an object without them does not.
+    /// file keeps free; an object without them does not. The seven styles
+    /// are read as a version 27 test sheet names them, one object each
+    /// (#7132).
     #[test]
     fn text_wrap_round_an_object_is_read() {
         let read = |wrap: Option<(Option<u32>, u32)>| {
@@ -14031,35 +14029,29 @@ pub(crate) mod tests {
             let s = first_shape(&doc);
             (s.wrap_text, s.wrap_style)
         };
-        let (on, style) = read(Some((Some(1), 20000)));
-        assert!(on);
-        assert!((style.offset - 2.0).abs() < 1e-9, "{style:?}");
-        assert_eq!(style.side, tracedraw_core::text_flow::WrapSide::Straddle);
-        assert_eq!(style.mode, tracedraw_core::text_flow::WrapMode::Contour);
-        // 2 keeps to the outline on the object's left, 4 to the box
-        // (#4162).
-        let (_, two) = read(Some((Some(2), 25400)));
-        assert_eq!(
-            (two.mode, two.side),
-            (
-                tracedraw_core::text_flow::WrapMode::Contour,
-                tracedraw_core::text_flow::WrapSide::Left
-            )
-        );
-        let (_, four) = read(Some((Some(4), 14000)));
-        assert_eq!(four.mode, tracedraw_core::text_flow::WrapMode::Square);
-        assert!((four.offset - 1.4).abs() < 1e-9);
-        // 3 has the text on the object's left too: a picture at the right
-        // edge of its frame in a version 27 book (#1238).
-        let (_, three) = read(Some((Some(3), 25400)));
-        assert_eq!(three.side, tracedraw_core::text_flow::WrapSide::Straddle);
+        use tracedraw_core::text_flow::{WrapMode, WrapSide};
+        let named = [
+            (WrapMode::Contour, WrapSide::Left),
+            (WrapMode::Contour, WrapSide::Right),
+            (WrapMode::Contour, WrapSide::Straddle),
+            (WrapMode::Square, WrapSide::Left),
+            (WrapMode::Square, WrapSide::Right),
+            (WrapMode::Square, WrapSide::Straddle),
+            (WrapMode::Square, WrapSide::AboveBelow),
+        ];
+        for (code, want) in named.into_iter().enumerate() {
+            let (on, style) = read(Some((Some(code as u32), 30000)));
+            assert!(on, "style {code}");
+            assert_eq!((style.mode, style.side), want, "style {code}");
+            assert!((style.offset - 3.0).abs() < 1e-9, "{style:?}");
+        }
         assert!(!read(None).0);
-        assert!(!read(Some((Some(0), 20000))).0);
         // Only the room kept free, as a version 27 book holds it for a
-        // picture the text runs round on both sides (#1238).
+        // picture at the right edge of its frame with the text on its
+        // left (#1238): the first style.
         let (on, alone) = read(Some((None, 25400)));
         assert!(on);
-        assert_eq!(alone.side, tracedraw_core::text_flow::WrapSide::Straddle);
+        assert_eq!((alone.mode, alone.side), named[0]);
         assert!((alone.offset - 2.54).abs() < 1e-9);
     }
 
