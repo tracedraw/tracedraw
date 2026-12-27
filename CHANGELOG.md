@@ -6,6 +6,7 @@ full, row-by-row status.
 
 ## Unreleased
 
+- Fix: Save Drawing (Save and Save As) on Windows: a shortcut to a folder, as many folders on the desktop are, lists as a folder and opens the folder it leads to. The list showed real folders only, so those folders could not be reached from the dialog (#7095).
 - Fix: Print of a Print Merge with many records to a Windows printer kept the processor busy for minutes before anything reached the printer (about ten minutes for a thousand letter sheets): every sheet was drawn whole at the printer's resolution. The sheets are compared now, what they have in common is drawn once, and only the rows where the fields change are drawn for each sheet; in a measure with photos and numbers each further sheet took about a third of the time and of the temporary disk space. Sheets with nothing in common are drawn as before (#6949).
 - Fix: Print Preview: the artwork dragged over the sheet followed the pointer in jumps when the drawing has large photos: every step of the drag made the sheets and drew the whole sheet again. The sheet's picture now moves with the pointer, and the sheets are made once, when the button is let go (#7082).
 - Fix: Mirror on an object with a block shadow or an extrusion moved it aside (to the left mirrored across, down mirrored top to bottom): the object flipped, and the shadow or the body stayed on its old side. The shadow's direction, the extrusion's depth and its vanishing point on the page are mirrored with the object now, so all it draws is the mirror image, in place (#7081).
