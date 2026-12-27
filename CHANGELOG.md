@@ -6,6 +6,7 @@ full, row-by-row status.
 
 ## Unreleased
 
+- Fix: Color Eyedropper on a photo cropped in a clip frame (or in a group) that has Image Adjustments or another bitmap effect: the colour picked is the one the page shows. It was the photo's colour from before the effect, so a photo made lighter gave colours that were too dark (#7021).
 - Fix: `.cdr` files: a bitmap pattern whose tile is not square (as a fill or as a transparency) came in with a tile of the wrong size: in files of version 13 and later the tile's height was read as its width. A drop shadow that the file keeps as a picture showed above and beside its object in pieces; it now lies where the file has it (#7065).
 - Fix: Create Boundary and Weld on many crossing curves (some seventy open and closed curves, ellipses and a group; for Weld, after Convert Outline to Object) froze the program: the objects were joined one at a time, and every join left slivers that the next had to work through. They are joined in one pass now, and so are the cutting objects of Trim, Front Minus Back and Back Minus Front (#7053, #7054).
 - Fix: Shape Builder over a drawing with many open curves: each move of the pointer rebuilt the curves of every part the open curves cut the region into, to keep the one under the pointer. Only that part is rebuilt now, which makes the hover several times quicker (#7055).
