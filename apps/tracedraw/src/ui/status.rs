@@ -145,6 +145,63 @@ pub(crate) fn area_line(units: crate::app::Units, sizes: &crate::sizes::ObjectSi
     }
 }
 
+/// What the status bar says of several selected objects' layers: the
+/// first one's layer, and whether all are on it.
+type SharedLayer = (std::rc::Weak<Vec<tracedraw_core::document::Shape>>, u64, u64, String, bool);
+
+thread_local! {
+    /// The layers of the selection last asked for, by the selection's
+    /// own list, drawing and revision: every layer of the drawing was
+    /// walked for it on each frame, whatever was selected (#6815).
+    static SHARED_LAYER: std::cell::RefCell<Option<SharedLayer>> = const { std::cell::RefCell::new(None) };
+    /// How many times the layers were walked for it (tests).
+    #[cfg(test)]
+    static LAYER_WALKS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// The layer of the first of `shapes` and whether all of them are on it.
+/// Worked out once for a selection and a state of the drawing: the list
+/// is held weakly, so its place cannot be taken by another list while it
+/// is remembered here.
+fn layer_shared(app: &App, shapes: &std::rc::Rc<Vec<tracedraw_core::document::Shape>>) -> (String, bool) {
+    let (instance, revision) = (app.engine.instance(), app.engine.revision());
+    let known = SHARED_LAYER.with(|c| {
+        c.borrow().as_ref().and_then(|(list, i, r, first, same)| {
+            (*i == instance && *r == revision && std::ptr::eq(list.as_ptr(), std::rc::Rc::as_ptr(shapes)))
+                .then(|| (first.clone(), *same))
+        })
+    });
+    if let Some(known) = known {
+        return known;
+    }
+    #[cfg(test)]
+    LAYER_WALKS.with(|n| n.set(n.get() + 1));
+    let doc = app.doc();
+    // The layer of each object on a layer, from one pass (a search
+    // of the drawing for each made Select All slow, #367).
+    let mut on_layer: std::collections::HashMap<ShapeId, &str> = std::collections::HashMap::new();
+    for l in doc.all_layers() {
+        for s in &l.shapes {
+            on_layer.entry(s.id).or_insert(l.name.as_str());
+        }
+    }
+    // An object inside a group is on its group's layer.
+    let layer_of = |id| match on_layer.get(&id) {
+        Some(name) => name.to_string(),
+        None => doc
+            .top_level_of(id)
+            .and_then(|top| doc.shape(top).ok())
+            .map(|(l, _)| l.name.clone())
+            .unwrap_or_default(),
+    };
+    let first = shapes.first().map(|s| layer_of(s.id)).unwrap_or_default();
+    let same = shapes.iter().all(|s| layer_of(s.id) == first);
+    SHARED_LAYER.with(|c| {
+        *c.borrow_mut() = Some((std::rc::Rc::downgrade(shapes), instance, revision, first.clone(), same));
+    });
+    (first, same)
+}
+
 fn object_info_plain(app: &App) -> String {
     if let Some(te) = &app.text_edit {
         // Typing in a linked text changes the texts linked with it (#1568).
@@ -257,21 +314,7 @@ fn object_info_plain(app: &App) -> String {
             )
         }
         many => {
-            // The layer of each object on a layer, from one pass (a search
-            // of the drawing for each made Select All slow, #367).
-            let mut on_layer: std::collections::HashMap<tracedraw_core::ShapeId, &str> =
-                std::collections::HashMap::new();
-            for l in app.doc().all_layers() {
-                for s in &l.shapes {
-                    on_layer.entry(s.id).or_insert(l.name.as_str());
-                }
-            }
-            let layer_of = |id| match on_layer.get(&id) {
-                Some(name) => name.to_string(),
-                None => layer_of(id),
-            };
-            let first = layer_of(many[0].id);
-            let same = many.iter().all(|s| layer_of(s.id) == first);
+            let (first, same) = layer_shared(app, &shapes);
             let n = many.len().to_string();
             if same {
                 trf("status.n_selected_on_layer", &[("n", &n), ("l", &first)])
@@ -1298,6 +1341,47 @@ mod tests {
         }
         assert!(tool_hint_for(Tool::Pick, true).contains(" · "));
         assert!(tool_hint_for(Tool::Pick, false).contains("again"));
+    }
+
+    #[test]
+    fn the_layers_of_several_selected_objects_are_looked_up_once() {
+        crate::i18n::set_language("en");
+        let mut app = App::headless();
+        let rect = |app: &mut App, x: f64| {
+            app.new_shape(ShapeKind::Rect {
+                rect: PRect::new(x, 0.0, x + 10.0, 10.0),
+                radius: 0.0,
+                corners: None,
+            })
+            .expect("layer")
+        };
+        let (a, b) = (rect(&mut app, 0.0), rect(&mut app, 20.0));
+        let first = app.active_layer().expect("layer");
+        app.select(vec![a, b]);
+        let walks = || LAYER_WALKS.with(std::cell::Cell::get);
+        let before = walks();
+        // Frame after frame with nothing changed: the drawing's layers
+        // are walked for the first one only (#6815).
+        for _ in 0..5 {
+            assert_eq!(object_info(&app), "2 Objects Selected on Layer 1");
+        }
+        assert_eq!(walks() - before, 1);
+        // A change to the drawing is seen at once: the layer's new name.
+        app.run(tracedraw_core::command::Command::RenameLayer {
+            layer: first,
+            name: "Base".into(),
+        });
+        assert_eq!(object_info(&app), "2 Objects Selected on Base");
+        // An object on another layer joins the selection.
+        app.run(tracedraw_core::command::Command::AddLayer {
+            page: app.page,
+            name: "Second".into(),
+        });
+        let c = rect(&mut app, 40.0);
+        app.select(vec![a, c]);
+        assert_eq!(object_info(&app), "2 Objects Selected on Multiple Layers");
+        app.select(vec![a, b]);
+        assert_eq!(object_info(&app), "2 Objects Selected on Base");
     }
 
     #[test]
