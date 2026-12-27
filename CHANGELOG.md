@@ -6,6 +6,7 @@ full, row-by-row status.
 
 ## Unreleased
 
+- Fix: Font list: a family clicked in the list while a text is being typed gives the keyboard back to the text. The font box kept it, so the letters typed next went into the box (#7117).
 - Fix: Status bar: the length of a selected curve is the one the Properties panel shows as its perimeter or length. The status bar measured along short straight pieces laid over the curve, so a 100 mm circle turned into curves said 314.113 mm there and 314.203 mm in the panel (#7111).
 
 ## 0.64.1 (2026-12-27)
