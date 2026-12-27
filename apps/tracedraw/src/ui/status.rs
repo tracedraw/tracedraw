@@ -293,11 +293,10 @@ fn object_info_plain(app: &App) -> String {
                 kind = format!("{kind}, {} dpi", dpi.round());
             }
             // A curve says its length in the drawing units (D#4312).
-            if let ShapeKind::Path { path, .. } = &s.kind {
-                kind = trf(
-                    "status.curve_length",
-                    &[("k", &kind), ("v", &length_text(app, s.transform * path.clone()))],
-                );
+            if matches!(s.kind, ShapeKind::Path { .. }) {
+                if let Some((mm, _)) = crate::ui::dockers::selection_length_mm(s) {
+                    kind = trf("status.curve_length", &[("k", &kind), ("v", &length_text(app, mm))]);
+                }
             }
             if app.is_effect_clone(s.id) {
                 kind = format!("{kind} ({})", tr("status.effect_clone"));
@@ -346,9 +345,10 @@ fn object_info_plain(app: &App) -> String {
 }
 
 /// A curve's length on the page in the drawing units, with the units'
-/// name ("123.45 mm").
-fn length_text(app: &App, path: tracedraw_core::geometry::BezPath) -> String {
-    let mm = tracedraw_core::shaping::path_length(&path);
+/// name ("123.45 mm"). The length is the one the Properties panel shows:
+/// measured along the curves, not along straight pieces laid over them,
+/// which came out a little short (#7111).
+fn length_text(app: &App, mm: f64) -> String {
     let u = app.units;
     let d = app.settings.precision.min(10) as usize;
     format!("{:.*} {}", d, u.world_from_mm(mm), u.label())
@@ -1402,6 +1402,28 @@ mod tests {
         assert_eq!(object_info(&app), "2 Objects Selected on Multiple Layers");
         app.select(vec![a, b]);
         assert_eq!(object_info(&app), "2 Objects Selected on Base");
+    }
+
+    /// A curve's length in the status bar is the length the Properties
+    /// panel shows as its perimeter (#7111).
+    #[test]
+    fn a_curve_says_the_same_length_as_the_properties_panel() {
+        crate::i18n::set_language("en");
+        let mut app = App::headless();
+        app.units = crate::app::Units::Millimeters;
+        app.settings.precision = 3;
+        let circle = app
+            .new_shape(ShapeKind::Ellipse {
+                rect: PRect::new(0.0, 0.0, 100.0, 100.0),
+                arc: None,
+            })
+            .expect("layer");
+        app.select(vec![circle]);
+        app.convert_to_curves();
+        let shapes = app.selected_rc();
+        let (mm, _) = crate::ui::dockers::selection_length_mm(&shapes[0]).expect("a curve");
+        let said = object_info(&app);
+        assert!(said.contains(&format!("length {mm:.3} ")), "{said} / {mm}");
     }
 
     /// The area after the object information follows the drawing units
