@@ -117,10 +117,13 @@ fn shapes_round_trip(doc: &Document, v: u16) {
         let page = shapes[0].page_corners().expect("corners");
         assert!(page.radii.iter().all(|r| (r - 2.0).abs() < 0.01), "{v}: {page:?}");
     } else {
-        // Versions 15 to 20 write rectangles as the curve they draw.
+        // Versions 15 to 20 write rectangles as the curve they draw; the
+        // package's own member names it as the rectangle it was (#7117).
+        // Its corners can be rounded again: it knows their radius.
         assert!(
-            matches!(shapes[0].kind, ShapeKind::Path { closed: true, .. }),
-            "{v}"
+            matches!(shapes[0].kind, ShapeKind::Rect { radius, .. } if (radius - 2.0).abs() < 0.01),
+            "{v}: {:?}",
+            shapes[0].kind
         );
         let area = shapes[0].page_path().area().abs();
         let rounded = 50.0 * 30.0 - (4.0 - std::f64::consts::PI) * 4.0;
@@ -761,6 +764,11 @@ fn corners_one_radius_cannot_hold_are_written_as_curves_and_stretched_fixed_ones
             let page = read[1].page_corners().expect("corners");
             assert!((page.radii[Corners::TOP_LEFT] - 8.0).abs() < 0.01, "{v}: {page:?}");
             assert!((page.radii[Corners::BOTTOM_RIGHT] - 2.0).abs() < 0.01, "{v}: {page:?}");
+        } else if v >= 14 {
+            // The package's own member names the curves as the
+            // rectangles they were (#7117).
+            assert!(matches!(read[0].kind, ShapeKind::Rect { .. }), "{v}");
+            assert!(matches!(read[1].kind, ShapeKind::Rect { .. }), "{v}");
         } else {
             assert!(matches!(read[0].kind, ShapeKind::Path { closed: true, .. }));
             assert!(matches!(read[1].kind, ShapeKind::Path { closed: true, .. }));
@@ -786,7 +794,9 @@ fn corners_one_radius_cannot_hold_are_written_as_curves_and_stretched_fixed_ones
             let page = read[3].page_corners().expect("corners");
             assert!(page.radii.iter().all(|r| (r - 3.0).abs() < 0.01), "{v}");
         } else {
-            assert!(matches!(read[2].kind, ShapeKind::Path { closed: true, .. }));
+            // A curve in the file; the package's own member names it as
+            // the rectangle it was (#7117).
+            assert!(matches!(read[2].kind, ShapeKind::Rect { .. }), "{v}");
             if v >= 21 {
                 // Fixed corners on an evenly scaled rectangle: 3 mm on the page.
                 let page = read[3].page_corners().expect("corners");
@@ -1395,14 +1405,21 @@ fn files_are_laid_out_as_the_versions_have_them() {
             if v < 16 {
                 // The RIFF stream first and stored; without pictures the
                 // summary, names and link list follow.
+                // Version 15 names its rectangle, written as a curve, in
+                // the member of its own (#7117).
+                let own: &[&str] = if v == 15 { &[crate::kept_effects::MEMBER] } else { &[] };
                 assert_eq!(
                     names,
                     [
-                        "content/riffData.cdr",
-                        "metadata/metadata.xml",
-                        "metadata/textinfo.xml",
-                        "links.xml"
-                    ],
+                        &[
+                            "content/riffData.cdr",
+                            "metadata/metadata.xml",
+                            "metadata/textinfo.xml",
+                            "links.xml"
+                        ][..],
+                        own
+                    ]
+                    .concat(),
                     "{v}"
                 );
             } else {

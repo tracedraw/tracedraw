@@ -70,6 +70,12 @@ pub(crate) struct KeptEffect {
     pub bounds: [f64; 4],
     /// The object with its effects and shadow.
     pub source: Shape,
+    /// Only the object's kind, placing, fill and outline come back from
+    /// `source`; the rest stays as read from the file. So for a rectangle
+    /// written as the curve it draws (#7117): the file holds all of it
+    /// but that it was a rectangle.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub shape_only: bool,
 }
 
 #[derive(Debug, Default, Serialize, Deserialize)]
@@ -86,6 +92,7 @@ pub(crate) struct Written {
     pub main: usize,
     pub bounds: Rect,
     pub source: Shape,
+    pub shape_only: bool,
 }
 
 /// The member's bytes for `written`; none when nothing was written so.
@@ -100,6 +107,7 @@ pub(crate) fn encode(written: &[Written]) -> Option<Vec<u8>> {
             main: w.main,
             bounds: [w.bounds.x0, w.bounds.y0, w.bounds.x1, w.bounds.y1],
             source: w.source.clone(),
+            shape_only: w.shape_only,
         })
         .collect();
     serde_json::to_vec(&Member {
@@ -125,6 +133,9 @@ pub(crate) fn decode(bytes: &[u8]) -> Vec<KeptEffect> {
                         || k.source.shadow.is_some()
                         || italic_text(&k.source)
                         || not_held(&k.source)
+                        || (k.shape_only
+                            && k.objects.len() == 1
+                            && matches!(k.source.kind, ShapeKind::Rect { .. }))
                         || paragraph_frame(&k.source)
                         || matches!(&k.source.kind, ShapeKind::ClipFrame { contents, .. }
                             if clip_contents_kept(contents)))
@@ -197,7 +208,16 @@ pub(crate) fn restore(
         if parent != tracedraw_core::geometry::Affine::IDENTITY {
             source.transform = parent.inverse() * source.transform;
         }
-        list.splice(first..end, std::iter::once(source));
+        if k.shape_only {
+            // The object as read, a rectangle again (#7117).
+            let read = &mut list[at];
+            read.kind = source.kind;
+            read.transform = source.transform;
+            read.fill = source.fill;
+            read.stroke = source.stroke;
+        } else {
+            list.splice(first..end, std::iter::once(source));
+        }
         n += 1;
     }
     n

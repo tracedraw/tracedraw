@@ -5104,6 +5104,9 @@ struct Writer<'a> {
     /// The envelope the next text [`Self::place`] writes holds as the
     /// files' own (#2432), and how many such envelopes were written.
     native_envelope: Option<NativeEnvelope>,
+    /// A rectangle is being written as the curve it draws, to be named
+    /// in the package's own member (#7117).
+    keeping_rect: bool,
     envelopes: u32,
     shadow_pictures: HashMap<tracedraw_core::ShapeId, &'a ShadowPicture>,
     painted_bitmaps: Option<&'a HashMap<tracedraw_core::ShapeId, SharedBytes>>,
@@ -5324,6 +5327,7 @@ impl<'a> Writer<'a> {
             drawn_styles: HashMap::new(),
             drawing_effects: 0,
             native_envelope: None,
+            keeping_rect: false,
             envelopes: 0,
             tech: fonts::FaceTech::new(),
             run_faces: Vec::new(),
@@ -6322,6 +6326,7 @@ impl<'a> Writer<'a> {
                 main: 0,
                 bounds: s.bounds(),
                 source: s.clone(),
+                shape_only: false,
             });
         }
         placed
@@ -7294,6 +7299,7 @@ impl<'a> Writer<'a> {
                     main: main_at,
                     bounds,
                     source: s.clone(),
+                    shape_only: false,
                 });
             }
         }
@@ -7312,6 +7318,7 @@ impl<'a> Writer<'a> {
                 main: 0,
                 bounds,
                 source: s.clone(),
+                shape_only: false,
             });
         }
     }
@@ -7346,6 +7353,7 @@ impl<'a> Writer<'a> {
             main: 0,
             bounds: drawn_bounds(s),
             source: s.clone(),
+            shape_only: false,
         });
     }
 
@@ -7518,6 +7526,7 @@ impl<'a> Writer<'a> {
                     main: 0,
                     bounds: s.bounds(),
                     source: s.clone(),
+                    shape_only: false,
                 });
             }
             return placed;
@@ -7772,6 +7781,34 @@ impl<'a> Writer<'a> {
             }
             ShapeKind::Bitmap { .. } => return self.bitmap_object(s, centre, None),
             _ => {}
+        }
+        // A rectangle these files get as the curve it draws (versions 15
+        // to 20, and corners one radius cannot hold before them) is named
+        // in the package's own member, so it opens here as a rectangle
+        // whose corners can still be rounded (#7117).
+        if matches!(s.kind, ShapeKind::Rect { .. })
+            && v.zip()
+            && !self.keeping_rect
+            && self.drawing_effects == 0
+            && self.clip_depth == 0
+            && self.clip_container.is_none()
+            && !(v.corner_rects() && rect_v15(s).is_some())
+            && !(v.native_rects() && s.plain_rect().is_some())
+        {
+            let usdn_before = self.next_usdn;
+            self.keeping_rect = true;
+            let placed = self.object(s, centre, depth);
+            self.keeping_rect = false;
+            if self.next_usdn == usdn_before + 1 {
+                self.effects.push(crate::kept_effects::Written {
+                    objects: vec![usdn_before],
+                    main: 0,
+                    bounds: drawn_bounds(s),
+                    source: s.clone(),
+                    shape_only: true,
+                });
+            }
+            return placed;
         }
         let page_box = s.bounds();
         // From version 21 a rectangle keeps its corners, each with its
