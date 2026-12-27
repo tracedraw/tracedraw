@@ -107,24 +107,44 @@ pub fn object_info(app: &App) -> String {
     }
 }
 
+/// The area text kept for a selection: the selection's own list (held
+/// weakly, so its place cannot be taken by another list meanwhile), the
+/// drawing, its revision and the units the text is written in.
+type AreaText = (std::rc::Weak<Vec<tracedraw_core::document::Shape>>, u64, u64, crate::app::Units, String);
+
 thread_local! {
-    /// The area text of the selection last asked for, by drawing,
-    /// revision and selection: worked out once, not every frame.
-    static AREA_TEXT: std::cell::RefCell<Option<((u64, u64, Vec<ShapeId>), String)>> =
-        const { std::cell::RefCell::new(None) };
+    /// The area text of the selection last asked for: worked out once,
+    /// not every frame. The key held a copy of the selection's list of
+    /// IDs, made again on each frame, and left the units out, so the
+    /// text stayed in the old units after they changed (#6815).
+    static AREA_TEXT: std::cell::RefCell<Option<AreaText>> = const { std::cell::RefCell::new(None) };
+    /// How many times the areas were added up for it (tests).
+    #[cfg(test)]
+    static AREA_SUMS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 /// "Area 0.2919 m² · Box area 0.3716 m²": what the selected objects
 /// cover and the area of their boxes, added up, in the drawing's units
 /// through the drawing scale (#5508).
 fn selection_area_text(app: &App) -> String {
-    let key = (app.engine.instance(), app.engine.revision(), app.selection.clone());
-    if let Some(t) = AREA_TEXT.with(|c| c.borrow().as_ref().filter(|(k, _)| *k == key).map(|(_, t)| t.clone())) {
-        return t;
+    let shapes = app.selected_rc();
+    let (instance, revision, units) = (app.engine.instance(), app.engine.revision(), app.units);
+    let known = AREA_TEXT.with(|c| {
+        c.borrow().as_ref().and_then(|(list, i, r, u, text)| {
+            (*i == instance && *r == revision && *u == units && std::ptr::eq(list.as_ptr(), std::rc::Rc::as_ptr(&shapes)))
+                .then(|| text.clone())
+        })
+    });
+    if let Some(text) = known {
+        return text;
     }
-    let sizes = crate::sizes::object_sizes(&app.selected_rc());
-    let text = area_line(app.units, &sizes);
-    AREA_TEXT.with(|c| *c.borrow_mut() = Some((key, text.clone())));
+    #[cfg(test)]
+    AREA_SUMS.with(|n| n.set(n.get() + 1));
+    let sizes = crate::sizes::object_sizes(&shapes);
+    let text = area_line(units, &sizes);
+    AREA_TEXT.with(|c| {
+        *c.borrow_mut() = Some((std::rc::Rc::downgrade(&shapes), instance, revision, units, text.clone()));
+    });
     text
 }
 
@@ -1382,6 +1402,38 @@ mod tests {
         assert_eq!(object_info(&app), "2 Objects Selected on Multiple Layers");
         app.select(vec![a, b]);
         assert_eq!(object_info(&app), "2 Objects Selected on Base");
+    }
+
+    /// The area after the object information follows the drawing units
+    /// at once, and is worked out once for a selection (#6815).
+    #[test]
+    fn the_selection_area_follows_the_units_and_is_worked_out_once() {
+        crate::i18n::set_language("en");
+        let mut app = App::headless();
+        app.settings.status_area = true;
+        app.units = crate::app::Units::Millimeters;
+        let rect = |app: &mut App, x: f64| {
+            app.new_shape(ShapeKind::Rect {
+                rect: PRect::new(x, 0.0, x + 100.0, 100.0),
+                radius: 0.0,
+                corners: None,
+            })
+            .expect("layer")
+        };
+        let (a, b) = (rect(&mut app, 0.0), rect(&mut app, 200.0));
+        app.select(vec![a, b]);
+        let before = AREA_SUMS.with(std::cell::Cell::get);
+        let metric = object_info(&app);
+        for _ in 0..4 {
+            assert_eq!(object_info(&app), metric);
+        }
+        assert!(metric.contains("0.0200 m\u{b2}") && !metric.contains("ft"), "{metric}");
+        assert_eq!(AREA_SUMS.with(std::cell::Cell::get) - before, 1);
+        app.units = crate::app::Units::Inches;
+        let imperial = object_info(&app);
+        assert!(imperial.contains("ft\u{b2}"), "{imperial}");
+        app.select(vec![a]);
+        assert!(object_info(&app).contains("0.0100 m\u{b2}"));
     }
 
     #[test]
