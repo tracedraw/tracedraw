@@ -451,6 +451,26 @@ impl App {
         if fields.is_empty() && old.is_some() && !self.selection_stroke_mix().presence {
             return None;
         }
+        // Behind fill and Scale with object say how an outline behaves,
+        // not that there is one: among objects with and without an
+        // outline, ticking one of them changes the outlines there are and
+        // gives no outline to the objects that have none (#7187: the one
+        // without came out with a thin black outline).
+        let behaviour = |f: &StrokeField| {
+            matches!(f, StrokeField::BehindFill | StrokeField::ScaleWithObject)
+        };
+        let mut shapes = shapes;
+        if old.is_some() && !fields.is_empty() && fields.iter().all(behaviour) {
+            let outlined: std::collections::HashSet<_> = self
+                .selected_shapes()
+                .iter()
+                .filter(|s| s.stroke.is_some())
+                .map(|s| s.id)
+                .collect();
+            if !outlined.is_empty() {
+                shapes.retain(|id| outlined.contains(id));
+            }
+        }
         let paint = fields.contains(&StrokeField::Paint) && n.fill.is_none();
         let before = self.engine.revision();
         self.run(Command::PatchStroke {
@@ -918,6 +938,53 @@ mod tests {
 
     fn stroke_of(app: &App, id: tracedraw_core::ShapeId) -> Stroke {
         app.doc().find_shape(id).unwrap().stroke.clone().unwrap()
+    }
+
+    /// #7187: Scale with object (or Behind fill) ticked with an outlined
+    /// object and one without an outline selected sets it on the outline
+    /// there is; the object without one stays without. It came out with
+    /// the default thin black outline. A width typed still gives one.
+    #[test]
+    fn an_outline_behaviour_gives_no_outline_to_an_object_without_one() {
+        for field in [StrokeField::ScaleWithObject, StrokeField::BehindFill] {
+            let mut app = App::headless();
+            let (a, b) = two_rects(&mut app);
+            app.run(Command::SetStroke {
+                shapes: vec![b],
+                stroke: None,
+            });
+            app.select(vec![a, b]);
+            let old = Some(stroke_of(&app, a));
+            let mut new = old.clone();
+            let n = new.as_mut().unwrap();
+            if field == StrokeField::ScaleWithObject {
+                n.scale_with_object = true;
+            } else {
+                n.behind_fill = true;
+            }
+            app.patch_selection_stroke(&old, &new, &[field]);
+            let after = stroke_of(&app, a);
+            assert!(after.scale_with_object || after.behind_fill, "{field:?}");
+            assert!((after.width - 1.0).abs() < 1e-9);
+            assert!(
+                app.doc().find_shape(b).unwrap().stroke.is_none(),
+                "{field:?}: {:?}",
+                app.doc().find_shape(b).unwrap().stroke
+            );
+        }
+        // A width typed into the same selection gives the other an outline.
+        let mut app = App::headless();
+        let (a, b) = two_rects(&mut app);
+        app.run(Command::SetStroke {
+            shapes: vec![b],
+            stroke: None,
+        });
+        app.select(vec![a, b]);
+        let old = Some(stroke_of(&app, a));
+        let mut new = old.clone();
+        new.as_mut().unwrap().width = 2.0;
+        app.patch_selection_stroke(&old, &new, &[]);
+        assert!((stroke_of(&app, b).width - 2.0).abs() < 1e-9);
     }
 
     /// Reverse on the Interactive Fill bar turns each selected gradient
