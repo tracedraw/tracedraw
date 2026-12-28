@@ -8418,12 +8418,20 @@ impl<'a> Breaker<'a> {
         // A space or a tab ending the line takes no room: a tab whose
         // stop lies past the line's end sends what follows it to the
         // next line.
+        // So do several of them: tabs after the last text of a line, the
+        // stop of the second past the line's end, made a line of their
+        // own, empty, and pushed the frame's last line out of it (#7191).
+        // One is always left out, as before; more are left out back to
+        // the last text when a tab is among them.
         let trimmed = |gs: &[Glyph]| -> f64 {
-            let gs = match gs.last() {
-                Some(l) if l.ch == ' ' || l.ch == '\t' => gs.get(..gs.len() - 1).unwrap_or(gs),
-                _ => gs,
+            let blank = |g: &Glyph| g.ch == ' ' || g.ch == '\t';
+            let kept = gs.iter().rposition(|g| !blank(g)).map_or(0, |i| i + 1);
+            let end = if gs.get(kept..).is_some_and(|t| t.iter().any(|g| g.ch == '\t')) {
+                kept
+            } else {
+                gs.len() - usize::from(gs.last().is_some_and(blank))
             };
-            fitted_width(gs, tabs, self.tab_step, start)
+            fitted_width(gs.get(..end).unwrap_or(gs), tabs, self.tab_step, start)
         };
         let mut line: Vec<Glyph> = Vec::new();
         loop {
@@ -11171,6 +11179,33 @@ mod tests {
         assert_eq!(
             lines(&far, 10.0),
             vec!["ab\t".to_string(), "cd".to_string()]
+        );
+    }
+
+    /// #7191: tabs after the last text of a line take no room, however
+    /// many: "ab" and three tabs, the second stop past the line's end,
+    /// stay one line. The tabs made a second, empty line, which pushed a
+    /// frame's last line out of it. Text after such tabs still goes to
+    /// the next line.
+    #[test]
+    fn tabs_ending_a_line_make_no_empty_line() {
+        let metrics = [Metrics::default()];
+        let lines = |text: &str, avail: f64| {
+            let glyphs = cells(text);
+            let tabs = [TabStop::left(8.0), TabStop::left(30.0)];
+            let mut br = Breaker::new(&glyphs, false, &tabs, 5.0, &metrics, 0, 0);
+            let mut out = Vec::new();
+            while !br.done() && out.len() < 10 {
+                let l = br.next(avail, 0.0);
+                out.push(l.glyphs.iter().map(|g| g.ch).collect::<String>());
+            }
+            out
+        };
+        assert_eq!(lines("ab\tcd\t\t\t", 12.0), vec!["ab\tcd\t\t\t".to_string()]);
+        assert_eq!(lines("ab\t\t \t", 12.0), vec!["ab\t\t \t".to_string()]);
+        assert_eq!(
+            lines("ab\t\tcd", 12.0),
+            vec!["ab\t\t".to_string(), "cd".to_string()]
         );
     }
 
