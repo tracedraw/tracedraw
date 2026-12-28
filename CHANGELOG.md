@@ -21,6 +21,8 @@ full, row-by-row status.
 - Fix: Duplicate: copies of several objects keep the stacking order of their originals, by a right click during a drag and by Duplicate alike. The copies were stacked in the order the objects had been selected in, so objects picked from the top down gave copies the other way round (#7170).
 - Fix: Shaping: the object a Weld or a Trim puts in the place of its target lies where the target lay in the stacking order. It went on top of the layer, so two objects at the back welded came to the front of everything (#7172).
 - Fix: PDF import: a page written in larger units comes in at its real size. A page says with its user unit how many points one of its units is, and that was not read, so a 240 by 120 inch banner saved at a tenth of its size came in as 24 by 12 inches, with everything on it that much smaller (#7180).
+- Fix: CDR: a dimension comes in as one object. It is one object in the file, its lines linked to its label, and came in as four loose lines and a loose text to pick one by one; they now come in as one group, drawn as the file draws them (#7184).
+- Fix: Outline: Scale with object and Behind fill ticked with outlined objects and objects without an outline selected change the outlines there are. An object without an outline was given a thin black one (#7187).
 
 ## 0.64.1 (2026-12-27)
 
