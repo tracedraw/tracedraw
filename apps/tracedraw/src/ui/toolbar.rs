@@ -3528,8 +3528,11 @@ pub(crate) fn text_vertical_align_list(app: &mut App, ui: &mut Ui) {
     );
     let resp = resp.rich_tip(tr("docker.vertical_align"));
     let mut picked = None;
+    // A list of its own for each bar the button stands on: with one name
+    // for all, a click on the property bar's button opened the Text
+    // bar's list too, which shut the first at once (#7156).
     egui::Popup::menu(&resp)
-        .id(egui::Id::new("bar_text_valign"))
+        .id(ui.make_persistent_id("bar_text_valign"))
         .show(|ui| {
             for (v, key) in [
                 (VerticalAlign::Top, "docker.valign_top"),
@@ -5310,6 +5313,77 @@ pub fn node_selection_mode(app: &mut App, ui: &mut Ui) {
 mod tests {
     use super::*;
     use crate::ui::dialogs::Dialog;
+
+    /// #7156: with the property bar and the Text bar both shown, the
+    /// vertical alignment button stands on each; a click on one opens
+    /// its own list only, and the list stays open.
+    #[test]
+    fn the_vertical_alignment_list_opens_on_the_bar_clicked_only() {
+        let mut app = App::headless();
+        let id = app
+            .new_shape(ShapeKind::Text {
+                spans: vec![tracedraw_core::TextSpan::new("lorem ipsum", "DejaVu Sans", 10.0)],
+                origin: kurbo::Point::new(20.0, 150.0),
+                frame: Some(tracedraw_core::Size::new(100.0, 60.0)),
+                align: tracedraw_core::TextAlign::Left,
+                para: Default::default(),
+                on_path: None,
+            })
+            .expect("text");
+        app.select(vec![id]);
+        let ctx = egui::Context::default();
+        let top = tr("docker.valign_top");
+        // One frame: the button on two bars; the lists shown are counted
+        // by their first row.
+        let mut frame = |app: &mut App, events: Vec<egui::Event>| {
+            let input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(800.0, 600.0),
+                )),
+                events,
+                ..Default::default()
+            };
+            let mut first = egui::Rect::NOTHING;
+            let mut out = ctx.run_ui(input, |ui| {
+                ui.push_id("property bar", |ui| {
+                    let before = ui.cursor().min;
+                    text_vertical_align_list(app, ui);
+                    first = egui::Rect::from_min_size(
+                        before,
+                        Vec2::splat(crate::ui::propbar::btn()),
+                    );
+                });
+                ui.push_id("text bar", |ui| text_vertical_align_list(app, ui));
+            });
+            out.textures_delta.clear();
+            fn rows(shape: &egui::Shape, text: &str) -> usize {
+                match shape {
+                    egui::Shape::Text(t) => usize::from(t.galley.text() == text),
+                    egui::Shape::Vec(v) => v.iter().map(|s| rows(s, text)).sum(),
+                    _ => 0,
+                }
+            }
+            let shown: usize = out.shapes.iter().map(|s| rows(&s.shape, &top)).sum();
+            (first, shown)
+        };
+        let (first, shown) = frame(&mut app, Vec::new());
+        assert_eq!(shown, 0);
+        let at = first.center();
+        frame(&mut app, vec![egui::Event::PointerMoved(at)]);
+        let press = |pressed| egui::Event::PointerButton {
+            pos: at,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        };
+        frame(&mut app, vec![press(true)]);
+        frame(&mut app, vec![press(false)]);
+        for _ in 0..3 {
+            let (_, shown) = frame(&mut app, Vec::new());
+            assert_eq!(shown, 1, "one list, and it stays open");
+        }
+    }
 
     /// #6583: the five text alignments are commands of their own on the
     /// Commands page, also before the text bar was shown, and a shortcut
