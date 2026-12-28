@@ -19,6 +19,7 @@ full, row-by-row status.
 - Fix: Fonts: when fonts arrive after a drawing is shown, the selection's frame and handles and the boxes clicks and snapping go by are measured again. Text drawn with a stand-in face kept the stand-in's boxes until the drawing changed (#7149).
 - Fix: Palette Editor: the colour button of a built-in or locked palette opens no colour picker. The picker opened, its sliders moved and nothing changed, since such a palette is only shown (#7163).
 - Fix: Duplicate: copies of several objects keep the stacking order of their originals, by a right click during a drag and by Duplicate alike. The copies were stacked in the order the objects had been selected in, so objects picked from the top down gave copies the other way round (#7170).
+- Fix: Shaping: the object a Weld or a Trim puts in the place of its target lies where the target lay in the stacking order. It went on top of the layer, so two objects at the back welded came to the front of everything (#7172).
 
 ## 0.64.1 (2026-12-27)
 
