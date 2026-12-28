@@ -25,6 +25,7 @@ full, row-by-row status.
 - Fix: Outline: Scale with object and Behind fill ticked with outlined objects and objects without an outline selected change the outlines there are. An object without an outline was given a thin black one (#7187).
 - Fix: Text: tabs after the last text of a line make no empty line. With several tabs ending a line of a text frame, the stop of one past the frame's edge, the tabs went to a line of their own and pushed the frame's last line out of it (#7191).
 - Fix: macOS: a drawing's thumbnail in Finder fills its picture on a 2x display. The drawing took the bottom left quarter, the rest left empty (#7189).
+- Fix: .cdr: the drop caps of paragraph text are read, each paragraph with the lines its cap takes. A frame with drop caps opened with none (#7197).
 
 ## 0.64.1 (2026-12-27)
 
