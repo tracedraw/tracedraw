@@ -279,6 +279,9 @@ pub(crate) struct RunStyle {
     /// takes (`linesToDrop`; #7197).
     pub drop_cap: Option<bool>,
     pub drop_lines: Option<u32>,
+    /// The room between the drop cap and the text beside it
+    /// (`spacingFromText`, in 1/10000 mm as the tab stops are), mm.
+    pub drop_gap: Option<f64>,
     /// Version 16+ style strings: the space before and after a paragraph
     /// as factors of the character height (`beforeParaSpacing` 1.0 is no
     /// extra space, `afterParaSpacing` 0.0 none), and the unit they and
@@ -518,6 +521,7 @@ impl RunStyle {
             hyphenate: self.hyphenate.or(base.hyphenate),
             drop_cap: self.drop_cap.or(base.drop_cap),
             drop_lines: self.drop_lines.or(base.drop_lines),
+            drop_gap: self.drop_gap.or(base.drop_gap),
             para_before: self.para_before.or(base.para_before),
             para_after: self.para_after.or(base.para_after),
             spacing_method: self.spacing_method.or(base.spacing_method),
@@ -2775,6 +2779,15 @@ fn apply_paragraph_members(
             if let Some(n) = v.num() {
                 if (2.0..=10.0).contains(&n) {
                     s.drop_lines = Some(n as u32);
+                }
+            }
+            continue;
+        }
+        if lk == "spacingfromtext" {
+            if let Some(n) = v.num() {
+                let mm = n / 10_000.0;
+                if mm.is_finite() && (0.0..=100.0).contains(&mm) {
+                    s.drop_gap = Some(mm);
                 }
             }
             continue;

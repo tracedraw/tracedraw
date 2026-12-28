@@ -2510,6 +2510,11 @@ pub struct ParagraphStyle {
     pub bullet: BulletStyle,
     /// Drop cap height in lines; 0 = none.
     pub drop_cap_lines: u32,
+    /// The room between a drop cap and the text beside it, mm; `None` is
+    /// the usual 1 mm. Set by a file that holds its own (#7197); not in
+    /// older files.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub drop_cap_gap: Option<f64>,
     /// Tab stops, in order from the frame's left edge; empty = a left
     /// stop every [`default_tab_step`] mm (12.7 unless set otherwise).
     pub tabs: Vec<TabStop>,
@@ -2997,6 +3002,7 @@ impl Default for ParagraphStyle {
             bullet_indent: 5.0,
             bullet: BulletStyle::default(),
             drop_cap_lines: 0,
+            drop_cap_gap: None,
             tabs: Vec::new(),
             hyphenate: false,
             fit_to_frame: false,
@@ -7159,6 +7165,7 @@ impl ParagraphStyle {
         to.bullet_indent = self.bullet_indent;
         to.bullet = self.bullet.clone();
         to.drop_cap_lines = self.drop_cap_lines;
+        to.drop_cap_gap = self.drop_cap_gap;
     }
 }
 

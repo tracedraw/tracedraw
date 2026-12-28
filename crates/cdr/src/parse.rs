@@ -11543,6 +11543,13 @@ fn paragraph_spacing(style: &text::RunStyle, base: &ParagraphStyle) -> Paragraph
             0
         };
     }
+    // The room between the cap and the text beside it: a file's cap
+    // stands where its file says, not the usual 1 mm off (#7197).
+    if p.drop_cap_lines > 1 {
+        if let Some(gap) = style.drop_gap {
+            p.drop_cap_gap = Some(gap);
+        }
+    }
     // Character and word spacing count in widths of the font's space
     // character, as the paragraph's spacing does (#2586; they were read
     // as a quarter of the em, which made text too wide).
@@ -11922,6 +11929,26 @@ pub(crate) mod tests {
         // cap when it gives none.
         let para = unset.over(&on);
         assert_eq!(paragraph_spacing(&para, &ParagraphStyle::default()).drop_cap_lines, 5);
+    }
+
+    /// The room between a drop cap and its text (`spacingFromText`) was
+    /// not read: a cap with none stood 1 mm off, and its lines wrapped
+    /// early (#7197).
+    #[test]
+    fn a_drop_caps_room_comes_from_the_style_string() {
+        let none = text::parse_style_string(
+            r#"{"paragraph":{"dropCapOn":"1","linesToDrop":"5","spacingFromText":"0"}}"#,
+        );
+        let p = paragraph_spacing(&none, &ParagraphStyle::default());
+        assert_eq!(p.drop_cap_gap, Some(0.0));
+        let some = text::parse_style_string(
+            r#"{"paragraph":{"dropCapOn":"1","linesToDrop":"5","spacingFromText":"25000"}}"#,
+        );
+        let p = paragraph_spacing(&some, &ParagraphStyle::default());
+        assert_eq!(p.drop_cap_gap, Some(2.5));
+        // A paragraph without a cap keeps none.
+        let off = text::parse_style_string(r#"{"paragraph":{"dropCapOn":"0","spacingFromText":"0"}}"#);
+        assert_eq!(paragraph_spacing(&off, &ParagraphStyle::default()).drop_cap_gap, None);
     }
 
     /// A paragraph's automatic hyphenation (`autoHyphenate` of the style

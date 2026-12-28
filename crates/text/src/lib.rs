@@ -6660,7 +6660,7 @@ impl FontSystem {
                 // Below the last line's baseline.
                 let last = -(n - 1.0) * step;
                 DropCap {
-                    width: drop_cap_extent(&outline, advance).1 * scale + 1.0,
+                    width: drop_cap_extent(&outline, advance).1 * scale + drop_cap_gap(ps),
                     depth: (drop_cap_depth(&outline) * scale - (base - last)).max(0.0),
                     lines: ps.drop_cap_lines as usize,
                     glyph_advance: advance,
@@ -7775,6 +7775,14 @@ fn drop_cap_placement(
         }
     }
     (scale, last)
+}
+
+/// The room between a drop cap and the text beside it, mm: 1 unless the
+/// paragraph holds its own (a file's, #7197).
+fn drop_cap_gap(ps: &ParagraphStyle) -> f64 {
+    ps.drop_cap_gap
+        .filter(|g| g.is_finite())
+        .map_or(1.0, |g| g.clamp(0.0, 100.0))
 }
 
 /// The room under a drop cap's last baseline its ink may take: the
@@ -10492,6 +10500,36 @@ mod tests {
             let right = l.edges.last().copied().unwrap_or(0.0);
             assert!(right <= 40.0 + 0.01, "line ends at {right}");
         }
+    }
+
+    /// A paragraph that holds the room between its drop cap and the text
+    /// beside it gets that room: every cap stood 1 mm off its text, so a
+    /// file with no room there wrapped its lines early (#7197).
+    #[test]
+    fn a_drop_cap_stands_as_far_from_the_text_as_the_paragraph_says() {
+        if !has_fonts() {
+            return;
+        }
+        let f = fonts();
+        let words = "Lorem dfhfgh fhfghf ghfghf fdhfdh dfhfgh fhfghf ghfghf fdhfdh dfhfgh fhfghf";
+        let start = |drop_cap_gap: Option<f64>| {
+            let lay = f.layout(&TextRequest {
+                spans: &[span(words)],
+                frame: Some(Size::new(40.0, 100.0)),
+                align: TextAlign::Left,
+                para: &ParagraphStyle {
+                    drop_cap_lines: 3,
+                    drop_cap_gap,
+                    ..Default::default()
+                },
+                on_path: None,
+            });
+            lay.lines[1].edges.first().copied().unwrap_or(f64::NAN)
+        };
+        let usual = start(None);
+        assert!((usual - start(Some(1.0))).abs() < 1e-9);
+        assert!((usual - start(Some(0.0)) - 1.0).abs() < 1e-9, "{usual} {}", start(Some(0.0)));
+        assert!((start(Some(3.5)) - usual - 2.5).abs() < 1e-9);
     }
 
     /// A drop cap whose letter hangs below its baseline (g, y) keeps to
