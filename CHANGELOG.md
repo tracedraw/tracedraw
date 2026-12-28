@@ -23,6 +23,7 @@ full, row-by-row status.
 - Fix: PDF import: a page written in larger units comes in at its real size. A page says with its user unit how many points one of its units is, and that was not read, so a 240 by 120 inch banner saved at a tenth of its size came in as 24 by 12 inches, with everything on it that much smaller (#7180).
 - Fix: CDR: a dimension comes in as one object. It is one object in the file, its lines linked to its label, and came in as four loose lines and a loose text to pick one by one; they now come in as one group, drawn as the file draws them (#7184).
 - Fix: Outline: Scale with object and Behind fill ticked with outlined objects and objects without an outline selected change the outlines there are. An object without an outline was given a thin black one (#7187).
+- Fix: Text: tabs after the last text of a line make no empty line. With several tabs ending a line of a text frame, the stop of one past the frame's edge, the tabs went to a line of their own and pushed the frame's last line out of it (#7191).
 
 ## 0.64.1 (2026-12-27)
 
