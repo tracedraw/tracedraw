@@ -11532,6 +11532,17 @@ fn paragraph_spacing(style: &text::RunStyle, base: &ParagraphStyle) -> Paragraph
     if let Some(h) = style.hyphenate {
         p.hyphenate = h;
     }
+    // A drop cap and the lines it takes (#7197). A cap with no count
+    // takes the base's, or three lines.
+    if let Some(on) = style.drop_cap {
+        p.drop_cap_lines = if on {
+            style
+                .drop_lines
+                .unwrap_or(if p.drop_cap_lines > 1 { p.drop_cap_lines } else { 3 })
+        } else {
+            0
+        };
+    }
     // Character and word spacing count in widths of the font's space
     // character, as the paragraph's spacing does (#2586; they were read
     // as a quarter of the em, which made text too wide).
@@ -11890,6 +11901,27 @@ pub(crate) mod tests {
         assert!((p.first_line_indent - 3.0).abs() < 1e-9, "{p:?}");
         // The first line hangs by the face's Windows ascent (#5143).
         assert!(p.first_line_win_ascent);
+    }
+
+    /// A paragraph's drop cap (`dropCapOn` and `linesToDrop` of the style
+    /// string's paragraph) was not read, so a text frame with drop caps
+    /// opened with none (#7197).
+    #[test]
+    fn a_drop_cap_comes_from_the_style_string() {
+        let on = text::parse_style_string(r#"{"paragraph":{"dropCapOn":"1","linesToDrop":"5"}}"#);
+        assert_eq!(paragraph_spacing(&on, &ParagraphStyle::default()).drop_cap_lines, 5);
+        let off = text::parse_style_string(r#"{"paragraph":{"dropCapOn":"0","linesToDrop":"5"}}"#);
+        let base = ParagraphStyle {
+            drop_cap_lines: 4,
+            ..Default::default()
+        };
+        assert_eq!(paragraph_spacing(&off, &base).drop_cap_lines, 0);
+        let unset = text::parse_style_string(r#"{"paragraph":{"justify":"1"}}"#);
+        assert_eq!(paragraph_spacing(&unset, &base).drop_cap_lines, 4);
+        // A paragraph's own string over its object's keeps the object's
+        // cap when it gives none.
+        let para = unset.over(&on);
+        assert_eq!(paragraph_spacing(&para, &ParagraphStyle::default()).drop_cap_lines, 5);
     }
 
     /// A paragraph's automatic hyphenation (`autoHyphenate` of the style

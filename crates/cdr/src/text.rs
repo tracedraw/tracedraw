@@ -274,6 +274,11 @@ pub(crate) struct RunStyle {
     /// Version 16+ style strings: automatic hyphenation of the
     /// paragraph (`autoHyphenate`, "1" on, "0" off; #4685).
     pub hyphenate: Option<bool>,
+    /// Version 16+ style strings: whether the paragraph starts with a
+    /// drop cap (`dropCapOn`, "1" on, "0" off) and the lines the cap
+    /// takes (`linesToDrop`; #7197).
+    pub drop_cap: Option<bool>,
+    pub drop_lines: Option<u32>,
     /// Version 16+ style strings: the space before and after a paragraph
     /// as factors of the character height (`beforeParaSpacing` 1.0 is no
     /// extra space, `afterParaSpacing` 0.0 none), and the unit they and
@@ -511,6 +516,8 @@ impl RunStyle {
             indent_pt: self.indent_pt.or(base.indent_pt),
             tabs: self.tabs.clone().or_else(|| base.tabs.clone()),
             hyphenate: self.hyphenate.or(base.hyphenate),
+            drop_cap: self.drop_cap.or(base.drop_cap),
+            drop_lines: self.drop_lines.or(base.drop_lines),
             para_before: self.para_before.or(base.para_before),
             para_after: self.para_after.or(base.para_after),
             spacing_method: self.spacing_method.or(base.spacing_method),
@@ -2755,6 +2762,20 @@ fn apply_paragraph_members(
         if lk == "autohyphenate" {
             if let Some(n) = v.num() {
                 s.hyphenate = Some(n != 0.0);
+            }
+            continue;
+        }
+        if lk == "dropcapon" {
+            if let Some(n) = v.num() {
+                s.drop_cap = Some(n != 0.0);
+            }
+            continue;
+        }
+        if lk == "linestodrop" {
+            if let Some(n) = v.num() {
+                if (2.0..=10.0).contains(&n) {
+                    s.drop_lines = Some(n as u32);
+                }
             }
             continue;
         }
