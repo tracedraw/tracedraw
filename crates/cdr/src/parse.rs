@@ -6201,11 +6201,12 @@ impl<'a> Ctx<'a> {
         // outline with the text on the object's left, on its right, round
         // both sides, then the bounding box the same three ways, then
         // above and below. A version 27 test sheet has one object of each
-        // style with its name beside it (#7132). The first one is 0, and a
-        // file may leave it out and name only the room kept free (#1238: a
-        // picture at the right edge of its frame, the text beside it on
-        // its left).
-        let wrap_style = wrap_style.or(wrap_offset.map(|_| 0));
+        // style with its name beside it (#7132). A file leaves the style
+        // out and names only the room kept free for the bounding box with
+        // the text on both sides: the picture with that style on the same
+        // sheet has no style (#7132), like a picture at the right edge of
+        // its frame with the text beside it on its left (#1238).
+        let wrap_style = wrap_style.or(wrap_offset.map(|_| 5));
         if let Some(code) = wrap_style {
             use tracedraw_core::text_flow::{TextWrap, WrapMode, WrapSide};
             let (mode, side) = match code {
@@ -14046,12 +14047,13 @@ pub(crate) mod tests {
             assert!((style.offset - 3.0).abs() < 1e-9, "{style:?}");
         }
         assert!(!read(None).0);
-        // Only the room kept free, as a version 27 book holds it for a
-        // picture at the right edge of its frame with the text on its
-        // left (#1238): the first style.
+        // Only the room kept free, as the version 27 sheet holds it for
+        // the picture named as wrapped along its box on both sides
+        // (#7132), and a version 27 book for a picture at the right edge
+        // of its frame with the text on its left (#1238).
         let (on, alone) = read(Some((None, 25400)));
         assert!(on);
-        assert_eq!((alone.mode, alone.side), named[0]);
+        assert_eq!((alone.mode, alone.side), named[5]);
         assert!((alone.offset - 2.54).abs() < 1e-9);
     }
 
