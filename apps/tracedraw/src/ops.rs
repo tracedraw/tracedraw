@@ -3521,6 +3521,16 @@ impl App {
                 cmds.push(Command::DeleteShapes { shapes: gone });
             }
         } else if !gone.is_empty() {
+            // What takes the target's place lies where the target lay in
+            // the stacking order: two objects at the back welded, or one
+            // trimmed, came to the front of everything (#7172).
+            if gone.contains(&target.id) {
+                cmds.push(Command::PlaceBeside {
+                    shapes: ids.clone(),
+                    reference: target.id,
+                    in_front: true,
+                });
+            }
             cmds.push(Command::DeleteShapes { shapes: gone });
         }
         let label = match op {
@@ -5337,4 +5347,59 @@ pub(crate) fn fit_scale(area: Rect, page: Rect) -> Option<f64> {
         (false, false) => return None,
     };
     (k.is_finite() && k > 0.0).then_some(k)
+}
+
+#[cfg(test)]
+mod shaping_place_tests {
+    use super::*;
+
+    /// #7172: what a shaping operation puts in the target's place lies
+    /// where the target lay in the stacking order, not on top of
+    /// everything; an operation that keeps its objects still adds the
+    /// new one on top.
+    #[test]
+    fn a_welded_or_trimmed_object_stays_where_its_target_lay() {
+        // Four overlapping rectangles, bottom first; the last selected
+        // is the target. Each case: the objects picked, the operation,
+        // and where the result (R) is expected among those left.
+        let cases: [(&[usize], Shaping, &[i8]); 6] = [
+            (&[0, 1], Shaping::Weld, &[-1, 2, 3]),
+            (&[1, 0], Shaping::Weld, &[-1, 2, 3]),
+            (&[2, 1], Shaping::Weld, &[0, -1, 3]),
+            (&[0, 2], Shaping::Weld, &[1, -1, 3]),
+            (&[1, 0], Shaping::Trim, &[-1, 1, 2, 3]),
+            (&[0, 1], Shaping::Intersect, &[0, 1, 2, 3, -1]),
+        ];
+        for (pick, op, want) in cases {
+            let mut app = App::headless();
+            let mut ids = Vec::new();
+            for k in 0..4 {
+                let d = 10.0 * k as f64;
+                ids.push(
+                    app.new_shape(ShapeKind::Rect {
+                        rect: tracedraw_core::Rect::new(10.0 + d, 10.0 + d, 60.0 + d, 40.0 + d),
+                        radius: 0.0,
+                        corners: None,
+                    })
+                    .expect("rect"),
+                );
+            }
+            app.select(pick.iter().map(|i| ids[*i]).collect());
+            app.shaping(op);
+            let made = app.selection[0];
+            let got: Vec<i8> = app
+                .doc()
+                .all_layers()
+                .flat_map(|l| l.shapes.iter())
+                .map(|s| {
+                    if s.id == made {
+                        -1
+                    } else {
+                        ids.iter().position(|i| *i == s.id).map_or(-2, |i| i as i8)
+                    }
+                })
+                .collect();
+            assert_eq!(got, want, "{pick:?} {op:?}");
+        }
+    }
 }
