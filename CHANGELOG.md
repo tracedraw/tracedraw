@@ -12,6 +12,8 @@ full, row-by-row status.
 - Fix: .cdr: an object paragraph text wraps round opens with the wrap style the file gives it. The seven styles (along the outline or the bounding box, with the text on the left, on the right or on both sides, and above and below) were read one place off, and an object with the first one had the text run under it (#7132).
 - Fix: .cdr: an object whose file names no wrap style, only the room kept free around it, wraps paragraph text along its bounding box with the text on both sides, which is the style a file leaves out. It opened with the text along its outline and on its left only (#7132).
 - Fix: Duplicate: the check made after every frame that the copies of the last Duplicate are still the selection takes one pass. It searched the selection for each copy, which slowed every frame down with tens of thousands of copies selected (#7135).
+- Fix: Delete: very many objects deleted at once are looked up in a set. Their ids were searched once for every object on the layer, so deleting tens of thousands of objects took seconds (#7141).
+- Fix: Wireframe: a picture drawn much smaller than its pixels is taken from its reduced copy near the size drawn, as in the other views. The Wireframe view read every picture at its full size, however small it was drawn (#7143).
 
 ## 0.64.1 (2026-12-27)
 
