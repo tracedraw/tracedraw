@@ -9744,8 +9744,20 @@ impl App {
         // A copy of a connected object comes with its connector (#476).
         let originals: Vec<ShapeId> = shapes.iter().map(|s| s.id).collect();
         let connectors = self.connector_copies(&originals, &copies);
-        let mut cmds: Vec<Command> = copies
+        // The copies go on the layer in the order their originals are
+        // drawn in, whatever order they were selected in: objects picked
+        // from the top down gave copies stacked the other way round
+        // (#7170). The selection keeps the order it had.
+        let rank = self.drawing_ranks(&originals);
+        let mut ordered: Vec<(usize, Shape)> = copies
             .into_iter()
+            .zip(&originals)
+            .map(|(c, o)| (rank.get(o).copied().unwrap_or(usize::MAX), c))
+            .collect();
+        ordered.sort_by_key(|(r, _)| *r);
+        let mut cmds: Vec<Command> = ordered
+            .into_iter()
+            .map(|(_, c)| c)
             .chain(connectors)
             .map(|shape| Command::AddShape { layer, shape })
             .collect();
@@ -9788,6 +9800,36 @@ impl App {
         if self.symmetry_edit.is_some() {
             self.join_symmetry(&ids);
         }
+    }
+
+    /// Where each of `ids` comes in the order the drawing is drawn in,
+    /// bottom first, objects in groups among them.
+    fn drawing_ranks(&self, ids: &[ShapeId]) -> std::collections::HashMap<ShapeId, usize> {
+        fn walk(
+            list: &[Shape],
+            want: &std::collections::HashSet<ShapeId>,
+            n: &mut usize,
+            out: &mut std::collections::HashMap<ShapeId, usize>,
+        ) {
+            for s in list {
+                if want.contains(&s.id) {
+                    out.entry(s.id).or_insert(*n);
+                }
+                *n += 1;
+                if let ShapeKind::Group { children } = &s.kind {
+                    walk(children, want, n, out);
+                }
+            }
+        }
+        let want: std::collections::HashSet<ShapeId> = ids.iter().copied().collect();
+        let mut out = std::collections::HashMap::new();
+        let mut n = 0;
+        if want.len() > 1 {
+            for l in self.doc().all_layers() {
+                walk(&l.shapes, &want, &mut n, &mut out);
+            }
+        }
+        out
     }
 
     /// Copies take the centre of rotation moved for their originals, at

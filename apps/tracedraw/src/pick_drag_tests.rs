@@ -37326,3 +37326,58 @@ fn the_pen_snaps_to_other_objects_points_and_edges() {
     let far = hover(&mut app, Point::new(59.6, 39.7)).expect("a mark while drawing");
     assert_eq!(far.mode, SnapMode::Node, "{far:?}");
 }
+
+/// #7170: several objects copied by a right click during a drag, or by
+/// Duplicate, give copies stacked as their originals are, whatever order
+/// the objects were selected in; the selection keeps its order.
+#[test]
+fn copies_of_several_objects_keep_their_stacking_order() {
+    for order in [[0usize, 1, 2], [2, 1, 0], [1, 2, 0], [2, 0, 1]] {
+        for dragged in [true, false] {
+            let (ctx, mut app, a) = setup();
+            let mut ids = vec![a];
+            for k in 1..3 {
+                let d = 5.0 * k as f64;
+                ids.push(
+                    app.new_shape(ShapeKind::Rect {
+                        rect: Rect::new(10.0 + d, 10.0 + d, 60.0 + d, 40.0 + d),
+                        radius: 0.0,
+                        corners: None,
+                    })
+                    .expect("rect"),
+                );
+            }
+            app.select(order.iter().map(|i| ids[*i]).collect());
+            if dragged {
+                let from = app.view.to_screen(Point::new(35.0, 30.0));
+                let to = app.view.to_screen(Point::new(135.0, 30.0));
+                drag_with_right_click(
+                    &ctx,
+                    &mut app,
+                    from,
+                    to,
+                    Modifiers::NONE,
+                    Release::LeftThenRight,
+                );
+            } else {
+                app.duplicate();
+            }
+            // Bottom first: the three originals, then their copies, each
+            // 5 mm right of the one under it.
+            let drawn: Vec<(ShapeId, f64)> = app
+                .page_layers()
+                .iter()
+                .flat_map(|l| l.shapes.iter())
+                .map(|s| (s.id, s.bounds().x0))
+                .collect();
+            assert_eq!(drawn.len(), 6, "{order:?} {dragged}");
+            for w in drawn[3..].windows(2) {
+                assert!(close(w[1].1 - w[0].1, 5.0), "{order:?} {dragged}: {drawn:?}");
+            }
+            // The copy of the object selected first is selected first.
+            let first = app.selection[0];
+            let at = drawn.iter().position(|(id, _)| *id == first).expect("copy");
+            assert_eq!(at - 3, order[0], "{order:?} {dragged}");
+        }
+    }
+}
