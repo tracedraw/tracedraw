@@ -3148,14 +3148,26 @@ fn place_nested(
 /// Take the objects `ids` out of `shapes`, inside groups and clip frames
 /// too; a group left with nothing by it goes as well.
 fn remove_shapes(shapes: &mut Vec<Shape>, ids: &[ShapeId]) {
-    shapes.retain(|s| !ids.contains(&s.id));
+    // Many objects at once are looked up in a set: searching the list of
+    // ids for every object on the page made deleting 30,000 of 60,000
+    // objects take 4 seconds in a debug build (#7141).
+    if ids.len() > 32 {
+        let set: std::collections::HashSet<ShapeId> = ids.iter().copied().collect();
+        remove_shapes_where(shapes, &|id| set.contains(&id));
+    } else {
+        remove_shapes_where(shapes, &|id| ids.contains(&id));
+    }
+}
+
+fn remove_shapes_where(shapes: &mut Vec<Shape>, going: &dyn Fn(ShapeId) -> bool) {
+    shapes.retain(|s| !going(s.id));
     shapes.retain_mut(|s| match &mut s.kind {
         ShapeKind::Group { children } if !children.is_empty() => {
-            remove_shapes(children, ids);
+            remove_shapes_where(children, going);
             !children.is_empty()
         }
         ShapeKind::ClipFrame { contents, .. } => {
-            remove_shapes(contents, ids);
+            remove_shapes_where(contents, going);
             true
         }
         _ => true,
@@ -3441,6 +3453,61 @@ fn take_out(
 
 #[cfg(test)]
 mod tests {
+
+    /// Deleting very many objects at once looks each one up in a set and
+    /// still takes out exactly those named, inside groups too, with the
+    /// groups it empties (#7141).
+    #[test]
+    fn deleting_very_many_objects_at_once_is_one_pass() {
+        use crate::geometry::Rect;
+        let rect = |id: u64| {
+            Shape::new(
+                ShapeId(id),
+                ShapeKind::Rect {
+                    rect: Rect::new(0.0, 0.0, 1.0, 1.0),
+                    radius: 0.0,
+                    corners: None,
+                },
+            )
+        };
+        let n = 120_000u64;
+        let mut shapes: Vec<Shape> = (1..=n).map(rect).collect();
+        // Two groups at the end: one keeps a child, one is emptied.
+        let group = |id: u64, kids: [u64; 2]| {
+            Shape::new(
+                ShapeId(id),
+                ShapeKind::Group {
+                    children: kids.into_iter().map(rect).collect(),
+                },
+            )
+        };
+        shapes.push(group(n + 1, [n + 2, n + 3]));
+        shapes.push(group(n + 4, [n + 5, n + 6]));
+        // Every second object, last ones first, and the groups' children.
+        let mut ids: Vec<ShapeId> = (1..=n).rev().filter(|i| i % 2 == 0).map(ShapeId).collect();
+        ids.extend([n + 2, n + 5, n + 6].map(ShapeId));
+        let started = std::time::Instant::now();
+        remove_shapes(&mut shapes, &ids);
+        let took = started.elapsed();
+        assert_eq!(shapes.len() as u64, n / 2 + 1);
+        assert!(shapes.iter().take((n / 2) as usize).all(|s| s.id.0 % 2 == 1));
+        let last = shapes.last().unwrap();
+        assert_eq!(last.id, ShapeId(n + 1));
+        match &last.kind {
+            ShapeKind::Group { children } => {
+                assert_eq!(children.len(), 1);
+                assert_eq!(children[0].id, ShapeId(n + 3));
+            }
+            _ => unreachable!(),
+        }
+        // A few objects are still searched for in the list itself.
+        let mut few: Vec<Shape> = (1..=5).map(rect).collect();
+        remove_shapes(&mut few, &[ShapeId(2), ShapeId(9)]);
+        assert_eq!(few.iter().map(|s| s.id.0).collect::<Vec<_>>(), [1, 3, 4, 5]);
+        // Searching the ids for every object makes thousands of millions
+        // of steps here.
+        assert!(took.as_secs() < 3, "{took:?}");
+    }
     /// Master pages (#4733): A for every page with facing left and right
     /// layers, B based on A; a page shows only its own master page's
     /// layers and the master layers of no master page; pages added after
