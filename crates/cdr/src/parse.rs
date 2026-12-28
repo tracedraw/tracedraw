@@ -3335,7 +3335,10 @@ impl<'a> Ctx<'a> {
                 // (Shift+Enter): the lines of a verse kept together, the
                 // space between paragraphs only after the verse (#4162).
                 let raw = if kind_code == OBJ_PARAGRAPH_TEXT && self.v >= 16 {
-                    text::soft_line_breaks(&raw)
+                    // A carriage return starting the paragraph is
+                    // none (#7191), unless it is all the paragraph holds.
+                    let starts = k == 0 && (para.runs.len() > 1 || raw.chars().count() > 1);
+                    text::paragraph_line_breaks(&raw, starts)
                 } else {
                     raw
                 };

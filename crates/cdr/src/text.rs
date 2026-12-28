@@ -2166,6 +2166,18 @@ pub(crate) fn soft_line_breaks(text: &str) -> String {
     out
 }
 
+/// [`soft_line_breaks`] of a paragraph's run. A carriage return that
+/// starts the paragraph (`starts` for its first run, when the paragraph
+/// holds more than it) is no line break: version 27 files hold
+/// paragraphs as "\r- CECINA…" that their program shows, and lists in
+/// the file's own text listing, with no empty line before them (#7191).
+pub(crate) fn paragraph_line_breaks(text: &str, starts: bool) -> String {
+    match text.strip_prefix('\r') {
+        Some(rest) if starts && !rest.starts_with('\n') => soft_line_breaks(rest),
+        _ => soft_line_breaks(text),
+    }
+}
+
 /// Text with its paragraph ends as `\n`: files end lines with a carriage
 /// return (`\r`, version 21 artistic text), a CR LF pair, a paragraph
 /// separator or a vertical tab. A line separator (U+2028) stays: it is
@@ -4276,6 +4288,15 @@ mod tests {
         assert_eq!(line_breaks("plain"), "plain");
         assert_eq!(soft_line_breaks("a\rb\r\nc"), "a\u{2028}b\r\nc");
         assert_eq!(soft_line_breaks("plain"), "plain");
+        // A carriage return starting a paragraph is no line break: the
+        // paragraph opened with an empty line before it, and a frame's
+        // last lines fell out of it (#7191).
+        assert_eq!(
+            paragraph_line_breaks("\r- CAMPECHANO \t$ 6.00\r  \tSausage", true),
+            "- CAMPECHANO \t$ 6.00\u{2028}  \tSausage"
+        );
+        assert_eq!(paragraph_line_breaks("\rb", false), "\u{2028}b");
+        assert_eq!(paragraph_line_breaks("a\rb", true), "a\u{2028}b");
     }
 
     /// #1238: version 27 style strings hold the axes of a variable font
