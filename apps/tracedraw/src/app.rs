@@ -9584,11 +9584,7 @@ impl App {
     /// duplicate offset again, as in the reference program (#1494).
     /// Checked after every frame.
     pub fn forget_duplicate_unless_selected(&mut self) {
-        let copies_selected = self.last_duplicate.len() == self.selection.len()
-            && self
-                .last_duplicate
-                .iter()
-                .all(|(_, c)| self.selection.contains(c));
+        let copies_selected = copies_are_the_selection(&self.last_duplicate, &self.selection);
         if !copies_selected && !self.last_duplicate.is_empty() {
             let pairs = std::mem::take(&mut self.last_duplicate);
             self.forgotten_duplicate =
@@ -18911,5 +18907,54 @@ mod watch_fonts_tests {
         assert!(!app.fonts_focus.1, "the reading ended");
         assert!(!app.watch_installed_fonts(false));
         assert!(app.watch_installed_fonts(true));
+    }
+}
+
+/// Whether the copies of the last Duplicate are exactly the selection.
+/// Asked after every frame, so it takes one pass: the copies are selected
+/// in the order they were made, and only a selection in another order is
+/// looked up in a set. Searching the selection for each copy took a
+/// second per frame with tens of thousands of copies (#7135).
+fn copies_are_the_selection(copies: &[(ShapeId, ShapeId)], selection: &[ShapeId]) -> bool {
+    if copies.len() != selection.len() {
+        return false;
+    }
+    if copies.iter().zip(selection).all(|((_, c), s)| c == s) {
+        return true;
+    }
+    let selected: std::collections::HashSet<ShapeId> = selection.iter().copied().collect();
+    copies.iter().all(|(_, c)| selected.contains(c))
+}
+
+#[cfg(test)]
+mod duplicate_selection_tests {
+    use super::*;
+
+    /// The check made after every frame for the copies of the last
+    /// Duplicate stays quick with very many copies, in the order they
+    /// were made and in another order, and still tells a selection that
+    /// is not the copies (#7135).
+    #[test]
+    fn the_copies_of_a_large_duplicate_are_matched_in_one_pass() {
+        let n = 200_000u64;
+        let copies: Vec<(ShapeId, ShapeId)> = (0..n)
+            .map(|i| (ShapeId(i + 1), ShapeId(n + i + 1)))
+            .collect();
+        let in_order: Vec<ShapeId> = copies.iter().map(|(_, c)| *c).collect();
+        let reversed: Vec<ShapeId> = in_order.iter().rev().copied().collect();
+        let mut one_other = reversed.clone();
+        one_other[0] = ShapeId(1);
+        let mut one_twice = reversed.clone();
+        one_twice[0] = one_twice[1];
+        let started = std::time::Instant::now();
+        assert!(copies_are_the_selection(&copies, &in_order));
+        assert!(copies_are_the_selection(&copies, &reversed));
+        assert!(!copies_are_the_selection(&copies, &one_other));
+        assert!(!copies_are_the_selection(&copies, &one_twice));
+        assert!(!copies_are_the_selection(&copies, &in_order[1..]));
+        assert!(copies_are_the_selection(&[], &[]));
+        // Searching the selection for each copy makes 20,000 million
+        // steps for the selection in another order.
+        assert!(started.elapsed().as_secs() < 5, "{:?}", started.elapsed());
     }
 }
