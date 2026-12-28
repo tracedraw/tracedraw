@@ -6802,6 +6802,9 @@ impl<'a> Ctx<'a> {
         // Painterly brush strokes: their settings, the number of their
         // object and where they stood among the objects read.
         let mut painters = Vec::new();
+        // Dimensions: the lines of each and the number of its label (see
+        // `dimension_label`).
+        let mut dimensions: Vec<(Vec<tracedraw_core::ShapeId>, u32)> = Vec::new();
         for c in &list.children {
             if c.is(b"obj ") {
                 let id = ids.shape();
@@ -7101,6 +7104,8 @@ impl<'a> Ctx<'a> {
                     contours.push((before, out.len(), offset, side));
                 } else if let Some(number) = self.artistic_group(c) {
                     strokes.push((before, out.len(), number));
+                } else if let Some(label) = self.dimension_label(c) {
+                    dimensions.push((out[before..].iter().map(|s| s.id).collect(), label));
                 }
             } else if c.list_type.is_some() {
                 // Other lists (`lgob`, `spnd`, ...) are not objects, but
@@ -7248,6 +7253,67 @@ impl<'a> Ctx<'a> {
         self.make_contours_live(out, first, &contours);
         // Last: the curves it adds move the objects after them.
         self.draw_painters(out, first, ids, painters);
+        self.gather_dimensions(out, first, ids, &dimensions);
+    }
+
+    /// The number (`spnd`) of the label of a dimension: a linked group of
+    /// object type 39 that holds objects (the dimension's lines, where a
+    /// painterly brush stroke's group holds none), linked in the link
+    /// table (`lnkt`) to its label, a text of its own beside the group.
+    fn dimension_label(&mut self, group: &Chunk) -> Option<u32> {
+        let lgob = group.children.iter().find(|k| k.is(b"lgob"))?;
+        let loda = lgob.children.iter().find(|k| k.is(b"loda"))?;
+        let l = self.read_loda(self.data(loda))?;
+        if l.kind != OBJ_PAINTER {
+            return None;
+        }
+        self.linked_object(group)
+    }
+
+    /// Each dimension of `dimensions` as one object, a group of its lines
+    /// and its label (#7184): a dimension is one object in the file, and
+    /// came in as loose lines and a loose text, five objects to pick one
+    /// by one. Its lines and its label must stand together among the
+    /// objects of this list read from `first`, the label next to the
+    /// lines; otherwise they stay as they are.
+    fn gather_dimensions(
+        &mut self,
+        out: &mut Vec<Shape>,
+        first: usize,
+        ids: &mut tracedraw_core::id::IdSource,
+        dimensions: &[(Vec<tracedraw_core::ShapeId>, u32)],
+    ) {
+        for (lines, label) in dimensions {
+            let Some(label) = self.spnd_shapes.get(label).copied() else {
+                continue;
+            };
+            let at = |id: tracedraw_core::ShapeId| {
+                out.iter().enumerate().skip(first).find(|(_, s)| s.id == id).map(|(i, _)| i)
+            };
+            let Some(mut places) = lines.iter().map(|&id| at(id)).collect::<Option<Vec<usize>>>() else {
+                continue;
+            };
+            let Some(text) = at(label) else {
+                continue;
+            };
+            if lines.contains(&label) || places.is_empty() {
+                continue;
+            }
+            places.push(text);
+            places.sort_unstable();
+            let (start, end) = (places[0], places[places.len() - 1] + 1);
+            if end - start != places.len() || places.windows(2).any(|w| w[0] == w[1]) {
+                continue;
+            }
+            // Objects are read back to front and a group holds its own
+            // front to back.
+            let mut children: Vec<Shape> = out.drain(start..end).collect();
+            children.reverse();
+            let mut g = Shape::new(ids.shape(), ShapeKind::Group { children });
+            g.fill = Fill::None;
+            g.stroke = None;
+            out.insert(start, g);
+        }
     }
 
     /// Painterly brush strokes (#6562): each drawn round its object, the
@@ -16645,6 +16711,76 @@ pub(crate) mod tests {
         assert!((s.offset.x + 17.694).abs() < 1e-3, "{:?}", s.offset);
         assert!((s.offset.y + 11.7622).abs() < 1e-3, "{:?}", s.offset);
         assert!((s.opacity - 0.5).abs() < 1e-9);
+    }
+
+    /// #7184: a dimension is one object in the file, a linked group of
+    /// its lines (object type 39) that the link table links to its label
+    /// beside it. It comes in as one group of the lines and the label,
+    /// front to back as in the file; it came in as loose objects. With
+    /// another object between the label and the lines they stay loose.
+    #[test]
+    fn a_dimension_comes_in_as_one_object() {
+        let v = 18u16;
+        let identity = [1.0, 0.0, 0.0, 0.0, 1.0, 0.0];
+        let object = |x: i32, number: u32| {
+            let mut c = i32s(&[x, -100_000, x + 200_000, 100_000]);
+            c.extend_from_slice(&u32s(&[0]));
+            list(
+                b"obj ",
+                &[
+                    chunk(b"spnd", &u32s(&[number])),
+                    chunk(b"loda", &loda(OBJ_ELLIPSE, &[(ARG_COORDS, c)])),
+                    chunk(b"trfd", &trfd(v, identity)),
+                ]
+                .concat(),
+            )
+        };
+        let read = |objects: Vec<u8>| {
+            let mut lnkt = u32s(&[52, 1, 12, 20, 52, 0x100, 9, 7]);
+            lnkt.resize(52, 0);
+            let body = [
+                chunk(b"mcfg", &mcfg(v, 2_540_000, 2_540_000)),
+                chunk(b"lnkt", &lnkt),
+                list(b"page", &list(b"layr", &objects)),
+            ]
+            .concat();
+            let (doc, rep) = parse(&riff(b"CDRU", &body), v);
+            assert!(rep.warnings.is_empty(), "{:?}", rep.warnings);
+            assert_eq!(rep.skipped_objects, 0);
+            doc.pages[0].layers[0].shapes.clone()
+        };
+        let lines = || {
+            list(
+                b"lnkg",
+                &[
+                    chunk(b"spnd", &u32s(&[9])),
+                    list(b"lgob", &chunk(b"loda", &loda(OBJ_PAINTER, &[]))),
+                    object(300_000, 11),
+                    object(600_000, 12),
+                ]
+                .concat(),
+            )
+        };
+        // Objects are numbered as they are read: back to front.
+        let n = |s: &Shape| s.id.0;
+        // Another object, the label (number 7), then the lines.
+        let shapes = read([object(-900_000, 3), object(0, 7), lines()].concat());
+        assert_eq!(shapes.len(), 2, "{shapes:?}");
+        let ShapeKind::Group { children } = &shapes[0].kind else {
+            panic!("the dimension is no group: {:?}", shapes[0].kind);
+        };
+        let at: Vec<u64> = children.iter().map(n).collect();
+        assert_eq!(children.len(), 3);
+        assert!(at[0] > at[1] && at[1] > at[2], "{at:?}");
+        assert!(n(&shapes[1]) < at[2]);
+        // The label after its lines is taken up the same way.
+        let shapes = read([lines(), object(0, 7)].concat());
+        assert_eq!(shapes.len(), 1, "{shapes:?}");
+        assert!(matches!(&shapes[0].kind, ShapeKind::Group { children } if children.len() == 3));
+        // An object between the label and the lines: all stay loose.
+        let shapes = read([object(0, 7), object(-900_000, 3), lines()].concat());
+        assert_eq!(shapes.len(), 4, "{shapes:?}");
+        assert!(shapes.iter().all(|s| !matches!(s.kind, ShapeKind::Group { .. })));
     }
 
     /// A text fitted to a pie follows the pie's whole ellipse from its
