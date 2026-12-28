@@ -2034,7 +2034,17 @@ impl<'a> Importer<'a> {
             }
             _ => Affine::IDENTITY,
         };
-        let base = Affine::scale(PT_MM) * rot * to_origin;
+        // The size of one unit of the page, in points (/UserUnit, a
+        // page's own, not inherited): a drawing too large for the format
+        // is written smaller with a unit of several points, and came in
+        // at that fraction of its size, a 240 inch banner as 24 inches
+        // (#7180). Nonsense, or a page too large to make, reads as 1.
+        let unit = self
+            .get(page, b"UserUnit")
+            .and_then(Self::num)
+            .filter(|u| u.is_finite() && *u > 0.0 && w_pt.max(h_pt) * u < 2_000_000.0)
+            .unwrap_or(1.0);
+        let base = Affine::scale(PT_MM * unit) * rot * to_origin;
         let resources = self
             .page_attr(page, b"Resources")
             .and_then(|o| self.dict_of(o))
@@ -2053,7 +2063,7 @@ impl<'a> Importer<'a> {
         self.import_annotations(page, base);
         self.close_frame();
         ImportedPage {
-            size: Size::new(w_pt * PT_MM, h_pt * PT_MM),
+            size: Size::new(w_pt * PT_MM * unit, h_pt * PT_MM * unit),
             shapes: std::mem::take(&mut self.shapes),
         }
     }
@@ -8093,6 +8103,44 @@ mod tests {
         }
         assert_eq!((st[0].cap, st[0].join), (LineCap::Butt, LineJoin::Miter));
         assert_eq!((st[2].cap, st[2].join), (LineCap::Round, LineJoin::Bevel));
+    }
+
+    /// #7180: a page says with /UserUnit how many points one of its
+    /// units is (a banner drawn at a tenth of its size says 10). The
+    /// page, what is on it and its outlines come in that many times
+    /// larger; a page that says nothing, or nonsense, is read in points.
+    #[test]
+    fn a_page_in_larger_units_comes_in_at_its_real_size() {
+        let page = |unit: &str| {
+            pdf(&[
+                "<< /Type /Catalog /Pages 2 0 R >>".into(),
+                "<< /Type /Pages /Kids [3 0 R] /Count 1 >>".into(),
+                format!(
+                    "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 100] {unit} /Contents 4 0 R \
+                     /Resources << >> >>"
+                ),
+                stream("", "1 0 0 RG 0 0 1 rg 4 w 10 10 m 60 10 l 60 40 l h B"),
+            ])
+        };
+        for (unit, times) in [
+            ("/UserUnit 10.0", 10.0),
+            ("/UserUnit 2", 2.0),
+            ("", 1.0),
+            ("/UserUnit 0", 1.0),
+            ("/UserUnit -3", 1.0),
+        ] {
+            let imp = parse(&page(unit), &mut IdSource::default()).expect("parse");
+            let p = &imp.pages[0];
+            let k = times * PT_MM;
+            assert!((p.size.width - 200.0 * k).abs() < 1e-9, "{unit}: {:?}", p.size);
+            assert!((p.size.height - 100.0 * k).abs() < 1e-9, "{unit}: {:?}", p.size);
+            let tri = &p.shapes[0];
+            let b = tri.bounds();
+            assert!((b.x0 - 10.0 * k).abs() < 1e-6 && (b.x1 - 60.0 * k).abs() < 1e-6, "{unit}: {b:?}");
+            assert!((b.height() - 30.0 * k).abs() < 1e-6, "{unit}: {b:?}");
+            let w = tri.stroke.as_ref().expect("stroke").width;
+            assert!((w - 4.0 * k).abs() < 1e-9, "{unit}: {w}");
+        }
     }
 
     #[test]
