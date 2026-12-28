@@ -1566,6 +1566,13 @@ fn reduced_size(m: Affine, w: f64, h: f64) -> Option<(u32, u32)> {
     Some((side(w * sx), side(h * sy)))
 }
 
+/// A picture's pixels (y down) to its rectangle `rect` (y up): what
+/// [`bitmap_level`] is asked with, once taken to the screen.
+fn pixels_to_rect(rect: Rect, width_px: u32, height_px: u32) -> Affine {
+    let (w0, h0) = (f64::from(width_px.max(1)), f64::from(height_px.max(1)));
+    Affine::new([rect.width() / w0, 0.0, 0.0, -rect.height() / h0, rect.x0, rect.y1])
+}
+
 fn bitmap_level(m: Affine) -> u32 {
     let c = m.as_coeffs();
     let scale = c[0].hypot(c[1]).max(c[2].hypot(c[3]));
@@ -4162,15 +4169,21 @@ impl Renderer<'_> {
     /// Wireframe view: a picture drawn pale and without colour inside its
     /// outline `sk` (#4642). False when its pixels cannot be read.
     fn draw_wireframe_bitmap(&mut self, shape: &Shape, transform: Affine, sk: &tiny_skia::Path) -> bool {
-        let ShapeKind::Bitmap { rect, png, .. } = &shape.kind else {
+        let ShapeKind::Bitmap {
+            rect,
+            width_px,
+            height_px,
+            png,
+            ..
+        } = &shape.kind
+        else {
             return false;
         };
         let (w, h) = (rect.width(), rect.height());
         if w <= 0.0 || h <= 0.0 {
             return false;
         }
-        let probe = self.screen * transform * Affine::new([w, 0.0, 0.0, -h, rect.x0, rect.y1]);
-        let level = bitmap_level(probe);
+        let level = bitmap_level(self.screen * transform * pixels_to_rect(*rect, *width_px, *height_px));
         let Some(img) = image_cache::decode_level(png, level) else {
             return false;
         };
@@ -13602,6 +13615,43 @@ mod tests {
         }
     }
 
+    /// #7143: the Wireframe view takes a picture drawn much smaller than
+    /// its pixels from the reduced level near the size drawn, as the other
+    /// views do: fine stripes come out an even grey. It read the whole
+    /// picture and picked single pixels out of it, so the stripes showed
+    /// as light and dark bands.
+    #[test]
+    fn wireframe_takes_a_picture_drawn_small_from_its_reduced_level() {
+        let mut photo = Pixmap::new(512, 512).unwrap();
+        photo.fill(tiny_skia::Color::WHITE);
+        for (i, px) in photo.pixels_mut().iter_mut().enumerate() {
+            if (i % 512) % 7 < 3 {
+                *px = tiny_skia::PremultipliedColorU8::from_rgba(0, 0, 0, 255).unwrap();
+            }
+        }
+        let png = photo.encode_png().unwrap();
+        let picture = Shape::new(
+            ShapeId(1),
+            ShapeKind::Bitmap {
+                rect: Rect::new(20.0, 20.0, 84.0, 84.0),
+                width_px: 512,
+                height_px: 512,
+                png: png.into(),
+                fx: None,
+            },
+        );
+        let opts = RenderOptions {
+            wireframe: true,
+            ..RenderOptions::default()
+        };
+        let (doc, page) = doc_with(vec![picture]);
+        let pm = render_page_image_with(&doc, page, 25.4, &opts).unwrap();
+        let row: Vec<u8> = (26..78).map(|x| px(&pm, x, 50).0).collect();
+        let (lo, hi) = (*row.iter().min().unwrap(), *row.iter().max().unwrap());
+        assert!(hi - lo < 40, "an even grey: {row:?}");
+        assert!(lo > 150 && hi < 250, "pale: {row:?}");
+    }
+
     /// #6383: in the Wireframe view a picture over other objects leaves
     /// their hairlines in view; on the paper it looks as before.
     #[test]
@@ -20155,6 +20205,13 @@ mod band_tests {
             }
         }
         assert_eq!(bitmap_level(Affine::scale(0.1)), 3);
+        // A 12,000 pixel picture shown 1,200 pixels wide is asked for by
+        // the size of one of its pixels on screen, a tenth: the level an
+        // eighth its size. The wireframe view asked with the size of the
+        // whole picture and read every pixel of it (#7143).
+        let shown = Rect::new(0.0, 0.0, 1200.0, 1200.0);
+        assert_eq!(bitmap_level(pixels_to_rect(shown, 12_000, 12_000)), 3);
+        assert_eq!(bitmap_level(pixels_to_rect(shown, 1200, 1200)), 0);
         assert_eq!(bitmap_level(Affine::scale(0.5)), 0);
         assert_eq!(bitmap_level(Affine::scale(0.49)), 1);
         assert_eq!(bitmap_level(Affine::scale(2.0)), 0);
