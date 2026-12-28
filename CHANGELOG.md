@@ -14,6 +14,10 @@ full, row-by-row status.
 - Fix: Duplicate: the check made after every frame that the copies of the last Duplicate are still the selection takes one pass. It searched the selection for each copy, which slowed every frame down with tens of thousands of copies selected (#7135).
 - Fix: Delete: very many objects deleted at once are looked up in a set. Their ids were searched once for every object on the layer, so deleting tens of thousands of objects took seconds (#7141).
 - Fix: Wireframe: a picture drawn much smaller than its pixels is taken from its reduced copy near the size drawn, as in the other views. The Wireframe view read every picture at its full size, however small it was drawn (#7143).
+- Fix: Order: very many objects put into a group, or in front of or behind another object, at once are found in one walk of the drawing and moved together. Each one was looked up from the start of the drawing and taken out of its list on its own, so 20,000 objects put into a group took 15 seconds in a debug build (#7142).
+- Fix: Text: with the property bar and the Text bar both shown, the vertical alignment button of paragraph text opens its list on the bar clicked, and the list stays open. A click on the property bar's button opened the other bar's list too and the list shut at once (#7156).
+- Fix: Fonts: when fonts arrive after a drawing is shown, the selection's frame and handles and the boxes clicks and snapping go by are measured again. Text drawn with a stand-in face kept the stand-in's boxes until the drawing changed (#7149).
+- Fix: Palette Editor: the colour button of a built-in or locked palette opens no colour picker. The picker opened, its sliders moved and nothing changed, since such a palette is only shown (#7163).
 
 ## 0.64.1 (2026-12-27)
 
