@@ -973,7 +973,10 @@ fn selected_row(ui: &mut egui::Ui, st: &mut PaletteEditorState, read_only: bool,
                     ))
                     .changed();
                 let mut edited = c;
-                let value_editable = !(document && was_spot);
+                // A palette that is only shown keeps its colours: the
+                // button opened the picker all the same, whose sliders
+                // moved and changed nothing (#7163).
+                let value_editable = !read_only && !(document && was_spot);
                 let changed = ui
                     .add_enabled_ui(value_editable, |ui| {
                         crate::ui::tips::tip_over(
@@ -1489,6 +1492,64 @@ mod tests {
         let d = st.draft.clone().expect("draft");
         assert!(app.apply_palette_draft(&d));
         assert_eq!(names(&app, i), ["C1", "C0", "C2", "C3", "C4"]);
+    }
+
+    /// #7163: the colour button of a palette that is only shown opens
+    /// no picker; that of the user's own palette does.
+    #[test]
+    fn a_shown_only_palette_opens_no_color_picker() {
+        let colors = vec![("C0".to_string(), red())];
+        let opens = |read_only: bool| {
+            let ctx = egui::Context::default();
+            let mut st = PaletteEditorState::on(0);
+            st.draft = Some(Draft {
+                of: 0,
+                name: "P".into(),
+                colors: colors.clone(),
+            });
+            st.selected = vec![0];
+            let mut frame = |events: Vec<egui::Event>| {
+                let input = egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(900.0, 600.0),
+                    )),
+                    events,
+                    ..Default::default()
+                };
+                let mut row = egui::Rect::NOTHING;
+                let mut out = ctx.run_ui(input, |ui| {
+                    let top = ui.cursor().min;
+                    selected_row(ui, &mut st, read_only, false);
+                    row = egui::Rect::from_min_max(top, egui::pos2(900.0, top.y + 20.0));
+                });
+                out.textures_delta.clear();
+                (row, out.shapes.len())
+            };
+            // The row alone paints a few shapes; the picker many more.
+            let (row, alone) = frame(Vec::new());
+            // A click every few points along the row finds the button.
+            let mut x = row.left() + 2.0;
+            while x < row.right() {
+                let at = egui::pos2(x, row.top() + 10.0);
+                let press = |pressed| egui::Event::PointerButton {
+                    pos: at,
+                    button: egui::PointerButton::Primary,
+                    pressed,
+                    modifiers: egui::Modifiers::NONE,
+                };
+                frame(vec![egui::Event::PointerMoved(at)]);
+                frame(vec![press(true)]);
+                frame(vec![press(false)]);
+                if frame(Vec::new()).1 > alone + 20 {
+                    return true;
+                }
+                x += 6.0;
+            }
+            false
+        };
+        assert!(opens(false), "the user's palette");
+        assert!(!opens(true), "a built-in palette");
     }
 
     /// A built-in palette is shown, not changed.
