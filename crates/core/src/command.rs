@@ -2929,7 +2929,7 @@ fn layer_list_mut(doc: &mut Document, layer: LayerId) -> Result<(&mut Vec<Layer>
 }
 
 /// Where an object lies: on a layer, or in a group, at that index.
-#[derive(Clone, Copy, PartialEq, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 enum Holder {
     Layer(LayerId),
     Group(ShapeId),
@@ -3077,29 +3077,89 @@ fn place_nested(
     above.push(target);
     // Bottom first, as they are drawn, each once; with its place on the
     // page.
-    // (object, its parent's transform to the page)
-    let mut moving: Vec<(Shape, Affine)> = Vec::new();
-    let mut seen = Vec::new();
+    // Where each object asked for lies, from one walk of the drawing,
+    // and the objects taken out of each list in one pass: looking every
+    // object up from the start of the drawing and closing the gap it
+    // left made 20,000 objects put into a group take 15 seconds in a
+    // debug build (#7142). Objects in clip frames are not found.
+    use std::collections::{HashMap, HashSet};
+    /// Where an object asked for lies, its parent's transform to the
+    /// page, and whether a group that holds it is asked for too.
+    type Lies = (Holder, Affine, bool);
+    fn lie(
+        list: &[Shape],
+        (holder, parent, inside): Lies,
+        asked: &HashSet<ShapeId>,
+        out: &mut HashMap<ShapeId, Lies>,
+    ) {
+        // The list's own objects before those inside its groups.
+        for s in list {
+            if asked.contains(&s.id) {
+                out.entry(s.id).or_insert((holder, parent, inside));
+            }
+        }
+        for s in list {
+            if let ShapeKind::Group { children } = &s.kind {
+                let within = (
+                    Holder::Group(s.id),
+                    parent * s.transform,
+                    inside || asked.contains(&s.id),
+                );
+                lie(children, within, asked, out);
+            }
+        }
+    }
+    let asked: HashSet<ShapeId> = shapes.iter().copied().collect();
+    let mut lies: HashMap<ShapeId, Lies> = HashMap::new();
+    for l in doc.all_layers() {
+        lie(
+            &l.shapes,
+            (Holder::Layer(l.id), Affine::IDENTITY, false),
+            &asked,
+            &mut lies,
+        );
+    }
+    // (object, its parent's transform to the page), in the order asked.
+    let mut order: Vec<(ShapeId, Affine)> = Vec::new();
+    let mut leaving: Vec<(Holder, HashSet<ShapeId>)> = Vec::new();
+    let mut slot: HashMap<Holder, usize> = HashMap::new();
+    let mut seen: HashSet<ShapeId> = HashSet::new();
     for id in shapes {
         if above.contains(id) || seen.contains(id) {
             continue;
         }
-        let Some((holder, _)) = holder_of(doc, *id) else {
+        let Some((holder, parent, inside)) = lies.get(id).copied() else {
             continue;
         };
         // An object inside one that also moves goes with it.
-        if doc.ancestors(*id).iter().any(|a| shapes.contains(a)) {
+        if inside {
             continue;
         }
-        let parent = doc.parent_transform(*id).unwrap_or(Affine::IDENTITY);
-        let list = holder_list(doc, holder)?;
-        let Some(i) = list.iter().position(|s| s.id == *id) else {
-            continue;
-        };
-        let s = list.remove(i);
-        seen.push(*id);
-        moving.push((s, parent));
+        seen.insert(*id);
+        order.push((*id, parent));
+        let k = *slot.entry(holder).or_insert_with(|| {
+            leaving.push((holder, HashSet::new()));
+            leaving.len() - 1
+        });
+        leaving[k].1.insert(*id);
     }
+    let mut taken: HashMap<ShapeId, Shape> = HashMap::with_capacity(order.len());
+    for (holder, ids) in leaving {
+        let list = holder_list(doc, holder)?;
+        let all = std::mem::take(list);
+        list.reserve(all.len().saturating_sub(ids.len()));
+        for s in all {
+            if ids.contains(&s.id) && !taken.contains_key(&s.id) {
+                taken.insert(s.id, s);
+            } else {
+                list.push(s);
+            }
+        }
+    }
+    let moving: Vec<(Shape, Affine)> = order
+        .into_iter()
+        .filter_map(|(id, parent)| taken.remove(&id).map(|s| (s, parent)))
+        .collect();
     if moving.is_empty() {
         return Ok(());
     }
@@ -3130,15 +3190,19 @@ fn place_nested(
         }
         None => list.len(),
     };
-    for (k, (mut s, parent)) in moving.into_iter().enumerate() {
-        // From the space it was in to the one it goes into: the same
-        // place on the page, its effects carried along.
-        let change = to_local * parent;
-        if change != Affine::IDENTITY {
-            s.transform_by(change);
-        }
-        list.insert(at + k, s);
-    }
+    let moved: Vec<Shape> = moving
+        .into_iter()
+        .map(|(mut s, parent)| {
+            // From the space it was in to the one it goes into: the same
+            // place on the page, its effects carried along.
+            let change = to_local * parent;
+            if change != Affine::IDENTITY {
+                s.transform_by(change);
+            }
+            s
+        })
+        .collect();
+    list.splice(at..at, moved);
     for layer in doc.all_layers_mut() {
         drop_empty_groups(&mut layer.shapes);
     }
@@ -3453,6 +3517,85 @@ fn take_out(
 
 #[cfg(test)]
 mod tests {
+
+    /// Very many objects put into a group, or beside an object, at once
+    /// are found in one walk and taken out of their lists in one pass:
+    /// they arrive in the order asked, each once, an object inside one
+    /// that also moves goes with it, and the target stays out (#7142).
+    #[test]
+    fn placing_very_many_objects_at_once_is_one_pass() {
+        use crate::geometry::{Rect, Size};
+        let rect = |id: u64| {
+            Shape::new(
+                ShapeId(id),
+                ShapeKind::Rect {
+                    rect: Rect::new(0.0, 0.0, 1.0, 1.0),
+                    radius: 0.0,
+                    corners: None,
+                },
+            )
+        };
+        let group = |id: u64, kids: Vec<u64>| {
+            Shape::new(
+                ShapeId(id),
+                ShapeKind::Group {
+                    children: kids.into_iter().map(rect).collect(),
+                },
+            )
+        };
+        let n = 30_000u64;
+        let mut doc = Document::new("t", Size::new(210.0, 297.0));
+        let layer = &mut doc.pages[0].layers[0].shapes;
+        layer.extend((1..=n).map(rect));
+        // The target group, and another group with two children.
+        layer.push(group(n + 1, vec![n + 2]));
+        layer.push(group(n + 3, vec![n + 4, n + 5]));
+        doc.ids_mut().reserve(n + 6);
+        // Asked for: every object bottom first, one of them twice, the
+        // other group with one of its children, and the target itself.
+        let mut ids: Vec<ShapeId> = (1..=n).map(ShapeId).collect();
+        ids.extend([7, n + 4, n + 3, n + 1].map(ShapeId));
+        let started = std::time::Instant::now();
+        Command::PlaceInGroup {
+            shapes: ids,
+            group: ShapeId(n + 1),
+        }
+        .apply(&mut doc)
+        .unwrap();
+        let took = started.elapsed();
+        let top = &doc.pages[0].layers[0].shapes;
+        assert_eq!(top.len(), 1);
+        let ShapeKind::Group { children } = &top[0].kind else {
+            unreachable!()
+        };
+        let got: Vec<u64> = children.iter().map(|s| s.id.0).collect();
+        let mut want = vec![n + 2];
+        want.extend(1..=n);
+        want.push(n + 3);
+        assert_eq!(got, want);
+        let ShapeKind::Group { children: inner } = &children.last().unwrap().kind else {
+            unreachable!()
+        };
+        assert_eq!(inner.iter().map(|s| s.id.0).collect::<Vec<_>>(), [n + 4, n + 5]);
+        // Back out again, behind the group, last ones asked for first.
+        let ids: Vec<ShapeId> = (1..=n).rev().map(ShapeId).collect();
+        let again = std::time::Instant::now();
+        Command::PlaceBeside {
+            shapes: ids,
+            reference: ShapeId(n + 1),
+            in_front: false,
+        }
+        .apply(&mut doc)
+        .unwrap();
+        let took = took + again.elapsed();
+        let top: Vec<u64> = doc.pages[0].layers[0].shapes.iter().map(|s| s.id.0).collect();
+        let mut want: Vec<u64> = (1..=n).rev().collect();
+        want.push(n + 1);
+        assert_eq!(top, want);
+        // Looking each object up from the start of the drawing took over
+        // half a minute here.
+        assert!(took.as_secs() < 8, "{took:?}");
+    }
 
     /// Deleting very many objects at once looks each one up in a set and
     /// still takes out exactly those named, inside groups too, with the
