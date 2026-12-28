@@ -54,7 +54,15 @@ class ThumbnailProvider: QLThumbnailProvider {
         let size = CGSize(width: CGFloat(width) / scale, height: CGFloat(height) / scale)
         let reply = QLThumbnailReply(contextSize: size, drawing: { context -> Bool in
             context.interpolationQuality = .high
-            context.draw(image, in: CGRect(origin: .zero, size: size))
+            // The picture fills the whole context, whatever units the
+            // context counts in: drawn into a box of `size` points on a
+            // 2x display it took the bottom left quarter, the rest of
+            // the thumbnail left empty (#7189).
+            let whole = context.boundingBoxOfClipPath
+            let box = whole.isNull || whole.isInfinite || whole.isEmpty
+                ? CGRect(origin: .zero, size: size)
+                : whole
+            context.draw(image, in: box)
             return true
         })
         handler(reply, nil)
