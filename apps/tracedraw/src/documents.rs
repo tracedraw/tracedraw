@@ -413,6 +413,12 @@ impl App {
         }
         self.navigator_tex = None;
         *self.overflow_cache.borrow_mut() = Default::default();
+        // The boxes measured with the stand-in face: the selection's
+        // frame and handles, and the boxes clicks and snapping go by,
+        // stayed those of the old face until the drawing changed (#7149).
+        *self.selected_cache.borrow_mut() = None;
+        self.visual_cache.borrow_mut().1.clear();
+        self.letters_cache.borrow_mut().1.clear();
         if !self.missing_fonts.is_empty() {
             let mut missing = std::mem::take(&mut self.missing_fonts);
             missing.retain(|f| !self.font_installed(f));
@@ -1629,6 +1635,38 @@ mod tests {
         assert_eq!(app.font_generation, tracedraw_text::fonts().generation());
         assert!(app.font_families.iter().any(|f| f == "Quicksand"));
         assert_eq!(app.missing_fonts, vec!["Nowhere Grotesk".to_string()]);
+    }
+
+    /// #7149: the boxes kept for the selection and for clicks were
+    /// measured with the faces there were; when fonts arrive they are
+    /// measured again, not kept until the drawing changes.
+    #[test]
+    fn fonts_that_arrive_later_measure_the_selection_again() {
+        let mut app = App::headless();
+        let id = app
+            .new_shape(ShapeKind::Text {
+                spans: vec![tracedraw_core::TextSpan::new("Lorem ipsum", "Quicksand", 24.0)],
+                origin: kurbo::Point::new(20.0, 150.0),
+                frame: None,
+                align: tracedraw_core::TextAlign::Left,
+                para: Default::default(),
+                on_path: None,
+            })
+            .expect("text");
+        app.select(vec![id]);
+        app.sync_fonts();
+        let before = app.selected_bounds();
+        assert!(std::rc::Rc::ptr_eq(&before, &app.selected_bounds()));
+        let shape = app.selected_rc()[0].clone();
+        assert!(app.plain_bounds_cached(&shape).is_some());
+        assert_eq!(app.visual_cache.borrow().1.len(), 1);
+        // Fonts arrived since: the fonts are a step ahead of the window.
+        app.font_generation = app.font_generation.wrapping_sub(1);
+        app.sync_fonts();
+        assert!(app.visual_cache.borrow().1.is_empty());
+        let after = app.selected_bounds();
+        assert!(!std::rc::Rc::ptr_eq(&before, &after), "measured again");
+        assert_eq!(after[0], app.own_visual_bounds(&shape));
     }
 
     #[test]
