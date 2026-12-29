@@ -4102,10 +4102,74 @@ pub fn map_doc_colors(
             Err(e) => log::warn!("print colours: {e}"),
         }
     }
+    // The pictures that are objects are taken out first and worked out
+    // one by one after, each once however many sheets hold it (#6949:
+    // the thousand sheets of a print merge hold the same few pictures,
+    // and each went into the serialized form, was converted and came
+    // back sheet by sheet, over a minute for every setting touched in
+    // the Print dialog). What stands in for one is no picture, so the
+    // walk leaves it alone; pictures kept elsewhere (a fill's) go with
+    // the walk as before.
+    const HELD: &[u8] = b"\0tracedraw picture held\0";
+    type Each<'a> = &'a mut dyn FnMut(&mut tracedraw_core::Shape);
+    fn each_picture(s: &mut tracedraw_core::Shape, f: Each) {
+        match &mut s.kind {
+            ShapeKind::Bitmap { .. } => f(s),
+            ShapeKind::Group { children } => children.iter_mut().for_each(|c| each_picture(c, f)),
+            ShapeKind::ClipFrame { frame, contents } => {
+                each_picture(frame, f);
+                contents.iter_mut().for_each(|c| each_picture(c, f));
+            }
+            _ => {}
+        }
+    }
+    fn each_picture_of(doc: &mut Document, f: Each) {
+        let pages = doc.pages.iter_mut().flat_map(|p| p.layers.iter_mut());
+        for layer in pages.chain(doc.master.iter_mut()) {
+            layer.shapes.iter_mut().for_each(|s| each_picture(s, f));
+        }
+    }
+    let mut held: Vec<tracedraw_core::SharedBytes> = Vec::new();
+    each_picture_of(doc, &mut |s| {
+        if let ShapeKind::Bitmap { png, .. } = &mut s.kind {
+            let mut stand_in = HELD.to_vec();
+            stand_in.extend((held.len() as u64).to_le_bytes());
+            held.push(std::mem::replace(png, stand_in.into()));
+        }
+    });
     for page in doc.pages.iter_mut() {
         map(page, (color, picture));
     }
     map(&mut doc.master, (color, picture));
+    // Each picture by its bytes' place (`held` keeps them all alive).
+    type Done = std::collections::HashMap<(usize, usize), Option<tracedraw_core::SharedBytes>>;
+    let mut done = Done::new();
+    each_picture_of(doc, &mut |s| {
+        let ShapeKind::Bitmap { png, fx, .. } = &mut s.kind else {
+            return;
+        };
+        let Some(was) = png
+            .strip_prefix(HELD)
+            .and_then(|i| <[u8; 8]>::try_from(i).ok())
+            .and_then(|i| held.get(u64::from_le_bytes(i) as usize))
+        else {
+            return;
+        };
+        let new = done.entry((was.addr(), was.len())).or_insert_with(|| {
+            crate::bitmap_fx::decode(was)
+                .and_then(|img| picture(&img))
+                .map(Into::into)
+        });
+        match new {
+            Some(new) => {
+                *png = new.clone();
+                // The picture's effects stay as printed, not worked out
+                // again from the original.
+                *fx = None;
+            }
+            None => *png = was.clone(),
+        }
+    });
 }
 
 /// The colour profile of the printer the composite output is converted
@@ -6836,6 +6900,93 @@ mod tests {
             assert!(same * 2 > s.same.len(), "page {k}: {:?}", s.same);
             assert!(same < s.same.len(), "page {k}: the number's rows are its own");
         }
+    }
+
+    /// #6949: the sheets of a print merge hold the same pictures, and a
+    /// change of the output's colours (grayscale, the printer's profile)
+    /// worked every picture of every sheet out again: with a thousand
+    /// sheets of six pictures each setting touched in the Print dialog
+    /// took over a minute. A picture is worked out once, wherever it
+    /// lies, and the sheets go on sharing it.
+    #[test]
+    fn a_picture_on_many_sheets_is_converted_once() {
+        use tracedraw_core::geometry::Rect;
+        let img = image::RgbaImage::from_fn(8, 8, |x, _| image::Rgba([x as u8 * 30, 200, 10, 255]));
+        let png: tracedraw_core::SharedBytes = crate::bitmap_fx::encode(&img).expect("png").into();
+        let other = image::RgbaImage::from_pixel(4, 4, image::Rgba([250, 0, 0, 255]));
+        let other: tracedraw_core::SharedBytes =
+            crate::bitmap_fx::encode(&other).expect("png").into();
+        let mut doc = Document::new("merge", tracedraw_core::Size::new(50.0, 50.0));
+        let picture = |doc: &mut Document, png: &tracedraw_core::SharedBytes, w: u32| {
+            let id = doc.ids_mut().shape();
+            let mut s = tracedraw_core::Shape::new(
+                id,
+                ShapeKind::Bitmap {
+                    rect: Rect::new(0.0, 0.0, 10.0, 10.0),
+                    width_px: w,
+                    height_px: w,
+                    png: png.clone(),
+                    fx: None,
+                },
+            );
+            s.fill = tracedraw_core::Fill::None;
+            s.stroke = None;
+            s
+        };
+        // One picture loose, the same one in a group, another beside it.
+        let loose = picture(&mut doc, &png, 8);
+        let inner = picture(&mut doc, &png, 8);
+        let id = doc.ids_mut().shape();
+        let group = tracedraw_core::Shape::new(
+            id,
+            ShapeKind::Group {
+                children: vec![inner],
+            },
+        );
+        let alone = picture(&mut doc, &other, 4);
+        doc.pages[0].layers[0].shapes = vec![loose, group, alone];
+        let first = doc.pages[0].clone();
+        for _ in 0..4 {
+            doc.pages.push(first.clone());
+        }
+        let worked = std::cell::Cell::new(0usize);
+        map_doc_colors(&mut doc, &gray_of, &|img| {
+            worked.set(worked.get() + 1);
+            crate::bitmap_fx::encode_gray(img)
+        });
+        assert_eq!(worked.get(), 2, "each picture once");
+        let png_of = |s: &tracedraw_core::Shape| match &s.kind {
+            ShapeKind::Bitmap { png, .. } => png.clone(),
+            ShapeKind::Group { children } => match &children[0].kind {
+                ShapeKind::Bitmap { png, .. } => png.clone(),
+                _ => panic!("picture"),
+            },
+            _ => panic!("picture"),
+        };
+        let gray = png_of(&doc.pages[0].layers[0].shapes[0]);
+        let px = crate::bitmap_fx::decode(&gray).expect("pixels");
+        let p = px.get_pixel(3, 3);
+        assert!(p[0] == p[1] && p[1] == p[2], "{p:?}");
+        for page in &doc.pages {
+            let shapes = &page.layers[0].shapes;
+            assert_eq!(shapes.len(), 3);
+            // The sheets share the converted picture.
+            assert!(tracedraw_core::SharedBytes::ptr_eq(&png_of(&shapes[0]), &gray));
+            assert!(tracedraw_core::SharedBytes::ptr_eq(&png_of(&shapes[1]), &gray));
+            let b = crate::bitmap_fx::decode(&png_of(&shapes[2])).expect("pixels");
+            assert_eq!(b.dimensions(), (4, 4));
+            let p = b.get_pixel(0, 0);
+            assert!(p[0] == p[1] && p[1] == p[2], "{p:?}");
+        }
+        // A picture that is left as it is stays the one it was.
+        let mut kept = Document::new("kept", tracedraw_core::Size::new(50.0, 50.0));
+        let s = picture(&mut kept, &png, 8);
+        kept.pages[0].layers[0].shapes.push(s);
+        map_doc_colors(&mut kept, &gray_of, &|_| None);
+        assert!(tracedraw_core::SharedBytes::ptr_eq(
+            &png_of(&kept.pages[0].layers[0].shapes[0]),
+            &png
+        ));
     }
 
     /// Rows are shared only where nothing can tell the sheets apart: not
