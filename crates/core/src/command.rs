@@ -2840,11 +2840,14 @@ fn keep_clip_frame_paint(doc: &mut Document, holder: Option<(ShapeId, crate::geo
 /// first given to the others.
 fn link_text_content(doc: &mut Document, shapes: &[ShapeId]) -> Result<()> {
     let mut ids: Vec<ShapeId> = Vec::new();
+    // What `ids` holds: a search of the list for each text made linking
+    // thousands of them quadratic (#7148).
+    let mut taken = std::collections::HashSet::new();
     for id in shapes {
         if !matches!(any(doc, *id)?.kind, ShapeKind::Text { .. }) {
             return Err(Error::NotText(*id));
         }
-        if !ids.contains(id) {
+        if taken.insert(*id) {
             ids.push(*id);
         }
     }
@@ -2856,12 +2859,9 @@ fn link_text_content(doc: &mut Document, shapes: &[ShapeId]) -> Result<()> {
         .iter()
         .filter_map(|id| doc.find_shape(*id).and_then(|s| s.content_link))
         .collect();
-    for l in &old {
-        for m in doc.content_link_members(*l) {
-            if !ids.contains(&m) {
-                ids.push(m);
-            }
-        }
+    if !old.is_empty() {
+        let members = doc.members_of_content_links(&old);
+        ids.extend(members.into_iter().filter(|m| taken.insert(*m)));
     }
     if ids.len() < 2 {
         return Ok(());

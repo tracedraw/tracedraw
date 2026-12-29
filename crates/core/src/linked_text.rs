@@ -24,7 +24,7 @@ use crate::document::{
     spans_char_count, spans_delete, spans_insert, spans_text, Document, Shape, ShapeKind, TextSpan,
 };
 use crate::id::ShapeId;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 /// The characters of a text object (`None` for any other kind).
 pub fn text_of(shape: &Shape) -> Option<String> {
@@ -108,6 +108,18 @@ impl Document {
         let mut out = Vec::new();
         each_linked_text(self, &mut |l, s| {
             if l == link {
+                out.push(s.id);
+            }
+        });
+        out
+    }
+
+    /// The text objects linked to any key of `links`, in drawing order,
+    /// from one walk of the drawing.
+    pub(crate) fn members_of_content_links(&self, links: &BTreeSet<u64>) -> Vec<ShapeId> {
+        let mut out = Vec::new();
+        each_linked_text(self, &mut |l, s| {
+            if links.contains(&l) {
                 out.push(s.id);
             }
         });
