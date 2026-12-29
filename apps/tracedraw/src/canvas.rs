@@ -374,6 +374,17 @@ pub fn on_page_frame(app: &App, s: Pos2) -> bool {
 /// every side (#4291).
 const CANVAS_MARGIN_POINTS: f32 = 24.0;
 
+/// Whether the selection being moved, scaled, turned or slanted is drawn
+/// where it goes (Show objects while transforming, Options > Display).
+/// Not while the drag leaves a copy (a right click during it, or Ctrl
+/// with the Windows keys): the objects stay, so they are drawn where
+/// they are, with the outline of the copy where it goes. Drawn only at
+/// the new place, nothing showed where the original was until the
+/// release (#7221).
+fn draws_objects_where_they_go(app: &App) -> bool {
+    app.settings.live_transform_preview && !(app.drag_copy || app.ctrl_copy)
+}
+
 pub fn draw_canvas(app: &App, painter: &Painter, rect: ERect) {
     let view = &app.view;
     let preview = match &app.drag {
@@ -388,7 +399,7 @@ pub fn draw_canvas(app: &App, painter: &Painter, rect: ERect) {
     // would go; the handles wait for the release. With Show objects
     // while transforming on (Options > Display, #3569), the objects
     // themselves are drawn there too.
-    let live = preview.filter(|_| app.settings.live_transform_preview);
+    let live = preview.filter(|_| draws_objects_where_they_go(app));
     // Without the objects drawn where they go, the move still tells the
     // picture what it is, to show the objects at their new place at once
     // on release (#5757).
@@ -7329,6 +7340,26 @@ mod tests {
         );
         // ...and the frame stays.
         assert_eq!(start_frame(&app), Some(before));
+    }
+
+    /// #7221: with Show objects while transforming, a drag that leaves a
+    /// copy keeps the objects drawn where they are (they stay there) and
+    /// shows the outline where the copy goes.
+    #[test]
+    fn a_drag_that_leaves_a_copy_keeps_the_original_drawn() {
+        let mut app = App::headless();
+        app.settings.live_transform_preview = true;
+        assert!(draws_objects_where_they_go(&app));
+        app.drag_copy = true;
+        assert!(!draws_objects_where_they_go(&app));
+        assert!(shows_transform_outline(&app, draws_objects_where_they_go(&app)));
+        app.drag_copy = false;
+        app.ctrl_copy = true;
+        assert!(!draws_objects_where_they_go(&app));
+        // Without the option nothing changes.
+        app.ctrl_copy = false;
+        app.settings.live_transform_preview = false;
+        assert!(!draws_objects_where_they_go(&app));
     }
 
     /// Show objects while transforming is off by default (#3569).
