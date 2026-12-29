@@ -11478,8 +11478,7 @@ fn paragraph_spacing(style: &text::RunStyle, base: &ParagraphStyle) -> Paragraph
     }
     // Space before: the distance from the paragraph before, so only what
     // goes past the line spacing is extra room (100 % of the character
-    // height, the default, is none). Space after in points: all extra
-    // room. In the character height, the larger of the space after and
+    // height, the default, is none). The larger of the space after and
     // the space before parts two paragraphs: what the space after goes
     // past the space before is extra room. Paragraphs of 160 % before
     // and after, and verses of 150 % both, lie about half a character
@@ -11508,14 +11507,25 @@ fn paragraph_spacing(style: &text::RunStyle, base: &ParagraphStyle) -> Paragraph
                 (method == 0 && b.is_finite()).then(|| (b * 100.0).clamp(0.0, 10000.0));
         }
         if let Some(a) = style.para_after {
-            let a = if method == 0 {
-                (a - style.para_before.unwrap_or(1.0).max(1.0)).max(0.0)
+            // In points and in the point size too (#7191): a frame of
+            // 51 one-line paragraphs 14.36 points apart with 0.26 mm
+            // after each has its lines 14.36 points apart in the program
+            // that saved it, its headings on the shapes drawn under
+            // them. With the space after added to each, the text ran
+            // 13 mm long and its last lines fell out of the frame.
+            let after_mm = if method == 0 {
+                to_mm((a - style.para_before.unwrap_or(1.0).max(1.0)).max(0.0))
             } else {
-                a
+                // (A paragraph that gives no space before keeps its
+                // space after whole.)
+                let before_mm = style.para_before.map_or(0.0, to_mm);
+                (to_mm(a) - before_mm.max(0.0)).max(0.0)
             };
-            p.space_after = to_mm(a).clamp(0.0, 1000.0);
-            p.space_after_pct =
-                (method == 0 && a.is_finite()).then(|| (a * 100.0).clamp(0.0, 10000.0));
+            p.space_after = after_mm.clamp(0.0, 1000.0);
+            p.space_after_pct = (method == 0 && a.is_finite()).then(|| {
+                let a = (a - style.para_before.unwrap_or(1.0).max(1.0)).max(0.0);
+                (a * 100.0).clamp(0.0, 10000.0)
+            });
         }
     }
     if let Some((left, first, right)) = style.indent_pt {
@@ -12040,6 +12050,39 @@ pub(crate) mod tests {
         assert!((first - 5.0667).abs() < 1e-6, "{first} {p:?}");
     }
 
+    /// #7191: in points and in the point size, as in the character
+    /// height, the larger of the space after a paragraph and the space
+    /// before the next parts the two. One-line paragraphs 5.0667 mm
+    /// apart with 0.2578 mm after each stood 5.3245 mm apart, so a frame
+    /// of 51 of them ran 13 mm long and lost its last lines.
+    #[test]
+    fn a_space_after_smaller_than_the_space_before_adds_no_room() {
+        let st = text::parse_style_string(
+            r#"{"character":{"latin":{"size":"42333"}},"paragraph":{"afterParaSpacing":"2578","beforeParaSpacing":"50667","interLineSpacing":"50667","spacingMethod":"1"}}"#,
+        );
+        let p = paragraph_spacing(&st, &ParagraphStyle::default());
+        let size_mm = st.size_pt.expect("size") * 25.4 / 72.0;
+        let step = p.line_step(size_mm * 1.15, size_mm) + p.space_before + p.space_after;
+        assert!((step - 5.0667).abs() < 1e-6, "{step} {p:?}");
+        // What goes past the space before is room.
+        let more = text::parse_style_string(
+            r#"{"character":{"latin":{"size":"42333"}},"paragraph":{"afterParaSpacing":"70667","beforeParaSpacing":"50667","interLineSpacing":"50667","spacingMethod":"1"}}"#,
+        );
+        let p = paragraph_spacing(&more, &ParagraphStyle::default());
+        assert!((p.space_after - 2.0).abs() < 1e-6, "{p:?}");
+        // In the point size: 1.2 times the size before, 0.5 after.
+        let pt = text::parse_style_string(
+            r#"{"character":{"latin":{"size":"304800"}},"paragraph":{"afterParaSpacing":"500000","beforeParaSpacing":"1200000","interLineSpacing":"1200000","spacingMethod":"2"}}"#,
+        );
+        assert_eq!(paragraph_spacing(&pt, &ParagraphStyle::default()).space_after, 0.0);
+        // With no space before given, the space after stays whole.
+        let alone = text::parse_style_string(
+            r#"{"character":{"latin":{"size":"42333"}},"paragraph":{"afterParaSpacing":"2578","interLineSpacing":"50667","spacingMethod":"1"}}"#,
+        );
+        let p = paragraph_spacing(&alone, &ParagraphStyle::default());
+        assert!((p.space_after - 0.2578).abs() < 1e-6, "{p:?}");
+    }
+
     /// #2370: a drink menu saved by CorelDRAW 27 with its spacing in
     /// points (`spacingMethod` 1): 10.3 point text, lines 35277 apart
     /// (3.5277 mm, 10 points), 62603 before a paragraph and 2118 after.
@@ -12061,7 +12104,9 @@ pub(crate) mod tests {
             assert!((baseline - 3.5277).abs() < 1e-6, "{p:?}");
         }
         assert!((p.space_before - (6.2603 - 3.5277)).abs() < 1e-6, "{p:?}");
-        assert!((p.space_after - 0.2118).abs() < 1e-6, "{p:?}");
+        // The space after is less than the space before: no more room
+        // (#7191).
+        assert_eq!(p.space_after, 0.0, "{p:?}");
         // In the point size: 1.2 times the size between baselines.
         let pt = text::parse_style_string(
             r#"{"character":{"latin":{"size":"304800"}},"paragraph":{"interLineSpacing":"1200000","spacingMethod":"2"}}"#,
