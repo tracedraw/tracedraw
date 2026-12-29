@@ -212,6 +212,26 @@ pub fn imported_flow_links(shapes: &[&Shape]) -> Vec<(ShapeId, Vec<(String, Stri
     out
 }
 
+/// The text frames in `s`: itself, or those inside it when it is a group
+/// or a clip frame.
+fn frames_in(s: &Shape, out: &mut Vec<ShapeId>) {
+    match &s.kind {
+        ShapeKind::Text { frame: Some(_), .. } => out.push(s.id),
+        ShapeKind::Group { children } => {
+            for c in children {
+                frames_in(c, out);
+            }
+        }
+        ShapeKind::ClipFrame { frame, contents } => {
+            frames_in(frame, out);
+            for c in contents {
+                frames_in(c, out);
+            }
+        }
+        _ => {}
+    }
+}
+
 impl App {
     /// Link the paragraph frames a PDF import marked as one chain among
     /// the objects `ids` just brought in (see [`imported_flow_links`]).
@@ -794,29 +814,31 @@ impl App {
     /// run after the deletion, in its step, so one Undo brings the frame
     /// and the flow back together. Empty when no frame of a chain goes.
     pub fn flow_around_deleted(&self, shapes: &[ShapeId]) -> Vec<Command> {
-        fn frames_in(s: &Shape, out: &mut Vec<ShapeId>) {
-            match &s.kind {
-                ShapeKind::Text { frame: Some(_), .. } => out.push(s.id),
-                ShapeKind::Group { children } => {
-                    for c in children {
-                        frames_in(c, out);
-                    }
-                }
-                ShapeKind::ClipFrame { frame, contents } => {
-                    frames_in(frame, out);
-                    for c in contents {
-                        frames_in(c, out);
-                    }
-                }
-                _ => {}
-            }
-        }
         let mut gone = Vec::new();
         for id in shapes {
             if let Some(s) = self.doc().find_shape(*id) {
                 frames_in(s, &mut gone);
             }
         }
+        self.flow_around_frames(gone)
+    }
+
+    /// [`Self::flow_around_deleted`] for objects already at hand, such as
+    /// a deleted layer's: none of them is looked up by its ID (#7207).
+    pub(crate) fn flow_around_deleted_shapes<'a>(
+        &self,
+        shapes: impl IntoIterator<Item = &'a Shape>,
+    ) -> Vec<Command> {
+        let mut gone = Vec::new();
+        for s in shapes {
+            frames_in(s, &mut gone);
+        }
+        self.flow_around_frames(gone)
+    }
+
+    /// The commands of [`Self::flow_around_deleted`] for the text frames
+    /// `gone`, linked or not.
+    fn flow_around_frames(&self, mut gone: Vec<ShapeId>) -> Vec<Command> {
         gone.retain(|id| self.is_linked_frame(*id));
         let mut heads: Vec<ShapeId> = Vec::new();
         for id in &gone {
