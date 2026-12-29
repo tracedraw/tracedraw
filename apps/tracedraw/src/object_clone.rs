@@ -727,6 +727,39 @@ mod tests {
         Fill::Solid(Color::rgb8(0, 0, 255))
     }
 
+    /// #6590: clones are found in groups and clip frames, in drawing
+    /// order, and an object whose master id cannot be read is none.
+    #[test]
+    fn clone_pairs_are_found_nested_and_in_order() {
+        fn linked(id: u64, master: &str, kind: ShapeKind) -> Shape {
+            let mut s = Shape::new(ShapeId(id), kind);
+            s.data = vec![(MASTER.into(), master.into())];
+            s
+        }
+        let leaf = |id| Shape::new(ShapeId(id), ShapeKind::Group { children: vec![] });
+        let empty = || ShapeKind::Group { children: vec![] };
+        let clip = linked(
+            3,
+            "1",
+            ShapeKind::ClipFrame {
+                frame: Box::new(linked(4, "2", empty())),
+                contents: vec![linked(5, "not a number", empty()), linked(6, "1", empty())],
+            },
+        );
+        let group = Shape::new(
+            ShapeId(7),
+            ShapeKind::Group {
+                children: vec![clip, linked(8, "2", empty())],
+            },
+        );
+        let shapes = [leaf(1), leaf(2), group];
+        let pairs: Vec<(u64, u64)> = clone_pairs(&shapes)
+            .into_iter()
+            .map(|(c, m)| (c.0, m.0))
+            .collect();
+        assert_eq!(pairs, [(3, 1), (4, 2), (6, 1), (8, 2)]);
+    }
+
     /// Replace with Object and Replace with Clones (#4220): each selected
     /// object gives way to the picked one, centred where it was and in
     /// its place in the order; clones follow the source's fill; fitted,
