@@ -7045,7 +7045,7 @@ impl FontSystem {
                         .rposition(|g| !matches!(g.ch, ' ' | '\t' | '\u{3000}' | '\n' | '\r' | LINE_BREAK))
                         .map_or(0, |i| i + 1);
                     let trimmed = &l.glyphs[..kept];
-                    l.x0 + line_width(trimmed, ps, l.x0, tab_step) - trimmed.last().map_or(0.0, |g| g.spacing)
+                    l.x0 + line_width(trimmed, ps, l.x0, tab_step, f64::INFINITY) - trimmed.last().map_or(0.0, |g| g.spacing)
                 })
                 .fold(0.0, f64::max)
         } else {
@@ -7163,7 +7163,10 @@ impl FontSystem {
 
             let avail = line.avail;
             let col_start = line.col_x;
-            let content_w = line_width(glyphs, ps, x0 - col_start, tab_step);
+            // Where the line ends, from the column's left edge: text a
+            // tab sends past it is pulled back to it (#7191).
+            let line_end = if artistic { f64::INFINITY } else { x0 - col_start + avail };
+            let content_w = line_width(glyphs, ps, x0 - col_start, tab_step, line_end);
             let hyphen_w = line.hyphen.as_ref().map(|h| h.advance).unwrap_or(0.0);
             let total_w = content_w + hyphen_w;
             // A centred or right-set line is placed by its letters: the
@@ -7183,7 +7186,7 @@ impl FontSystem {
                         .rposition(|g| !matches!(g.ch, ' ' | '\t' | '\u{3000}' | LINE_BREAK))
                         .map_or(0, |i| i + 1);
                     let trimmed = &glyphs[..kept];
-                    let w = line_width(trimmed, ps, x0 - col_start, tab_step);
+                    let w = line_width(trimmed, ps, x0 - col_start, tab_step, line_end);
                     w - trimmed.last().map_or(0.0, |g| g.spacing)
                 }
                 TextAlign::Center | TextAlign::Right if line.hyphen.is_none() => {
@@ -7192,7 +7195,7 @@ impl FontSystem {
                         .rposition(|g| !matches!(g.ch, ' ' | '\t' | '\u{3000}' | '\n' | '\r' | LINE_BREAK))
                         .map_or(0, |i| i + 1);
                     let trimmed = &glyphs[..kept];
-                    let w = line_width(trimmed, ps, x0 - col_start, tab_step);
+                    let w = line_width(trimmed, ps, x0 - col_start, tab_step, line_end);
                     w - trimmed.last().map_or(0.0, |g| g.spacing)
                 }
                 _ => total_w,
@@ -7342,6 +7345,9 @@ impl FontSystem {
             // The line's glyphs are in text order; they are placed in the
             // order they are seen (#628).
             let order = display_order(glyphs);
+            // Where the text before the tabs being passed ends, from
+            // the column's left edge (see [`tab_to`]).
+            let mut tab_floor = f64::NEG_INFINITY;
             for k in 0..glyphs.len() {
                 let gi = order.as_ref().map_or(k, |o| o[k]);
                 let Some(g) = glyphs.get(gi) else {
@@ -7361,8 +7367,17 @@ impl FontSystem {
                 .max(g.char_idx + 1);
                 if g.ch == '\t' {
                     let rel = pen - col_start;
-                    let (next, stop) =
-                        tab_to(rel, &ps.tabs, tab_step, glyphs.get(gi + 1..).unwrap_or(&[]));
+                    if gi == 0 || glyphs.get(gi - 1).is_none_or(|p| p.ch != '\t') {
+                        tab_floor = rel;
+                    }
+                    let (next, stop) = tab_to(
+                        rel,
+                        &ps.tabs,
+                        tab_step,
+                        glyphs.get(gi + 1..).unwrap_or(&[]),
+                        line_end,
+                        tab_floor,
+                    );
                     let before = pen;
                     pen = col_start + next;
                     // A leader: copies of its character over the gap, on
@@ -7883,57 +7898,29 @@ fn drop_cap_extent(glyph: &BezPath, advance: f64) -> (f64, f64) {
 
 /// Width of a line's glyphs with tab expansion, for a line starting
 /// `start` mm from its column's left edge (where tab stops count from).
-fn line_width(glyphs: &[Glyph], para: &ParagraphStyle, start: f64, step: f64) -> f64 {
-    tabbed_width(glyphs, &para.tabs, step, start)
+fn line_width(glyphs: &[Glyph], para: &ParagraphStyle, start: f64, step: f64, limit: f64) -> f64 {
+    tabbed_width(glyphs, &para.tabs, step, start, limit)
 }
 
 /// [`line_width`] with the stops `tabs` and the default spacing `step`.
-fn tabbed_width(glyphs: &[Glyph], tabs: &[TabStop], step: f64, start: f64) -> f64 {
+fn tabbed_width(glyphs: &[Glyph], tabs: &[TabStop], step: f64, start: f64, limit: f64) -> f64 {
     let mut x = start;
+    // Where the text before the tabs being passed ends.
+    let mut floor = start;
     for (i, g) in glyphs.iter().enumerate() {
         if g.ch == '\t' {
-            x = tab_to(x, tabs, step, glyphs.get(i + 1..).unwrap_or(&[])).0;
+            x = tab_to(x, tabs, step, glyphs.get(i + 1..).unwrap_or(&[]), limit, floor).0;
         } else {
             x += g.advance;
+            floor = x;
         }
+    }
+    // Text pulled back to the line's end ends there, not a rounding
+    // step past it.
+    if x > limit && x - limit < 1e-6 {
+        x = limit;
     }
     x - start
-}
-
-/// [`tabbed_width`] as a line's fit is judged: the figures after the
-/// decimal point of text set at a decimal stop may run past the line's
-/// end (the stop lies inside it, the point and the decimals hang out),
-/// as prices set at a stop near a frame's right edge do; a price split
-/// from its decimals went to the next line (#6663).
-fn fitted_width(glyphs: &[Glyph], tabs: &[TabStop], step: f64, start: f64) -> f64 {
-    let mut x = start;
-    // Where the decimal point of the text at the last decimal stop
-    // stands, while the line goes on in that text.
-    let mut hang: Option<f64> = None;
-    for (i, g) in glyphs.iter().enumerate() {
-        if g.ch == '\t' {
-            let rest = glyphs.get(i + 1..).unwrap_or(&[]);
-            let (to, stop) = tab_to(x, tabs, step, rest);
-            x = to;
-            let seg = rest
-                .iter()
-                .position(|g| g.ch == '\t')
-                .map_or(rest, |n| rest.get(..n).unwrap_or(rest));
-            hang = match (stop.kind, seg.iter().position(|g| g.ch == '.' || g.ch == ',')) {
-                (TabKind::Decimal, Some(d)) => {
-                    let point = to + seg.iter().take(d).map(|g| g.advance).sum::<f64>();
-                    (point <= stop.pos + 1e-6).then_some(point)
-                }
-                _ => None,
-            };
-        } else {
-            x += g.advance;
-        }
-    }
-    match hang {
-        Some(point) => point.min(x) - start,
-        None => x - start,
-    }
 }
 
 /// The joins a justified line stretches with a kashida (#3827), as (the
@@ -8089,7 +8076,24 @@ fn next_stop(x: f64, tabs: &[TabStop], step: f64) -> TabStop {
 /// there and a decimal stop puts its first `.` or `,` there (or ends it
 /// there when it has none). The pen never goes back: text too wide for
 /// the room before the stop starts where the tab is.
-fn tab_to(x: f64, tabs: &[TabStop], step: f64, rest: &[Glyph]) -> (f64, TabStop) {
+///
+/// `limit` is the line's end (mm from the column's left edge, infinite
+/// when the line has none). Text set against a centre, right or decimal
+/// stop, or sent to a stop past the line's end, that would pass the end
+/// is pulled back to end there: a price at a decimal stop a hair inside
+/// a frame's right edge ends at the edge, and so does one sent on by a
+/// second tab to a stop outside the frame (#7191). Text at a left stop
+/// inside the line is left to wrap. It is pulled back as far as `floor`,
+/// where the text before the tab (and the tabs just before it) ends:
+/// the tabs give up their room, the text before them none.
+fn tab_to(
+    x: f64,
+    tabs: &[TabStop],
+    step: f64,
+    rest: &[Glyph],
+    limit: f64,
+    floor: f64,
+) -> (f64, TabStop) {
     let stop = next_stop(x, tabs, step);
     let seg = rest
         .iter()
@@ -8105,7 +8109,20 @@ fn tab_to(x: f64, tabs: &[TabStop], step: f64, rest: &[Glyph]) -> (f64, TabStop)
             None => width(seg),
         },
     };
-    ((stop.pos - back).max(x), stop)
+    let to = (stop.pos - back).max(x);
+    if stop.kind == TabKind::Left && stop.pos <= limit + 1e-6 {
+        return (to, stop);
+    }
+    // The blanks the text ends with take no room at the line's end.
+    let kept = seg
+        .iter()
+        .rposition(|g| !matches!(g.ch, ' ' | '\u{3000}' | '\n' | '\r' | LINE_BREAK))
+        .map_or(0, |i| i + 1);
+    let text = width(seg.get(..kept).unwrap_or(seg));
+    if kept > 0 && to + text > limit + 1e-6 {
+        return ((limit - text).max(floor.min(x)).min(to), stop);
+    }
+    (to, stop)
 }
 
 /// Characters that never start a line in Chinese and Japanese text:
@@ -8474,7 +8491,11 @@ impl<'a> Breaker<'a> {
             } else {
                 gs.len() - usize::from(gs.last().is_some_and(blank))
             };
-            fitted_width(gs.get(..end).unwrap_or(gs), tabs, self.tab_step, start)
+            // Text a tab sends past the line's end is pulled back to
+            // it while it has room (see [`tab_to`]): a price at a
+            // decimal stop by a frame's right edge stays on the line,
+            // not split from its decimals (#6663).
+            tabbed_width(gs.get(..end).unwrap_or(gs), tabs, self.tab_step, start, start + avail)
         };
         let mut line: Vec<Glyph> = Vec::new();
         loop {
@@ -11185,7 +11206,7 @@ mod tests {
     fn tab_kinds_place_the_text_after_the_tab() {
         let rest = cells("12,50\tx");
         let stop = |kind| [TabStop::new(20.0, kind)];
-        let to = |kind| tab_to(3.0, &stop(kind), 12.7, &rest).0;
+        let to = |kind| tab_to(3.0, &stop(kind), 12.7, &rest, f64::INFINITY, 3.0).0;
         assert_eq!(to(TabKind::Left), 20.0);
         // "12,50" is 5 wide up to the next tab.
         assert_eq!(to(TabKind::Center), 17.5);
@@ -11194,15 +11215,15 @@ mod tests {
         assert_eq!(to(TabKind::Decimal), 18.0);
         // No separator: a decimal stop ends the text there.
         assert_eq!(
-            tab_to(3.0, &stop(TabKind::Decimal), 12.7, &cells("125")).0,
+            tab_to(3.0, &stop(TabKind::Decimal), 12.7, &cells("125"), f64::INFINITY, 3.0).0,
             17.0
         );
         // Too wide for the room before the stop: it starts at the tab.
-        assert_eq!(tab_to(18.0, &stop(TabKind::Right), 12.7, &rest).0, 18.0);
+        assert_eq!(tab_to(18.0, &stop(TabKind::Right), 12.7, &rest, f64::INFINITY, 18.0).0, 18.0);
         // The stop is the first one past the pen.
         let two = [TabStop::left(10.0), TabStop::new(30.0, TabKind::Right)];
-        assert_eq!(tab_to(4.0, &two, 12.7, &rest).0, 10.0);
-        assert_eq!(tab_to(10.0, &two, 12.7, &rest).0, 25.0);
+        assert_eq!(tab_to(4.0, &two, 12.7, &rest, f64::INFINITY, 4.0).0, 10.0);
+        assert_eq!(tab_to(10.0, &two, 12.7, &rest, f64::INFINITY, 10.0).0, 25.0);
     }
 
     /// A paragraph with no stops has a left stop every 12.7 mm unless the
@@ -11225,14 +11246,15 @@ mod tests {
         assert_eq!(at(7.0, &one, 5.0), 10.0);
         // A line's width counts its tabs to their stops.
         let p = ParagraphStyle::default();
-        assert_eq!(line_width(&cells("ab\tc"), &p, 0.0, 5.0), 6.0);
-        assert_eq!(line_width(&cells("ab\tc"), &p, 1.0, 5.0), 5.0);
-        assert!((line_width(&cells("ab\tc"), &p, 0.0, 12.7) - 13.7).abs() < 1e-9);
+        assert_eq!(line_width(&cells("ab\tc"), &p, 0.0, 5.0, f64::INFINITY), 6.0);
+        assert_eq!(line_width(&cells("ab\tc"), &p, 1.0, 5.0, f64::INFINITY), 5.0);
+        assert!((line_width(&cells("ab\tc"), &p, 0.0, 12.7, f64::INFINITY) - 13.7).abs() < 1e-9);
     }
 
     /// The line breaker measures tabs to their stops: a tab whose stop is
-    /// past the line's end sends the text after it to the next line, as
-    /// the other program does when a stop is dragged past the frame.
+    /// past the line's end sends the text after it to the next line when
+    /// it has no room before the line's end (with room it is pulled back
+    /// to end there, #7191).
     #[test]
     fn a_tab_past_the_line_end_wraps_what_follows() {
         let glyphs = cells("ab\tcd");
@@ -11250,16 +11272,69 @@ mod tests {
         assert_eq!(lines(&right, 10.0), vec!["ab\tcd".to_string()]);
         let far = [TabStop::left(12.0)];
         assert_eq!(
-            lines(&far, 10.0),
+            lines(&far, 3.5),
             vec!["ab\t".to_string(), "cd".to_string()]
+        );
+        assert_eq!(lines(&far, 10.0), vec!["ab\tcd".to_string()]);
+    }
+
+    /// #7191: text a tab would send past the line's end is pulled back
+    /// to end there. A menu's prices stood at a decimal stop 0.3 mm
+    /// inside the frame's right edge, and "15.00" after two tabs went on
+    /// to a stop outside the frame: in the program that saved the file
+    /// both end at the frame's edge, on their line; here the decimals
+    /// hung out of the frame and the second price went to a line of its
+    /// own.
+    #[test]
+    fn text_a_tab_sends_past_the_line_end_is_pulled_back_to_it() {
+        let metrics = [Metrics::default()];
+        let tabs = [TabStop::new(9.0, TabKind::Decimal), TabStop::left(14.0)];
+        let p = ParagraphStyle { tabs: tabs.to_vec(), ..Default::default() };
+        // "14" would end at the stop (9) and ".99" at 12, past 10: the
+        // price ends at 10, so the tab goes to 5 only.
+        let end = 10.0;
+        assert_eq!(tab_to(2.0, &tabs, 5.0, &cells("14.99"), end, 2.0).0, 5.0);
+        assert_eq!(line_width(&cells("ab\t14.99"), &p, 0.0, 5.0, end), 10.0);
+        // A tab to the stop at 14, outside the line: the same place,
+        // also when a tab before it went to the stop at 9 with nothing
+        // to set there (the text before them ends at 2).
+        assert_eq!(tab_to(4.0, &tabs[1..], 5.0, &cells("14.99"), end, 4.0).0, 5.0);
+        assert_eq!(tab_to(9.0, &tabs, 5.0, &cells("14.99"), end, 2.0).0, 5.0);
+        assert_eq!(line_width(&cells("ab\t\t14.99"), &p, 0.0, 5.0, end), 10.0);
+        // The blanks ending the text take no room at the end, and text
+        // that fits stays at its stop.
+        assert_eq!(tab_to(2.0, &tabs, 5.0, &cells("14.99 "), end, 2.0).0, 5.0);
+        assert_eq!(tab_to(2.0, &tabs, 5.0, &cells("14"), end, 2.0).0, 7.0);
+        // Never back over the text before the tab.
+        assert_eq!(tab_to(7.0, &tabs, 5.0, &cells("14.99"), end, 7.0).0, 7.0);
+        // Text at a left stop inside the line is not moved: it wraps.
+        let left = [TabStop::left(6.0)];
+        assert_eq!(tab_to(2.0, &left, 5.0, &cells("abcdefgh"), end, 2.0).0, 6.0);
+        // And the lines: both prices stay on their line.
+        let lines = |text: &str, tabs: &[TabStop], avail: f64| {
+            let glyphs = cells(text);
+            let mut br = Breaker::new(&glyphs, false, tabs, 5.0, &metrics, 0, 0);
+            let mut out = Vec::new();
+            while !br.done() && out.len() < 10 {
+                let l = br.next(avail, 0.0);
+                out.push(l.glyphs.iter().map(|g| g.ch).collect::<String>());
+            }
+            out
+        };
+        assert_eq!(lines("ab\t14.99", &tabs, 10.0), vec!["ab\t14.99".to_string()]);
+        assert_eq!(lines("ab\t\t15.00", &tabs, 10.0), vec!["ab\t\t15.00".to_string()]);
+        // No room on the line: the price goes to the next one.
+        assert_eq!(
+            lines("abcdefgh\t14.99", &tabs, 10.0),
+            vec!["abcdefgh\t".to_string(), "14.99".to_string()]
         );
     }
 
     /// #7191: tabs after the last text of a line take no room, however
     /// many: "ab" and three tabs, the second stop past the line's end,
     /// stay one line. The tabs made a second, empty line, which pushed a
-    /// frame's last line out of it. Text after such tabs still goes to
-    /// the next line.
+    /// frame's last line out of it. Text after such tabs with no room
+    /// before the line's end still goes to the next line.
     #[test]
     fn tabs_ending_a_line_make_no_empty_line() {
         let metrics = [Metrics::default()];
@@ -11277,16 +11352,16 @@ mod tests {
         assert_eq!(lines("ab\tcd\t\t\t", 12.0), vec!["ab\tcd\t\t\t".to_string()]);
         assert_eq!(lines("ab\t\t \t", 12.0), vec!["ab\t\t \t".to_string()]);
         assert_eq!(
-            lines("ab\t\tcd", 12.0),
-            vec!["ab\t\t".to_string(), "cd".to_string()]
+            lines("ab\t\tcdefghijklm", 12.0),
+            vec!["ab\t\t".to_string(), "cdefghijklm".to_string()]
         );
     }
 
     /// A price set at a decimal stop near the line's end stays on the
-    /// line, its decimals hanging past the end, as menus set prices at a
-    /// stop a hair inside the frame's right edge; split at its space, the
-    /// "$" stayed and the figures went to the next line (#6663). Text
-    /// that does not reach the stop's point still wraps.
+    /// line, pulled back to end at the line's end (#7191), as menus set
+    /// prices at a stop a hair inside the frame's right edge; split at
+    /// its space, the "$" stayed and the figures went to the next line
+    /// (#6663). A price with no room on the line still wraps.
     #[test]
     fn a_price_at_a_decimal_stop_by_the_line_end_stays_on_the_line() {
         let metrics = [Metrics::default()];
@@ -11301,12 +11376,13 @@ mod tests {
             }
             out
         };
-        // "$ 4" ends at the stop (9), ".75" hangs out to 12, past 10.
+        // "$ 4" would end at the stop (9) and ".75" at 12, past 10: the
+        // price is pulled back to end at 10 (#7191).
         assert_eq!(lines("ab\t$ 4.75", 10.0), vec!["ab\t$ 4.75".to_string()]);
-        // The stop past the line's end: the price goes to the next line.
+        // No room for all of it on the line: it wraps as other text.
         assert_eq!(
-            lines("ab\t$ 4.75", 8.0),
-            vec!["ab\t".to_string(), "$ 4.75".to_string()]
+            lines("ab\t$ 4.75", 7.0),
+            vec!["ab\t$".to_string(), "4.75".to_string()]
         );
         // No point: the text ends at the stop and must fit.
         assert_eq!(lines("ab\t$ 475", 9.5), vec!["ab\t$ 475".to_string()]);
