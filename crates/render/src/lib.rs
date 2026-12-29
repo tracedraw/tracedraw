@@ -1671,6 +1671,16 @@ fn surface_shading(
     })
 }
 
+/// Whether drawing the group `shape` only draws its members: it is shown,
+/// with no effect, shadow or look of its own.
+fn passes_opacity_on(shape: &Shape) -> bool {
+    shape.visible
+        && shape.effects.is_empty()
+        && shape.raster_fx.is_none()
+        && shape.shadow.is_none()
+        && shape.group_look.is_none_or(|look| look.is_plain())
+}
+
 /// The first Halftone effect of `shape`, when it has one switched on.
 fn halftone_of(shape: &Shape) -> Option<tracedraw_core::live::Effect> {
     shape
@@ -2971,6 +2981,33 @@ impl Renderer<'_> {
             .draw_pixmap(0, 0, layer.as_ref(), &pp, Transform::identity(), None);
     }
 
+    /// The members of a group at `opacity` below 1, each drawn at that
+    /// share of its own. A group among them with nothing of its own to
+    /// draw is walked with the two shares multiplied: copied to take the
+    /// share, its whole subtree was copied again at every level of
+    /// nesting (#7144).
+    fn draw_faded_members(&mut self, children: &[Shape], opacity: f64, transform: Affine) {
+        let sight = self.sight();
+        for c in children {
+            if sight.is_some_and(|v| self.out_of_sight_in(c, transform, &v)) {
+                continue;
+            }
+            let t = self.child_transform(c, transform);
+            if let ShapeKind::Group { children } = &c.kind {
+                let faded = (c.opacity * opacity).clamp(0.0, 1.0);
+                if passes_opacity_on(c) && faded < 1.0 {
+                    if faded > 0.0 {
+                        self.draw_faded_members(children, faded, t * c.transform);
+                    }
+                    continue;
+                }
+            }
+            let mut c = c.clone();
+            c.absorb_opacity(opacity);
+            self.draw_shape(&c, t);
+        }
+    }
+
     fn child_transform(&self, child: &Shape, transform: Affine) -> Affine {
         match self.preview {
             Some(p) if p.shapes.contains(&child.id) => p.transform * transform,
@@ -3403,16 +3440,7 @@ impl Renderer<'_> {
                 if shape.opacity <= 0.0 {
                     return;
                 }
-                let sight = self.sight();
-                for c in children {
-                    if sight.is_some_and(|v| self.out_of_sight_in(c, transform, &v)) {
-                        continue;
-                    }
-                    let mut c = c.clone();
-                    c.absorb_opacity(shape.opacity);
-                    let t = self.child_transform(&c, transform);
-                    self.draw_shape(&c, t);
-                }
+                self.draw_faded_members(children, shape.opacity, transform);
                 return;
             }
             // Only the members that can show in this picture: zoomed in on
