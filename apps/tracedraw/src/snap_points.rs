@@ -796,8 +796,17 @@ pub fn targets(
             .iter()
             .map(|(_, _, s)| chords_in(s, reach, step))
             .collect();
+        // Segments whose chords lie apart cannot cross: they are not
+        // tried chord against chord (#7138).
+        let boxes: Vec<Option<Rect>> = pieces.iter().map(|c| chord_bounds(c)).collect();
         for i in 0..near.len() {
             for j in i + 1..near.len() {
+                let (Some(x), Some(y)) = (boxes[i], boxes[j]) else {
+                    continue;
+                };
+                if !boxes_meet(x, y) {
+                    continue;
+                }
                 let (_, _, a) = &near[i];
                 let (_, _, b) = &near[j];
                 // Segments joined end to end meet at a node, not a crossing.
@@ -862,6 +871,24 @@ fn chords_in(s: &PathSeg, r: Rect, step: f64) -> Vec<Chord> {
         prev = (t, q);
     }
     out
+}
+
+/// The box around `chords`, a hair wider than they are, as [`crossing`]
+/// takes a crossing that little past a chord's end. `None` without chords.
+fn chord_bounds(chords: &[Chord]) -> Option<Rect> {
+    chords
+        .iter()
+        .map(|c| {
+            let l = &c.line;
+            let pad = 1e-8 * ((l.p1.x - l.p0.x).abs() + (l.p1.y - l.p0.y).abs()) + 1e-9;
+            Rect::from_points(l.p0, l.p1).inflate(pad, pad)
+        })
+        .reduce(|a, b| a.union(b))
+}
+
+/// True when the two boxes share a point.
+fn boxes_meet(a: Rect, b: Rect) -> bool {
+    a.x0 <= b.x1 && b.x0 <= a.x1 && a.y0 <= b.y1 && b.y0 <= a.y1
 }
 
 /// Where segments `a` and `b` cross near their chords `ca` and `cb`: the
