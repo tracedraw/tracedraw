@@ -1954,3 +1954,42 @@ fn cast_size_to_hint(size: Size, scale_factor: f64) -> (i32, i32) {
         Size::Logical(size) => size.to_physical::<i32>(scale_factor).into(),
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::event_loop::EventLoop;
+    use crate::platform::x11::EventLoopBuilderExtX11;
+    use crate::platform_impl::x11::xdisplay::XError;
+    use crate::platform_impl::Window as PlatformWindow;
+    use crate::window::Window;
+
+    /// The display's errors arrive some time after the request that caused them, so the one
+    /// found when the window is shown may belong to any earlier request, the graphics
+    /// driver's included (#7291). It must not stop the program. Needs a display; without one
+    /// there is nothing to check.
+    #[test]
+    fn an_earlier_requests_error_does_not_stop_showing_the_window() {
+        if std::env::var_os("DISPLAY").is_none() {
+            return;
+        }
+        let Ok(event_loop) = EventLoop::builder().with_x11().with_any_thread(true).build() else {
+            return;
+        };
+        #[allow(deprecated)]
+        let window = event_loop
+            .create_window(Window::default_attributes().with_visible(false))
+            .expect("a hidden window");
+        let PlatformWindow::X(inner) = &window.window else {
+            return;
+        };
+        inner.xconn.sync_with_server().ok();
+        *inner.xconn.latest_error.lock().unwrap() = Some(XError {
+            description: "BadDrawable (invalid Pixmap or Window parameter)".into(),
+            error_code: 9,
+            request_code: 149,
+            minor_code: 4,
+        });
+        window.set_visible(true);
+        assert!(inner.xconn.latest_error.lock().unwrap().is_none(), "the error was taken and noted");
+    }
+}

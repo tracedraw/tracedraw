@@ -64,9 +64,14 @@ impl XConnection {
     pub fn flush_requests(&self) -> Result<(), XError> {
         unsafe { (self.xlib.XFlush)(self.display) };
         // println!("XFlush");
-        // This isn't necessarily a useful time to check for errors (since our request hasn't
-        // necessarily been processed yet)
-        self.check_errors()
+        // The display reports an error some time after the request that caused it, so one
+        // found here may come from any earlier request, including those the graphics driver
+        // sends on this connection. It says nothing about the request just flushed and is no
+        // reason to stop the program: note it and go on.
+        if let Err(err) = self.check_errors() {
+            tracing::warn!("X11: an earlier request failed: {err}");
+        }
+        Ok(())
     }
 
     pub fn sync_with_server(&self) -> Result<(), XError> {
