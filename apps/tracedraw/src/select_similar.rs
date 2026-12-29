@@ -5,7 +5,8 @@
 //! (no step of the drawing is undone), and Redo makes it again.
 
 use crate::app::App;
-use tracedraw_core::{PageId, Shape, ShapeId, ShapeKind};
+use std::collections::HashSet;
+use tracedraw_core::{LayerId, PageId, Shape, ShapeId, ShapeKind};
 
 /// What Select Similar compares with the selected objects.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -249,9 +250,10 @@ impl App {
     /// unlocked layers neither locked nor holding a locked object (the
     /// contents only while a clip frame's are edited).
     pub fn selectable_ids(&self) -> Vec<ShapeId> {
+        let in_reach = self.reach_of_layers();
         self.page_layers()
             .into_iter()
-            .filter(|l| !l.locked && self.layer_in_reach(l.id))
+            .filter(|l| !l.locked && in_reach(l.id))
             .flat_map(|l| &l.shapes)
             // A locked object is never taken, nor a group holding one,
             // which would carry it along (#2901).
@@ -282,22 +284,29 @@ impl App {
                 .collect(),
         };
         let mut ids = if add { self.selection.clone() } else { Vec::new() };
-        for id in texts {
-            if !ids.contains(&id) {
-                ids.push(id);
-            }
-        }
+        // Looked up in a set: the list was searched once for each text.
+        let mut taken: HashSet<ShapeId> = ids.iter().copied().collect();
+        ids.extend(texts.into_iter().filter(|id| taken.insert(*id)));
         self.select(ids);
     }
 
     /// The top-level objects of the page Select All takes, as shapes.
     fn selectable_shapes(&self) -> Vec<&Shape> {
+        let in_reach = self.reach_of_layers();
         self.page_layers()
             .into_iter()
-            .filter(|l| !l.locked && self.layer_in_reach(l.id))
+            .filter(|l| !l.locked && in_reach(l.id))
             .flat_map(|l| &l.shapes)
             .filter(|s| !holds_locked(s) && !self.outside_clip_edit(s.id))
             .collect()
+    }
+
+    /// [`App::layer_in_reach`] for a walk of the layers: the active layer
+    /// is found once, not again for each layer (#7210).
+    fn reach_of_layers(&self) -> impl Fn(LayerId) -> bool {
+        let all = self.settings.edit_across_layers;
+        let active = if all { None } else { self.active_layer() };
+        move |layer| all || active == Some(layer)
     }
 
     /// Edit > Invert Selection: every object Select All would take that
