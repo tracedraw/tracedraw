@@ -800,6 +800,11 @@ impl App {
         if revision == self.live_areas_checked {
             return;
         }
+        // The command that made this revision fitted them on this page.
+        if self.live_areas_fitted == Some((self.engine.instance(), revision, self.page)) {
+            self.live_areas_checked = revision;
+            return;
+        }
         if let Some(k) = self.refit_live_areas() {
             if let Err(e) = self.engine.amend(&k) {
                 self.status = e.to_string();
@@ -2186,6 +2191,40 @@ mod sketch_tests {
                 Point::new(cx + r * a.cos(), 50.0 + r * a.sin())
             })
             .collect()
+    }
+
+    /// #6589: the frame after a command does not look for the live areas
+    /// again; a change made outside it, or another page, has it look.
+    #[test]
+    fn the_frame_after_a_command_does_not_look_for_live_areas_again() {
+        let mut app = App::headless();
+        let rect = || ShapeKind::Rect {
+            rect: tracedraw_core::geometry::Rect::new(0.0, 0.0, 20.0, 10.0),
+            radius: 0.0,
+            corners: None,
+        };
+        // Looking on a page without live areas forgets the walls' hash,
+        // so a hash that stays shows that nothing looked.
+        app.new_shape(rect()).expect("rect");
+        app.live_area_sig = Some(7);
+        app.refresh_live_areas();
+        assert_eq!(app.live_area_sig, Some(7));
+        assert_eq!(app.live_areas_checked, app.engine.revision());
+        // Another page shown before the frame is looked at.
+        app.new_shape(rect()).expect("rect");
+        let page = app.page;
+        app.page = tracedraw_core::PageId(u64::MAX);
+        app.refresh_live_areas();
+        assert_eq!(app.live_area_sig, None);
+        app.page = page;
+        // So is a change the engine made without the app.
+        let id = app.new_shape(rect()).expect("rect");
+        app.engine
+            .run(&Command::DeleteShapes { shapes: vec![id] })
+            .expect("delete");
+        app.live_area_sig = Some(7);
+        app.refresh_live_areas();
+        assert_eq!(app.live_area_sig, None);
     }
 
     /// #4679: a sketched stroke that comes back to its start makes a
