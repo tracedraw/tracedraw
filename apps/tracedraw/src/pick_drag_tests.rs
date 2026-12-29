@@ -37417,3 +37417,44 @@ fn a_bar_buttons_shortcut_runs_with_the_property_bar_hidden() {
         assert!(!closed(&app));
     }
 }
+
+/// #7268: with the 3-Point Curve's chord set by two clicks, a second
+/// click made with a small move of the pointer still ends the chord
+/// begun by the first. It dropped the first point and began a chord of
+/// its own by the drag method, a few millimetres long.
+#[test]
+fn a_second_click_that_moves_still_ends_the_three_point_chord() {
+    let (ctx, mut app, first) = setup();
+    app.select(vec![first]);
+    app.delete_selection();
+    app.set_tool(Tool::ThreePointCurve);
+    app.settings.curves.three_point_clicks = true;
+    let before = shape_count(&app);
+    let (a, b, b2, c) = (
+        Point::new(100.0, 150.0),
+        Point::new(140.0, 150.0),
+        Point::new(143.0, 151.0),
+        Point::new(120.0, 160.0),
+    );
+    let to = |app: &App, p: Point| app.view.to_screen(p);
+    let sa = to(&app, a);
+    click_at(&ctx, &mut app, sa, Modifiers::NONE);
+    assert!(app.three_point_first.is_some());
+    let (sb, sb2) = (to(&app, b), to(&app, b2));
+    drag(&ctx, &mut app, sb, sb2, Modifiers::NONE, Vec::new());
+    let (p, q) = app.three_point_base.expect("the chord waits for the bend");
+    assert!((p - a).hypot() < 0.5, "the chord starts at the first click: {p:?}");
+    assert!((q - b2).hypot() < 0.5, "and ends where the button came up: {q:?}");
+    let sc = to(&app, c);
+    click_at(&ctx, &mut app, sc, Modifiers::NONE);
+    assert_eq!(shape_count(&app), before + 1, "one curve drawn");
+    let id = *app.selection.first().expect("the curve");
+    let r = bounds(&app, id);
+    assert!((r.x0 - 100.0).abs() < 0.5 && (r.x1 - 143.0).abs() < 0.5, "{r:?}");
+    // With no first point set, a drag still draws the chord.
+    let (d, f) = (Point::new(100.0, 200.0), Point::new(140.0, 200.0));
+    let (sd, sf) = (to(&app, d), to(&app, f));
+    drag(&ctx, &mut app, sd, sf, Modifiers::NONE, Vec::new());
+    let (p, q) = app.three_point_base.expect("a dragged chord");
+    assert!((p - d).hypot() < 0.5 && (q - f).hypot() < 0.5, "{p:?} {q:?}");
+}

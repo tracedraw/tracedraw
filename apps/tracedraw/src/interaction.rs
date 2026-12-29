@@ -4416,6 +4416,26 @@ impl App {
             }
             return;
         }
+        // The second of those clicks made with a move of the pointer:
+        // it ends the chord the first click began, where the button
+        // comes up. It used to drop the first point and begin a chord
+        // of its own by the drag method (#7268).
+        if self.tool == Tool::ThreePointCurve && self.settings.curves.three_point_clicks {
+            if let Some(a) = self.three_point_first {
+                if response.drag_stopped_by(PointerButton::Primary) {
+                    let b = if constrain {
+                        constrain_from(a, p, step)
+                    } else {
+                        p
+                    };
+                    if (b - a).hypot() > 0.05 {
+                        self.three_point_first = None;
+                        self.three_point_base = Some((a, b));
+                    }
+                }
+                return;
+            }
+        }
         if response.drag_started_by(PointerButton::Primary) {
             self.three_point_first = None;
             // A chord starting on an end node of the selected curve goes
