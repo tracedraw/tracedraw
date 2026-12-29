@@ -262,7 +262,16 @@ impl Shadow {
     /// The bounds the shadow covers for an object with page path bounds
     /// `b`: the moved or sheared box grown by the feathering.
     pub fn bounds(&self, b: Rect) -> Rect {
+        self.bounds_over(b, b)
+    }
+
+    /// [`Self::bounds`] for an object that casts its shadow from all of
+    /// `extent`: what its live effects add round it (the body of an
+    /// extrusion, a contour's steps) is moved or sheared with it, by the
+    /// shadow measured on `b`.
+    pub fn bounds_over(&self, b: Rect, extent: Rect) -> Rect {
         let t = self.silhouette_transform(b);
+        let b = extent;
         let corners = [
             Point::new(b.x0, b.y0),
             Point::new(b.x1, b.y0),

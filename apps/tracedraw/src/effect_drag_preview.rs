@@ -51,7 +51,15 @@ impl App {
 pub fn drawn_area(doc: &Document, shape: &Shape) -> Rect {
     let b = shape.visual_bounds_with(&doc.symbols);
     match shape.shadow.filter(|sh| sh.opacity > 0.0) {
-        Some(sh) => b.union(sh.bounds(shape.shadow_box())),
+        // The shadow is cast from all the object draws, the body of an
+        // extrusion with it: measured on the outline's box alone, the
+        // picture ended short of the shadow, and the part past its edge
+        // stayed as the page's older picture had it (#7279).
+        Some(sh) => {
+            let on = shape.shadow_box();
+            let from = if b.is_finite() { on.union(b) } else { on };
+            b.union(sh.bounds_over(on, from))
+        }
         None => b,
     }
 }
@@ -235,6 +243,60 @@ mod tests {
         assert!(dark > 20, "the shadow is drawn: {dark}");
         app.drag = Drag::None;
         assert_eq!(app.effect_drag_shape(), None);
+    }
+
+    /// #7279: the perspective shadow of an extruded object is cast from
+    /// the body too, so it reaches past the shadow of the outline alone.
+    /// The picture drawn during the drag covers all of it; it ended short
+    /// and the shadow showed a step at its edge.
+    #[test]
+    fn the_drag_picture_covers_the_shadow_of_an_extrusions_body() {
+        let mut app = App::headless();
+        let id = app
+            .new_shape(ShapeKind::Ellipse {
+                rect: Rect::new(10.0, 10.0, 30.0, 40.0),
+                arc: None,
+            })
+            .expect("an ellipse");
+        app.run(tracedraw_core::Command::SetFill {
+            shapes: vec![id],
+            fill: Fill::Solid(Color::rgb8(255, 0, 0)),
+        });
+        app.select(vec![id]);
+        app.add_extrusion();
+        let mut per = tracedraw_core::shadow::Perspective::new(tracedraw_core::shadow::ShadowEdge::Left);
+        per.angle = 2.0;
+        per.stretch = 1.5;
+        per.fade = 0.0;
+        let sh = tracedraw_core::Shadow {
+            opacity: 0.5,
+            blur: 0.0,
+            color: Color::rgb8(0, 0, 0),
+            perspective: Some(per),
+            ..app.shadow_default
+        };
+        app.run(tracedraw_core::Command::SetShadow { shapes: vec![id], shadow: Some(sh) });
+        let shape = app.doc().shape_on_page(id).expect("the ellipse");
+        assert!(shape.visual_bounds().width() > shape.bounds().width() + 1.0, "it has a body");
+        // What the page paints, far round the object.
+        let wide = Rect::new(-200.0, -200.0, 400.0, 300.0);
+        let zoom = 2.0;
+        let (rgba, w, _) = render_area(app.doc(), app.page, wide, zoom).expect("a picture");
+        let mut painted: Option<Rect> = None;
+        for (i, p) in rgba.chunks_exact(4).enumerate() {
+            if p[3] > 8 {
+                let x = wide.x0 + (i % w as usize) as f64 / zoom;
+                let y = wide.y1 - (i / w as usize) as f64 / zoom;
+                let r = Rect::new(x, y, x, y);
+                painted = Some(painted.map_or(r, |q| q.union(r)));
+            }
+        }
+        let painted = painted.expect("something is painted");
+        let area = drawn_area(app.doc(), &shape).inflate(1.0, 1.0);
+        assert!(
+            area.x0 <= painted.x0 && area.x1 >= painted.x1 && area.y0 <= painted.y0 && area.y1 >= painted.y1,
+            "the picture's part {area:?} holds what is painted {painted:?}"
+        );
     }
 
     /// The picture during a shadow drag is of the page as it is, every
