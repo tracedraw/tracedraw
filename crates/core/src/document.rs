@@ -14284,4 +14284,35 @@ mod tests {
         doc.shape_mut(shape).expect("found").name = Some("x".into());
         assert_eq!(doc.find_shape(shape).and_then(|s| s.name.clone()).as_deref(), Some("x"));
     }
+
+    /// #6603: a copied tree is renumbered in one walk, an object before
+    /// those it holds and a clip frame's frame before its contents.
+    #[test]
+    fn a_tree_is_visited_from_the_top_frame_before_contents() {
+        use super::{Shape, ShapeKind};
+        use crate::id::ShapeId;
+        let leaf = |id| Shape::new(ShapeId(id), ShapeKind::Group { children: vec![] });
+        let clip = Shape::new(
+            ShapeId(3),
+            ShapeKind::ClipFrame {
+                frame: Box::new(leaf(4)),
+                contents: vec![leaf(5)],
+            },
+        );
+        let mut tree = Shape::new(
+            ShapeId(1),
+            ShapeKind::Group {
+                children: vec![leaf(2), clip, leaf(6)],
+            },
+        );
+        let mut seen = Vec::new();
+        tree.visit_tree_mut(&mut |node| {
+            seen.push(node.id.0);
+            node.id.0 += 10;
+        });
+        assert_eq!(seen, [1, 2, 3, 4, 5, 6]);
+        let mut after = Vec::new();
+        tree.visit_tree_mut(&mut |node| after.push(node.id.0));
+        assert_eq!(after, [11, 12, 13, 14, 15, 16]);
+    }
 }
