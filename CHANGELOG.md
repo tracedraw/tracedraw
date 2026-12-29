@@ -37,6 +37,13 @@ full, row-by-row status.
 - Fix: Shape tool: a character of vertical text goes where it is dragged. A drag to the side moved it along its column instead (#7229).
 - Fix: Brushes: the curve a stroke leaves on the object keeps to what the stroke made. At a high Smooth rate it could lie up to a millimetre off, with a dip deeper than any the stroke had made (#7253).
 - Fix: Smooth: a stroke never makes a wave higher. At a high rate with a wide nib a low wave grew with every pass, and a bump with a dip on each side grew beside a small step (#7253).
+- Fix: Shortcuts: a shortcut given to a button of the property bar runs while the property bar is hidden (#7270).
+- Fix: .cdr import: a picture used as an object's transparency is laid once over the object, where the file places it. It came in as a small repeated pattern (#7261).
+- Fix: Text: a price at a center, right or decimal tab stop close to the frame's edge ends at the edge. Its last digits were cut off outside the frame (#7191).
+- Fix: .cdr export: text keeps its line spacing when saved to versions 7 to 15. All text was saved with 100 % (#7262).
+- Fix: 3-Point Curve: with three clicks, a second click during which the mouse moves a little still ends the first line. It was taken as the start of a drag (#7268).
+- Fix: .cdr import: a blend inside a group that has its own placement keeps its steps between its two objects. The steps ran out of the group (#7265).
+- Fix: .cdr import: transparencies of version 12 files are read. Objects came in nearly solid, so a soft shadow showed as a coloured square (#7265).
 
 ## 0.64.1 (2026-12-27)
 
