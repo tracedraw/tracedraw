@@ -14269,4 +14269,45 @@ mod tests {
         doc.shape_mut(shape).expect("found").name = Some("x".into());
         assert_eq!(doc.find_shape(shape).and_then(|s| s.name.clone()).as_deref(), Some("x"));
     }
+
+    /// #6594: a nested object comes with the transforms above it, and an
+    /// object on a layer before a nested one of the same id.
+    #[test]
+    fn a_nested_object_is_found_with_its_transform_in_one_descent() {
+        use super::{Affine, Document, Shape, ShapeKind};
+        use crate::geometry::Size;
+        use crate::id::ShapeId;
+        let group = |id, children| Shape::new(ShapeId(id), ShapeKind::Group { children });
+        let mut leaf = group(1, vec![]);
+        leaf.transform = Affine::translate((1.0, 0.0));
+        let mut inner = group(2, vec![leaf]);
+        inner.transform = Affine::scale(2.0);
+        let mut clip = Shape::new(
+            ShapeId(3),
+            ShapeKind::ClipFrame {
+                frame: Box::new(group(4, vec![])),
+                contents: vec![inner, group(5, vec![])],
+            },
+        );
+        clip.transform = Affine::translate((10.0, 20.0));
+        let mut doc = Document::new("nested", Size::new(100.0, 100.0));
+        let layer = doc.pages[0].layers[0].id;
+        let shapes = &mut doc.layer_mut(layer).expect("layer").shapes;
+        shapes.push(clip);
+        // On the layer, with the id of an object inside the clip frame.
+        shapes.push(group(5, vec![]));
+
+        let found = doc.shape_on_page(ShapeId(1)).expect("nested");
+        let want = Affine::translate((10.0, 20.0))
+            * Affine::scale(2.0)
+            * Affine::translate((1.0, 0.0));
+        assert_eq!(found.transform, want);
+        assert_eq!(
+            doc.parent_transform(ShapeId(1)),
+            Some(Affine::translate((10.0, 20.0)) * Affine::scale(2.0))
+        );
+        let top = doc.shape_on_page(ShapeId(5)).expect("on the layer");
+        assert_eq!(top.transform, Affine::IDENTITY);
+        assert!(doc.shape_on_page(ShapeId(9)).is_none());
+    }
 }
