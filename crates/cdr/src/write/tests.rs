@@ -12963,3 +12963,80 @@ fn kept_objects_with_large_pictures_open_again_as_saved() {
     assert_eq!(read.len(), n);
     assert!(read.iter().all(|s| s.fill == fill), "the pattern fills are back");
 }
+
+/// #7262: the line spacing of text is kept by the versions before 16
+/// too. Ten lines of artistic text set 250 % apart, each in a row of a
+/// grid, were saved to version 13 with the style table's one interval
+/// entry, 100 %: read back, and opened in other programs, the lines
+/// stood at the plain spacing, two to a row. Each line spacing in use
+/// now has an interval entry of its own, named by its texts' styles.
+#[test]
+fn line_spacing_is_kept_by_the_versions_before_16() {
+    let text = |ids: &mut tracedraw_core::id::IdSource, para: ParagraphStyle, y: f64| {
+        Shape::new(
+            ids.shape(),
+            ShapeKind::Text {
+                spans: vec![TextSpan::new("Checking\nChecking\nChecking", "Arial", 24.0)],
+                origin: Point::new(20.0, y),
+                frame: None,
+                align: TextAlign::Left,
+                para,
+                on_path: None,
+            },
+        )
+    };
+    for v in [7u16, 9, 10, 12, 13, 14, 15] {
+        let mut doc = Document::new("w", Size::new(200.0, 300.0));
+        let mut ids = doc.ids().clone();
+        let wide = ParagraphStyle { leading_pct: 250.0, ..Default::default() };
+        let tight = ParagraphStyle { leading_pct: 80.0, ..Default::default() };
+        let points = ParagraphStyle {
+            leading_pct: 30.0,
+            leading_unit: LeadingUnit::Points,
+            ..Default::default()
+        };
+        let of_size = ParagraphStyle {
+            leading_pct: 150.0,
+            leading_unit: LeadingUnit::PercentPointSize,
+            ..Default::default()
+        };
+        let shapes = vec![
+            text(&mut ids, wide.clone(), 20.0),
+            text(&mut ids, ParagraphStyle::default(), 80.0),
+            text(&mut ids, tight, 140.0),
+            text(&mut ids, points, 200.0),
+            text(&mut ids, of_size, 260.0),
+            // The same spacing again shares the first one's entry.
+            text(&mut ids, wide, 280.0),
+        ];
+        doc.pages[0].layers[0].shapes = shapes;
+        doc.set_ids(ids);
+        let bytes = document_to_cdr_version(&doc, v);
+        let (back, rep) = crate::open_bytes(&bytes, "back").expect("reads back");
+        assert_eq!(rep.skipped_objects, 0, "version {v}: {:?}", rep.warnings);
+        let read: Vec<(f64, LeadingUnit)> = back.pages[0].layers[0]
+            .shapes
+            .iter()
+            .filter_map(|s| match &s.kind {
+                ShapeKind::Text { para, .. } => Some((para.leading_pct, para.leading_unit)),
+                _ => None,
+            })
+            .collect();
+        let want = [
+            (250.0, LeadingUnit::PercentCharHeight),
+            (100.0, LeadingUnit::PercentCharHeight),
+            (80.0, LeadingUnit::PercentCharHeight),
+            (30.0, LeadingUnit::Points),
+            // 150 % of 24 pt, as the distance it comes to.
+            (36.0, LeadingUnit::Points),
+            (250.0, LeadingUnit::PercentCharHeight),
+        ];
+        assert_eq!(read.len(), want.len(), "version {v}");
+        for (got, want) in read.iter().zip(&want) {
+            assert!(
+                (got.0 - want.0).abs() < 1e-3 && got.1 == want.1,
+                "version {v}: {read:?}"
+            );
+        }
+    }
+}

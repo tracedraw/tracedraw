@@ -3389,7 +3389,8 @@ struct StyleUses {
 
 /// The look a paragraph of text takes from its style before version 16,
 /// as files of versions 13 to 15 keep it: the font, size and style flags
-/// in a font entry, the fill and the alignment.
+/// in a font entry, the fill and the alignment, and the line spacing in
+/// an interval entry.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct TextFormat {
     font: u16,
@@ -3397,6 +3398,31 @@ struct TextFormat {
     flags: u32,
     fill: u32,
     align: usize,
+    /// The line spacing as an interval entry holds it: the value and its
+    /// unit (see [`LINE_SPACING_PLAIN`]).
+    line: (i32, u32),
+}
+
+/// The line spacing of the style table's own styles, as an interval
+/// entry holds it: 100 % of the character height. The value is in
+/// millionths of the character height with the unit 0, or a distance
+/// between baselines in coordinate units (1/10000 mm) with the unit 1.
+const LINE_SPACING_PLAIN: (i32, u32) = (1_000_000, 0);
+
+/// A paragraph's line spacing as an interval entry of versions 7 to 15
+/// holds it (see [`LINE_SPACING_PLAIN`]): a share of the character
+/// height as it is, points and a share of the point size (which those
+/// versions have no unit for) as the distance they come to at `size_pt`.
+fn interval_line_spacing(para: &tracedraw_core::ParagraphStyle, size_pt: f64) -> (i32, u32) {
+    use tracedraw_core::document::LeadingUnit;
+    let distance = |pt: f64| ((pt * 254_000.0 / 72.0).round().clamp(1.0, 2.0e9) as i32, 1);
+    match para.leading_unit {
+        LeadingUnit::PercentCharHeight => {
+            ((para.leading_pct * 10_000.0).round().clamp(1.0, 2.0e9) as i32, 0)
+        }
+        LeadingUnit::Points => distance(para.leading_pct),
+        LeadingUnit::PercentPointSize => distance(para.leading_pct / 100.0 * size_pt),
+    }
 }
 
 /// Decoration lines of the character settings (`set5`), as files of every
@@ -3466,7 +3492,22 @@ fn stlt(v: Ver, uses: StyleUses) -> Vec<u8> {
     let font = id();
     let format_fonts: Vec<u32> = uses.formats.iter().map(|_| id()).collect();
     let aligns: Vec<u32> = STYLE_ALIGNS.iter().map(|_| id()).collect();
-    let (interval, set5) = (id(), id());
+    let interval = id();
+    // One more interval entry for each line spacing the text formats
+    // have beside the plain one (#7262).
+    let mut spacings: Vec<((i32, u32), u32)> = vec![(LINE_SPACING_PLAIN, interval)];
+    for f in &uses.formats {
+        if !spacings.iter().any(|(l, _)| *l == f.line) {
+            spacings.push((f.line, id()));
+        }
+    }
+    let interval_of = |line: (i32, u32)| {
+        spacings
+            .iter()
+            .find(|(l, _)| *l == line)
+            .map_or(interval, |(_, entry)| *entry)
+    };
+    let set5 = id();
     let set11 = id();
     let format_entries: Vec<(u32, u32)> = format_fills.into_iter().zip(format_fonts).collect();
     let mut t = Buf::default();
@@ -3541,12 +3582,19 @@ fn stlt(v: Ver, uses: StyleUses) -> Vec<u8> {
     }
     // Spacings: id, 0, a mask (0xffff, from 16 0x3ff), character spacing
     // 0, then 0, 100 %, the line spacing (100 %), 100 %, 0, 200 %, 60 %,
-    // 300 % and 0 in millionths: the values every sample file has, of
-    // which only the character and line spacings are understood.
-    t.u32(1).u32(interval).u32(0);
-    t.u32(if v.redirects() { 0x3ff } else { 0xffff });
-    t.u32(0).u32(0).u32(1_000_000).u32(1_000_000).u32(1_000_000);
-    t.u32(0).u32(2_000_000).u32(600_000).u32(3_000_000).u32(0);
+    // 300 % and the line spacing's unit (0) in millionths: the values
+    // every sample file has, of which only the character and line
+    // spacings and that unit are understood. A text format with a line
+    // spacing of its own has an entry of its own: all text was written
+    // with the 100 % entry, so lines set further apart or closer came
+    // back, and opened elsewhere, at the plain spacing (#7262).
+    t.u32(spacings.len() as u32);
+    for ((line, unit), entry) in &spacings {
+        t.u32(*entry).u32(0);
+        t.u32(if v.redirects() { 0x3ff } else { 0xffff });
+        t.u32(0).u32(0).u32(1_000_000).i32(*line).u32(1_000_000);
+        t.u32(0).u32(2_000_000).u32(600_000).u32(3_000_000).u32(*unit);
+    }
     // Character settings: id, 0, then each decoration line as 0,
     // position, thickness.
     t.u32(1).u32(set5).u32(0);
@@ -3598,7 +3646,7 @@ fn stlt(v: Ver, uses: StyleUses) -> Vec<u8> {
         name(&mut t, &label);
         t.u32(*fill).u32(outline);
         let align = aligns.get(f.align).copied().unwrap_or(aligns[0]);
-        t.u32(*font).u32(align).u32(interval).u32(set5);
+        t.u32(*font).u32(align).u32(interval_of(f.line)).u32(set5);
         if v.set11() {
             t.u32(set11);
         }
@@ -7977,7 +8025,7 @@ impl<'a> Writer<'a> {
                         frame,
                     )
                 } else {
-                    self.txsm7(spans, own_align, &s.fill, frame)
+                    self.txsm7(spans, own_align, para, &s.fill, frame)
                 };
                 if let Some(f) = frame {
                     // Its box on the page is the frame's, as files have it.
@@ -8268,6 +8316,7 @@ impl<'a> Writer<'a> {
         &mut self,
         spans: &[TextSpan],
         align: TextAlign,
+        para: &tracedraw_core::ParagraphStyle,
         fill: &Fill,
         frame: Option<Size>,
     ) -> Vec<u8> {
@@ -8341,8 +8390,10 @@ impl<'a> Writer<'a> {
         let paragraphs = Self::paragraphs(spans);
         t.u32(paragraphs.len() as u32);
         let aligns = paragraph_aligns(spans, align);
+        let styles = tracedraw_core::paragraphs::paragraph_styles(spans, align, para);
         for (pi, runs) in paragraphs.iter().enumerate() {
             let a = aligns.get(pi).copied().unwrap_or(align);
+            let own = styles.get(pi).map_or(para, |(_, p)| p);
             let align_index = STYLE_ALIGNS.iter().position(|(x, _)| *x == a).unwrap_or(0);
             // The paragraph's look lives in a style of its own (font, size,
             // weight, colour, alignment), as files of versions 13 to 15
@@ -8355,6 +8406,7 @@ impl<'a> Writer<'a> {
                 flags: style_flags(sp),
                 fill: w.fill_id(sp.fill.as_ref().unwrap_or(fill)),
                 align: align_index,
+                line: interval_line_spacing(own, sp.size_pt),
             };
             let base = match runs.first() {
                 Some(sp) => format_of(self, sp),
