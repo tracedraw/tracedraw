@@ -37381,3 +37381,39 @@ fn copies_of_several_objects_keep_their_stacking_order() {
         }
     }
 }
+
+/// #7270: a shortcut of the user's for a button of the property bar
+/// (Close curve, with the Shape tool) still runs when the property bar
+/// is hidden. The bar ran the button as it was drawn, so with the bar
+/// hidden the shortcut only said the command was unavailable.
+#[test]
+fn a_bar_buttons_shortcut_runs_with_the_property_bar_hidden() {
+    use crate::ui::propbar::{fire_bar_command, pic_command, Pic};
+    let (ctx, mut app, _) = setup();
+    let mut path = tracedraw_core::geometry::BezPath::new();
+    path.move_to((10.0, 60.0));
+    path.line_to((40.0, 80.0));
+    path.line_to((70.0, 60.0));
+    let id = app
+        .new_shape(ShapeKind::Path { path, closed: false })
+        .expect("curve");
+    app.set_tool(Tool::Shape);
+    app.select(vec![id]);
+    let closed = |app: &App| match app.doc().find_shape(id).map(|s| s.kind.clone()) {
+        Some(ShapeKind::Path { closed, .. }) => closed,
+        other => panic!("not a curve: {other:?}"),
+    };
+    for shown in [true, false] {
+        app.show_property_bar = shown;
+        frame(&ctx, &mut app, Vec::new(), Modifiers::NONE);
+        assert!(!closed(&app));
+        app.status.clear();
+        fire_bar_command(&pic_command(Pic::CloseCurve));
+        for _ in 0..4 {
+            frame(&ctx, &mut app, Vec::new(), Modifiers::NONE);
+        }
+        assert!(closed(&app), "bar shown {shown}: the curve stayed open ({})", app.status);
+        app.undo();
+        assert!(!closed(&app));
+    }
+}

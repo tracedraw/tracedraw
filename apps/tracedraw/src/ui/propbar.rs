@@ -1365,6 +1365,12 @@ pub fn age_bar_command() -> Option<String> {
     })
 }
 
+/// Whether a button asked for has waited a whole frame with no bar to
+/// run it: the property bar is hidden.
+pub fn bar_command_waiting() -> bool {
+    BAR_FIRE.with(|f| matches!(f.borrow().0, Some((_, age)) if age >= 1))
+}
+
 /// The property bar starts: the button asked for is the one it runs.
 pub fn arm_bar_command() {
     BAR_FIRE.with(|f| {

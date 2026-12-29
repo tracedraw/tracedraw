@@ -574,8 +574,20 @@ fn root_frame(app: &mut App, ui: &mut Ui) {
     // The preview owns its keys until it returns to the drawing.
     // One Undo memory budget for all the open drawings (#5006).
     app.share_undo_budget();
-    // A bar button's shortcut no property bar ran (#5040): the bar is
-    // hidden.
+    // A bar button's shortcut no property bar ran: the bar is hidden.
+    // Its items are laid out once more, out of sight, and the button
+    // runs there as it would on the bar (#7270).
+    if crate::ui::propbar::bar_command_waiting() {
+        egui::Area::new(egui::Id::new("property bar out of sight"))
+            .order(egui::Order::Background)
+            .fixed_pos(egui::pos2(-100_000.0, -100_000.0))
+            .interactable(false)
+            .show(&ctx, |ui| {
+                ui.set_invisible();
+                ui.horizontal(|ui| bars::property_bar_body(app, ui));
+            });
+    }
+    // One that still found no button to run (#5040).
     if let Some(id) = crate::ui::propbar::age_bar_command() {
         app.status = crate::i18n::trf(
             "status.command_unavailable",
