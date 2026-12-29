@@ -15059,27 +15059,13 @@ pub fn reid_pub(s: Shape, id: ShapeId, engine: &mut Engine) -> Shape {
 }
 
 fn reid(mut s: Shape, id: ShapeId, engine: &mut Engine) -> Shape {
-    s.id = id;
-    // A copy is not in its original's text chain (duplicate, paste and
-    // import link the copies of a chain copied whole: `relink_copies`).
-    crate::textflow::without_links(&mut s.data);
-    match &mut s.kind {
-        ShapeKind::Group { children } => {
-            for c in children.iter_mut() {
-                let nid = engine.new_shape_id();
-                *c = reid(c.clone(), nid, engine);
-            }
-        }
-        ShapeKind::ClipFrame { frame, contents } => {
-            let fid = engine.new_shape_id();
-            **frame = reid((**frame).clone(), fid, engine);
-            for c in contents.iter_mut() {
-                let nid = engine.new_shape_id();
-                *c = reid(c.clone(), nid, engine);
-            }
-        }
-        _ => {}
-    }
+    let mut root = Some(id);
+    s.visit_tree_mut(&mut |node| {
+        node.id = root.take().unwrap_or_else(|| engine.new_shape_id());
+        // A copy is not in its original's text chain (duplicate, paste and
+        // import link the copies of a chain copied whole: `relink_copies`).
+        crate::textflow::without_links(&mut node.data);
+    });
     s
 }
 
@@ -15126,22 +15112,10 @@ pub(crate) fn renumber_ink(c: Color, map: &[(u32, u32)]) -> Color {
 
 /// Re-number a shape tree from an id source (documents built outside the engine).
 fn reid_with(mut s: Shape, ids: &mut tracedraw_core::id::IdSource) -> Shape {
-    s.id = ids.shape();
-    crate::textflow::without_links(&mut s.data);
-    match &mut s.kind {
-        ShapeKind::Group { children } => {
-            for c in children.iter_mut() {
-                *c = reid_with(c.clone(), ids);
-            }
-        }
-        ShapeKind::ClipFrame { frame, contents } => {
-            **frame = reid_with((**frame).clone(), ids);
-            for c in contents.iter_mut() {
-                *c = reid_with(c.clone(), ids);
-            }
-        }
-        _ => {}
-    }
+    s.visit_tree_mut(&mut |node| {
+        node.id = ids.shape();
+        crate::textflow::without_links(&mut node.data);
+    });
     s
 }
 

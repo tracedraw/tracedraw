@@ -4934,6 +4934,27 @@ fn one() -> f64 {
 }
 
 impl Shape {
+    /// Call `f` on this object, then on every object inside it, each
+    /// before those it holds, a clip frame's frame before its contents:
+    /// a tree already owned is changed in place (renumbering a copy).
+    pub fn visit_tree_mut(&mut self, f: &mut impl FnMut(&mut Shape)) {
+        f(self);
+        match &mut self.kind {
+            ShapeKind::Group { children } => {
+                for child in children {
+                    child.visit_tree_mut(f);
+                }
+            }
+            ShapeKind::ClipFrame { frame, contents } => {
+                frame.visit_tree_mut(f);
+                for child in contents {
+                    child.visit_tree_mut(f);
+                }
+            }
+            _ => {}
+        }
+    }
+
     pub fn new(id: ShapeId, kind: ShapeKind) -> Self {
         Shape {
             id,
