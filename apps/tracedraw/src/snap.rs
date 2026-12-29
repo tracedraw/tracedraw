@@ -1273,6 +1273,20 @@ impl App {
                 }
             }
         }
+        // An object's edge under the pointer, before the alignment and
+        // dynamic guides: they are always within reach of an edge (the
+        // object's own box lines up with it), so they took the pointer
+        // first and a drawing tool never landed on a rectangle's side or
+        // along a curve, and showed no mark (#6883).
+        if enabled
+            && corner.is_none()
+            && (self.alignment_guides_on() || self.dynamic_guides_on())
+        {
+            if let Some(t) = snap_points::best(targets(), false, true) {
+                self.snap_mark.set(Some(t));
+                return t.point;
+            }
+        }
         // A proportional corner lands where its diagonal actually meets
         // a guideline. A dynamic guide cannot pull it off that stop.
         if let Some(q) = corner.and_then(|c| self.scale_corner_guideline(p, c)) {

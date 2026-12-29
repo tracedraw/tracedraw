@@ -37327,6 +37327,58 @@ fn the_pen_snaps_to_other_objects_points_and_edges() {
     assert_eq!(far.mode, SnapMode::Node, "{far:?}");
 }
 
+/// #6883: with Alignment Guides or Dynamic Guides on, a drawing tool
+/// still lands on another object's edge and marks it: a rectangle's
+/// side, and a circle's outline beside the line of its box. The guides
+/// took the pointer before the edges, so no edge mark showed and the
+/// pointer was put on the line of the circle's box, off the circle.
+#[test]
+fn edges_snap_with_alignment_and_dynamic_guides_on() {
+    use crate::snap_points::SnapMode;
+    for (align, dynamic) in [(true, false), (false, true), (true, true)] {
+        for tool in [Tool::Pen, Tool::ThreePointCurve] {
+            let (ctx, mut app, _) = setup();
+            app.new_shape(ShapeKind::Ellipse {
+                rect: Rect::new(100.0, 10.0, 140.0, 50.0),
+                arc: None,
+            })
+            .expect("circle");
+            app.select(Vec::new());
+            app.snap.off = false;
+            app.snap.grid = false;
+            app.snap.pixels = false;
+            app.snap.objects = true;
+            app.snap.guides = true;
+            app.snap.page = true;
+            app.snap.alignment_guides = align;
+            app.snap.dynamic_guides = dynamic;
+            app.set_tool(tool);
+            app.view.zoom = 4.0;
+            let hover = |app: &mut App, p: Point| {
+                app.view.origin = egui::pos2(800.0 - p.x as f32 * 4.0, 500.0 + p.y as f32 * 4.0);
+                let at = app.view.to_screen(p);
+                frame(&ctx, app, vec![Event::PointerMoved(at)], Modifiers::NONE);
+                frame(&ctx, app, vec![Event::PointerMoved(at)], Modifiers::NONE);
+                app.snap_mark.get()
+            };
+            let case = format!("{tool:?} align {align} dynamic {dynamic}");
+            // The rectangle's bottom side runs along y = 10.
+            let side = hover(&mut app, Point::new(22.0, 10.4)).unwrap_or_else(|| panic!("{case}: no mark on the side"));
+            assert_eq!(side.mode, SnapMode::Edge, "{case}: {side:?}");
+            assert!((side.point.y - 10.0).abs() < 1e-6, "{case}: {side:?}");
+            // Near the top of the circle (centre 120,30, radius 20), where
+            // its box's top line y = 50 is within reach too.
+            let x: f64 = 126.0;
+            let on = Point::new(x, 30.0 + (400.0 - (x - 120.0).powi(2)).sqrt());
+            let rim = hover(&mut app, on + tracedraw_core::geometry::Vec2::new(0.0, 0.3))
+                .unwrap_or_else(|| panic!("{case}: no mark on the circle"));
+            assert_eq!(rim.mode, SnapMode::Edge, "{case}: {rim:?}");
+            let r = (rim.point - Point::new(120.0, 30.0)).hypot();
+            assert!((r - 20.0).abs() < 0.01, "{case}: off the circle {rim:?}");
+        }
+    }
+}
+
 /// #7170: several objects copied by a right click during a drag, or by
 /// Duplicate, give copies stacked as their originals are, whatever order
 /// the objects were selected in; the selection keeps its order.

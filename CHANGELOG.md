@@ -44,6 +44,7 @@ full, row-by-row status.
 - Fix: 3-Point Curve: with three clicks, a second click during which the mouse moves a little still ends the first line. It was taken as the start of a drag (#7268).
 - Fix: .cdr import: a blend inside a group that has its own placement keeps its steps between its two objects. The steps ran out of the group (#7265).
 - Fix: .cdr import: transparencies of version 12 files are read. Objects came in nearly solid, so a soft shadow showed as a coloured square (#7265).
+- Fix: Snapping: with Alignment Guides or Dynamic Guides on, the drawing tools land on the edges of other objects again and show the edge mark: a rectangle's side, a circle's outline, the run of a curve. The guides took the pointer first, so it never stayed on an edge, and near a circle's top it was put on the line of the circle's box instead (#6883).
 
 ## 0.64.1 (2026-12-27)
 
