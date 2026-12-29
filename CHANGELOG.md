@@ -35,6 +35,8 @@ full, row-by-row status.
 - Fix: Canvas: with Show objects while transforming on, a drag that leaves a copy keeps the original drawn where it is and shows the outline where the copy goes. The original was not shown until the release (#7221).
 - Fix: Fonts: while a large font library of the Font Manager is being read after the start, typing a first text or opening a file no longer waits for the whole library. With tens of thousands of fonts the wait was minutes long (#6345).
 - Fix: Shape tool: a character of vertical text goes where it is dragged. A drag to the side moved it along its column instead (#7229).
+- Fix: Brushes: the curve a stroke leaves on the object keeps to what the stroke made. At a high Smooth rate it could lie up to a millimetre off, with a dip deeper than any the stroke had made (#7253).
+- Fix: Smooth: a stroke never makes a wave higher. At a high rate with a wide nib a low wave grew with every pass, and a bump with a dip on each side grew beside a small step (#7253).
 
 ## 0.64.1 (2026-12-27)
 
