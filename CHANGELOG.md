@@ -46,6 +46,10 @@ full, row-by-row status.
 - Fix: .cdr import: a blend inside a group that has its own placement keeps its steps between its two objects. The steps ran out of the group (#7265).
 - Fix: .cdr import: transparencies of version 12 files are read. Objects came in nearly solid, so a soft shadow showed as a coloured square (#7265).
 - Fix: Snapping: with Alignment Guides or Dynamic Guides on, the drawing tools land on the edges of other objects again and show the edge mark: a rectangle's side, a circle's outline, the run of a curve. The guides took the pointer first, so it never stayed on an edge, and near a circle's top it was put on the line of the circle's box instead (#6883).
+- Fix: .ai import: a path saved on its own as an .ai file, with no fill and no outline, brings its paths. Nothing was imported (#7269).
+- Fix: Document palette: choosing a tool ends the palette's eyedropper. Left waiting for its click, it kept the pipette over the drawing whatever tool was chosen (#7281).
+- Fix: .cdr import: a paragraph set to hang from its drop cap keeps the lines under the cap indented. They wrapped under the cap (#7197).
+- Fix: Drop Shadow: the perspective shadow of an extruded object no longer breaks in two while its handle is dragged (#7279).
 
 ## 0.64.1 (2026-12-27)
 
