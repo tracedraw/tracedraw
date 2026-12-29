@@ -9382,39 +9382,39 @@ impl Document {
     /// inside a group or clip frame), in their order. A long list is
     /// checked against one walk of the drawing: looking up thousands of
     /// objects that are gone (after Undo of a Duplicate) walked it once
-    /// for each.
+    /// for each. The walk holds only the IDs asked for, not every object
+    /// of the drawing, and ends when all of them are found (#7208).
     pub fn retain_existing(&self, ids: &mut Vec<ShapeId>) {
         if ids.len() <= 16 {
             ids.retain(|id| self.find_shape(*id).is_some());
             return;
         }
-        let mut all = std::collections::HashSet::new();
-        fn walk(s: &Shape, all: &mut std::collections::HashSet<ShapeId>, depth: usize) {
-            all.insert(s.id);
+        // Takes each object found out of `missing`; true once it is empty.
+        fn walk(s: &Shape, missing: &mut std::collections::HashSet<ShapeId>, depth: usize) -> bool {
+            if missing.remove(&s.id) && missing.is_empty() {
+                return true;
+            }
             if depth > 512 {
-                return;
+                return false;
             }
             match &s.kind {
                 ShapeKind::Group { children } => {
-                    for c in children {
-                        walk(c, all, depth + 1);
-                    }
+                    children.iter().any(|c| walk(c, missing, depth + 1))
                 }
                 ShapeKind::ClipFrame { frame, contents } => {
-                    walk(frame, all, depth + 1);
-                    for c in contents {
-                        walk(c, all, depth + 1);
-                    }
+                    walk(frame, missing, depth + 1)
+                        || contents.iter().any(|c| walk(c, missing, depth + 1))
                 }
-                _ => {}
+                _ => false,
             }
         }
-        for layer in self.all_layers() {
-            for s in &layer.shapes {
-                walk(s, &mut all, 0);
-            }
-        }
-        ids.retain(|id| all.contains(id));
+        let mut missing: std::collections::HashSet<ShapeId> = ids.iter().copied().collect();
+        // `any` stops at the object that empties the set.
+        let _all_found = self
+            .all_layers()
+            .flat_map(|layer| &layer.shapes)
+            .any(|s| walk(s, &mut missing, 0));
+        ids.retain(|id| !missing.contains(id));
     }
 
     /// Find any shape to change it, including children of groups and clip
