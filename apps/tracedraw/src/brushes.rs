@@ -82,13 +82,6 @@ pub fn smudge_accuracy(radius: f64) -> f64 {
     (radius * 0.015).clamp(0.02, 0.15)
 }
 
-/// How far the few curves Smooth leaves may lie from the outline its
-/// steps made, mm: half the Rate's reach, so a light setting keeps the
-/// nodes' places and a strong one leaves few nodes.
-pub fn smooth_accuracy(tolerance: f64) -> f64 {
-    (tolerance * 0.5).clamp(0.05, 0.25)
-}
-
 /// The smallest and the largest nib radius (mm), as the property bar
 /// takes them.
 pub const MIN_RADIUS: f64 = 0.5;
@@ -419,7 +412,7 @@ impl App {
                         .map_or(&page_path, |(_, raw)| raw);
                     let tolerance = b.smooth_tolerance();
                     let raw = effects::smooth_within(from, began, p, radius, tolerance);
-                    let shown = effects::tidy_stroke(began, &raw, smooth_accuracy(tolerance));
+                    let shown = effects::tidy_smooth_stroke(began, &raw, tolerance);
                     new_raws.push((s.id, raw));
                     shown
                 }

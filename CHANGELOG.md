@@ -37,6 +37,7 @@ full, row-by-row status.
 - Fix: Shape tool: a character of vertical text goes where it is dragged. A drag to the side moved it along its column instead (#7229).
 - Fix: Brushes: the curve a stroke leaves on the object keeps to what the stroke made. At a high Smooth rate it could lie up to a millimetre off, with a dip deeper than any the stroke had made (#7253).
 - Fix: Smooth: a stroke never makes a wave higher. At a high rate with a wide nib a low wave grew with every pass, and a bump with a dip on each side grew beside a small step (#7253).
+- Fix: Smooth: strokes over a wide bump no longer dig a dip on either side of it. The few curves each stroke leaves could lie up to 0.375 mm off the stroke's outline, and the next stroke began from them, so after a few strokes at a middle or high rate the line beside a bump stood up to 0.6 mm below where it ran; they now keep within 0.15 mm of it (#7253).
 - Fix: Shortcuts: a shortcut given to a button of the property bar runs while the property bar is hidden (#7270).
 - Fix: .cdr import: a picture used as an object's transparency is laid once over the object, where the file places it. It came in as a small repeated pattern (#7261).
 - Fix: Text: a price at a center, right or decimal tab stop close to the frame's edge ends at the edge. Its last digits were cut off outside the frame (#7191).

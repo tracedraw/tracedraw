@@ -1155,6 +1155,27 @@ fn fewer_curves(path: &BezPath) -> BezPath {
 /// never feeds the next step and nothing creeps (#5660: a tongue drawn
 /// out of a circle came back with some thirty nodes along its sides).
 pub fn tidy_stroke(base: &BezPath, now: &BezPath, accuracy: f64) -> BezPath {
+    tidy_stroke_with(base, now, accuracy, FIT_SLACK)
+}
+
+/// [`tidy_stroke`] for a Smooth stroke made with a Rate of `tolerance`
+/// mm: fitted within half the Rate's reach, at most
+/// [`SMOOTH_TIDY_MOST`] mm, and every fit taken only within that
+/// accuracy itself. The curve a stroke leaves is where the next stroke
+/// begins, and Smooth keeps long shallow shapes as they are, so a
+/// shallow dip a fit left beside a bump stayed and the next fit added
+/// to it: with a strong Rate a few strokes over a wide bump dug a dip
+/// 0.6 mm deep on either side of it (#7253).
+pub fn tidy_smooth_stroke(base: &BezPath, now: &BezPath, tolerance: f64) -> BezPath {
+    tidy_stroke_with(base, now, (tolerance * 0.5).clamp(0.05, SMOOTH_TIDY_MOST), 1.0)
+}
+
+/// The most a Smooth stroke's few curves may lie from its outline, mm.
+const SMOOTH_TIDY_MOST: f64 = 0.15;
+
+/// [`tidy_stroke`], a fit being taken up to `slack` times `accuracy`
+/// from the stretch it stands for.
+fn tidy_stroke_with(base: &BezPath, now: &BezPath, accuracy: f64, slack: f64) -> BezPath {
     use kurbo::{ParamCurve as _, PathSeg};
     let key = |seg: &PathSeg| -> [u64; 8] {
         let pts: [Point; 4] = match *seg {
@@ -1170,7 +1191,7 @@ pub fn tidy_stroke(base: &BezPath, now: &BezPath, accuracy: f64) -> BezPath {
         k
     };
     let was: std::collections::HashSet<[u64; 8]> = base.segments().map(|s| key(&s)).collect();
-    let fewer = |run: &BezPath| -> Option<BezPath> { fitted_close(run, accuracy, 0) };
+    let fewer = |run: &BezPath| -> Option<BezPath> { fitted_close(run, accuracy, slack, 0) };
     // The base's straight segments, to tell the straight stretches of a
     // changed run that still lie where the stroke began.
     let base_segs: Vec<PathSeg> = base.segments().filter(|s| matches!(s, PathSeg::Line(_))).collect();
@@ -1311,13 +1332,14 @@ const FIT_SLACK: f64 = 1.5;
 
 /// `run` in fewer curves that keep to it: fitted within `accuracy` mm,
 /// and taken only when the fit has the run's ends and lies no further
-/// than [`FIT_SLACK`] times the accuracy from it. A fit that strays
+/// than `slack` times the accuracy ([`FIT_SLACK`] for most brushes)
+/// from it. A fit that strays
 /// (over a long straight side with a dent in it the fit bowed the side
 /// out by several times the accuracy, #6155; over a low wave it dug a
 /// dip twice as deep as the wave, #7253) is made again of the run's two
 /// halves, each on its own, so the stretch still ends up in few curves.
 /// `None` when nothing fewer keeps to the run.
-fn fitted_close(run: &BezPath, accuracy: f64, depth: usize) -> Option<BezPath> {
+fn fitted_close(run: &BezPath, accuracy: f64, slack: f64, depth: usize) -> Option<BezPath> {
     use kurbo::{ParamCurve as _, PathSeg};
     let segs: Vec<PathSeg> = run.segments().collect();
     let (a, b) = (segs.first()?, segs.last()?);
@@ -1326,7 +1348,7 @@ fn fitted_close(run: &BezPath, accuracy: f64, depth: usize) -> Option<BezPath> {
         let (fa, fb) = (f.segments().next()?, f.segments().last()?);
         Some((fa.start() - a.start()).hypot() < 1e-6 && (fb.end() - b.end()).hypot() < 1e-6)
     };
-    if ends(&fitted)? && fitted.segments().count() < segs.len() && within(&fitted, run, accuracy * FIT_SLACK) {
+    if ends(&fitted)? && fitted.segments().count() < segs.len() && within(&fitted, run, accuracy * slack) {
         return Some(fitted);
     }
     if segs.len() < 8 || depth >= 8 {
@@ -1341,7 +1363,7 @@ fn fitted_close(run: &BezPath, accuracy: f64, depth: usize) -> Option<BezPath> {
         for s in part {
             piece.push(s.as_path_el());
         }
-        let piece = fitted_close(&piece, accuracy, depth + 1).unwrap_or(piece);
+        let piece = fitted_close(&piece, accuracy, slack, depth + 1).unwrap_or(piece);
         out.extend(
             piece
                 .elements()
@@ -3536,6 +3558,40 @@ mod tests {
                 lo > -height * 1.05 && hi < height * 1.05,
                 "a {length} mm wave {height} mm high came out {lo:.2} to {hi:.2}"
             );
+        }
+    }
+
+    /// #7253: strokes of Smooth over a wide bump on a line, at a middle
+    /// and at a strong Rate, never dig a dip beside it. The curve each
+    /// stroke left was fitted up to 0.375 mm from the stroke's outline,
+    /// and the next stroke began on it: after four strokes the line
+    /// beside a bump 2 mm high stood up to 0.6 mm below where it ran.
+    #[test]
+    fn smooth_strokes_dig_no_dip_beside_a_wide_bump() {
+        for (height, sigma, nib) in [(2.0, 10.0, 30.0), (4.0, 10.0, 10.0)] {
+            let pts: Vec<Point> = (0..=40)
+                .map(|k| {
+                    let x = k as f64 * 5.0;
+                    Point::new(x, height * (-(x - 100.0_f64).powi(2) / (2.0 * sigma * sigma)).exp())
+                })
+                .collect();
+            let line = crate::geometry::smooth_path(&pts, false);
+            for rate in [50.0, 81.0] {
+                let tolerance = 0.05 + 1.45 * (rate - 1.0) / 99.0;
+                let mut out = line.clone();
+                for _ in 0..4 {
+                    let base = out.clone();
+                    let mut raw = out.clone();
+                    for k in 0..=80 {
+                        raw = smooth_within(&raw, &base, Point::new(60.0 + k as f64, 0.0), nib, tolerance);
+                    }
+                    out = tidy_smooth_stroke(&base, &raw, tolerance);
+                }
+                let (lo, hi) = span_y(&out, 50.0, 150.0);
+                assert!(lo > -0.15, "bump {height} wide {sigma}, nib {nib}, rate {rate}: a dip {lo:.2} mm deep");
+                assert!(hi <= height + 0.01, "bump {height} wide {sigma}, nib {nib}, rate {rate}: higher, {hi:.2}");
+                assert!(out.segments().count() <= 30, "{} curves", out.segments().count());
+            }
         }
     }
 
