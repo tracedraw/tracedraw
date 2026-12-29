@@ -1170,17 +1170,7 @@ pub fn tidy_stroke(base: &BezPath, now: &BezPath, accuracy: f64) -> BezPath {
         k
     };
     let was: std::collections::HashSet<[u64; 8]> = base.segments().map(|s| key(&s)).collect();
-    let fewer = |run: &BezPath| -> Option<BezPath> {
-        let fitted = fit_within(run, accuracy);
-        let (a, b) = (run.segments().next()?, run.segments().last()?);
-        let (fa, fb) = (fitted.segments().next()?, fitted.segments().last()?);
-        let same_ends = (fa.start() - a.start()).hypot() < 1e-6 && (fb.end() - b.end()).hypot() < 1e-6;
-        // Only a fit that keeps to the stretch: over a long straight
-        // side with a dent in it the fit bowed the side out by several
-        // times the accuracy (#6155).
-        let close = same_ends && within(&fitted, run, accuracy * 4.0);
-        (close && fitted.segments().count() < run.segments().count()).then_some(fitted)
-    };
+    let fewer = |run: &BezPath| -> Option<BezPath> { fitted_close(run, accuracy, 0) };
     // The base's straight segments, to tell the straight stretches of a
     // changed run that still lie where the stroke began.
     let base_segs: Vec<PathSeg> = base.segments().filter(|s| matches!(s, PathSeg::Line(_))).collect();
@@ -1257,11 +1247,14 @@ pub fn tidy_stroke(base: &BezPath, now: &BezPath, accuracy: f64) -> BezPath {
         let mut kept: Vec<bool> = segs.iter().map(|s| was.contains(&key(s))).collect();
         let Some(first_kept) = kept.iter().position(|k| *k) else {
             // The stroke went over the whole subpath.
-            let fitted = fit_within(&sub, accuracy);
-            if !segs.is_empty() && fitted.segments().count() < segs.len() {
-                out.extend(fitted.elements().iter().copied());
-            } else {
-                out.extend(sub.elements().iter().copied());
+            match fewer(&sub) {
+                Some(mut fitted) => {
+                    if closed && !matches!(fitted.elements().last(), Some(PathEl::ClosePath)) {
+                        fitted.close_path();
+                    }
+                    out.extend(fitted.elements().iter().copied());
+                }
+                None => out.extend(sub.elements().iter().copied()),
             }
             continue;
         };
@@ -1310,6 +1303,54 @@ pub fn tidy_stroke(base: &BezPath, now: &BezPath, accuracy: f64) -> BezPath {
         }
     }
     out
+}
+
+/// How far past its accuracy a fit of a brush stroke's stretch may lie
+/// from the stretch and still be taken.
+const FIT_SLACK: f64 = 1.5;
+
+/// `run` in fewer curves that keep to it: fitted within `accuracy` mm,
+/// and taken only when the fit has the run's ends and lies no further
+/// than [`FIT_SLACK`] times the accuracy from it. A fit that strays
+/// (over a long straight side with a dent in it the fit bowed the side
+/// out by several times the accuracy, #6155; over a low wave it dug a
+/// dip twice as deep as the wave, #7253) is made again of the run's two
+/// halves, each on its own, so the stretch still ends up in few curves.
+/// `None` when nothing fewer keeps to the run.
+fn fitted_close(run: &BezPath, accuracy: f64, depth: usize) -> Option<BezPath> {
+    use kurbo::{ParamCurve as _, PathSeg};
+    let segs: Vec<PathSeg> = run.segments().collect();
+    let (a, b) = (segs.first()?, segs.last()?);
+    let fitted = fit_within(run, accuracy);
+    let ends = |f: &BezPath| -> Option<bool> {
+        let (fa, fb) = (f.segments().next()?, f.segments().last()?);
+        Some((fa.start() - a.start()).hypot() < 1e-6 && (fb.end() - b.end()).hypot() < 1e-6)
+    };
+    if ends(&fitted)? && fitted.segments().count() < segs.len() && within(&fitted, run, accuracy * FIT_SLACK) {
+        return Some(fitted);
+    }
+    if segs.len() < 8 || depth >= 8 {
+        return None;
+    }
+    let half = segs.len() / 2;
+    let mut out = BezPath::new();
+    out.move_to(a.start());
+    for part in [&segs[..half], &segs[half..]] {
+        let mut piece = BezPath::new();
+        piece.move_to(part[0].start());
+        for s in part {
+            piece.push(s.as_path_el());
+        }
+        let piece = fitted_close(&piece, accuracy, depth + 1).unwrap_or(piece);
+        out.extend(
+            piece
+                .elements()
+                .iter()
+                .filter(|e| !matches!(e, PathEl::MoveTo(_) | PathEl::ClosePath))
+                .copied(),
+        );
+    }
+    (out.segments().count() < segs.len()).then_some(out)
 }
 
 /// Whether every point of `a` lies within `d` of `b` (measured at a few
@@ -3414,6 +3455,41 @@ mod tests {
             .fold(f64::MAX, f64::min)
             .sqrt();
         assert!(tip < 0.08, "the corner was cut by {tip:.2} mm");
+    }
+
+    /// A low wave on a long line, as points half a millimetre apart.
+    fn line_with_a_wave(length: f64, height: f64) -> BezPath {
+        let pts: Vec<Point> = (0..=400)
+            .map(|k| {
+                let x = k as f64 * 0.5;
+                let on = (60.0..=140.0).contains(&x);
+                let y = if on { height * ((x - 60.0) * std::f64::consts::TAU / length).sin() } else { 0.0 };
+                Point::new(x, y)
+            })
+            .collect();
+        crate::geometry::smooth_path(&pts, false)
+    }
+
+    /// #7253: the curve a Smooth stroke leaves on the object keeps to
+    /// the stroke's own outline. At a high rate the fit was taken up to
+    /// a millimetre from it, so a wide nib over a wavy line left a dip
+    /// more than twice as deep as any the stroke had made.
+    #[test]
+    fn a_stroke_over_the_whole_curve_is_tidied_within_its_accuracy() {
+        let base = line_with_a_wave(13.0, 0.3);
+        let mut raw = base.clone();
+        for _ in 0..3 {
+            for k in 0..=60 {
+                raw = smooth_within(&raw, &base, Point::new(70.0 + k as f64, 2.0), 30.0, 1.222);
+            }
+        }
+        let accuracy = 0.25;
+        let shown = tidy_stroke(&base, &raw, accuracy);
+        assert!(shown.segments().count() < raw.segments().count() / 2, "the stroke left a node at every point");
+        assert!(within(&shown, &raw, accuracy * 1.5), "the tidied curve left the stroke's outline");
+        let (lo, hi) = span_y(&shown, 40.0, 160.0);
+        let (raw_lo, raw_hi) = span_y(&raw, 40.0, 160.0);
+        assert!(lo > raw_lo - accuracy && hi < raw_hi + accuracy, "{lo:.2} to {hi:.2}, the stroke {raw_lo:.2} to {raw_hi:.2}");
     }
 
     /// #6155: a Smudge stroke into a straight side of a rectangle leaves
