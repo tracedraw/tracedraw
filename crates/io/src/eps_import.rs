@@ -242,6 +242,12 @@ fn parse_here(bytes: &[u8], ids: &mut IdSource, stack_budget: usize) -> Result<I
     interp.run_main();
     let warnings = std::mem::take(&mut interp.warnings);
     let mut shapes = std::mem::take(&mut interp.shapes);
+    // A classic Illustrator file that paints nothing, as a pen path saved
+    // on its own is: its paths are what it holds, so they come in, with
+    // no fill and no outline as the file has them (#7269).
+    if shapes.is_empty() {
+        shapes = std::mem::take(&mut interp.bare);
+    }
     // Pages: what each `showpage` ended; the objects after the last one
     // make a page of their own unless there are none.
     let mut cuts = std::mem::take(&mut interp.pages);
@@ -348,12 +354,14 @@ const CLASSIC_AI_PROCS: &str = "\
 /F {{_F} _paint} def /f {closepath F} def
 /S {{_S} _paint} def /s {closepath S} def
 /B {{_F _S} _paint} def /b {closepath B} def
-/N {{} _paint} def /n {closepath N} def
+/_N {_clip not {.tdbare} if} def
+/N {{_N} _paint} def /n {closepath N} def
 /W {/_clip true def} def
 /*u {/_cp true def} def /*U {/_cp false def _pp _done /_pp {} def} def
 /u {.tdbegingroup} def /U {.tdendgroup} def /q {gsave} def /Q {grestore} def
 /Lb {clear} def /Ln {pop} def /LB {} def
-/A {pop} def /O {pop} def /R {pop} def /D {pop} def
+/A {pop} def /O {pop} def /R {pop} def /D {pop} def /i {pop} def
+/Adobe_Illustrator_1.1 1 dict def
 ";
 
 /// The file is a classic Illustrator file (its header carries the
@@ -1017,6 +1025,9 @@ struct Interp<'a> {
     /// Where each open group of a classic Illustrator file (`u`) started
     /// among the objects painted.
     group_starts: Vec<usize>,
+    /// The paths a classic Illustrator file ends without painting (`N`),
+    /// kept for a file that paints nothing at all.
+    bare: Vec<Shape>,
     /// Where the stack stood when the program started running, and how
     /// many bytes of it the program's recursion may use (see
     /// [`STACK_BUDGET`]).
@@ -1070,6 +1081,7 @@ impl<'a> Interp<'a> {
             pages: Vec::new(),
             page_size: None,
             group_starts: Vec::new(),
+            bare: Vec::new(),
             stack_base: stack_mark(),
             stack_budget: usize::MAX,
         }
@@ -1241,6 +1253,7 @@ impl<'a> Interp<'a> {
             // the groups of classic Illustrator files (see CLASSIC_AI_PROCS)
             ".tdbegingroup",
             ".tdendgroup",
+            ".tdbare",
             "nulldevice",
             "echo",
             "setuserparams",
@@ -2786,6 +2799,19 @@ impl<'a> Interp<'a> {
                 self.gs = GState::default();
                 self.gs.ctm = self.base;
                 self.gs.path = path;
+            }
+            ".tdbare" => {
+                let path = self.gs.path.clone();
+                if !path.elements().is_empty() && self.bare.len() < 100_000 {
+                    let closed = path
+                        .elements()
+                        .iter()
+                        .any(|e| matches!(e, PathEl::ClosePath));
+                    let mut shape = self.new_shape(ShapeKind::Path { path, closed });
+                    shape.fill = Fill::None;
+                    shape.stroke = None;
+                    self.bare.push(shape);
+                }
             }
             ".tdbegingroup" => {
                 if self.group_starts.len() < 256 {
@@ -5991,6 +6017,35 @@ mod tests {
             imp.warnings
         );
         assert!(imp.shapes.is_empty());
+    }
+
+    /// #7269: a pen path saved on its own as an Illustrator file names a
+    /// procedure set it does not carry, sets the flatness (`i`) and ends
+    /// its paths without painting them (`N`). Nothing came in.
+    #[test]
+    fn a_classic_ai_file_of_unpainted_paths_brings_its_paths() {
+        let head = "%!PS-Adobe-2.0\n%%Creator: pen path export\n%%Title: (a.ai)\n\
+            %%DocumentProcSets: Adobe_Illustrator_1.1 0 0\n%%BoundingBox: 0 0 500 500\n\
+            %AI3_Cropmarks: 0 0 500 500\n%%EndComments\n%%EndProlog\n%%BeginSetup\n\
+            Adobe_Illustrator_1.1 begin\nn\n%%EndSetup\n0.0 0.0 0.0 1.0 k\n\
+            0 i 0 J 0 j 1 w 4 M []0 d\n";
+        let paths = "100 100 m\n100 200 200 200 200 100 C\n200 50 150 50 100 100 C\nN\n\
+            300 300 m\n400 300 L\n400 400 L\nn\n";
+        let imp = run(&format!("{head}{paths}%%Trailer\n%%EOF\n"));
+        assert!(imp.warnings.is_empty(), "{:?}", imp.warnings);
+        assert_eq!(imp.shapes.len(), 2, "{:?}", imp.shapes);
+        for s in &imp.shapes {
+            assert!(matches!(s.fill, Fill::None), "{:?}", s.fill);
+            assert!(s.stroke.is_none());
+        }
+        let b = imp.shapes[0].bounds();
+        assert!((b.width() - 100.0 * PT_MM).abs() < 0.01, "{b:?}");
+        // In a file that paints something, an unpainted path stays out,
+        // and so does a path that only clips.
+        let imp = run(&format!(
+            "{head}{paths}10 10 m 20 10 L 20 20 L f\n0 0 m 9 0 L 9 9 L W n\n%%Trailer\n"
+        ));
+        assert_eq!(imp.shapes.len(), 1, "{:?}", imp.shapes);
     }
 
     /// A classic Illustrator file as tracing programs write them: RGB
