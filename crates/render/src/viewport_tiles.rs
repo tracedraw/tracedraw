@@ -251,4 +251,57 @@ mod tests {
             assert_eq!(&early[139 * 4..], &later[..250 * 4]);
         }
     }
+
+    #[test]
+    fn the_row_of_tiles_asked_for_is_published_first() {
+        let mut doc = Document::new("rows", Size::new(500.0, 1200.0));
+        let page = doc.pages[0].id;
+        let layer = doc.pages[0].layers[0].id;
+        let mut shape = Shape::new(
+            ShapeId(12),
+            ShapeKind::Rect {
+                rect: Rect::new(5.0, 10.0, 90.0, 990.0),
+                radius: 4.0,
+                corners: None,
+            },
+        );
+        shape.fill = Fill::Solid(Color::rgb8(20, 60, 240));
+        doc.layer_mut(layer).expect("layer").shapes.push(shape);
+        let doc = Arc::new(doc);
+        let cancel = AtomicBool::new(false);
+        let opts = RenderOptions {
+            width: 100,
+            height: 1000,
+            view: ViewTransform {
+                zoom: 1.0,
+                origin_x: 0.0,
+                origin_y: 0.0,
+                stretch_y: 1.0,
+            },
+            ..Default::default()
+        };
+        let draw = |first: u32| {
+            let prepared = ProgressivePage::new(Arc::clone(&doc), page);
+            let rows = std::cell::RefCell::new(Vec::new());
+            let picture = render_page_viewport_tiles(
+                &doc,
+                page,
+                &opts,
+                &cancel,
+                &|y, _| rows.borrow_mut().push(y),
+                &prepared,
+                first,
+            )
+            .expect("tiles");
+            (picture, rows.into_inner())
+        };
+        let (top_down, rows) = draw(0);
+        assert_eq!(rows, [0, 256, 512, 768]);
+        let (from_pointer, rows) = draw(600);
+        assert_eq!(rows, [512, 256, 768, 0]);
+        assert_eq!(top_down.data(), from_pointer.data());
+        // The window's last row, past the picture: the bottom row first.
+        let (_, rows) = draw(1000);
+        assert_eq!(rows, [768, 512, 256, 0]);
+    }
 }
