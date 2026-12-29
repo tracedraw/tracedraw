@@ -219,6 +219,24 @@ fn to_layout(s: &Shape, d: Vec2) -> Vec2 {
     (lin.inverse() * Point::new(d.x, d.y)).to_vec2()
 }
 
+/// A move in the text's layout as its characters' offsets take it. Those
+/// of vertical text are along its column and across it: the lines as
+/// written, which their frame turns into the columns. A character
+/// dragged to the right went up instead (#7229).
+fn to_offsets(s: &Shape, l: Vec2) -> Vec2 {
+    match &s.kind {
+        ShapeKind::Text {
+            para,
+            on_path: None,
+            ..
+        } if para.vertical => {
+            let frame = tracedraw_core::document::vertical_line_frame();
+            (frame.inverse() * Point::new(l.x, l.y)).to_vec2()
+        }
+        _ => l,
+    }
+}
+
 /// Runs of consecutive character indices.
 fn runs(chars: &[usize]) -> Vec<(usize, usize)> {
     let mut v: Vec<usize> = chars.to_vec();
@@ -573,7 +591,7 @@ impl App {
         if chars.is_empty() {
             return;
         }
-        let mut l = to_layout(start, d);
+        let mut l = to_offsets(start, to_layout(start, d));
         // Fitted to a path: along the path and away from it, as the first
         // chosen letter stands (#3252).
         if on_path(start) {
@@ -975,6 +993,40 @@ mod tests {
         assert!((after[1].1 - (before[1].1 + d)).hypot() < 1e-9);
         app.node_selection.clear();
         assert!(!app.nudge_text_chars(d));
+    }
+
+    /// A character of vertical text goes where it is dragged: its
+    /// offsets are along its column and across it, not along the page's
+    /// axes (#7229).
+    #[test]
+    fn a_character_of_vertical_text_follows_the_drag() {
+        let mut app = App::headless();
+        let id = app
+            .new_shape(ShapeKind::Text {
+                spans: vec![TextSpan::new("abc", "DejaVu Sans", 24.0)],
+                origin: Point::new(10.0, 10.0),
+                frame: None,
+                align: TextAlign::Left,
+                para: ParagraphStyle {
+                    vertical: true,
+                    ..ParagraphStyle::default()
+                },
+                on_path: None,
+            })
+            .expect("a text");
+        let s = app.doc().find_shape(id).cloned().expect("text");
+        let before = char_nodes(&s);
+        for d in [Vec2::new(3.0, 0.0), Vec2::new(0.0, 2.0), Vec2::new(-1.5, 4.0)] {
+            app.move_text_chars(&s, &[1], d, false);
+            let now = app.doc().find_shape(id).cloned().expect("text");
+            let after = char_nodes(&now);
+            assert!(
+                (after[1].1 - (before[1].1 + d)).hypot() < 1e-6,
+                "dragged by {d:?}, it went by {:?}",
+                after[1].1 - before[1].1
+            );
+            assert_eq!(after[0], before[0]);
+        }
     }
 
     #[test]
