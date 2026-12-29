@@ -11388,6 +11388,44 @@ fn spot_and_registration_colours_open_again_as_saved() {
     }
 }
 
+/// A fountain of a spot ink goes out in its process tints, stop by stop,
+/// and opens here as that ink again from version 14.
+#[test]
+fn a_fountain_of_a_spot_ink_opens_again_as_saved() {
+    let ink = |tint| Color::Spot {
+        ink: 1,
+        tint,
+        c: 0.0,
+        m: 0.8,
+        y: 1.0,
+        k: 0.0,
+    };
+    let fill = Fill::linear(ink(1.0), ink(0.25), 0.0);
+    let doc = kept_rect(fill.clone());
+    for v in versions() {
+        let bytes = document_to_cdr_version(&doc, v);
+        let shown = open_as_drawn(&bytes);
+        let Fill::Fountain(f) = &shown.pages[0].layers[0].shapes[0].fill else {
+            panic!("{v}: not a fountain");
+        };
+        let magenta: Vec<f32> = f
+            .stops
+            .iter()
+            .map(|s| match s.color {
+                Color::Cmyk { m, .. } => m,
+                other => panic!("{v}: {other:?} not CMYK"),
+            })
+            .collect();
+        assert_eq!(magenta.len(), 2, "{v}");
+        assert!((magenta[0] - 0.8).abs() < 0.01, "{v}: {magenta:?}");
+        assert!((magenta[1] - 0.2).abs() < 0.01, "{v}: {magenta:?}");
+        if v >= 14 {
+            let (back, _) = crate::open_bytes(&bytes, "back").expect("reads back");
+            assert_eq!(back.pages[0].layers[0].shapes[0].fill, fill, "{v}");
+        }
+    }
+}
+
 /// #5076: a PDF's filled path whose last line comes back to its start
 /// without a close (the fill closes it in a PDF) was written open, and
 /// the program that opened the saved file drew it without its fill (the
