@@ -14430,6 +14430,41 @@ pub(crate) mod tests {
         }
     }
 
+    /// #7145: splitting a spread moves each object to its side, in the
+    /// order it had on its layer; both pages keep the layers' settings.
+    #[test]
+    fn splitting_a_spread_keeps_the_order_and_the_layers() {
+        let mut doc = Document::new("spread", Size::new(200.0, 150.0));
+        let rect = |doc: &mut Document, x0: f64| {
+            Shape::new(
+                doc.ids_mut().shape(),
+                ShapeKind::Rect {
+                    rect: Rect::new(x0, 0.0, x0 + 20.0, 10.0),
+                    radius: 0.0,
+                    corners: None,
+                },
+            )
+        };
+        let mut first = Layer::new(doc.ids_mut().layer(), "Art");
+        // Right, left, on the spine (goes right), right, left.
+        first.shapes = [150.0, 10.0, 90.0, 120.0, 40.0]
+            .map(|x| rect(&mut doc, x))
+            .to_vec();
+        let ids: Vec<_> = first.shapes.iter().map(|s| s.id).collect();
+        let mut hidden = Layer::new(doc.ids_mut().layer(), "Hidden");
+        hidden.visible = false;
+        let mut left = doc.pages[0].clone();
+        left.layers = vec![first, hidden];
+        let right = split_off_right(&mut left, 100.0);
+        let on = |p: &Page| p.layers[0].shapes.iter().map(|s| s.id).collect::<Vec<_>>();
+        assert_eq!(on(&left), [ids[1], ids[4]]);
+        assert_eq!(on(&right), [ids[0], ids[2], ids[3]]);
+        assert_eq!(right.size, left.size);
+        assert_eq!(right.layers.len(), 2);
+        assert_eq!(right.layers[1].name, "Hidden");
+        assert!(!right.layers[1].visible && right.layers[1].shapes.is_empty());
+    }
+
     /// A book on facing pages (version 21, `mcfg` byte 26) keeps one
     /// page record per spread, its objects measured from the spine: the
     /// first record is page 1 alone on the right, each record after it a
