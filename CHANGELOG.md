@@ -34,6 +34,7 @@ full, row-by-row status.
 - Fix: .cdr: a line break inside a paragraph of a text frame belongs to the line it ends. A break left larger than the letters before it made their line taller, and frames lost their last line (#7191).
 - Fix: Canvas: with Show objects while transforming on, a drag that leaves a copy keeps the original drawn where it is and shows the outline where the copy goes. The original was not shown until the release (#7221).
 - Fix: Fonts: while a large font library of the Font Manager is being read after the start, typing a first text or opening a file no longer waits for the whole library. With tens of thousands of fonts the wait was minutes long (#6345).
+- Fix: Shape tool: a character of vertical text goes where it is dragged. A drag to the side moved it along its column instead (#7229).
 
 ## 0.64.1 (2026-12-27)
 
