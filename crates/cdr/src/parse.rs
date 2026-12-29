@@ -11620,6 +11620,9 @@ fn paragraph_spacing(style: &text::RunStyle, base: &ParagraphStyle) -> Paragraph
         if let Some(gap) = style.drop_gap {
             p.drop_cap_gap = Some(gap);
         }
+        if let Some(hang) = style.drop_hang {
+            p.drop_cap_hang = hang;
+        }
     }
     // Character and word spacing count in widths of the font's space
     // character, as the paragraph's spacing does (#2586; they were read
@@ -12020,6 +12023,19 @@ pub(crate) mod tests {
         // A paragraph without a cap keeps none.
         let off = text::parse_style_string(r#"{"paragraph":{"dropCapOn":"0","spacingFromText":"0"}}"#);
         assert_eq!(paragraph_spacing(&off, &ParagraphStyle::default()).drop_cap_gap, None);
+    }
+
+    /// A paragraph that hangs from its drop cap (`hangingIndent` of the
+    /// style string's paragraph) was read as one that wraps under it
+    /// (#7197).
+    #[test]
+    fn a_drop_caps_hanging_comes_from_the_style_string() {
+        let read = |s: &str| paragraph_spacing(&text::parse_style_string(s), &ParagraphStyle::default());
+        assert!(read(r#"{"paragraph":{"dropCapOn":"1","linesToDrop":"4","hangingIndent":"1"}}"#).drop_cap_hang);
+        assert!(!read(r#"{"paragraph":{"dropCapOn":"1","linesToDrop":"4","hangingIndent":"0"}}"#).drop_cap_hang);
+        assert!(!read(r#"{"paragraph":{"dropCapOn":"1","linesToDrop":"4"}}"#).drop_cap_hang);
+        // Without a cap there is nothing to hang from.
+        assert!(!read(r#"{"paragraph":{"dropCapOn":"0","hangingIndent":"1"}}"#).drop_cap_hang);
     }
 
     /// A paragraph's automatic hyphenation (`autoHyphenate` of the style

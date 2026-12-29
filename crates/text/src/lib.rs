@@ -6764,7 +6764,9 @@ impl FontSystem {
                     next >= last - 1e-6 || (depth > 0.05 && next + m_est.ascent > last - depth)
                 };
                 let cap_w = match (cap, cap_below) {
-                    (Some(c), _) if row < c.lines => c.width,
+                    // A paragraph that hangs from its cap keeps every
+                    // line as far in as the lines beside it (#7197).
+                    (Some(c), _) if row < c.lines || ps.drop_cap_hang => c.width,
                     (Some(c), Some((_, last, _, depth))) if beside(last, depth) => c.width,
                     (None, Some((right, last, c, depth))) if c == col => {
                         if beside(last, depth) {
@@ -10586,6 +10588,44 @@ mod tests {
         assert!((usual - start(Some(1.0))).abs() < 1e-9);
         assert!((usual - start(Some(0.0)) - 1.0).abs() < 1e-9, "{usual} {}", start(Some(0.0)));
         assert!((start(Some(3.5)) - usual - 2.5).abs() < 1e-9);
+    }
+
+    /// A paragraph that hangs from its drop cap keeps the lines under the
+    /// cap as far in as the lines beside it; they went back to the
+    /// frame's edge (#7197).
+    #[test]
+    fn a_paragraph_hanging_from_its_drop_cap_keeps_every_line_in() {
+        if !has_fonts() {
+            return;
+        }
+        let f = fonts();
+        let words = "Lorem dfhfgh fhfghf ghfghf fdhfdh dfhfgh fhfghf ghfghf fdhfdh dfhfgh fhfghf \
+            ghfghf fdhfdh dfhfgh fhfghf ghfghf fdhfdh dfhfgh fhfghf ghfghf fdhfdh";
+        let starts = |drop_cap_hang: bool| {
+            let lay = f.layout(&TextRequest {
+                spans: &[span(words)],
+                frame: Some(Size::new(40.0, 100.0)),
+                align: TextAlign::Left,
+                para: &ParagraphStyle {
+                    drop_cap_lines: 2,
+                    drop_cap_hang,
+                    ..Default::default()
+                },
+                on_path: None,
+            });
+            lay.lines
+                .iter()
+                .map(|l| l.edges.first().copied().unwrap_or(f64::NAN))
+                .collect::<Vec<_>>()
+        };
+        let plain = starts(false);
+        assert!(plain.len() >= 5, "{plain:?}");
+        assert!(plain[1] > 1.0 && plain[2].abs() < 1e-9, "{plain:?}");
+        let hung = starts(true);
+        assert!(hung.len() >= plain.len(), "{plain:?} {hung:?}");
+        for x in &hung[1..] {
+            assert!((x - plain[1]).abs() < 1e-9, "{hung:?}");
+        }
     }
 
     /// A drop cap whose letter hangs below its baseline (g, y) keeps to

@@ -282,6 +282,9 @@ pub(crate) struct RunStyle {
     /// The room between the drop cap and the text beside it
     /// (`spacingFromText`, in 1/10000 mm as the tab stops are), mm.
     pub drop_gap: Option<f64>,
+    /// Whether the lines under the drop cap stay as far in as the lines
+    /// beside it (`hangingIndent`, "1" on).
+    pub drop_hang: Option<bool>,
     /// Version 16+ style strings: the space before and after a paragraph
     /// as factors of the character height (`beforeParaSpacing` 1.0 is no
     /// extra space, `afterParaSpacing` 0.0 none), and the unit they and
@@ -522,6 +525,7 @@ impl RunStyle {
             drop_cap: self.drop_cap.or(base.drop_cap),
             drop_lines: self.drop_lines.or(base.drop_lines),
             drop_gap: self.drop_gap.or(base.drop_gap),
+            drop_hang: self.drop_hang.or(base.drop_hang),
             para_before: self.para_before.or(base.para_before),
             para_after: self.para_after.or(base.para_after),
             spacing_method: self.spacing_method.or(base.spacing_method),
@@ -2811,6 +2815,12 @@ fn apply_paragraph_members(
         if lk == "dropcapon" {
             if let Some(n) = v.num() {
                 s.drop_cap = Some(n != 0.0);
+            }
+            continue;
+        }
+        if lk == "hangingindent" {
+            if let Some(n) = v.num() {
+                s.drop_hang = Some(n != 0.0);
             }
             continue;
         }

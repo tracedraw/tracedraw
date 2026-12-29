@@ -2515,6 +2515,11 @@ pub struct ParagraphStyle {
     /// older files.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub drop_cap_gap: Option<f64>,
+    /// The lines under a drop cap stay as far in as the lines beside it:
+    /// the whole paragraph hangs from the cap. Set by a file that holds
+    /// it (#7197); not in older files.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub drop_cap_hang: bool,
     /// Tab stops, in order from the frame's left edge; empty = a left
     /// stop every [`default_tab_step`] mm (12.7 unless set otherwise).
     pub tabs: Vec<TabStop>,
@@ -3003,6 +3008,7 @@ impl Default for ParagraphStyle {
             bullet: BulletStyle::default(),
             drop_cap_lines: 0,
             drop_cap_gap: None,
+            drop_cap_hang: false,
             tabs: Vec::new(),
             hyphenate: false,
             fit_to_frame: false,
@@ -7166,6 +7172,7 @@ impl ParagraphStyle {
         to.bullet = self.bullet.clone();
         to.drop_cap_lines = self.drop_cap_lines;
         to.drop_cap_gap = self.drop_cap_gap;
+        to.drop_cap_hang = self.drop_cap_hang;
     }
 }
 

@@ -45,6 +45,9 @@ pub struct ParagraphFormat {
     /// Not in older files.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub drop_cap_gap: Option<f64>,
+    /// Not in older files.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub drop_cap_hang: bool,
     pub tabs: Vec<crate::document::TabStop>,
     pub hyphenate: bool,
     /// Left to right or right to left; not in older files.
@@ -87,6 +90,7 @@ impl ParagraphFormat {
             bullet: p.bullet.clone(),
             drop_cap_lines: p.drop_cap_lines,
             drop_cap_gap: p.drop_cap_gap,
+            drop_cap_hang: p.drop_cap_hang,
             tabs: p.tabs.clone(),
             hyphenate: p.hyphenate,
             direction: p.direction,
@@ -115,6 +119,7 @@ impl ParagraphFormat {
         p.bullet = self.bullet.clone();
         p.drop_cap_lines = self.drop_cap_lines;
         p.drop_cap_gap = self.drop_cap_gap;
+        p.drop_cap_hang = self.drop_cap_hang;
         p.tabs = self.tabs.clone();
         p.hyphenate = self.hyphenate;
         p.direction = self.direction;
@@ -152,6 +157,7 @@ impl ParagraphFormat {
             bullet_indent,
             drop_cap_lines,
             drop_cap_gap,
+            drop_cap_hang,
             tabs,
             hyphenate,
             direction,
