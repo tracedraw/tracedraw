@@ -11370,7 +11370,7 @@ fn split_master_layers(doc: &mut Document, left: &[bool], width: f64) {
     };
     let layers = std::mem::take(&mut doc.master);
     let mut out = Vec::with_capacity(layers.len() * 2);
-    for layer in layers {
+    for mut layer in layers {
         if layer.scope != MasterScope::All || layer.page_range.is_some() || layer.shapes.is_empty() {
             out.push(layer);
             continue;
@@ -11380,24 +11380,26 @@ fn split_master_layers(doc: &mut Document, left: &[bool], width: f64) {
             let c = (b.x0 + b.x1) / 2.0;
             c.is_finite() && c < width / 2.0 - SPINE_SLACK_MM
         };
-        for side in [true, false] {
-            let shapes: Vec<tracedraw_core::Shape> = layer
-                .shapes
-                .iter()
-                .filter(|s| on_left(s) == side)
-                .map(|s| {
-                    let mut s = s.clone();
-                    s.transform = Affine::translate((spine_shift(width, !side), 0.0)) * s.transform;
-                    s
-                })
-                .collect();
+        // Each object is looked at once and moved to its side's list, in
+        // order: the layer is then copied without its objects (#7209).
+        let (mut lefts, mut rights) = (Vec::new(), Vec::new());
+        for mut s in std::mem::take(&mut layer.shapes) {
+            let side = on_left(&s);
+            s.transform = Affine::translate((spine_shift(width, !side), 0.0)) * s.transform;
+            if side {
+                lefts.push(s);
+            } else {
+                rights.push(s);
+            }
+        }
+        // The first part keeps the layer's id.
+        let split = !lefts.is_empty() && !rights.is_empty();
+        for (side, shapes) in [(true, lefts), (false, rights)] {
             if shapes.is_empty() {
                 continue;
             }
             let mut l = layer.clone();
-            if side || !layer.shapes.iter().any(on_left) {
-                // The first part keeps the layer's id.
-            } else {
+            if !side && split {
                 l.id = doc.ids_mut().layer();
             }
             l.shapes = shapes;
