@@ -50,6 +50,7 @@ full, row-by-row status.
 - Fix: Document palette: choosing a tool ends the palette's eyedropper. Left waiting for its click, it kept the pipette over the drawing whatever tool was chosen (#7281).
 - Fix: .cdr import: a paragraph set to hang from its drop cap keeps the lines under the cap indented. They wrapped under the cap (#7197).
 - Fix: Drop Shadow: the perspective shadow of an extruded object no longer breaks in two while its handle is dragged (#7279).
+- Fix: Linux: a display error left by an earlier request no longer stops the program at start. On X11 the program could close with "Failed to call XMapRaised" before its window appeared, some starts and not others (#7291).
 
 ## 0.64.1 (2026-12-27)
 
