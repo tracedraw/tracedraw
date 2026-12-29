@@ -7280,6 +7280,11 @@ impl FontSystem {
                 dx
             };
 
+            // Artistic text is moved by its alignment after its line is
+            // measured, so its tab stops move with it; a frame's stay at
+            // their places in the column (#7190).
+            let tab_origin = if artistic { col_start + dx } else { col_start };
+
             // Emit glyphs.
             let mut pen = x0 + dx;
             let line_start = pen;
@@ -7366,7 +7371,7 @@ impl FontSystem {
                 }
                 .max(g.char_idx + 1);
                 if g.ch == '\t' {
-                    let rel = pen - col_start;
+                    let rel = pen - tab_origin;
                     if gi == 0 || glyphs.get(gi - 1).is_none_or(|p| p.ch != '\t') {
                         tab_floor = rel;
                     }
@@ -7379,7 +7384,7 @@ impl FontSystem {
                         tab_floor,
                     );
                     let before = pen;
-                    pen = col_start + next;
+                    pen = tab_origin + next;
                     // A leader: copies of its character over the gap, on
                     // a grid from the column's edge so the leaders of
                     // neighbouring lines line up.
