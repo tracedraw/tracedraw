@@ -7697,13 +7697,22 @@ impl<'a> Ctx<'a> {
     /// as the reporter's screenshot of the drawing's shadow shows), read
     /// here as a mask whose luminance is the opacity. Returns the opacity
     /// and the mask.
+    ///
+    /// Version 12 holds the same record (#7265, a drawing of fruit: a
+    /// rectangle 4.08 by 3.68 mm, the shadow of a drop of water, whose
+    /// record names a bitmap fill of 48 by 43 pixels as type 9 at byte
+    /// 40, with 50.98 and 100 percent). A pattern is read as later
+    /// versions read theirs (`read_transparency_record_v16`): its
+    /// lightness runs the transparency from the end amount (black) to
+    /// the start amount (white). Read as the oldest files' amount, the
+    /// record gave 1.56 percent, and the rectangle came in whole and
+    /// solid.
     fn read_transparency_v11(
         &mut self,
         d: &'a [u8],
         arg: Arg,
     ) -> Option<(f64, Option<(Fill, u8)>)> {
-        // Seen in a version 11 file only; version 12 is not checked.
-        if self.v != 11 || arg.end.checked_sub(arg.off)? != 120 {
+        if !(11..=12).contains(&self.v) || arg.end.checked_sub(arg.off)? != 120 {
             return None;
         }
         let data = d.get(..arg.end)?;
@@ -7715,7 +7724,7 @@ impl<'a> Ctx<'a> {
         let graded = r.u32()? == 1;
         r.skip(28);
         let start = r.f64()?;
-        let _end = r.f64()?;
+        let end = r.f64()?;
         r.skip(32);
         let fill_id = r.u32()?;
         if !graded {
@@ -7727,13 +7736,20 @@ impl<'a> Ctx<'a> {
             }
             return Some((1.0 - start / 100.0, None));
         }
-        let Some(Fill::Fountain(f)) = self.fills.get(&fill_id).map(|f| &f.fill) else {
-            self.report.warn(format!(
-                "graded transparency names fill {fill_id}, not a fountain fill; object drawn opaque"
-            ));
-            return None;
-        };
-        Some((1.0, Some((grey_mask(f), 2))))
+        match self.fills.get(&fill_id).map(|f| &f.fill) {
+            Some(Fill::Fountain(f)) => Some((1.0, Some((grey_mask(f), 2)))),
+            Some(Fill::Pattern(p))
+                if (0.0..=100.0).contains(&start) && (0.0..=100.0).contains(&end) =>
+            {
+                Some((1.0, Some((Fill::Pattern(pattern_mask(p, start, end)), 2))))
+            }
+            _ => {
+                self.report.warn(format!(
+                    "graded transparency names fill {fill_id}, not a fountain or pattern fill; object drawn opaque"
+                ));
+                None
+            }
+        }
     }
 
     /// Where a linear fountain fill runs (#5587, a version 15 file): an
@@ -19281,6 +19297,69 @@ pub(crate) mod tests {
         bmp.extend_from_slice(&[0, 0, 255, 0, 255, 0, 0, 0]);
         bmp.extend_from_slice(&[255, 0, 0, 255, 255, 255, 0, 0]);
         bmp
+    }
+
+    /// #7265: version 12 holds the 120-byte transparency record of
+    /// version 11, and the record may name a bitmap fill (type 9 at byte
+    /// 40): the picture of a soft shadow, laid over a rectangle. Read as
+    /// the oldest files' amount it gave a rectangle whole and solid.
+    #[test]
+    fn a_version_12_transparency_record_names_a_bitmap() {
+        use tracedraw_core::live::Effect;
+        let mut bitmap = u32s(&[7]);
+        bitmap.extend_from_slice(&u16s(&[9, 0]));
+        bitmap.extend_from_slice(&u32s(&[42, 254_000, 254_000]));
+        bitmap.extend_from_slice(&[0; 4 + 2 + 1 + 21]);
+        bitmap.extend_from_slice(&u32s(&[42]));
+        let mut t = u32s(&[5, 1, 0, 0, 0, 0, 0, 0, 1, 0, 9, 0, 0, 0, 0, 0]);
+        t.extend_from_slice(&f64s(&[50.0, 100.0]));
+        t.extend_from_slice(&u32s(&[0, 0, 0, 0, 0, 0, 0, 0, 7, 0]));
+        assert_eq!(t.len(), 120);
+        let read = |v: u16| {
+            let obj = list(
+                b"obj ",
+                &chunk(
+                    b"loda",
+                    &loda(
+                        OBJ_RECT,
+                        &[
+                            (ARG_COORDS, i32s(&[254000, 254000, 0])),
+                            (ARG_FILL, u32s(&[3])),
+                            (ARG_OPACITY, t.clone()),
+                        ],
+                    ),
+                ),
+            );
+            let body = [
+                chunk(b"bmp ", &bmp_2x2(42)),
+                chunk(b"fild", &solid_fild(3, (200, 30, 30))),
+                chunk(b"fild", &bitmap),
+                chunk(b"mcfg", &mcfg(v, 2_540_000, 2_540_000)),
+                list(b"page", &list(b"layr", &obj)),
+            ]
+            .concat();
+            let (doc, rep) = parse(&riff(b"CDRC", &body), v);
+            assert_eq!(rep.shapes, 1, "{:?}", rep.warnings);
+            assert!(rep.warnings.is_empty(), "version {v}: {:?}", rep.warnings);
+            first_shape(&doc).clone()
+        };
+        for v in [11u16, 12] {
+            let s = read(v);
+            assert_eq!(s.opacity, 1.0, "version {v}");
+            match s.effects.as_slice() {
+                [Effect::Transparency {
+                    mask: Fill::Pattern(Pattern::Bitmap { size_mm, placement, .. }),
+                    target: 2,
+                    ..
+                }] => {
+                    // One tile over the rectangle, from its corner.
+                    let size = placement.size.unwrap_or(Size::new(*size_mm, *size_mm));
+                    assert!((size.width - 25.4).abs() < 1e-6, "version {v}: {size:?}");
+                    assert!(placement.transform_with_object);
+                }
+                other => panic!("version {v}: {other:?}"),
+            }
+        }
     }
 
     #[test]
