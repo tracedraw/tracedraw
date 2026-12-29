@@ -1146,6 +1146,33 @@ mod tests {
         );
     }
 
+    /// #7210: with Edit Across Layers off, Select All Text takes the
+    /// active layer's texts alone; Shift keeps the selection in its order
+    /// and adds no object twice.
+    #[test]
+    fn select_all_text_keeps_the_selections_order_and_the_active_layer() {
+        let mut app = App::headless();
+        let below = text(&mut app, 0.0, "Arial", 12.0);
+        app.run(tracedraw_core::Command::AddLayer {
+            page: app.page,
+            name: "Second".into(),
+        });
+        let second = app.page_layers().last().expect("layer").id;
+        app.picked_layer = Some(second);
+        let a = text(&mut app, 20.0, "Arial", 12.0);
+        let r = rect(&mut app, 40.0, red(), None);
+        let b = text(&mut app, 60.0, "Arial", 12.0);
+        app.settings.edit_across_layers = false;
+        app.select_all_text(false);
+        assert_eq!(app.selection, vec![a, b]);
+        app.select(vec![b, r]);
+        app.select_all_text(true);
+        assert_eq!(app.selection, vec![b, r, a]);
+        app.settings.edit_across_layers = true;
+        app.select_all_text(true);
+        assert_eq!(app.selection, vec![b, r, a, below]);
+    }
+
     /// A double click on the Text tool (Edit > Select All > Text) takes
     /// every text object on its own, not the other objects nor a group
     /// holding text; with a group in focus, the texts among its members;
