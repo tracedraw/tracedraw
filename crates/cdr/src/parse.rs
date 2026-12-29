@@ -6988,6 +6988,20 @@ impl<'a> Ctx<'a> {
                             let back = t.inverse();
                             for child in children.iter_mut() {
                                 child.transform = back * child.transform;
+                                // The end of a blend the object starts
+                                // is kept beside it, in the group's
+                                // space as the object is (#7265: left in
+                                // the page's, the steps of a blend in a
+                                // moved or scaled group ran off to where
+                                // the group's matrix took the end again).
+                                for e in child.effects.iter_mut() {
+                                    if let tracedraw_core::live::Effect::Blend { end, path, .. } = e {
+                                        end.transform = back * end.transform;
+                                        if let Some(p) = path.as_mut() {
+                                            p.apply_affine(back);
+                                        }
+                                    }
+                                }
                             }
                         }
                         let mut g = Shape::new(ids.shape(), ShapeKind::Group { children });
@@ -17135,6 +17149,98 @@ pub(crate) mod tests {
             options.color_blend,
             tracedraw_core::live::ColorBlend::Direct
         );
+    }
+
+    /// #7265: the end of a blend whose objects are in a group with a
+    /// matrix of its own is kept in the group's space, as its start is.
+    /// A version 12 drawing's stalk, three curves blended in a group
+    /// scaled to 0.73, drew its steps from the stalk up and out of the
+    /// page: the end's copy was left where it stands on the page, and
+    /// the group's matrix took it from there once more.
+    #[test]
+    fn a_blend_in_a_group_with_a_matrix_keeps_its_end_beside_its_start() {
+        let v = 12u16;
+        // The group's matrix, which its objects carry in theirs: half
+        // size, moved 30 mm right and 20 mm up.
+        let m = [0.5, 0.0, 300_000.0, 0.0, 0.5, 200_000.0];
+        let ellipse = |x: i32| {
+            let mut c = i32s(&[x, -100_000, x + 200_000, 100_000]);
+            c.extend_from_slice(&u32s(&[0]));
+            list(
+                b"obj ",
+                &[
+                    chunk(b"loda", &loda(OBJ_ELLIPSE, &[(ARG_COORDS, c)])),
+                    chunk(b"trfd", &trfd(v, m)),
+                ]
+                .concat(),
+            )
+        };
+        let mut a = u32s(&[10]);
+        a.extend_from_slice(&[0; 40]);
+        let blend = list(
+            b"lnkg",
+            &list(
+                b"lgob",
+                &chunk(b"loda", &loda(7, &[(12040, vec![0; 16]), (3000, a)])),
+            ),
+        );
+        let objects = [ellipse(0), blend, ellipse(600_000)].concat();
+        let read = |objects: Vec<u8>, grouped: bool| {
+            let inside = if grouped {
+                let own = list(
+                    b"lgob",
+                    &[chunk(b"loda", &loda(0, &[])), chunk(b"trfd", &trfd(v, m))].concat(),
+                );
+                list(b"grp ", &[own, objects].concat())
+            } else {
+                objects
+            };
+            let body = [
+                chunk(b"mcfg", &mcfg(v, 2_540_000, 2_540_000)),
+                list(b"page", &list(b"layr", &inside)),
+            ]
+            .concat();
+            let (doc, rep) = parse(&riff(b"CDRC", &body), v);
+            assert!(rep.warnings.is_empty(), "{:?}", rep.warnings);
+            doc.pages[0].layers[0].shapes.clone()
+        };
+        // Where the steps stand on the page, not grouped.
+        let loose = read(objects.clone(), false);
+        assert_eq!(loose.len(), 2);
+        use tracedraw_core::geometry::Shape as _;
+        let on_page: Vec<Rect> = tracedraw_core::live::evaluate(&loose[0])
+            .above
+            .iter()
+            .map(|s| s.page_path().bounding_box())
+            .collect();
+        assert_eq!(on_page.len(), 10);
+        // Grouped: the same places, through the group's matrix.
+        let grouped = read(objects, true);
+        assert_eq!(grouped.len(), 1);
+        let g = &grouped[0];
+        let ShapeKind::Group { children } = &g.kind else {
+            panic!("not a group: {:?}", g.kind);
+        };
+        assert!(g.transform != Affine::IDENTITY, "the group has the matrix");
+        assert_eq!(children.len(), 2);
+        let start = &children[0];
+        let [tracedraw_core::live::Effect::Blend { end, end_id, .. }] = start.effects.as_slice()
+        else {
+            panic!("{:?}", start.effects);
+        };
+        assert_eq!(*end_id, Some(children[1].id));
+        assert_eq!(end.transform, children[1].transform, "the end's copy is where the end is");
+        let steps = tracedraw_core::live::evaluate(start).above;
+        assert_eq!(steps.len(), 10);
+        for (s, want) in steps.iter().zip(&on_page) {
+            let mut p = s.page_path();
+            p.apply_affine(g.transform);
+            let got = p.bounding_box();
+            assert!(
+                (got.x0 - want.x0).abs() < 1e-6 && (got.y0 - want.y0).abs() < 1e-6,
+                "{got:?} {want:?}"
+            );
+        }
     }
 
     /// Version 25 keeps the step count in the first u16 of the 3000
