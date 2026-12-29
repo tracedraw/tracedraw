@@ -2555,6 +2555,28 @@ mod tests {
         assert_eq!(system_icon(ToolCursor::BuilderMinus), egui::CursorIcon::Crosshair);
     }
 
+    /// #7281: the document palette's eyedropper, left waiting for its
+    /// click, kept the pipette over the drawing whatever tool was chosen
+    /// after it. Choosing a tool ends it.
+    #[test]
+    fn a_tool_chosen_ends_the_palette_eyedropper() {
+        let mut app = App::headless();
+        for tool in [Tool::Pick, Tool::Shape, Tool::InteractiveFill] {
+            app.pending_palette_sample = true;
+            assert_eq!(
+                for_tool(&app, false, false, false, None),
+                ToolCursor::Pipette
+            );
+            app.choose_tool(tool);
+            assert!(!app.pending_palette_sample, "{tool:?}");
+            assert_ne!(
+                for_tool(&app, false, false, false, None),
+                ToolCursor::Pipette,
+                "{tool:?}"
+            );
+        }
+    }
+
     #[test]
     fn tools_get_their_cursors() {
         let mut app = App::headless();

@@ -8151,6 +8151,10 @@ impl App {
         if self.page_batch.picking {
             self.set_page_picking(false);
         }
+        // And it ends the document palette's eyedropper: left waiting for
+        // its click, it kept its pipette and colour readout over every
+        // tool chosen after it (#7281).
+        self.pending_palette_sample = false;
         // An eyedropper chosen again (toolbox, its key, Space back to it)
         // starts out sampling, with the pipette: it stayed in Apply mode
         // with the colour taken last, so a new colour needed Ctrl+click
