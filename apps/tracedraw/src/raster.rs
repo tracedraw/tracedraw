@@ -617,6 +617,9 @@ pub struct Raster {
     /// Pictures made from kept pixels by a pan, for tests.
     #[cfg(test)]
     pan_reused: u64,
+    /// Calls of [`Self::invalidate`], for tests.
+    #[cfg(test)]
+    invalidations: u64,
     /// The view the wheel's glide lands at, set by the canvas every
     /// frame while the glide goes: the picture is drawn for it while the
     /// view is still on its way, and the glide puts the view at it when
@@ -2087,8 +2090,18 @@ impl Raster {
     /// for the end of focus goes too: what made the picture old (colour
     /// settings, a reload) is not all in its key.
     pub fn invalidate(&mut self) {
+        #[cfg(test)]
+        {
+            self.invalidations += 1;
+        }
         self.focus_stash = None;
         self.clear_pictures();
+    }
+
+    /// How often the picture was dropped, for tests.
+    #[cfg(test)]
+    pub fn invalidations(&self) -> u64 {
+        self.invalidations
     }
 
     /// The view moves into or out of a focus level: drawn anew, a picture

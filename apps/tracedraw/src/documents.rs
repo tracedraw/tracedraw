@@ -25,7 +25,9 @@ use crate::app::{App, Drag, PageNumberSettings};
 use crate::view::View;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
-use tracedraw_core::{Document, Engine, PageId, ShapeId};
+use tracedraw_core::document::ShapeKind;
+use tracedraw_core::style::{Fill, Pattern};
+use tracedraw_core::{Document, Engine, PageId, Shape, ShapeId};
 
 /// Source of the ids that tell open drawings apart.
 static NEXT_DRAWING: AtomicU64 = AtomicU64::new(1);
@@ -115,6 +117,46 @@ impl Default for DocSlot {
             page_snapshot: None,
             view_anchor: None,
         }
+    }
+}
+
+/// Whether no font can change how `doc` is drawn: it holds no text, no
+/// table, no symbol instance and no live effect (#7137).
+fn draws_no_text(doc: &Document) -> bool {
+    doc.all_layers()
+        .all(|l| l.shapes.iter().all(shape_draws_no_text))
+        && doc
+            .pages
+            .iter()
+            .all(|p| p.background.as_ref().is_none_or(fill_draws_no_text))
+}
+
+fn shape_draws_no_text(s: &Shape) -> bool {
+    let outline = s.stroke.as_ref().and_then(|st| st.fill.as_deref());
+    s.effects.is_empty()
+        && fill_draws_no_text(&s.fill)
+        && outline.is_none_or(fill_draws_no_text)
+        && match &s.kind {
+            ShapeKind::Rect { .. }
+            | ShapeKind::Ellipse { .. }
+            | ShapeKind::Polygon { .. }
+            | ShapeKind::Path { .. }
+            | ShapeKind::Bitmap { .. } => true,
+            ShapeKind::Group { children } => children.iter().all(shape_draws_no_text),
+            ShapeKind::ClipFrame { frame, contents } => {
+                shape_draws_no_text(frame) && contents.iter().all(shape_draws_no_text)
+            }
+            ShapeKind::Text { .. } | ShapeKind::Table(_) | ShapeKind::SymbolInstance { .. } => {
+                false
+            }
+        }
+}
+
+fn fill_draws_no_text(fill: &Fill) -> bool {
+    match fill {
+        // A vector pattern's tile holds objects of its own.
+        Fill::Pattern(Pattern::Vector { shapes, .. }) => shapes.iter().all(shape_draws_no_text),
+        _ => true,
     }
 }
 
@@ -407,9 +449,24 @@ impl App {
         }
         self.font_generation = generation;
         self.font_families = fonts.available_families();
-        self.raster.borrow_mut().invalidate();
+        // A drawing no font can change keeps its rendered page (#7137).
+        let active = self.docs.get(self.active_doc).map(|d| d.drawing);
+        let keep_active = draws_no_text(self.doc());
+        if !keep_active {
+            self.raster.borrow_mut().invalidate();
+        }
+        let kept: Vec<u64> = self
+            .docs
+            .iter()
+            .filter(|d| d.holds && Some(d.drawing) != active)
+            .filter(|d| draws_no_text(d.engine.document()))
+            .map(|d| d.drawing)
+            .chain(active.filter(|_| keep_active))
+            .collect();
         for slot in &mut self.docs {
-            slot.raster.invalidate();
+            if !kept.contains(&slot.drawing) {
+                slot.raster.invalidate();
+            }
         }
         self.navigator_tex = None;
         *self.overflow_cache.borrow_mut() = Default::default();
@@ -809,7 +866,6 @@ impl App {
 mod tests {
     use super::*;
     use crate::i18n::tr;
-    use tracedraw_core::document::ShapeKind;
     use tracedraw_core::geometry::{Rect, Size};
 
     fn add_rect(app: &mut App) -> ShapeId {
@@ -1667,6 +1723,51 @@ mod tests {
         let after = app.selected_bounds();
         assert!(!std::rc::Rc::ptr_eq(&before, &after), "measured again");
         assert_eq!(after[0], app.own_visual_bounds(&shape));
+    }
+
+    /// #7137: a font that arrives leaves the rendered page of a drawing
+    /// with no text alone, in the active window and in another tab.
+    #[test]
+    fn fonts_that_arrive_later_keep_pages_without_text() {
+        let mut app = App::headless();
+        let mut plain = Document::new("Plain", Size::new(100.0, 50.0));
+        plain.pages[0].layers[0]
+            .shapes
+            .push(tracedraw_core::Shape::new(
+                ShapeId(1),
+                ShapeKind::Rect {
+                    rect: Rect::new(0.0, 0.0, 10.0, 10.0),
+                    radius: 0.0,
+                    corners: None,
+                },
+            ));
+        assert!(draws_no_text(&plain));
+        assert!(!draws_no_text(&drawing_with_text_in("Nowhere Grotesk")));
+        app.open_document(plain, None);
+        let plain_drawing = app.docs[app.active_doc].drawing;
+        app.open_document(drawing_with_text_in("Nowhere Grotesk"), None);
+        let plain_tab = app
+            .docs
+            .iter()
+            .position(|d| d.drawing == plain_drawing)
+            .expect("the first drawing stays open");
+        let text_tab = app.active_doc;
+        app.sync_fonts();
+        // The drawing with text in front, the plain one behind it.
+        let kept = app.docs[plain_tab].raster.invalidations();
+        let dropped = app.raster.borrow().invalidations();
+        app.font_generation = app.font_generation.wrapping_sub(1);
+        app.sync_fonts();
+        assert_eq!(app.docs[plain_tab].raster.invalidations(), kept);
+        assert_eq!(app.raster.borrow().invalidations(), dropped + 1);
+        // And the other way round.
+        app.switch_document(plain_tab);
+        let kept = app.raster.borrow().invalidations();
+        let dropped = app.docs[text_tab].raster.invalidations();
+        app.font_generation = app.font_generation.wrapping_sub(1);
+        app.sync_fonts();
+        assert_eq!(app.raster.borrow().invalidations(), kept);
+        assert_eq!(app.docs[text_tab].raster.invalidations(), dropped + 1);
     }
 
     #[test]
