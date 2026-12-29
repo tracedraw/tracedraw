@@ -1945,12 +1945,15 @@ fn smooth_run(
         // under it, by the nib's weight. Left to the easing below it
         // melted into a low bump that took the good run beside it along,
         // and a step into a wave (#7056).
+        // Where each point of a defect belongs: on the run under it.
+        let mut run_under: Vec<Option<Point>> = vec![None; n];
         if !closed {
             for (a, b) in defects(&pts, radius) {
                 let to = bridge(&pts, a, b);
                 for k in a + 1..b {
                     let was = pts[k];
                     pts[k] = was + (to[k - a] - was) * (DEFECT_EASE * w[k]);
+                    run_under[k] = Some(to[k - a]);
                 }
             }
         }
@@ -1974,13 +1977,33 @@ fn smooth_run(
                 } else {
                     (i - 1, i + 1)
                 };
-                let mid = before[a].midpoint(before[b]);
+                // A point beside a defect is eased towards the run
+                // under the defect, not towards the defect.
+                let seen = |j: usize| run_under[j].unwrap_or(before[j]);
+                let mid = seen(a).midpoint(seen(b));
                 pts[i] = before[i] + (mid - before[i]) * (factor * w[i]);
             }
         };
         for _ in 0..SMOOTH_PASSES {
+            let from = pts.clone();
             pass(&mut pts, SMOOTH_EASE);
+            let eased = pts.clone();
             pass(&mut pts, -SMOOTH_PUSH);
+            // The push never takes a point past where the pass found
+            // it: it ends between there and where the easing took it.
+            // Pushed further, a long low wave came out of every pass a
+            // little higher, and a slow stroke of a wide nib makes
+            // hundreds of passes over the same stretch (#7253).
+            for i in 0..n {
+                let way = eased[i] - from[i];
+                let len2 = way.hypot2();
+                if len2 < 1e-24 {
+                    pts[i] = from[i];
+                    continue;
+                }
+                let t = ((pts[i] - from[i]).dot(way) / len2).clamp(0.0, 1.0);
+                pts[i] = from[i] + way * t;
+            }
         }
         for (i, q) in pts.iter_mut().enumerate() {
             if !fixed(i) {
@@ -3490,6 +3513,30 @@ mod tests {
         let (lo, hi) = span_y(&shown, 40.0, 160.0);
         let (raw_lo, raw_hi) = span_y(&raw, 40.0, 160.0);
         assert!(lo > raw_lo - accuracy && hi < raw_hi + accuracy, "{lo:.2} to {hi:.2}, the stroke {raw_lo:.2} to {raw_hi:.2}");
+    }
+
+    /// #7253: Smooth never makes a wave higher. Each pass eased a point
+    /// towards the middle of its neighbours and pushed it back a little
+    /// further than it had come, which makes long waves grow: slowly in
+    /// one step, but a slow stroke of a wide nib at a high rate takes
+    /// hundreds of steps over the same stretch, and a wave 0.3 mm high
+    /// came out 1.5 mm high after three strokes.
+    #[test]
+    fn smooth_strokes_never_make_a_wave_higher() {
+        for (length, height) in [(6.0, 0.3), (13.0, 0.3), (13.0, 0.05), (25.0, 0.05)] {
+            let base = line_with_a_wave(length, height);
+            let mut raw = base.clone();
+            for _ in 0..3 {
+                for k in 0..=300 {
+                    raw = smooth_within(&raw, &base, Point::new(70.0 + k as f64 * 0.2, 2.0), 30.0, 1.222);
+                }
+            }
+            let (lo, hi) = span_y(&raw, 40.0, 160.0);
+            assert!(
+                lo > -height * 1.05 && hi < height * 1.05,
+                "a {length} mm wave {height} mm high came out {lo:.2} to {hi:.2}"
+            );
+        }
     }
 
     /// #6155: a Smudge stroke into a straight side of a rectangle leaves
