@@ -5248,6 +5248,10 @@ fn draw_nodes(app: &App, painter: &Painter) {
         Some(k) if k != id => secondary,
         _ => main,
     };
+    // The chosen nodes, for the control points of B-splines: searching
+    // their list for each point compared points times chosen nodes on
+    // every redraw (#7139).
+    let chosen_nodes = std::cell::OnceCell::new();
     // A clip frame shows its frame's nodes.
     for s in app.shape_tool_shapes() {
         // A picture shows a node at each corner; dragging one crops it.
@@ -5325,9 +5329,15 @@ fn draw_nodes(app: &App, painter: &Painter) {
                     3.0,
                 ));
             }
+            let chosen = chosen_nodes.get_or_init(|| {
+                app.node_selection
+                    .iter()
+                    .copied()
+                    .collect::<std::collections::HashSet<_>>()
+            });
             for (index, p) in poly.into_iter().enumerate() {
                 // Chosen control points are filled, as chosen nodes are.
-                let fill = if app.node_selection.contains(&(s.id, index)) {
+                let fill = if chosen.contains(&(s.id, index)) {
                     Some(main)
                 } else {
                     prefs.unselected_filled.then_some(Color32::WHITE)
