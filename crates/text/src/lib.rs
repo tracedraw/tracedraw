@@ -11335,6 +11335,47 @@ mod tests {
         );
     }
 
+    /// #7190: a tab in artistic text set centred or right keeps the line
+    /// about its anchor, the tab as wide as in the line measured.
+    #[test]
+    fn a_tab_keeps_aligned_artistic_text_on_its_anchor() {
+        if !has_fonts() {
+            return;
+        }
+        let para = ParagraphStyle {
+            tabs: vec![TabStop::left(20.0)],
+            ..ParagraphStyle::default()
+        };
+        for text in ["\tabc", "ab\tcd"] {
+            let before_tab = text.find('\t').expect("tab");
+            for align in [TextAlign::Left, TextAlign::Center, TextAlign::Right] {
+                let l = fonts().layout(&TextRequest {
+                    spans: &[span(text)],
+                    frame: None,
+                    align,
+                    para: &para,
+                    on_path: None,
+                });
+                if l.glyphs == 0 {
+                    return;
+                }
+                let edges = &l.lines[0].edges;
+                let (first, last) = (edges[0], edges[edges.len() - 1]);
+                // The stop lies 20 mm from the line's start.
+                assert!(
+                    (edges[before_tab + 1] - first - 20.0).abs() < 1e-6,
+                    "{text} {align:?} {edges:?}"
+                );
+                let anchor = match align {
+                    TextAlign::Center => (first + last) / 2.0,
+                    TextAlign::Right => last,
+                    _ => first,
+                };
+                assert!(anchor.abs() < 1e-6, "{text} {align:?} {edges:?}");
+            }
+        }
+    }
+
     /// #7191: tabs after the last text of a line take no room, however
     /// many: "ab" and three tabs, the second stop past the line's end,
     /// stay one line. The tabs made a second, empty line, which pushed a
