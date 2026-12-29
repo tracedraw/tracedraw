@@ -2316,6 +2316,92 @@ impl<'a> Ctx<'a> {
         }
     }
 
+    /// One stop of a version 13+ fountain fill, `at` the first of its
+    /// properties (type u8, length u32, body; type 0 ends them), a u16
+    /// position in percent following. A stop of a named ink has the ink's
+    /// record (0x08) in place of the plain colour (0x01). Gives the colour,
+    /// the position and the offset of the next stop.
+    fn read_stop_properties(&mut self, body: &'a [u8], at: usize) -> Option<(Color, f64, usize)> {
+        let mut r = self.reader_at(body, at);
+        let mut color = None;
+        for _ in 0..32 {
+            let ptype = r.u8()?;
+            let plen = r.u32()? as usize;
+            let start = r.pos;
+            let next = start.checked_add(plen).filter(|&n| n <= body.len())?;
+            match ptype {
+                0 if plen == 0 => {
+                    let pos = f64::from(r.u16()?) / 100.0;
+                    return Some((color?, pos.clamp(0.0, 1.0), r.pos));
+                }
+                0 => return None,
+                0x01 if plen == 12 && color.is_none() => {
+                    let mut cr = self.reader_at(body, start);
+                    color = self.read_color(&mut cr);
+                }
+                0x08 if color.is_none() => {
+                    color = self.read_named_ink(body.get(start..next)?);
+                }
+                _ => {}
+            }
+            r.pos = next;
+        }
+        None
+    }
+
+    /// A named ink's record: a 16-byte id, the name (its length in UTF-16
+    /// units as u32), a byte, the tint in percent (u16) and the number of
+    /// looks (u32), each a property list whose 0x01 is a colour. The ink
+    /// is one of the drawing's own, its CMYK look (else the first one that
+    /// reads) its process stand-in.
+    fn read_named_ink(&mut self, d: &'a [u8]) -> Option<Color> {
+        let mut r = self.reader_at(d, 16);
+        let name_len = (r.u32()? as usize).checked_mul(2)?;
+        let name_end = r.pos.checked_add(name_len)?;
+        let name = utf16_name(d.get(16..name_end))?;
+        r.pos = name_end;
+        r.u8()?;
+        let tint = f32::from(r.u16()?.min(100)) / 100.0;
+        let looks = r.u32()?.min(16);
+        let mut stand_in: Option<Color> = None;
+        'looks: for _ in 0..looks {
+            for _ in 0..16 {
+                let (Some(ptype), Some(plen)) = (r.u8(), r.u32()) else {
+                    break 'looks;
+                };
+                if ptype == 0 {
+                    break;
+                }
+                let start = r.pos;
+                if ptype == 0x01 && plen == 12 {
+                    let model = d
+                        .get(start..start + 2)
+                        .map(|m| u16::from_le_bytes([m[0], m[1]]));
+                    let value = d.get(start + 8..start + 12);
+                    let look = match (model, value) {
+                        (Some(m), Some(v)) => color_from_model(m, [v[0], v[1], v[2], v[3]]),
+                        _ => None,
+                    };
+                    let better = match (&look, &stand_in) {
+                        (Some(_), None) => true,
+                        (Some(Color::Cmyk { .. }), Some(kept)) => {
+                            !matches!(kept, Color::Cmyk { .. })
+                        }
+                        _ => false,
+                    };
+                    if better {
+                        stand_in = look;
+                    }
+                }
+                let Some(next) = start.checked_add(plen as usize).filter(|&n| n <= d.len()) else {
+                    break 'looks;
+                };
+                r.pos = next;
+            }
+        }
+        stand_in.map(|c| self.named_spot(&name, tint, c))
+    }
+
     /// Fountain fill body, see `docs/cdr-format.md` for the layout.
     fn read_fountain_fill(&mut self, body: &'a [u8]) -> Option<Fill> {
         let v = self.v;
@@ -2358,6 +2444,13 @@ impl<'a> Ctx<'a> {
         }
         let mut stops = Vec::with_capacity(num_stops.min(64));
         for _ in 0..num_stops.min(64) {
+            if v >= 13 && r.pos >= 5 {
+                if let Some((color, pos, next)) = self.read_stop_properties(body, r.pos - 5) {
+                    stops.push(Stop::new(pos, color));
+                    r.pos = next + 5;
+                    continue;
+                }
+            }
             let color = self.read_color(&mut r)?;
             if v >= 13 {
                 // The colour's palette id (property 7, 16 bytes) follows
@@ -13108,6 +13201,147 @@ pub(crate) mod tests {
                 assert_eq!(f.stops[1].color, Color::rgb8(255, 255, 255));
             }
             other => panic!("{other:?}"),
+        }
+    }
+
+    /// A property of a version 13+ fill: its type, length and body.
+    fn fill_property(kind: u8, body: &[u8]) -> Vec<u8> {
+        let mut b = vec![kind];
+        b.extend(u32s(&[body.len() as u32]));
+        b.extend_from_slice(body);
+        b
+    }
+
+    /// The end of a property list.
+    const NO_MORE_PROPERTIES: [u8; 5] = [0; 5];
+
+    /// A colour record of `model` with its four value bytes.
+    fn colour_of_model(model: u16, value: [u8; 4]) -> Vec<u8> {
+        let mut b = u16s(&[model, 5]);
+        b.extend_from_slice(&[0; 4]);
+        b.extend_from_slice(&value);
+        b
+    }
+
+    /// A fountain stop of a named ink with these looks, at `pos` percent.
+    fn named_ink_stop(name: &str, tint: u16, looks: &[(u16, [u8; 4])], pos: u16) -> Vec<u8> {
+        let name: Vec<u16> = name.encode_utf16().collect();
+        let mut ink = vec![0x5a; 16];
+        ink.extend(u32s(&[name.len() as u32]));
+        ink.extend(u16s(&name));
+        ink.push(1);
+        ink.extend(u16s(&[tint]));
+        ink.extend(u32s(&[looks.len() as u32]));
+        for (model, value) in looks {
+            ink.extend(fill_property(0x01, &colour_of_model(*model, *value)));
+            ink.extend(fill_property(0x07, &[0; 16]));
+            ink.extend(NO_MORE_PROPERTIES);
+        }
+        let mut b = fill_property(0x0b, &[0; 2]);
+        b.extend(fill_property(0x08, &ink));
+        b.extend(NO_MORE_PROPERTIES);
+        b.extend(u16s(&[pos]));
+        b
+    }
+
+    /// A fountain stop of a plain colour, at `pos` percent.
+    fn plain_stop(rgb: (u8, u8, u8), pos: u16) -> Vec<u8> {
+        let mut b = fill_property(0x01, &colour_of_model(5, [rgb.2, rgb.1, rgb.0, 0]));
+        b.extend(fill_property(0x07, &[0; 16]));
+        b.extend(NO_MORE_PROPERTIES);
+        b.extend(u16s(&[pos]));
+        b
+    }
+
+    /// A version 24 linear fountain `fild` of these stops.
+    fn fountain_fild_of_stops(stops: &[Vec<u8>]) -> Vec<u8> {
+        let mut g = vec![0u8; 8];
+        g.push(1);
+        g.extend_from_slice(&[0; 17]);
+        g.extend(i16s(&[0]));
+        g.extend(i32s(&[0, 0, 0]));
+        g.extend_from_slice(&[0; 2]);
+        g.extend(u32s(&[0]));
+        g.extend_from_slice(&[50, 0]);
+        g.extend(u16s(&[stops.len() as u16]));
+        stops.iter().for_each(|s| g.extend_from_slice(s));
+        g.extend_from_slice(&[0; 8]);
+        let mut fild = u32s(&[1, 1300, (g.len() + 2) as u32]);
+        fild.extend(u16s(&[2]));
+        fild.extend(g);
+        fild
+    }
+
+    /// A named ink and its process stand-in, as the reader keeps them.
+    type NamedInk = (String, [f32; 4]);
+
+    /// The fill of a version 24 `fild`, the inks it names and the warnings.
+    fn read_fild_v24(fild: &[u8]) -> (Option<Fill>, Vec<NamedInk>, Vec<String>) {
+        let main = riff(b"CDRO", &chunk(b"fild", fild));
+        let tree = crate::riff::parse(&main).unwrap();
+        let mut ctx = Ctx::new(&main, &tree, 24);
+        if let Some(c) = tree.root.find(b"fild") {
+            ctx.read_fill(c);
+        }
+        let fill = ctx.fills.get(&1).map(|f| f.fill.clone());
+        (fill, ctx.named_spots.clone(), ctx.report.warnings.clone())
+    }
+
+    /// A stop may name an ink in place of a plain colour. Read as a plain
+    /// colour, bytes of the ink's id became the colour (black, with a
+    /// warning) and every stop after it was read from the wrong place.
+    #[test]
+    fn fountain_stops_of_a_named_ink_come_in_as_that_ink() {
+        let looks = [(5, [30, 80, 240, 0]), (3, [0, 204, 255, 0])];
+        let fild = fountain_fild_of_stops(&[
+            named_ink_stop("Harbour Lamp", 100, &looks, 0),
+            plain_stop((10, 20, 30), 40),
+            named_ink_stop("Harbour Lamp", 25, &looks, 100),
+        ]);
+        let (fill, inks, warnings) = read_fild_v24(&fild);
+        let Some(Fill::Fountain(f)) = fill else {
+            panic!("{fill:?}")
+        };
+        // One ink, with its CMYK look as the process stand-in.
+        assert_eq!(
+            inks,
+            vec![("Harbour Lamp".to_string(), [0.0, 0.8, 1.0, 0.0])]
+        );
+        let ink = |tint| Color::Spot {
+            ink: 1,
+            tint,
+            c: 0.0,
+            m: 0.8,
+            y: 1.0,
+            k: 0.0,
+        };
+        let read: Vec<(f64, Color)> = f.stops.iter().map(|s| (s.pos, s.color)).collect();
+        assert_eq!(
+            read,
+            vec![
+                (0.0, ink(1.0)),
+                (0.4, Color::rgb8(10, 20, 30)),
+                (1.0, ink(0.25))
+            ]
+        );
+        assert!(warnings.is_empty(), "{warnings:?}");
+    }
+
+    #[test]
+    fn a_damaged_named_ink_stop_never_stops_the_reader() {
+        let good = fountain_fild_of_stops(&[
+            named_ink_stop("Harbour Lamp", 100, &[(3, [0, 204, 255, 0])], 0),
+            plain_stop((10, 20, 30), 100),
+        ]);
+        for cut in 0..good.len() {
+            read_fild_v24(&good[..cut]);
+        }
+        for at in 0..good.len() {
+            for byte in [0x00, 0x7f, 0xff] {
+                let mut bad = good.clone();
+                bad[at] = byte;
+                read_fild_v24(&bad);
+            }
         }
     }
 

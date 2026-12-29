@@ -46,6 +46,7 @@ full, row-by-row status.
 - Fix: .cdr import: a blend inside a group that has its own placement keeps its steps between its two objects. The steps ran out of the group (#7265).
 - Fix: .cdr import: transparencies of version 12 files are read. Objects came in nearly solid, so a soft shadow showed as a coloured square (#7265).
 - Fix: Snapping: with Alignment Guides or Dynamic Guides on, the drawing tools land on the edges of other objects again and show the edge mark: a rectangle's side, a circle's outline, the run of a curve. The guides took the pointer first, so it never stayed on an edge, and near a circle's top it was put on the line of the circle's box instead (#6883).
+- Fix: `.cdr`: a gradient with a stop of a named spot ink opens with that ink at its tint. The ink's record was read as a plain colour, so the stop came in black and the stops after it at the wrong place, and artwork filled that way showed as a black shape.
 
 ## 0.64.1 (2026-12-27)
 
