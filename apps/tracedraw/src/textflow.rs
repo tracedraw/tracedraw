@@ -1797,6 +1797,52 @@ mod tests {
         back(&mut app);
     }
 
+    /// #7207: several layers deleted at once, with frames of a chain in a
+    /// group on one and in a clip frame on another: the frame left on the
+    /// surviving layer takes the whole text, in one undo step.
+    #[test]
+    fn deleting_layers_with_nested_frames_keeps_the_chains_text() {
+        use crate::ui::objects_docker::{delete_current, move_to_layer, new_layer};
+        tracedraw_text::install();
+        let mut app = App::headless();
+        let ([a, b, c], [ta, tb, tc]) = chain_of_three(&mut app);
+        let grouped = frame(&mut app, "aside", 20.0, 20.0);
+        app.select(vec![b, grouped]);
+        app.group_selection();
+        let group = app.selection[0];
+        let clip = frame(&mut app, "holder", 80.0, 80.0);
+        app.run(Command::PlaceInside {
+            contents: vec![c],
+            frame: clip,
+        });
+        let layers: Vec<_> = [group, clip]
+            .into_iter()
+            .map(|id| {
+                new_layer(&mut app);
+                let layer = app.doc().pages[0]
+                    .layers
+                    .last()
+                    .map(|l| l.id)
+                    .expect("layer");
+                move_to_layer(&mut app, &[id], layer);
+                layer
+            })
+            .collect();
+        let steps = app.engine.history_labels().0.len();
+        app.select(vec![]);
+        app.selected_layers = layers.clone();
+        app.picked_layer = layers.last().copied();
+        delete_current(&mut app);
+        assert!(layers.iter().all(|l| app.doc().layer(*l).is_err()));
+        assert_eq!(app.engine.history_labels().0.len(), steps + 1, "one step");
+        assert!(!app.is_linked_frame(a));
+        assert_eq!(text_of(&app, a), format!("{ta}{tb}{tc}"));
+        app.undo();
+        assert_eq!(app.chain_of(a), vec![a, b, c]);
+        assert_eq!(text_of(&app, b), tb);
+        assert_eq!(text_of(&app, c), tc);
+    }
+
     /// A page duplicated with its contents: its copied chain of frames is
     /// a chain of the copies, the original chain as it was. The copied
     /// frames named the original frames, so the copies ran on into the
