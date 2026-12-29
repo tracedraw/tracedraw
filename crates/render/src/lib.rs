@@ -17265,6 +17265,56 @@ mod tests {
         assert_eq!(img.data(), want.data());
     }
 
+    /// #7144: opacity passed down through groups in groups draws the same
+    /// pixels as the same shares set on the objects themselves, with the
+    /// groups turned and moved, an object's own transparency, a hidden
+    /// group and a group with a shadow among them.
+    #[test]
+    fn opacity_through_nested_groups_is_as_set_on_each_object() {
+        let build = |outer: f64, middle: f64, share: [f64; 2]| {
+            let (mut doc, page) = group_of_two_squares(1.0);
+            let layer = doc.pages[0].layers[0].id;
+            let mut each = doc.layer_mut(layer).unwrap().shapes.remove(0);
+            let ShapeKind::Group { children } = &mut each.kind else {
+                panic!("the group of squares");
+            };
+            children[0].opacity = 0.8 * share[0];
+            children[1].opacity = share[0];
+            each.transform = Affine::rotate(0.2);
+            let mut hidden = each.clone();
+            hidden.visible = false;
+            let mut shaded = each.clone();
+            shaded.transform = Affine::translate((3.0, 4.0));
+            shaded.opacity = share[1];
+            if let ShapeKind::Group { children } = &mut shaded.kind {
+                children[0].opacity = 0.8;
+                children[1].opacity = 1.0;
+            }
+            shaded.shadow = Some(tracedraw_core::Shadow::default());
+            let mut inner = Shape::new(
+                doc.ids_mut().shape(),
+                ShapeKind::Group {
+                    children: vec![each, hidden, shaded],
+                },
+            );
+            inner.opacity = middle;
+            inner.transform = Affine::translate((1.0, -2.0));
+            let mut top = Shape::new(
+                doc.ids_mut().shape(),
+                ShapeKind::Group {
+                    children: vec![inner],
+                },
+            );
+            top.opacity = outer;
+            doc.layer_mut(layer).unwrap().shapes.push(top);
+            render_page_image(&doc, page, 25.4).unwrap()
+        };
+        let through = build(0.5, 0.5, [1.0, 1.0]);
+        let set_on_each = build(1.0, 1.0, [0.25, 0.25]);
+        assert_eq!(through.data(), set_on_each.data());
+        assert_ne!(through.data(), build(1.0, 1.0, [1.0, 1.0]).data());
+    }
+
     /// Nested groups multiply their transparencies, and a member's own.
     #[test]
     fn nested_group_transparencies_multiply() {
