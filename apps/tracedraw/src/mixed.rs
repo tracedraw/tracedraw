@@ -387,8 +387,10 @@ impl App {
         touched: &[StrokeField],
     ) {
         let mut kept = None;
+        let mut replaced = None;
         if let Some((rev, c)) = self.live_stroke {
             if rev == self.engine.revision() {
+                replaced = Some(rev);
                 let _ = self.engine.undo();
                 kept = c;
             }
@@ -399,6 +401,9 @@ impl App {
         self.palette_hold = false;
         let after = self.engine.revision();
         self.live_stroke = (after != before).then_some((after, color));
+        if let Some(from) = replaced {
+            self.keep_no_lens(from, after);
+        }
     }
 
     /// The button is up: an outline dragged in the outline editor is
