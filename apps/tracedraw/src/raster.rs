@@ -2887,7 +2887,7 @@ impl Raster {
                         let drawn = if tiled_viewport {
                             prepared.as_deref().and_then(|prepared| {
                                 tracedraw_render::render_page_viewport_tiles(
-                                    &doc, page, &opts, &gives_up, &band, prepared,
+                                    &doc, page, &opts, &gives_up, &band, prepared, first,
                                 )
                             }).map(tracedraw_render::Progressive::Whole)
                         } else {
