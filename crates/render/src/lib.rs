@@ -3077,8 +3077,12 @@ impl Renderer<'_> {
             return;
         }
         // Bitmap effects on a vector object: its picture in its place.
-        if let Some(pic) = shape.drawn_as().filter(|_| !self.flags.wireframe) {
-            return self.draw_shape(&pic, parent);
+        // Wireframe does not ask for the picture: making it copies the
+        // object, only to be thrown away (#7147).
+        if !self.flags.wireframe {
+            if let Some(pic) = shape.drawn_as() {
+                return self.draw_shape(&pic, parent);
+            }
         }
         if !shape.visible {
             return;
