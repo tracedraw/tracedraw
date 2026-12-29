@@ -9437,14 +9437,14 @@ impl Document {
         walk(top, id)
     }
 
-    /// The transform taking the space of `id` to the page: the product of
-    /// the transforms of the groups and clip frames it is in (the identity
-    /// for an object lying on a layer). `None` when there is no such
-    /// object.
-    pub fn parent_transform(&self, id: ShapeId) -> Option<Affine> {
-        fn walk(s: &Shape, id: ShapeId, above: Affine) -> Option<Affine> {
+    /// The object `id` and the transform taking its space to the page,
+    /// both from one descent: the product of the transforms of the groups
+    /// and clip frames it is in (the identity for an object lying on a
+    /// layer).
+    fn find_under(&self, id: ShapeId) -> Option<(&Shape, Affine)> {
+        fn walk(s: &Shape, id: ShapeId, above: Affine) -> Option<(&Shape, Affine)> {
             if s.id == id {
-                return Some(above);
+                return Some((s, above));
             }
             let inner = above * s.transform;
             match &s.kind {
@@ -9459,14 +9459,20 @@ impl Document {
         walk(top, id, Affine::IDENTITY)
     }
 
+    /// The transform taking the space of `id` to the page (see
+    /// [`Self::find_under`]). `None` when there is no such object.
+    pub fn parent_transform(&self, id: ShapeId) -> Option<Affine> {
+        self.find_under(id).map(|(_, above)| above)
+    }
+
     /// A copy of any object, nested ones too, whose transform takes it
     /// straight to the page, so its paths and bounds are in page space.
     pub fn shape_on_page(&self, id: ShapeId) -> Option<Shape> {
         if let Ok((_, s)) = self.shape(id) {
             return Some(s.clone());
         }
-        let parent = self.parent_transform(id)?;
-        let mut s = self.find_shape(id)?.clone();
+        let (s, parent) = self.find_under(id)?;
+        let mut s = s.clone();
         // The effects stay as stored (in the parent's space): what reads
         // them here writes them back to the object.
         s.transform = parent * s.transform;
