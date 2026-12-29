@@ -24,10 +24,11 @@ pub struct TextEdit {
     pub anchor: usize,
     /// Horizontal position remembered across Up/Down moves (layout space).
     pub goal_x: Option<f64>,
-    /// How deep the undo list was right after this editing session's own
-    /// step: typing on folds into that step only while it is still the
-    /// last one (never into a step of another text, #373).
-    pub step: Option<usize>,
+    /// This editing session's own step: typing on folds into that step
+    /// only while it is still the last one (never into a step of another
+    /// text, #373). The step itself, not how deep the undo list was
+    /// after it: a full list stays as deep whatever is done (#7206).
+    pub step: Option<u64>,
     /// The undo steps around this text's creation, when it was started
     /// here (a click with the Text tool): what is done to it before its
     /// first characters and those characters join the step that created
@@ -527,8 +528,8 @@ impl App {
         // that created it, and the typing after them while nothing else
         // happened: one Undo takes the whole new text back, never leaving
         // an empty one behind (#1481).
-        let depth = self.engine.history_labels().0.len();
-        let own_step = te.step == Some(depth)
+        let own_step = te.step.is_some()
+            && te.step == self.engine.last_step_id()
             && (self.engine.undo_label() == Some(label) || self.fresh_text_step());
         let _ = if merge && own_step {
             self.engine.amend(&cmd)
@@ -538,9 +539,9 @@ impl App {
         if was_empty {
             self.join_new_text_steps();
         }
-        let depth = self.engine.history_labels().0.len();
+        let step = self.engine.last_step_id();
         if let Some(t) = self.text_edit.as_mut() {
-            t.step = Some(depth);
+            t.step = step;
         }
         if self.is_linked_frame(te.shape) {
             self.text_flow_prefix = Some(self.chain_chars_before(te.shape));
@@ -2986,6 +2987,66 @@ mod tests {
         assert_eq!(text_of(&app, first), "First edited!");
         app.undo();
         assert_eq!(text_of(&app, first), "First");
+    }
+
+    /// #7206: a session's own step was known by how deep the undo list
+    /// was, which says nothing once the list is full: every new step
+    /// drops the oldest and the depth stays. A text emptied and then
+    /// finished after another change went into that change's step, so
+    /// one Undo took both back.
+    #[test]
+    fn a_full_history_does_not_pass_another_step_for_the_typing() {
+        let mut app = App::headless();
+        app.settings.autocorrect.enabled = false;
+        app.start_text(Point::new(10.0, 10.0), None);
+        app.text_insert("abc");
+        let text = app.text_edit.as_ref().map(|t| t.shape).expect("text");
+        app.finish_text();
+        app.engine.set_max_history(3);
+        for i in 0..4 {
+            let cmd = tracedraw_core::Command::SetDocumentData {
+                data: vec![("n".into(), i.to_string())],
+            };
+            app.engine.run(&cmd).expect("data");
+        }
+        assert_eq!(app.engine.undo_len(), 3, "the list is full");
+        app.begin_text_edit(text);
+        app.text_select_all();
+        app.text_delete_backward();
+        // Another change while the text is open, then the text is left.
+        let named = tracedraw_core::Command::SetTitle {
+            title: "Named".into(),
+        };
+        app.engine.run(&named).expect("title");
+        assert_eq!(app.engine.undo_len(), 3);
+        app.finish_text();
+        assert!(app.doc().find_shape(text).is_none(), "the empty text goes");
+        // Undo brings the text back and leaves the name alone.
+        app.undo();
+        assert!(app.doc().find_shape(text).is_some());
+        assert_eq!(app.doc().title, "Named");
+    }
+
+    /// #7206: and the other way round: the list made shorter while a text
+    /// is typed in leaves the session its step.
+    #[test]
+    fn typing_goes_on_in_its_step_when_the_history_gets_shorter() {
+        let mut app = App::headless();
+        app.settings.autocorrect.enabled = false;
+        app.start_text(Point::new(10.0, 10.0), None);
+        app.text_insert("abc");
+        let text = app.text_edit.as_ref().map(|t| t.shape).expect("text");
+        app.finish_text();
+        app.begin_text_edit(text);
+        app.text_insert("x");
+        app.engine.set_max_history(1);
+        app.text_insert("y");
+        app.finish_text();
+        app.undo();
+        match app.doc().find_shape(text).map(|s| s.kind.clone()) {
+            Some(ShapeKind::Text { spans, .. }) => assert_eq!(spans_text(&spans), "abc"),
+            other => panic!("{other:?}"),
+        }
     }
 
     #[test]

@@ -9131,12 +9131,15 @@ impl App {
                     // goes in that step, so its Undo gives the characters
                     // back rather than an empty text. (A dimension's label
                     // is read back in steps of its own, #644.)
-                    let depth = self.engine.history_labels().0.len();
+                    let last = self.engine.last_step_id();
                     let top_level = self
                         .page_layers()
                         .iter()
                         .any(|l| l.shapes.iter().any(|s| s.id == te.shape));
-                    let own = top_level && te.step == Some(depth) && self.engine.at_recorded_step();
+                    let own = top_level
+                        && te.step.is_some()
+                        && te.step == last
+                        && self.engine.at_recorded_step();
                     // A callout's text takes its callout (#6506).
                     let cmd = Command::DeleteShapes {
                         shapes: self.with_whole_callouts(vec![te.shape]),
