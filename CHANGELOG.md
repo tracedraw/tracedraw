@@ -32,6 +32,7 @@ full, row-by-row status.
 - Fix: Print: grayscale output and the printer's colour profile convert each picture once, however many sheets hold it. With the thousand sheets of a print merge, opening the Print dialog and every setting touched in it took over a minute (#6949).
 - Fix: Text: typing knows its undo step when the undo list is full. A text emptied and left after another change went into that change's step, so one Undo took both back (#7206).
 - Fix: .cdr: a line break inside a paragraph of a text frame belongs to the line it ends. A break left larger than the letters before it made their line taller, and frames lost their last line (#7191).
+- Fix: Canvas: with Show objects while transforming on, a drag that leaves a copy keeps the original drawn where it is and shows the outline where the copy goes. The original was not shown until the release (#7221).
 
 ## 0.64.1 (2026-12-27)
 
