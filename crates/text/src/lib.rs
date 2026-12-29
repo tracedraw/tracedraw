@@ -10,7 +10,7 @@
 use std::collections::HashMap;
 use std::ops::Range;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex, OnceLock, RwLock, RwLockReadGuard};
+use std::sync::{Arc, Mutex, OnceLock, RwLock, RwLockReadGuard, RwLockWriteGuard};
 use tracedraw_core::{
     document::{
         text_outline::TextRequest, DocumentFont, LineStyle, ParagraphStyle, PathTextOrientation,
@@ -53,6 +53,8 @@ pub struct FontSystem {
     /// Installed fonts, then the fonts documents brought (see
     /// [`FontSystem::add_document_fonts`]).
     db: RwLock<fontdb::Database>,
+    /// How many are waiting for the database or its files' names.
+    waiting: AtomicUsize,
     faces: Mutex<HashMap<fontdb::ID, FaceData>>,
     families: RwLock<Vec<String>>,
     /// Families that came with documents, sorted.
@@ -3102,6 +3104,7 @@ impl FontSystem {
         );
         FontSystem {
             db: RwLock::new(db),
+            waiting: AtomicUsize::new(0),
             faces: Mutex::new(HashMap::new()),
             families: RwLock::new(families),
             document_families: RwLock::new(Vec::new()),
@@ -3365,7 +3368,7 @@ impl FontSystem {
     pub fn add_fonts(&self, files: Vec<Vec<u8>>) -> Vec<String> {
         let mut added = Vec::new();
         let mut loaded = Vec::new();
-        let mut db = self.db.write().unwrap_or_else(|e| e.into_inner());
+        let mut db = self.db_mut();
         for data in files {
             let source = fontdb::Source::Binary(Arc::new(data));
             let ids = load_source(&mut db, source);
@@ -3429,7 +3432,7 @@ impl FontSystem {
             // Read with the fonts free to draw; only the adding waits.
             let known = system_drawn::Known::of(&self.db());
             let missing = system_drawn::read_missing(&known);
-            let mut db = self.db.write().unwrap_or_else(|e| e.into_inner());
+            let mut db = self.db_mut();
             system_drawn::add(&mut db, missing)
         };
         #[cfg(not(windows))]
@@ -3440,7 +3443,7 @@ impl FontSystem {
         let before = self.families();
         let mut loaded = lent;
         {
-            let mut db = self.db.write().unwrap_or_else(|e| e.into_inner());
+            let mut db = self.db_mut();
             for id in &gone {
                 db.remove_face(*id);
             }
@@ -3505,7 +3508,39 @@ impl FontSystem {
     /// The font database to read (a lock poisoned by a panic elsewhere
     /// still holds usable data).
     fn db(&self) -> RwLockReadGuard<'_, fontdb::Database> {
-        self.db.read().unwrap_or_else(|e| e.into_inner())
+        self.in_turn(|| self.db.read().unwrap_or_else(|e| e.into_inner()))
+    }
+
+    /// The font database to change.
+    fn db_mut(&self) -> RwLockWriteGuard<'_, fontdb::Database> {
+        self.in_turn(|| self.db.write().unwrap_or_else(|e| e.into_inner()))
+    }
+
+    /// Take a hold of the database or of its files' names, counted as
+    /// waiting until it is had: a library being installed lets those
+    /// waiting in between its files (see [`Self::let_others_in`]).
+    fn in_turn<T>(&self, hold: impl FnOnce() -> T) -> T {
+        self.waiting.fetch_add(1, Ordering::SeqCst);
+        let held = hold();
+        self.waiting.fetch_sub(1, Ordering::SeqCst);
+        held
+    }
+
+    /// Wait, holding nothing, until those who were waiting for the
+    /// database have it. A library of tens of thousands of fonts is
+    /// installed a few files at a time off the interface's thread, but
+    /// taking the database again right after letting go of it left no
+    /// turn to anyone else: the first text typed, or the first file
+    /// opened, waited for the whole library, minutes long (#6345). Not
+    /// for ever: a reader holding the database while waiting for it
+    /// again must not stop the library.
+    fn let_others_in(&self) {
+        let started = std::time::Instant::now();
+        while self.waiting.load(Ordering::SeqCst) > 0
+            && started.elapsed() < std::time::Duration::from_millis(50)
+        {
+            std::thread::yield_now();
+        }
     }
 
     /// Load the fonts a document carries (fonts embedded in the file it
@@ -3542,7 +3577,7 @@ impl FontSystem {
         // Checked and loaded under one lock, so two documents bringing the
         // same font load it once. Check the named weight too, since an
         // embedded bold face can declare the same weight as regular (#6225).
-        let mut db = self.db.write().unwrap_or_else(|e| e.into_inner());
+        let mut db = self.db_mut();
         let mut new: Vec<String> = probe
             .faces()
             .filter(|face| {

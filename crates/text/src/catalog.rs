@@ -495,7 +495,7 @@ impl FontSystem {
             .read()
             .unwrap_or_else(|e| e.into_inner())
             .clone();
-        let named = self.named.read().unwrap_or_else(|e| e.into_inner()).clone();
+        let named = self.in_turn(|| self.named.read().unwrap_or_else(|e| e.into_inner()).clone());
         let db = self.db();
         let mut out = Vec::new();
         for face in db.faces() {
@@ -524,7 +524,7 @@ impl FontSystem {
     /// The font files loaded into the database, for telling installed
     /// files of a folder from the others.
     pub fn installed_paths(&self) -> Vec<PathBuf> {
-        let named = self.named.read().unwrap_or_else(|e| e.into_inner()).clone();
+        let named = self.in_turn(|| self.named.read().unwrap_or_else(|e| e.into_inner()).clone());
         let db = self.db();
         let mut out: Vec<PathBuf> = db
             .faces()
@@ -583,6 +583,9 @@ impl FontSystem {
                 };
                 ids.extend(db.load_font_source(source));
             }
+            drop(db);
+            drop(named);
+            self.let_others_in();
         }
         self.after_loading(&ids)
     }
@@ -597,8 +600,8 @@ impl FontSystem {
         let mut ids = Vec::new();
         {
             // The names before the database, as everywhere.
-            let mut named = self.named.write().unwrap_or_else(|e| e.into_inner());
-            let mut db = self.db.write().unwrap_or_else(|e| e.into_inner());
+            let mut named = self.in_turn(|| self.named.write().unwrap_or_else(|e| e.into_inner()));
+            let mut db = self.db_mut();
             for (name, data) in files {
                 if loaded.contains(&name) || named.iter().any(|(_, n)| *n == name) {
                     continue;
@@ -616,7 +619,7 @@ impl FontSystem {
     pub fn install_data(&self, files: Vec<Vec<u8>>) -> Vec<String> {
         let mut ids = Vec::new();
         {
-            let mut db = self.db.write().unwrap_or_else(|e| e.into_inner());
+            let mut db = self.db_mut();
             for data in files {
                 ids.extend(db.load_font_source(fontdb::Source::Binary(Arc::new(data))));
             }
@@ -671,8 +674,8 @@ impl FontSystem {
         }
         let (removed, files) = {
             // The names before the database, as everywhere.
-            let mut named = self.named.write().unwrap_or_else(|e| e.into_inner());
-            let mut db = self.db.write().unwrap_or_else(|e| e.into_inner());
+            let mut named = self.in_turn(|| self.named.write().unwrap_or_else(|e| e.into_inner()));
+            let mut db = self.db_mut();
             let by_id: HashMap<fontdb::ID, &PathBuf> =
                 named.iter().map(|(id, p)| (*id, p)).collect();
             let mut files: HashSet<PathBuf> = HashSet::new();
@@ -820,6 +823,44 @@ mod tests {
         assert!(fs.installed_paths().is_empty());
         assert!(!fs.has_family("Selawik"));
         assert_eq!(fs.uninstall_paths(&paths), 0);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// While a library is being installed off the interface's thread,
+    /// reading the database waits for a few files at most, not for the
+    /// whole library (#6345: the first text waited minutes).
+    #[test]
+    fn reading_the_database_goes_on_while_a_library_is_installed() {
+        let dir = temp_dir("readers");
+        let n = INSTALL_CHUNK * 40;
+        let paths: Vec<PathBuf> = (0..n)
+            .map(|i| {
+                let p = dir.join(format!("f{i:04}.ttf"));
+                std::fs::write(&p, if i % 2 == 0 { SELAWIK } else { SELAWIK_BOLD }).expect("write");
+                p
+            })
+            .collect();
+        let fs = Arc::new(FontSystem::from_db(fontdb::Database::new()));
+        let done = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let installer = {
+            let (fs, done) = (fs.clone(), done.clone());
+            std::thread::spawn(move || {
+                fs.install_paths(&paths);
+                done.store(true, std::sync::atomic::Ordering::SeqCst);
+            })
+        };
+        // What the interface does every frame: read the database.
+        let mut seen = HashSet::new();
+        while !done.load(std::sync::atomic::Ordering::SeqCst) {
+            seen.insert(fs.db().len());
+            std::thread::sleep(std::time::Duration::from_micros(200));
+        }
+        installer.join().expect("installed");
+        assert!(
+            seen.len() >= 10,
+            "the reader saw the library at {} sizes only: it waited for most of it",
+            seen.len()
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 
