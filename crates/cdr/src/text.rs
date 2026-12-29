@@ -2166,6 +2166,33 @@ pub(crate) fn soft_line_breaks(text: &str) -> String {
     out
 }
 
+/// A line break (U+2028) that starts `piece` goes to the end of the last
+/// of `spans` when that line holds letters: it ends their line, and its
+/// own size and font are not that line's. A version 27 menu ends two
+/// lines of 9 point text with breaks left at 13 points; the frame holds
+/// its text in the program that saved it, while the two lines made
+/// 13 points tall pushed the last one out of it (#7191). A break after
+/// another break or a paragraph's end is an empty line of its own size
+/// and stays.
+pub(crate) fn line_break_joins_its_line(
+    spans: &mut [tracedraw_core::TextSpan],
+    piece: &mut String,
+) -> bool {
+    const BREAK: char = '\u{2028}';
+    if !piece.starts_with(BREAK) {
+        return false;
+    }
+    let Some(last) = spans.last_mut() else {
+        return false;
+    };
+    if !last.text.ends_with(|c: char| c != '\n' && c != BREAK) {
+        return false;
+    }
+    last.text.push(BREAK);
+    piece.drain(..BREAK.len_utf8());
+    true
+}
+
 /// [`soft_line_breaks`] of a paragraph's run. A carriage return that
 /// starts the paragraph (`starts` for its first run, when the paragraph
 /// holds more than it) is no line break: version 27 files hold
@@ -4276,6 +4303,37 @@ mod tests {
         let other_font = parse_style_string(r#"{"character":{"latin":{"font":"Calibri"}}}"#);
         assert_eq!(other_font.over(&small).caps_features, None);
         assert_eq!(small.over(&plain).caps_features, Some(vec!["smcp"]));
+    }
+
+    #[test]
+    fn a_line_break_belongs_to_the_line_it_ends() {
+        use tracedraw_core::TextSpan;
+        // The break set larger than the line it ends joins that line.
+        let mut spans = vec![TextSpan::new("- CECINA\t$ 13.00", "Arial", 9.0)];
+        let mut piece = String::from("\u{2028}");
+        assert!(line_break_joins_its_line(&mut spans, &mut piece));
+        assert_eq!(spans[0].text, "- CECINA\t$ 13.00\u{2028}");
+        assert_eq!(piece, "");
+        // The text after it stays in its own run.
+        let mut spans = vec![TextSpan::new("one", "Arial", 9.0)];
+        let mut piece = String::from("\u{2028}two");
+        assert!(line_break_joins_its_line(&mut spans, &mut piece));
+        assert_eq!((spans[0].text.as_str(), piece.as_str()), ("one\u{2028}", "two"));
+        // An empty line keeps its break, with its own size: after a
+        // break, after a paragraph's end, at the text's start.
+        for before in ["one\u{2028}", "one\n"] {
+            let mut spans = vec![TextSpan::new(before, "Arial", 9.0)];
+            let mut piece = String::from("\u{2028}two");
+            assert!(!line_break_joins_its_line(&mut spans, &mut piece));
+            assert_eq!((spans[0].text.as_str(), piece.as_str()), (before, "\u{2028}two"));
+        }
+        let mut piece = String::from("\u{2028}");
+        assert!(!line_break_joins_its_line(&mut [], &mut piece));
+        assert_eq!(piece, "\u{2028}");
+        // Only a break moves.
+        let mut spans = vec![TextSpan::new("one", "Arial", 9.0)];
+        let mut piece = String::from("two");
+        assert!(!line_break_joins_its_line(&mut spans, &mut piece));
     }
 
     #[test]

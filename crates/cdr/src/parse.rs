@@ -3334,7 +3334,8 @@ impl<'a> Ctx<'a> {
                 // own) is the line break inside the paragraph
                 // (Shift+Enter): the lines of a verse kept together, the
                 // space between paragraphs only after the verse (#4162).
-                let raw = if kind_code == OBJ_PARAGRAPH_TEXT && self.v >= 16 {
+                let own_paragraphs = kind_code == OBJ_PARAGRAPH_TEXT && self.v >= 16;
+                let raw = if own_paragraphs {
                     // A carriage return starting the paragraph is
                     // none (#7191), unless it is all the paragraph holds.
                     let starts = k == 0 && (para.runs.len() > 1 || raw.chars().count() > 1);
@@ -3360,7 +3361,14 @@ impl<'a> Ctx<'a> {
                 } else {
                     vec![(text, text::Script::Latin)]
                 };
-                for (piece, script) in pieces {
+                for (mut piece, script) in pieces {
+                    // A line break belongs to the line it ends (#7191).
+                    if own_paragraphs
+                        && text::line_break_joins_its_line(&mut spans, &mut piece)
+                        && piece.is_empty()
+                    {
+                        continue;
+                    }
                     let span = match script {
                         text::Script::EastAsian => {
                             self.make_span(piece, &style.for_east_asian(), object_fill)
