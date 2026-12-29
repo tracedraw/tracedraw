@@ -114,10 +114,16 @@ fn hash_prop(s: &Shape, p: Prop) -> u64 {
     }
 }
 
+/// The master named in object data: `None` for an object that is no clone.
+/// The state of the link is not read.
+fn master_of(data: &[(String, String)]) -> Option<ShapeId> {
+    let master = data.iter().find(|(k, _)| k == MASTER)?;
+    master.1.parse().ok().map(ShapeId)
+}
+
 /// The master and the state of each property, from object data.
 pub fn clone_link(data: &[(String, String)]) -> Option<(ShapeId, Vec<(Prop, Follow)>)> {
-    let master = data.iter().find(|(k, _)| k == MASTER)?;
-    let master = ShapeId(master.1.parse().ok()?);
+    let master = master_of(data)?;
     let state = data
         .iter()
         .find(|(k, _)| k == STATE)
@@ -176,16 +182,31 @@ fn unlinked_data(data: &[(String, String)]) -> Vec<(String, String)> {
         .collect()
 }
 
-fn walk<'a>(s: &'a Shape, out: &mut Vec<&'a Shape>) {
-    out.push(s);
+/// Call `f` on `s` and on every object it holds, in drawing order.
+fn visit<'a>(s: &'a Shape, f: &mut impl FnMut(&'a Shape)) {
+    f(s);
     match &s.kind {
-        ShapeKind::Group { children } => children.iter().for_each(|c| walk(c, out)),
+        ShapeKind::Group { children } => children.iter().for_each(|c| visit(c, f)),
         ShapeKind::ClipFrame { frame, contents } => {
-            walk(frame, out);
-            contents.iter().for_each(|c| walk(c, out));
+            visit(frame, f);
+            contents.iter().for_each(|c| visit(c, f));
         }
         _ => {}
     }
+}
+
+/// Every (clone, master) pair of `shapes` and the objects they hold, in
+/// drawing order, from one walk that lists nothing else (#6590).
+fn clone_pairs<'a>(shapes: impl IntoIterator<Item = &'a Shape>) -> Vec<(ShapeId, ShapeId)> {
+    let mut pairs = Vec::new();
+    for s in shapes {
+        visit(s, &mut |s| {
+            if let Some(master) = master_of(&s.data) {
+                pairs.push((s.id, master));
+            }
+        });
+    }
+    pairs
 }
 
 /// Take the values a drawing read from another format holds as where
@@ -198,7 +219,7 @@ pub fn rebase_clone_links(doc: &mut tracedraw_core::Document) {
     let mut all = Vec::new();
     for l in doc.all_layers() {
         for s in &l.shapes {
-            walk(s, &mut all);
+            visit(s, &mut |s| all.push(s));
         }
     }
     let updates: Vec<(ShapeId, Vec<(String, String)>)> = all
@@ -235,21 +256,12 @@ fn fresh_kind(kind: &ShapeKind, engine: &mut tracedraw_core::Engine) -> ShapeKin
 impl App {
     /// Every (clone, master) pair in the drawing.
     pub fn object_clones(&self) -> Vec<(ShapeId, ShapeId)> {
-        let mut all = Vec::new();
-        for l in self.doc().all_layers() {
-            for s in &l.shapes {
-                walk(s, &mut all);
-            }
-        }
-        all.iter()
-            .filter_map(|s| clone_link(&s.data).map(|(m, _)| (s.id, m)))
-            .collect()
+        clone_pairs(self.doc().all_layers().flat_map(|l| &l.shapes))
     }
 
     /// The master of a clone.
     pub fn clone_master_of(&self, id: ShapeId) -> Option<ShapeId> {
-        let s = self.doc().find_shape(id)?;
-        clone_link(&s.data).map(|(m, _)| m)
+        master_of(&self.doc().find_shape(id)?.data)
     }
 
     /// Edit > Clone: a linked copy of each selected object, at the
