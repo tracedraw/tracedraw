@@ -5662,12 +5662,15 @@ impl<'a> Ctx<'a> {
         let mut loda = None;
         let mut trfd = None;
         let mut ftil = None;
+        let mut ttil = None;
         let mut envds: Vec<&Chunk> = Vec::new();
         oc.walk(&mut |c, _| {
             if (c.is(b"loda") || c.is(b"lobj")) && loda.is_none() {
                 loda = Some(c);
             } else if c.is(b"ftil") && ftil.is_none() {
                 ftil = Some(c);
+            } else if c.is(b"ttil") && ttil.is_none() {
+                ttil = Some(c);
             } else if c.is(b"trfd") && trfd.is_none() {
                 trfd = Some(c);
             } else if c.is(b"envd") && trfd.is_some() {
@@ -6466,6 +6469,23 @@ impl<'a> Ctx<'a> {
                 pl.offset_x = b.x0;
                 pl.offset_y = b.y0;
                 pl.transform_with_object = true;
+            }
+            // A bitmap's tile stretched by the object's `ttil` matrix
+            // (#7261: the picture of a graded transparency, 85.08 mm
+            // wide, widened 1.2417 times to its ellipse's 105.64 mm; at
+            // its own size it began again before the ellipse's side).
+            // Only a stretch along the tile's sides is taken.
+            if let (Fill::Pattern(Pattern::Bitmap { size_mm, width_px, height_px, placement, .. }), Some(m)) =
+                (&mut mask, ttil.and_then(|t| self.fill_transform(self.data(t))))
+            {
+                let [a, b, c, d, _, _] = m.as_coeffs();
+                if a > 1e-6 && d > 1e-6 && b.abs() < 1e-9 && c.abs() < 1e-9 && *width_px > 0 {
+                    let own = placement.size.unwrap_or(Size::new(
+                        *size_mm,
+                        *size_mm * f64::from(*height_px) / f64::from(*width_px),
+                    ));
+                    placement.size = Some(Size::new(own.width * a, own.height * d));
+                }
             }
             shape
                 .effects
@@ -20360,6 +20380,80 @@ pub(crate) mod tests {
             }
             other => panic!("{other:?}"),
         }
+    }
+
+    /// #7261: a bitmap transparency's tile is laid by the object's
+    /// `ttil` matrix. A version 14 ellipse 105.64 mm wide held the
+    /// picture of its graded transparency as a tile 85.08 mm wide and a
+    /// `ttil` that widens it 1.2417 times, to the ellipse's own width;
+    /// read at the tile's size alone, the picture began again before
+    /// the ellipse's right side.
+    #[test]
+    fn a_bitmap_transparency_tile_is_laid_by_the_ttil_matrix() {
+        use tracedraw_core::live::Effect;
+        let mut b = vec![5u8];
+        b.extend_from_slice(&u32s(&[1, 0, 1]));
+        b.extend_from_slice(&i32s(&[0, 0, 0, 0]));
+        b.extend_from_slice(&u32s(&[1, 3008, 1]));
+        b.extend_from_slice(&i32s(&[0, 0, 0, 0]));
+        b.extend_from_slice(&u32s(&[125]));
+        b.extend_from_slice(&f64s(&[0.0, 100.0]));
+        b.extend_from_slice(&u32s(&[0, 2, 0, 0, 0, 0, 0, 7, 0, 0]));
+        assert_eq!(b.len(), 117);
+        let mut op = u32s(&[0x514, 117]);
+        op.extend_from_slice(&b);
+        let tile = |ttil: Option<[f64; 6]>| {
+            let mut coords = u32s(&[5]);
+            coords.extend_from_slice(&i32s(&[0, 0, 500000, 0, 500000, 254000, 0, 254000, 0, 0]));
+            coords.extend_from_slice(&[0x08, 0x40, 0x40, 0x40, 0x48]);
+            let mut parts = chunk(
+                b"loda",
+                &loda(
+                    OBJ_CURVE,
+                    &[
+                        (ARG_COORDS, coords),
+                        (ARG_FILL, u32s(&[3])),
+                        (ARG_OPACITY, op.clone()),
+                    ],
+                ),
+            );
+            if let Some(m) = ttil {
+                parts.extend_from_slice(&chunk(b"ttil", &f64s(&m)));
+            }
+            let body = [
+                chunk(b"mcfg", &mcfg(14, 2_540_000, 2_540_000)),
+                chunk(b"bmp ", &bmp_2x2(42)),
+                chunk(b"fild", &solid_fild_v13(3, (214, 238, 252))),
+                chunk(b"fild", &image_fill_v13_wh(9, 7, 42, 254_000, 254_000)),
+                list(b"page", &list(b"layr", &list(b"obj ", &parts))),
+            ]
+            .concat();
+            let (doc, rep) = parse(&riff(b"CDRE", &body), 14);
+            assert_eq!(rep.shapes, 1, "{:?}", rep.warnings);
+            let s = first_shape(&doc);
+            match s.effects.as_slice() {
+                [Effect::Transparency {
+                    mask: Fill::Pattern(Pattern::Bitmap { size_mm, placement, .. }),
+                    ..
+                }] => {
+                    let size = placement.size.unwrap_or(Size::new(*size_mm, *size_mm));
+                    (size, placement.offset_x, placement.offset_y, placement.transform_with_object)
+                }
+                other => panic!("{other:?}"),
+            }
+        };
+        // No matrix, or the identity: the tile at its own size, from the
+        // bottom-left corner of the object's box.
+        for m in [None, Some([1.0, 0.0, 0.0, 0.0, 1.0, 0.0])] {
+            let (size, x, y, with) = tile(m);
+            assert!((size.width - 25.4).abs() < 1e-9 && (size.height - 25.4).abs() < 1e-9, "{size:?}");
+            assert!(with);
+            let _ = (x, y);
+        }
+        // Widened to the object's 50 mm: one tile over the whole object.
+        let (size, _, _, with) = tile(Some([500_000.0 / 254_000.0, 0.0, 0.0, 0.0, 1.0, 0.0]));
+        assert!((size.width - 50.0).abs() < 1e-6 && (size.height - 25.4).abs() < 1e-9, "{size:?}");
+        assert!(with);
     }
 
     #[test]
