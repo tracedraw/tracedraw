@@ -11964,6 +11964,73 @@ mod tests {
         assert!(band_layout(64, 2, u32::MAX).is_none());
     }
 
+    /// A strong directional bevel runs its tones together: round the band
+    /// the tone changes a little from pixel to pixel, and across it the
+    /// steps fade evenly with no thin seam between them. Cut into 24
+    /// wedges laid edge to edge, the band showed a grid of boxes, each a
+    /// flat tone with a line round it (#7319).
+    #[test]
+    fn a_strong_directional_bevel_shows_no_boxes() {
+        use tracedraw_core::live::Effect;
+        let mut s = tracedraw_core::Shape::new(
+            tracedraw_core::ShapeId(1),
+            tracedraw_core::ShapeKind::Ellipse {
+                rect: tracedraw_core::geometry::Rect::new(15.0, 15.0, 85.0, 85.0),
+                arc: None,
+            },
+        );
+        s.fill = tracedraw_core::Fill::Solid(Color::rgb8(200, 30, 30));
+        s.effects.push(Effect::Bevel {
+            distance: 8.0,
+            light_angle: 135.0,
+            intensity: 100.0,
+            style: 0,
+            shadow_color: Color::BLACK,
+            light_color: Color::WHITE,
+            level: 8,
+            emboss_color: None,
+            directional: true,
+        });
+        let (doc, page) = doc_with(vec![s]);
+        // 4 pixels a millimetre.
+        let pm = render_page_image(&doc, page, 101.6).expect("render");
+        if let Ok(dir) = std::env::var("TRACEDRAW_TEST_PNG") {
+            let _ = pm.save_png(format!("{dir}/bevel-directional.png"));
+        }
+        let at = |r: f64, a: f64| {
+            let (x, y) = (50.0 + r * a.cos(), 50.0 + r * a.sin());
+            let p = px(&pm, (x * 4.0) as u32, (y * 4.0) as u32);
+            [p.0 as i32, p.1 as i32, p.2 as i32]
+        };
+        let step = |a: [i32; 3], b: [i32; 3]| (0..3).map(|c| (a[c] - b[c]).abs()).max().unwrap_or(0);
+        // Round the middle of the outer step, a pixel at a time.
+        let r = 34.5;
+        let n = 900;
+        let mut worst = 0;
+        for k in 0..n {
+            let a = std::f64::consts::TAU * k as f64 / n as f64;
+            let b = std::f64::consts::TAU * (k + 1) as f64 / n as f64;
+            worst = worst.max(step(at(r, a), at(r, b)));
+        }
+        assert!(worst <= 26, "round the band the tone jumps by {worst}");
+        // Across the band on the lit side and the shaded side: from the
+        // edge in, each step a little nearer the fill, never back.
+        for a in [135f64.to_radians(), 315f64.to_radians()] {
+            let mut last = at(34.8, a);
+            let mut back = 0;
+            let mut q = 34.8;
+            while q > 27.2 {
+                q -= 0.25;
+                let p = at(q, a);
+                let fill = [200, 30, 30];
+                let d = |p: [i32; 3]| (0..3).map(|c| (p[c] - fill[c]).abs()).sum::<i32>();
+                back = back.max(d(p) - d(last));
+                last = p;
+            }
+            assert!(back <= 6, "a seam across the band at {a}: {back}");
+        }
+    }
+
     /// A bevel drawn over a mid-grey square: the band on the light side is
     /// lighter than the fill and the one opposite darker, and with more
     /// levels the tone fades from the edge inwards (#1135).

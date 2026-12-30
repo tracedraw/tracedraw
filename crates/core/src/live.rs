@@ -4889,8 +4889,19 @@ pub fn extrude_body(
 /// The most steps a bevel band is cut into.
 pub const MAX_BEVEL_LEVEL: u8 = 8;
 
-/// The wedges a directional bevel's light is toned in, round the object.
-const BEVEL_WEDGES: usize = 24;
+/// The wedges a directional bevel's light is toned in, round the object,
+/// at full intensity: the tone steps from one wedge to the next by the
+/// intensity over this many, so a strong light needs finely cut wedges
+/// for its tones to run together (#7319), a weak one far fewer.
+const BEVEL_WEDGES: usize = 72;
+
+/// At least this many wedges, whatever the intensity.
+const MIN_BEVEL_WEDGES: usize = 24;
+
+/// The wedges a directional bevel of intensity `k` (0 to 1) is toned in.
+fn bevel_wedges(k: f64) -> usize {
+    ((BEVEL_WEDGES as f64 * k).ceil() as usize).clamp(MIN_BEVEL_WEDGES, BEVEL_WEDGES)
+}
 
 fn one_level() -> u8 {
     1
@@ -5015,7 +5026,16 @@ fn bevel(shape: &Shape, effect: &Effect) -> Vec<Shape> {
         light_angle.to_radians().cos(),
         light_angle.to_radians().sin(),
     );
-    let mut outer = edge(0);
+    let outer = edge(0);
+    // The parts may lie over one another, each drawn over the one before
+    // it, only where an opaque part covers what it lies on: through a
+    // transparency, a merge mode or overprint the parts beneath would
+    // show in the overlaps.
+    let overlap = shape.opacity >= 1.0
+        && shape.opacity_mask.is_none()
+        && !shape.overprint_fill
+        && shape.group_look.is_none()
+        && !shape.effects.iter().any(|e| matches!(e, Effect::Transparency { .. }));
     // Each piece of the object (an outline with the holes inside it, as
     // a letter of a word) is lit round its own middle: lit round the
     // middle of the whole object, the band of a word took the light on
@@ -5040,11 +5060,17 @@ fn bevel(shape: &Shape, effect: &Effect) -> Vec<Shape> {
             // away).
             let wedges: Vec<(BezPath, f64)> = if *directional {
                 let reach = big.width().max(big.height()) * 2.0;
-                (0..BEVEL_WEDGES)
+                let n = bevel_wedges(k);
+                (0..n)
                     .map(|w| {
-                        let step = std::f64::consts::TAU / BEVEL_WEDGES as f64;
+                        let step = std::f64::consts::TAU / n as f64;
                         let a0 = step * w as f64;
-                        let a1 = a0 + step;
+                        // Each wedge reaches half way into the next, which
+                        // is drawn over it: abutting, their smoothed edges
+                        // left a thin seam between them, a grid of boxes
+                        // across the band (#7319). Edge to edge where the
+                        // parts are not to overlap.
+                        let a1 = a0 + if overlap { step * 1.5 } else { step };
                         let at = |a: f64| c + Vec2::new(a.cos(), a.sin()) * reach;
                         let mid = a0 + step / 2.0;
                         let facing = mid.cos() * ldir.x + mid.sin() * ldir.y;
@@ -5057,13 +5083,26 @@ fn bevel(shape: &Shape, effect: &Effect) -> Vec<Shape> {
             (region.clone(), half, wedges)
         })
         .collect();
-    let mut out = Vec::new();
+    // The step boundaries, up to the first that comes out empty (a band
+    // wider than the object).
+    let mut edges = vec![outer];
     for i in 0..steps {
         let inner = edge(i + 1);
-        if outer.elements().is_empty() || inner.elements().is_empty() {
+        if edges[i].elements().is_empty() || inner.elements().is_empty() {
             break;
         }
-        let whole_band = crate::shaping::overlay(&outer, &inner, crate::shaping::Op::Trim);
+        edges.push(inner);
+    }
+    let innermost = edges.last().cloned().unwrap_or_default();
+    let mut out = Vec::new();
+    let rings = edges.len().saturating_sub(1);
+    for (i, outer) in edges.iter().enumerate().take(rings) {
+        // Each step reaches to the band's inner edge and the next step,
+        // drawn over it, covers all of it but its own ring: abutting rings
+        // left a thin seam between them (#7319). Not where the parts are
+        // not to overlap.
+        let inside = if overlap { &innermost } else { &edges[i + 1] };
+        let whole_band = crate::shaping::overlay(outer, inside, crate::shaping::Op::Trim);
         // The light fades from the band's outer edge inwards.
         let strength = (k * (steps - i) as f64 / steps as f64) as f32;
         let mut parts: Vec<(BezPath, Color)> = Vec::new();
@@ -5084,10 +5123,17 @@ fn bevel(shape: &Shape, effect: &Effect) -> Vec<Shape> {
                     (p, col)
                 }));
             } else {
+                // The shaded tone under the whole band, the lit half over
+                // it: no seam where they meet (#7319); halves side by side
+                // where the parts are not to overlap.
                 let lit = crate::shaping::overlay(&band, half, crate::shaping::Op::Intersect);
-                let dark = crate::shaping::overlay(&band, half, crate::shaping::Op::Trim);
-                parts.push((lit, lerp_color(base, *light_color, strength)));
+                let dark = if overlap {
+                    band.clone()
+                } else {
+                    crate::shaping::overlay(&band, half, crate::shaping::Op::Trim)
+                };
                 parts.push((dark, lerp_color(base, *shadow_color, strength)));
+                parts.push((lit, lerp_color(base, *light_color, strength)));
             }
         }
         for (p, col) in parts {
@@ -5105,7 +5151,6 @@ fn bevel(shape: &Shape, effect: &Effect) -> Vec<Shape> {
             s.fill = Fill::Solid(col);
             out.push(s);
         }
-        outer = inner;
     }
     out
 }
