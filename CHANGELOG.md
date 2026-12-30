@@ -58,6 +58,7 @@ full, row-by-row status.
 - Fix: PDF import: letter spacing whose gaps all differ a little comes in as their mean. A text whose producer places every glyph itself as well as adding letter spacing had no two gaps alike, so it came in with none and ran shorter than in the file (#7153).
 - Fix: Property bar: the arrowhead lists offer the user's own arrowheads and, with "More arrowheads in the arrowhead lists" on, the further heads, as the Outline Pen does. They offered the preset heads alone (#7164).
 - Fix: macOS Quick Look: texts in the thumbnails of drawings are drawn as letters. Quick Look drew the page without setting up the fonts, so each text came out as a solid bar from its anchor, running past the page for centred text (#7189).
+- Fix: Drawing window: the grid is drawn beneath the objects, so an outline that lies on a grid line after a snap is no longer covered by the lighter grid line. Pages whose picture needs the white paper (an object in a merge mode such as Screen, a lens, a page background, colour proofing) keep the grid on top as before (#7159).
 
 ## 0.64.1 (2026-12-27)
 
