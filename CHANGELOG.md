@@ -54,6 +54,9 @@ full, row-by-row status.
 - Fix: Print: Match orientation turns the sheet as the pages are. It followed the Layout tab's Landscape box, kept from an earlier print, so an upright page could go on a sheet turned sideways. The Landscape box now sets Orientation to Landscape or Portrait.
 - Fix: Print on Windows: installed printers are listed on computers where the system's own list came back empty. The Printer list then offered only the PDF viewer and the two files (#7230).
 - Fix: AI import: pen paths exported to a classic .ai file with carriage-return line ends come in. The header was read as one line and nothing came in (#7269).
+- Fix: Windows Explorer: the thumbnails and the Preview pane keep TraceDraw's shell extension loaded while they read the installed fonts. The reading ran on unseen by the extension, so Windows could unload it in the middle, and with thousands of fonts Explorer could hang on a .tdraw with the Preview pane open (#5735).
+- Fix: PDF import: letter spacing whose gaps all differ a little comes in as their mean. A text whose producer places every glyph itself as well as adding letter spacing had no two gaps alike, so it came in with none and ran shorter than in the file (#7153).
+- Fix: Property bar: the arrowhead lists offer the user's own arrowheads and, with "More arrowheads in the arrowhead lists" on, the further heads, as the Outline Pen does. They offered the preset heads alone (#7164).
 
 ## 0.64.1 (2026-12-27)
 
