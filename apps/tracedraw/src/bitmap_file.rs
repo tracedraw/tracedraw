@@ -1368,25 +1368,60 @@ fn inks_to_picture(
 ) -> Option<(image::RgbaImage, image::GrayImage)> {
     let n = (w as usize).checked_mul(h as usize)?;
     let mut planes = vec![0u8; n.checked_mul(4)?];
-    let mut rgba = Vec::with_capacity(n * 4);
-    let mut known: std::collections::HashMap<[u8; 4], [u8; 3]> = std::collections::HashMap::new();
+    let mut rgba = vec![0u8; n.checked_mul(4)?];
     for (i, (ink, a)) in px.take(n).enumerate() {
         for (k, v) in ink.iter().enumerate() {
             if let Some(p) = planes.get_mut(k * n + i) {
                 *p = *v;
             }
         }
-        let rgb = *known.entry(ink).or_insert_with(|| {
-            let f = |v: u8| f32::from(v) / 255.0;
-            Color::Cmyk {
-                c: f(ink[0]),
-                m: f(ink[1]),
-                y: f(ink[2]),
-                k: f(ink[3]),
+        if let Some(p) = rgba.get_mut(i * 4 + 3) {
+            *p = a;
+        }
+    }
+    // The colours, a share of the rows on each of the computer's cores:
+    // one at a time, a print-size picture of millions of colours took
+    // minutes to open (#7174).
+    let threads = std::thread::available_parallelism()
+        .map_or(1, |t| t.get())
+        .clamp(1, 16);
+    let per = n.div_ceil(threads).max(1);
+    let planes_ref = &planes;
+    let show = move |from: usize, out: &mut [u8]| {
+        // The colours met last, by a hash of their inks: a picture of a
+        // few flat colours is converted once per colour, and one of
+        // millions keeps no list growing with them.
+        let mut seen: Vec<Option<([u8; 4], [u8; 3])>> = vec![None; 1 << 14];
+        for (j, px) in out.chunks_exact_mut(4).enumerate() {
+            let i = from + j;
+            let ink = [0, 1, 2, 3].map(|k| planes_ref.get(k * n + i).copied().unwrap_or(0));
+            let slot = (u32::from_le_bytes(ink).wrapping_mul(0x9E37_79B1) >> 18) as usize;
+            let rgb = match seen[slot] {
+                Some((k, rgb)) if k == ink => rgb,
+                _ => {
+                    let f = |v: u8| f32::from(v) / 255.0;
+                    let rgb = Color::Cmyk {
+                        c: f(ink[0]),
+                        m: f(ink[1]),
+                        y: f(ink[2]),
+                        k: f(ink[3]),
+                    }
+                    .to_rgb8();
+                    seen[slot] = Some((ink, rgb));
+                    rgb
+                }
+            };
+            px[..3].copy_from_slice(&rgb);
+        }
+    };
+    if threads == 1 {
+        show(0, &mut rgba);
+    } else {
+        std::thread::scope(|s| {
+            for (c, out) in rgba.chunks_mut(per * 4).enumerate() {
+                s.spawn(move || show(c * per, out));
             }
-            .to_rgb8()
         });
-        rgba.extend_from_slice(&[rgb[0], rgb[1], rgb[2], a]);
     }
     let rgba = image::RgbaImage::from_raw(w, h, rgba)?;
     let grey = image::GrayImage::from_raw(w, h.checked_mul(4)?, planes)?;
@@ -1923,6 +1958,36 @@ mod tests {
         assert_eq!(p.rgba.get_pixel(1, 0).0[0], 17);
         assert_eq!(p.rgba.get_pixel(2, 0).0[0], 34);
         assert_eq!(p.rgba.get_pixel(0, 1).0[0], 255);
+    }
+
+    /// The colours of a CMYK picture of many colours, worked out a share
+    /// of the rows on each core (#7174), are each pixel's own colour, its
+    /// alpha kept, and its inks kept in their planes.
+    #[test]
+    fn the_colours_of_a_cmyk_picture_are_each_pixels_own() {
+        let (w, h) = (257u32, 131u32);
+        let ink_at = |i: u32| {
+            let (x, y) = (i % w, i / w);
+            [
+                (x * 255 / w) as u8,
+                (y * 255 / h) as u8,
+                ((x * 7 + y * 3) % 256) as u8,
+                ((x ^ y) % 256) as u8,
+            ]
+        };
+        let px = (0..w * h).map(|i| (ink_at(i), (i % 256) as u8));
+        let (rgba, planes) = inks_to_picture(w, h, px).expect("picture");
+        let n = (w * h) as usize;
+        for i in 0..w * h {
+            let ink = ink_at(i);
+            let f = |v: u8| f32::from(v) / 255.0;
+            let rgb = Color::Cmyk { c: f(ink[0]), m: f(ink[1]), y: f(ink[2]), k: f(ink[3]) }.to_rgb8();
+            let p = rgba.get_pixel(i % w, i / w).0;
+            assert_eq!(p, [rgb[0], rgb[1], rgb[2], (i % 256) as u8], "pixel {i}");
+            for (k, v) in ink.iter().enumerate() {
+                assert_eq!(planes.as_raw()[k * n + i as usize], *v);
+            }
+        }
     }
 
     /// #5013: 8-bit planar CMYK in strips keeps its inks, and its alpha.
