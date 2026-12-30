@@ -60,6 +60,7 @@ full, row-by-row status.
 - Fix: macOS Quick Look: texts in the thumbnails of drawings are drawn as letters. Quick Look drew the page without setting up the fonts, so each text came out as a solid bar from its anchor, running past the page for centred text (#7189).
 - Fix: Drawing window: the grid is drawn beneath the objects, so an outline that lies on a grid line after a snap is no longer covered by the lighter grid line. Pages whose picture needs the white paper (an object in a merge mode such as Screen, a lens, a page background, colour proofing) keep the grid on top as before (#7159).
 - Fix: Windows: a keyboard program's hot key held with Alt (such as the switch between input languages) no longer puts the keyboard on the menu bar, so the letters typed after switching go to the text instead of the menus (#7313).
+- Fix: Bevel: a strong directional light no longer shows a grid of boxes in the band. The band's pieces no longer leave a thin line between them, and the light is toned in more, finer wedges as its intensity grows (#7319).
 
 ## 0.64.1 (2026-12-27)
 
