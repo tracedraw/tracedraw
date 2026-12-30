@@ -65,6 +65,8 @@ struct State {
     /// Alt held is the system's window switch (Alt+Tab), not a tap that
     /// lights the menu bar (#4714).
     alt_stale: bool,
+    /// [`crate::system_chars::alt_chords`] as last seen.
+    alt_chords: u64,
     /// The menu bar has the keyboard (no menu open): the title highlighted.
     bar: Option<usize>,
     /// The pop-up whose first row takes the highlight once it is shown.
@@ -599,16 +601,29 @@ pub fn frame(ctx: &Context, alt_blocked: bool) {
 /// press and release Alt within one frame.
 fn alt_alone(ctx: &Context, st: &mut State) -> bool {
     let events = ctx.input(|i| i.events.clone());
+    // A key went down with Alt held that the frame's events do not show
+    // (#7313): the Alt held, or let go in this frame, was no tap.
+    let chords = crate::system_chars::alt_chords();
+    let chorded = chords != st.alt_chords;
+    st.alt_chords = chords;
+    let unfocused = ctx.input(|i| i.viewport().focused == Some(false));
+    alt_alone_of(st, &events, chorded) && !unfocused
+}
+
+/// [`alt_alone`] for a frame's `events` (the window's focus left out);
+/// `chorded`: a key went down with Alt held since the last frame, of
+/// those the events do not show.
+fn alt_alone_of(st: &mut State, events: &[Event], chorded: bool) -> bool {
     let mut fired = false;
     let mut lost_focus = false;
-    for e in &events {
+    for e in events {
         match e {
             Event::ModifiersChanged(m) => {
                 let others = m.ctrl || m.shift || m.command || m.mac_cmd;
                 if m.alt && !st.alt_down {
                     st.alt_alone = !others && !st.alt_stale;
                 } else if !m.alt && st.alt_down {
-                    fired ^= st.alt_alone && !others;
+                    fired ^= st.alt_alone && !others && !chorded;
                     st.alt_alone = false;
                     st.alt_stale = false;
                 } else if others {
@@ -638,9 +653,10 @@ fn alt_alone(ctx: &Context, st: &mut State) -> bool {
     }
     if !st.alt_down {
         st.alt_stale = false;
+    } else if chorded {
+        st.alt_alone = false;
     }
-    let unfocused = ctx.input(|i| i.viewport().focused == Some(false));
-    fired && !lost_focus && !unfocused
+    fired && !lost_focus
 }
 
 /// The keys while the menu bar is highlighted and no menu is open.
@@ -1608,6 +1624,41 @@ mod tests {
         window(&ctx, &mut app, Vec::new(), Modifiers::NONE);
         assert_eq!(bar_focus(&ctx), None, "coming back with Alt+Tab");
         window(&ctx, &mut app, Vec::new(), Modifiers::ALT);
+        window(&ctx, &mut app, Vec::new(), Modifiers::NONE);
+        assert_eq!(bar_focus(&ctx), Some(0), "a tap of Alt");
+    }
+
+    /// A keyboard program that takes a hot key with Alt for itself (Alt+2
+    /// to change the language) presses a key of no meaning in its place,
+    /// which the windowing layer passes on as nothing: the window's
+    /// messages still tell that a key went down with Alt, so letting Alt
+    /// go does not light the menu bar, and the letters typed next go to
+    /// the text, not to the menus' access keys (#7313).
+    #[test]
+    fn alt_with_a_key_of_no_name_leaves_the_menu_bar_alone() {
+        use crate::system_chars::{CharTracker, WM_SYSKEYDOWN, WM_SYSKEYUP};
+        let ctx = crate::theme::ui_context();
+        let mut app = app_with_shapes();
+        let mut hook = CharTracker::default();
+        keys(&ctx, &mut app, Vec::new());
+        hook.message(WM_SYSKEYDOWN, 0x12);
+        window(&ctx, &mut app, Vec::new(), Modifiers::ALT);
+        hook.message(WM_SYSKEYDOWN, 0xE8);
+        hook.message(WM_SYSKEYUP, 0xE8);
+        hook.message(WM_SYSKEYUP, 0x12);
+        window(&ctx, &mut app, Vec::new(), Modifiers::NONE);
+        assert_eq!(bar_focus(&ctx), None, "Alt with a key of no name");
+        // The key comes in the frame that Alt goes down in.
+        hook.message(WM_SYSKEYDOWN, 0x12);
+        hook.message(WM_SYSKEYDOWN, 0xE8);
+        window(&ctx, &mut app, Vec::new(), Modifiers::ALT);
+        window(&ctx, &mut app, Vec::new(), Modifiers::NONE);
+        hook.message(WM_SYSKEYUP, 0x12);
+        assert_eq!(bar_focus(&ctx), None, "key in the frame of Alt");
+        // A tap of Alt alone still lights it.
+        hook.message(WM_SYSKEYDOWN, 0x12);
+        window(&ctx, &mut app, Vec::new(), Modifiers::ALT);
+        hook.message(WM_SYSKEYUP, 0x12);
         window(&ctx, &mut app, Vec::new(), Modifiers::NONE);
         assert_eq!(bar_focus(&ctx), Some(0), "a tap of Alt");
     }

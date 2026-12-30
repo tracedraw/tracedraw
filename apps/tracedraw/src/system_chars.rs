@@ -89,6 +89,14 @@ impl CharTracker {
         match msg {
             WM_KEYDOWN | WM_SYSKEYDOWN => {
                 let vk = (wparam & 0xFFFF) as u16;
+                // A key pressed with Alt held makes the Alt no tap, also a
+                // key the windowing layer does not name (it passes none of
+                // them on): keyboard programs that take a hot key such as
+                // Alt+2 for themselves press a key of no meaning in its
+                // place (#7313).
+                if self.alt && !modifier_vkey(vk) {
+                    ALT_CHORDS.with(|n| n.set(n.get() + 1));
+                }
                 self.held(vk, true);
                 self.key = Some(vk);
                 self.high = None;
@@ -156,6 +164,26 @@ impl CharTracker {
             _ => {}
         }
     }
+}
+
+/// Shift, Ctrl, Alt and the Windows keys, either side.
+fn modifier_vkey(vk: u16) -> bool {
+    matches!(vk, 0x10..=0x12 | 0x5B | 0x5C | 0xA0..=0xA5)
+}
+
+thread_local! {
+    /// Keys pressed with Alt held, as the window's messages tell, counted
+    /// since the start: [`alt_chords`]. The hook runs on the thread that
+    /// draws the frames.
+    static ALT_CHORDS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
+
+/// How many keys have been pressed with Alt held. A change between two
+/// frames means the Alt held then was no tap of Alt alone, whatever the
+/// frame's events say: a key the windowing layer does not name reaches
+/// the frame as nothing at all.
+pub fn alt_chords() -> u64 {
+    ALT_CHORDS.with(std::cell::Cell::get)
 }
 
 pub const VK_CONTROL: u16 = 0x11;
