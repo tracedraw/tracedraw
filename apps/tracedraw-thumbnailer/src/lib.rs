@@ -939,6 +939,12 @@ pub mod quicklook {
         }
         // SAFETY: the caller hands `len` readable bytes.
         let data = unsafe { std::slice::from_raw_parts(bytes, len) };
+        // Texts are drawn through the font system, which a program
+        // installs once (the Windows handlers and the command line do):
+        // without it every text came out as a bar in its place, running
+        // past the page from its anchor (#7189).
+        static FONTS: std::sync::Once = std::sync::Once::new();
+        FONTS.call_once(tracedraw_text::install);
         let drawn = std::panic::catch_unwind(|| super::thumbnail_rgba(data, size));
         let Ok(Some((w, h, rgba))) = drawn else {
             return std::ptr::null_mut();
@@ -1063,6 +1069,64 @@ mod tests {
             quicklook::tracedraw_ql_thumbnail(std::ptr::null(), 0, 128, &mut w, &mut h)
         };
         assert!(none.is_null());
+    }
+
+    /// #7189: Quick Look draws texts as letters. The entry point never
+    /// set the font system up, so a text came out as a solid bar running
+    /// from its anchor past the right of the page, and the thumbnail took
+    /// in that bar's width.
+    #[test]
+    fn quick_look_draws_texts_as_letters() {
+        use tracedraw_core::document::{ParagraphStyle, ShapeKind, TextAlign};
+        use tracedraw_core::geometry::{Affine, Point, Size};
+        use tracedraw_core::{Color, Fill, TextSpan};
+        let mut doc = Document::new("t", Size::new(100.0, 75.0));
+        // A computer with no font at all draws no letters to count.
+        let Some(family) = tracedraw_text::fonts().families().into_iter().next() else {
+            return;
+        };
+        let mut text = tracedraw_core::Shape::new(
+            tracedraw_core::ShapeId(1000),
+            ShapeKind::Text {
+                spans: vec![TextSpan::new("i i", &family, 20.0)],
+                origin: Point::ZERO,
+                frame: None,
+                align: TextAlign::Center,
+                para: ParagraphStyle::default(),
+                on_path: None,
+            },
+        );
+        text.transform = Affine::translate((50.0, 40.0));
+        text.fill = Fill::Solid(Color::BLACK);
+        // An outline round the page, as the drawing's frame.
+        let mut frame = tracedraw_core::Shape::new(
+            tracedraw_core::ShapeId(1001),
+            ShapeKind::Rect {
+                rect: tracedraw_core::Rect::new(0.0, 0.0, 100.0, 75.0),
+                radius: 0.0,
+                corners: None,
+            },
+        );
+        frame.stroke = Some(tracedraw_core::Stroke::default());
+        doc.pages[0].layers[0].shapes.push(frame);
+        doc.pages[0].layers[0].shapes.push(text);
+        let bytes = doc.to_json().expect("saved").into_bytes();
+        let (mut w, mut h) = (0u32, 0u32);
+        // SAFETY: valid buffer and places.
+        let px = unsafe {
+            quicklook::tracedraw_ql_thumbnail(bytes.as_ptr(), bytes.len(), 400, &mut w, &mut h)
+        };
+        assert!(!px.is_null());
+        // SAFETY: the call above made `w * h * 4` bytes there.
+        let rgba = unsafe { std::slice::from_raw_parts(px, (w * h * 4) as usize) }.to_vec();
+        // SAFETY: the pixels just made, freed once.
+        unsafe { quicklook::tracedraw_ql_free(px, w, h) };
+        // The page as it is: 4 by 3, not widened for a bar.
+        assert_eq!((w, h), (400, 300));
+        let dark = rgba.chunks(4).filter(|p| p[3] > 0 && p[0] < 128).count();
+        // Two thin letters cover a little of the page, a bar much more.
+        assert!(dark > 0, "the letters are drawn");
+        assert!(dark < 1500, "{dark} dark pixels: a bar, not letters");
     }
 
     /// A `.cdr` file gets its first page drawn too; a broken one never
