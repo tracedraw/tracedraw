@@ -2515,8 +2515,12 @@ impl App {
             return;
         }
         // A colour picker's eyedropper waits for a click: the colour there
-        // goes to it, and no tool sees the click (#814). Esc stops it.
+        // goes to it, and no tool sees the click (#814). Esc stops it. On
+        // Windows the desktop sampler takes the whole screen instead.
         if crate::ui::color_picker::picking(&response.ctx) {
+            if crate::screen_sample::desktop_picker_active() {
+                return;
+            }
             response.ctx.set_cursor_icon(egui::CursorIcon::Crosshair);
             if response.ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
                 crate::ui::color_picker::finish_pick(&response.ctx, None);

@@ -102,9 +102,12 @@ no key held and no press of Select Color, for a pen or a touch screen
 ### Live readout (#990)
 
 While the Colour Eyedropper is in Select mode, and while a colour
-picker's eyedropper button waits for a click on the drawing, a box
+picker's eyedropper button waits for a click, a box
 beside the pointer shows the colour a click would take
-(`App::hover_reading`, `ui::cursors::paint_color_readout`):
+(`App::hover_reading`, `ui::cursors::paint_color_readout`). Inside
+the drawing window the box is drawn by the interface; a picker's
+eyedropper on Windows is a global screen sampler (below), with the
+pipette pointer and the same readout box over the whole screen:
 
 - a 14-point swatch of the colour;
 - its name, in bold, when it has one: a spot colour's ink, else the first
@@ -133,9 +136,9 @@ drawn (the button renews it every frame, `color_picker::picking` drops
 one not renewed since the frame before): a picker closed while its
 eyedropper waits (Edit Fill or Outline Pen closed with OK, a popup
 picker closed by a click beside it) takes the request with it, so the
-crosshair pointer, the readout and the click that would have gone to
-the picker end with the picker (#1246: the readout followed the pointer
-everywhere until the next click on the drawing).
+pointer, the readout and the click that would have gone to the picker
+end with the picker (#1246: the readout followed the pointer everywhere
+until the next click).
 
 The box sits 18 points right of and 20 below the pointer, on the
 other side where the window ends, on the tooltip layer. Lag: the reading
@@ -205,8 +208,15 @@ ms on the test machine).
   the box drawn in the window over an object, not off the objects nor in
   Apply mode; a picker's eyedropper shows it too.
 - `pick_drag_tests::a_closed_pickers_eyedropper_stops_waiting`: Edit Fill
-  closed while its eyedropper waits: no readout, no crosshair, the next
-  click on the drawing is the tool's (#1246).
+  closed while its eyedropper waits: no readout, no pointer of the
+  picker, the next click on the drawing is the tool's (#1246).
+- `screen_sample::tests::a_click_anywhere_on_the_screen_is_taken_and_not_passed_on`:
+  every click on the screen is swallowed and samples where it was let go.
+- `screen_sample::tests::a_colour_picked_on_the_screen_goes_to_the_waiting_picker`:
+  a screen colour goes to the waiting colour picker, and a failed read
+  ends the wait with no pick.
+- `screen_sample::tests::the_preview_box_stays_inside_the_screen`: the
+  readout box stays inside the screen near its edges.
 
 ## Colours from the window
 
@@ -226,7 +236,22 @@ The Color Eyedropper also picks colours that no object gives (#3040):
   the colour the screen shows where it was let go: the desktop, the task
   bar, another program. Only where the system lets a program read the
   screen (Windows); elsewhere the status line says the colour could not
-  be read (`screen_sample::desktop_color_at_cursor`).
+  be read (`screen_sample::desktop_color_at_cursor`). The Color
+  Eyedropper tool itself keeps its original behaviour: every sample goes
+  on to Apply (the bucket), and outside the window it only samples where
+  a press in the window is let go outside it.
+- A colour picker's eyedropper (Edit Fill, Outline Pen and popup pickers)
+  samples the screen globally on Windows: while its eyedropper button
+  waits, a transparent shield covers the whole virtual screen, so the
+  pointer is the pipette and the readout box follows it over TraceDraw,
+  its panels and dialogs, the desktop and other monitors and programs.
+  Every move updates the box in place, so it stays visible however fast
+  the pointer moves. A click anywhere takes the screen colour under it
+  for the picker and reaches no window under the pointer, TraceDraw's own
+  included; one click ends the sampling, and Esc cancels it without
+  picking. This uses `screen_sample::desktop_hook`, with the same box
+  as the window readout and R, G, B values and hex code; the shield
+  hides while TraceDraw is not the program in front.
 - Over a photo being traced, a plain click takes the colour the drawing
   shows: inside an outline with no fill, the photo's; through a half
   transparent shape, the mix seen; on an opaque shape, the shape's own,
