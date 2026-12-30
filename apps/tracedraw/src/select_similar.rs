@@ -247,8 +247,17 @@ pub fn tolerance_row(ui: &mut egui::Ui, tolerance: &mut u32) {
 impl App {
     /// The objects Select All takes: those of the current page's
     /// unlocked layers neither locked nor holding a locked object (the
-    /// contents only while a clip frame's are edited).
+    /// contents only while a clip frame's are edited, or a group's
+    /// members while it is in focus, as a marquee already takes there,
+    /// #6985).
     pub fn selectable_ids(&self) -> Vec<ShapeId> {
+        if let Some(members) = self.focus_group_members_on_page() {
+            return members
+                .iter()
+                .filter(|s| !holds_locked(s))
+                .map(|s| s.id)
+                .collect();
+        }
         self.page_layers()
             .into_iter()
             .filter(|l| !l.locked && self.layer_in_reach(l.id))
