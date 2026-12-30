@@ -286,6 +286,39 @@ pub fn preview_document(bytes: &[u8]) -> Option<Document> {
     read_drawing(bytes)
 }
 
+/// Start reading the installed fonts on a thread of its own, once in
+/// this process (`started` guards that), holding `keep` until the reading
+/// ends. The shell extensions hold the library loaded this way (#5735):
+/// the reading of thousands of fonts can outlast the thumbnail or preview
+/// that started it, and a host that let the library go while the thread
+/// still ran stopped with it, leaving no thumbnail and a file manager
+/// waiting on a preview that never came. True when the reading is done,
+/// under way, or started now.
+pub fn read_fonts_keeping<K: Send + 'static>(
+    started: &'static std::sync::atomic::AtomicBool,
+    done: impl Fn() -> bool,
+    keep: impl FnOnce() -> K,
+    read: impl FnOnce() + Send + 'static,
+) -> bool {
+    use std::sync::atomic::Ordering;
+    if done() || started.swap(true, Ordering::SeqCst) {
+        return true;
+    }
+    let keep = keep();
+    match std::thread::Builder::new()
+        .name("tracedraw-font-scan".into())
+        .spawn(move || {
+            let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(read));
+            drop(keep);
+        }) {
+        Ok(_) => true,
+        Err(_) => {
+            started.store(false, Ordering::SeqCst);
+            false
+        }
+    }
+}
+
 /// What the Preview Pane's worker has to tell ([`PreviewWork::take`]).
 #[derive(Clone, Debug, PartialEq)]
 pub enum PreviewNews {
@@ -586,11 +619,20 @@ mod com {
             // The installed fonts are read off this thread from now, so
             // that the first drawing with text finds them read or nearly
             // so (#5716: thousands of fonts take a while).
-            tracedraw_text::load_in_background();
+            read_fonts();
             Provider {
                 data: RefCell::new(None),
             }
         }
+    }
+
+    /// The installed fonts read off the asking thread, once, with the
+    /// library held loaded until that ends ([`super::read_fonts_keeping`]).
+    pub(crate) fn read_fonts() {
+        static STARTED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+        super::read_fonts_keeping(&STARTED, tracedraw_text::fonts_loaded, Busy::new, || {
+            let _ = tracedraw_text::fonts();
+        });
     }
 
     /// Counted as a live object while a thumbnail is still being drawn
@@ -1161,6 +1203,59 @@ mod tests {
         assert_eq!(&px[..4], &[255, 255, 255, 255]);
         assert!(page_bgra(&doc, doc.pages.len(), 300).is_none());
         assert!(preview_document(b"not a drawing").is_none());
+    }
+
+    /// The fonts are read once on a thread that holds the library
+    /// loaded until the reading ends (#5735): the hold is let go only
+    /// after the reading, and a second ask starts nothing.
+    #[test]
+    fn the_font_reading_holds_the_library_until_it_ends() {
+        use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+        use std::sync::{mpsc, Arc};
+        static STARTED: AtomicBool = AtomicBool::new(false);
+        struct Hold(Arc<AtomicUsize>);
+        impl Drop for Hold {
+            fn drop(&mut self) {
+                self.0.fetch_sub(1, Ordering::SeqCst);
+            }
+        }
+        let held = Arc::new(AtomicUsize::new(0));
+        let (go, wait) = mpsc::channel::<()>();
+        let (ended, read_ended) = mpsc::channel::<()>();
+        let h = held.clone();
+        assert!(super::read_fonts_keeping(
+            &STARTED,
+            || false,
+            move || {
+                h.fetch_add(1, Ordering::SeqCst);
+                Hold(h)
+            },
+            move || {
+                let _ = wait.recv();
+                let _ = ended.send(());
+            },
+        ));
+        // The asking thread is back at once; the library is held while
+        // the fonts are still being read.
+        assert_eq!(held.load(Ordering::SeqCst), 1);
+        let h = held.clone();
+        assert!(super::read_fonts_keeping(
+            &STARTED,
+            || false,
+            move || {
+                h.fetch_add(1, Ordering::SeqCst);
+                Hold(h)
+            },
+            || panic!("read twice"),
+        ));
+        assert_eq!(held.load(Ordering::SeqCst), 1, "a second ask holds nothing");
+        go.send(()).unwrap();
+        read_ended.recv_timeout(std::time::Duration::from_secs(10)).unwrap();
+        let until = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        while held.load(Ordering::SeqCst) != 0 && std::time::Instant::now() < until {
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        assert_eq!(held.load(Ordering::SeqCst), 0, "let go once the reading ended");
     }
 
     /// #5735: the Preview Pane's drawing is read and drawn off the
