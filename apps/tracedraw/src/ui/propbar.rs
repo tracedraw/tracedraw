@@ -3294,6 +3294,7 @@ pub fn outline_part(app: &mut App, ui: &mut Ui) {
     // lines: the curve tools, or a selection that holds an open curve
     // (#4868).
     let heads = !lean || lean_bar_shows_arrowheads(app);
+    let choices = bar_arrowheads(app);
     for start in [true, false].into_iter().filter(|_| heads) {
         let current = stroke
             .as_ref()
@@ -3322,11 +3323,8 @@ pub fn outline_part(app: &mut App, ui: &mut Ui) {
         })
         .width(56.0)
         .show_ui(ui, |ui| {
-            for a in tracedraw_core::Arrowhead::ALL {
-                if ui
-                    .selectable_label(shown && current == a, arrow_label(&a))
-                    .clicked()
-                {
+            for (a, label) in choices.iter().cloned() {
+                if ui.selectable_label(shown && current == a, label).clicked() {
                     if defaults {
                         let mut st = stroke.clone().unwrap_or_default();
                         if start {
@@ -3427,6 +3425,31 @@ pub(crate) fn dash_label(d: &[f64]) -> String {
         }
     }
     s
+}
+
+/// The arrowheads the property bar's lists offer, each with its label:
+/// the preset heads, then the user's own and, with Options' "More
+/// arrowheads in the arrowhead lists", the further drawn heads, as the
+/// Outline Pen and the Properties panel offer them. The bar offered the
+/// presets alone, so any other head had to be chosen in the Outline Pen
+/// (#7164).
+pub(crate) fn bar_arrowheads(app: &App) -> Vec<(tracedraw_core::Arrowhead, String)> {
+    let own = crate::ui::line_style::OutlineLib::of(app).arrows;
+    let presets = tracedraw_core::Arrowhead::ALL
+        .into_iter()
+        .map(|a| {
+            let label = arrow_label(&a);
+            (a, label)
+        });
+    let own = own.into_iter().enumerate().map(|(i, a)| {
+        let label = if a.name().is_empty() {
+            crate::i18n::trf("docker.custom_arrowhead_n", &[("n", &(i + 1).to_string())])
+        } else {
+            a.name().to_string()
+        };
+        (a, label)
+    });
+    presets.chain(own).collect()
 }
 
 /// The shorter property bar (#4868) shows the arrowheads only for lines:
@@ -4597,6 +4620,28 @@ mod tests {
         assert!(lean_bar_shows_arrowheads(&app));
         app.tool = Tool::TwoPointLine;
         assert!(lean_bar_shows_arrowheads(&app));
+    }
+
+    /// #7164: the property bar's arrowhead lists offer the heads the
+    /// Outline Pen offers: the presets, the user's own heads and, with
+    /// "More arrowheads in the arrowhead lists" on, the further heads.
+    #[test]
+    fn the_bar_offers_every_arrowhead_the_outline_pen_offers() {
+        let mut app = App::headless();
+        let presets = tracedraw_core::Arrowhead::ALL.len();
+        assert_eq!(bar_arrowheads(&app).len(), presets);
+        app.settings.more_arrowheads = true;
+        let more = crate::arrowhead_library::more_arrowheads();
+        assert!(!more.is_empty());
+        let mine = more[0].clone();
+        app.settings.custom_arrowheads = vec![mine.clone()];
+        let got = bar_arrowheads(&app);
+        let lib = crate::ui::line_style::OutlineLib::of(&app).arrows;
+        assert_eq!(got.len(), presets + lib.len());
+        assert_eq!(got.len(), presets + 1 + more.len());
+        assert_eq!(got[presets].0, mine);
+        assert!(more.iter().all(|h| got.iter().any(|(a, _)| a == h)));
+        assert!(got.iter().all(|(_, label)| !label.is_empty()));
     }
 
     /// The object bar shows the nudge distances and the seven shaping
