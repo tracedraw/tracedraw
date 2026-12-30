@@ -362,6 +362,9 @@ const CLASSIC_AI_PROCS: &str = "\
 /Lb {clear} def /Ln {pop} def /LB {} def
 /A {pop} def /O {pop} def /R {pop} def /D {pop} def /i {pop} def
 /Adobe_Illustrator_1.1 1 dict def
+/XR {pop} def
+/Adobe_packedarray 2 dict dup /initialize {} put dup /terminate {} put def
+/Adobe_IllustratorA_AI3 2 dict dup /initialize {} put dup /terminate {} put def
 ";
 
 /// The file is a classic Illustrator file (its header carries the
@@ -370,7 +373,7 @@ const CLASSIC_AI_PROCS: &str = "\
 fn classic_ai_without_procs(ps: &[u8]) -> bool {
     let head = String::from_utf8_lossy(&ps[..ps.len().min(64 << 10)]);
     let mut classic = false;
-    for line in head.lines() {
+    for line in head.split(['\n', '\r']) {
         if line.starts_with("%AI5_FileFormat")
             || line.starts_with("%%AI8_CreatorVersion")
             || line.starts_with("%AI3_")
@@ -390,7 +393,7 @@ fn classic_ai_without_procs(ps: &[u8]) -> bool {
 fn bounding_box(ps: &[u8]) -> Option<Rect> {
     let head = String::from_utf8_lossy(&ps[..ps.len().min(64 << 10)]);
     let mut lo: Option<Rect> = None;
-    for line in head.lines() {
+    for line in head.split(['\n', '\r']) {
         let (key, rest) = if let Some(r) = line.strip_prefix("%%HiResBoundingBox:") {
             ("hi", r)
         } else if let Some(r) = line.strip_prefix("%%BoundingBox:") {
@@ -6046,6 +6049,37 @@ mod tests {
             "{head}{paths}10 10 m 20 10 L 20 20 L f\n0 0 m 9 0 L 9 9 L W n\n%%Trailer\n"
         ));
         assert_eq!(imp.shapes.len(), 1, "{:?}", imp.shapes);
+    }
+
+    /// The pen paths a photo editor exports: lines ended by a carriage
+    /// return alone, the procedure sets only named (`%%IncludeResource`)
+    /// and started (`/initialize get exec`), and a fill rule (`XR`)
+    /// before the compound path (#7269: nothing came in, the header was
+    /// read as one line).
+    #[test]
+    fn a_classic_ai_file_with_carriage_return_lines_brings_its_paths() {
+        let file = "%!PS-Adobe-2.0\r%%Creator: Pen Path Export 7.0\r%%Title: (a.ai)\r\
+            %%DocumentNeededResources: procset Adobe_packedarray 2.0 0\r\
+            %%+ procset Adobe_IllustratorA_AI3 1.0 1\r%%BoundingBox: 0 0 500 500\r\
+            %AI3_Cropmarks: 0 0 500 500\r%%EndComments\r%%BeginProlog\r\
+            %%IncludeResource: procset Adobe_packedarray 2.0 0\r\
+            Adobe_packedarray /initialize get exec\r\
+            %%IncludeResource: procset Adobe_IllustratorA_AI3 1.0 1\r%%EndProlog\r\
+            %%BeginSetup\rAdobe_IllustratorA_AI3 /initialize get exec\rn\r%%EndSetup\r\
+            0.0 0.0 0.0 1.0 k\r0 i 0 J 0 j 1 w 4 M []0 d\r%%Note:\r\
+            %Path_Begin:<< /defaultFill false >>\r*u\r\
+            %AI3_Note:<< /operation /xor /defaultFill false >>\r1 XR\r\
+            100 100 m\r100 200 200 200 200 100 C\r200 50 150 50 100 100 C\rn\r\
+            300 300 m\r400 300 L\r400 400 L\rn\r*U\r\
+            %Path_End\r%%Trailer\r%%EOF\r";
+        let imp = run(file);
+        assert!(imp.warnings.is_empty(), "{:?}", imp.warnings);
+        assert_eq!(imp.shapes.len(), 1, "one compound path: {:?}", imp.shapes);
+        let b = imp.shapes[0].bounds();
+        assert!((b.width() - 300.0 * PT_MM).abs() < 0.01, "{b:?}");
+        // The page is the bounding box the header gives.
+        assert!((imp.size.width - 500.0 * PT_MM).abs() < 0.01, "{:?}", imp.size);
+        assert!((b.x0 - 100.0 * PT_MM).abs() < 0.01, "{b:?}");
     }
 
     /// A classic Illustrator file as tracing programs write them: RGB
