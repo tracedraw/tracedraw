@@ -350,6 +350,24 @@ impl Pdf {
             &data,
         )
     }
+    /// A CMYK image (4 bytes a pixel) with a soft mask (`alpha`) for its
+    /// transparent pixels, when it has any.
+    fn add_cmyk_image_masked(&mut self, w: u32, h: u32, cmyk: &[u8], alpha: Option<&[u8]>) -> usize {
+        let smask = alpha
+            .map(|a| {
+                let id = self.stream(
+                    &format!("/Type /XObject /Subtype /Image /Width {w} /Height {h} /ColorSpace /DeviceGray /BitsPerComponent 8 /Filter /FlateDecode"),
+                    &flate(a),
+                );
+                format!(" /SMask {id} 0 R")
+            })
+            .unwrap_or_default();
+        self.note_space("/DeviceCMYK");
+        self.stream(
+            &format!("/Type /XObject /Subtype /Image /Width {w} /Height {h} /ColorSpace /DeviceCMYK /BitsPerComponent 8 /Filter /FlateDecode{smask}"),
+            &flate(cmyk),
+        )
+    }
     fn color_space(&self) -> &'static str {
         if self.cmyk_only {
             "/DeviceCMYK"
@@ -1053,9 +1071,14 @@ impl PageWriter<'_> {
             alpha.push(c.alpha());
             clear |= c.alpha() != 255;
         }
-        let image = self
-            .pdf
-            .add_image_masked(w, h, &rgb, clear.then_some(alpha.as_slice()));
+        let alpha = clear.then_some(alpha.as_slice());
+        // A two-colour pattern of print colours keeps its inks: its tile
+        // went in as an RGB picture, so a pattern of CMYK colours came
+        // out RGB in a PDF whose other colours stayed CMYK (#7316).
+        let image = match two_colour_inks(p, self.pdf.cmyk_only).and_then(|i| tile_inks(&rgb, &i)) {
+            Some(cmyk) => self.pdf.add_cmyk_image_masked(w, h, &cmyk, alpha),
+            None => self.pdf.add_image_masked(w, h, &rgb, alpha),
+        };
         let to_page = if p.placement().transform_with_object {
             object * unit_to_page
         } else {
@@ -2413,6 +2436,73 @@ fn sampled_function_in(ft: &tracedraw_core::Fountain, pdf: &mut Pdf, cmyk: bool)
         &format!("/FunctionType 0 /Domain [0 1] /Range {range} /Size [{n}] /BitsPerSample 8"),
         &data,
     )
+}
+
+/// The two colours of a two-colour pattern as (screen colour, inks) for
+/// the back and the front: when both are print colours (CMYK, gray, a
+/// spot ink's process stand-in, registration), or in a CMYK-only file.
+/// None for any other pattern.
+fn two_colour_inks(p: &tracedraw_core::Pattern, cmyk_only: bool) -> Option<[([f32; 3], [f32; 4]); 2]> {
+    let tracedraw_core::Pattern::TwoColor { front, back, .. } = p else {
+        return None;
+    };
+    let print = |c: &Color| {
+        matches!(
+            c,
+            Color::Cmyk { .. } | Color::Gray { .. } | Color::Spot { .. } | Color::Registration
+        )
+    };
+    if !cmyk_only && !(print(back) && print(front)) {
+        return None;
+    }
+    let one = |c: Color| -> Option<([f32; 3], [f32; 4])> {
+        let [r, g, b] = c.to_rgb8();
+        let ink = match c.process() {
+            Color::Cmyk { c, m, y, k } => [c, m, y, k],
+            Color::Gray { v } => [0.0, 0.0, 0.0, 1.0 - v],
+            Color::Registration => [1.0, 1.0, 1.0, 1.0],
+            other => match other.convert_to("CMYK") {
+                Color::Cmyk { c, m, y, k } => [c, m, y, k],
+                _ => return None,
+            },
+        };
+        let rgb = [f32::from(r), f32::from(g), f32::from(b)];
+        (ink.iter().all(|v| v.is_finite())).then_some((rgb, ink.map(|v| v.clamp(0.0, 1.0))))
+    };
+    Some([one(*back)?, one(*front)?])
+}
+
+/// The inks of a two-colour pattern's tile picture (`rgb`, 3 bytes a
+/// pixel): each pixel lies between the back and the front colour (the
+/// smoothed edges mix them), and takes the same mix of their inks. None
+/// when a pixel is not such a mix.
+fn tile_inks(rgb: &[u8], inks: &[([f32; 3], [f32; 4]); 2]) -> Option<Vec<u8>> {
+    let [(b_rgb, b_ink), (f_rgb, f_ink)] = *inks;
+    let d = [f_rgb[0] - b_rgb[0], f_rgb[1] - b_rgb[1], f_rgb[2] - b_rgb[2]];
+    let len2 = d[0] * d[0] + d[1] * d[1] + d[2] * d[2];
+    let mut out = Vec::with_capacity(rgb.len() / 3 * 4);
+    for px in rgb.chunks_exact(3) {
+        let p = [
+            f32::from(px[0]) - b_rgb[0],
+            f32::from(px[1]) - b_rgb[1],
+            f32::from(px[2]) - b_rgb[2],
+        ];
+        let t = if len2 > 0.0 {
+            ((p[0] * d[0] + p[1] * d[1] + p[2] * d[2]) / len2).clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+        // How far the pixel lies from the mix: a few steps of rounding.
+        let off = (0..3).map(|i| (p[i] - d[i] * t).abs()).fold(0.0f32, f32::max);
+        if off > 8.0 {
+            return None;
+        }
+        for i in 0..4 {
+            let v = b_ink[i] + (f_ink[i] - b_ink[i]) * t;
+            out.push((v * 255.0).round() as u8);
+        }
+    }
+    Some(out)
 }
 
 /// Every colour of the fountain is a print colour (CMYK, gray, a spot
@@ -5026,6 +5116,56 @@ mod tests {
             rest = data;
         }
         out
+    }
+
+    /// A two-colour pattern of CMYK colours keeps its inks in a plain
+    /// PDF: its tile went in as an RGB picture, so the pattern came out
+    /// RGB while the file's other colours stayed CMYK (#7316). One of RGB
+    /// colours stays an RGB picture.
+    #[test]
+    fn a_pattern_of_cmyk_colours_keeps_its_inks() {
+        let pdf_with = |front: Color, back: Color| {
+            let mut doc = Document::default();
+            let layer = doc.pages[0].layers[0].id;
+            let mut s = Shape::new(
+                doc.ids_mut().shape(),
+                ShapeKind::Rect {
+                    rect: Rect::new(10.0, 10.0, 60.0, 60.0),
+                    radius: 0.0,
+                    corners: None,
+                },
+            );
+            s.fill = Fill::Pattern(tracedraw_core::Pattern::TwoColor {
+                tile: tracedraw_core::PatternTile::Dots,
+                front,
+                back,
+                size_mm: 5.0,
+                placement: Default::default(),
+            });
+            doc.layer_mut(layer).unwrap().shapes.push(s);
+            document_to_pdf(&doc)
+        };
+        let magenta = Color::Cmyk { c: 0.0, m: 1.0, y: 0.0, k: 0.0 };
+        let black = Color::Cmyk { c: 0.0, m: 0.0, y: 0.0, k: 1.0 };
+        let bytes = pdf_with(black, magenta);
+        let images = image_streams(&bytes);
+        assert_eq!(images.len(), 1, "one tile picture");
+        let (dict, px) = &images[0];
+        assert!(dict.contains("/ColorSpace /DeviceCMYK"), "{dict}");
+        // Every pixel a mix of the two inks: no cyan or yellow, and
+        // magenta and black always adding up to one ink.
+        let mut seen = [false; 2];
+        for p in px.chunks_exact(4) {
+            assert_eq!((p[0], p[2]), (0, 0), "{p:?}");
+            let sum = u16::from(p[1]) + u16::from(p[3]);
+            assert!((254..=256).contains(&sum), "{p:?}");
+            seen[0] |= p[1] == 255;
+            seen[1] |= p[3] == 255;
+        }
+        assert!(seen[0] && seen[1], "both inks in the tile");
+        let bytes = pdf_with(Color::BLACK, Color::WHITE);
+        let images = image_streams(&bytes);
+        assert!(images[0].0.contains("/ColorSpace /DeviceRGB"), "{}", images[0].0);
     }
 
     #[test]
