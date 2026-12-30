@@ -6230,11 +6230,25 @@ fn even_spacing(
         let close = |v: f64| (v - median).abs() <= (em * 1e-3).max(median.abs() * 0.01);
         let alike = letters.iter().filter(|v| close(**v)).count();
         let kerned = letters.iter().all(|v| (v - median).abs() <= em * KERN_REACH);
-        if !kerned || alike * 5 < letters.len() * 3 {
+        let even = alike * 5 >= letters.len() * 3;
+        // Every gap moved the same way and well past nothing, each by a
+        // little more or less: letter spacing written together with the
+        // file's own placing of each glyph (a producer whose glyph widths
+        // differ from the font's), so no two gaps are alike. Their mean
+        // is the spacing; the letters came in set tight (#7153).
+        let spaced = median.abs() >= em * 0.02
+            && letters
+                .iter()
+                .all(|v| v.signum() == median.signum() && v.abs() >= em * 1e-3);
+        if !kerned || !(even || spaced) {
             return NONE;
         }
         if median.abs() >= em * 1e-3 {
-            let mean = letters.iter().filter(|v| close(**v)).sum::<f64>() / alike as f64;
+            let mean = if even {
+                letters.iter().filter(|v| close(**v)).sum::<f64>() / alike as f64
+            } else {
+                letters.iter().sum::<f64>() / letters.len() as f64
+            };
             let pct = mean / em * 100.0;
             // Wider than an em between letters is words set apart.
             if pct.abs() > 100.0 {
@@ -10405,6 +10419,69 @@ mod tests {
         assert_eq!(texts.len(), 1, "{texts:?}");
         assert_eq!(texts[0].0, "Hi you");
         assert!((texts[0].1 - 30.0).abs() < 0.5, "{texts:?}");
+    }
+
+    /// Letter spacing written in one array together with the file's own
+    /// placing of each glyph, so every gap differs a little (#7153: a
+    /// label set with about a tenth of an em between its letters), comes
+    /// in as that spacing: no two gaps were alike, so it came in with
+    /// none and the text ran short of where the file draws it.
+    #[test]
+    fn letter_spacing_with_uneven_gaps_comes_in_as_their_mean() {
+        let font =
+            "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>";
+        let bytes = one_page(
+            "BT 46.658265 0 0 46.658265 20 80 Tm /F1 1 Tf \
+             [(S)-111(i)-112(m)-109(p)-103(l)-101(e)-112( )-111(T)-76(e)-100(x)-106(t)]TJ ET",
+            "<< /Font << /F1 5 0 R >> >>",
+            &[font.to_string()],
+        );
+        let mut ids = IdSource::default();
+        let imp = parse(&bytes, &mut ids).expect("parse");
+        let texts: Vec<(String, f64, f64)> = imp.pages[0]
+            .shapes
+            .iter()
+            .filter_map(|s| match &s.kind {
+                ShapeKind::Text { spans, para, .. } => Some((
+                    spans.iter().map(|p| p.text.as_str()).collect(),
+                    spans[0].tracking_pct,
+                    para.word_spacing_pct,
+                )),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(texts.len(), 1, "{texts:?}");
+        assert_eq!(texts[0].0, "Simple Text");
+        // The mean of the nine gaps between letters, 930 / 9 thousandths.
+        let want = 930.0 / 9.0 / 10.0;
+        assert!((texts[0].1 - want).abs() < 0.05, "{want}: {texts:?}");
+        // The space a little wider still than the letters' gaps.
+        let words = (278.0 + 111.0 - 930.0 / 9.0) / 278.0 * 100.0;
+        assert!((texts[0].2 - words).abs() < 0.5, "{words}: {texts:?}");
+    }
+
+    /// Kerning alone, most gaps nothing and a few pairs drawn closer,
+    /// is no letter spacing.
+    #[test]
+    fn kerning_alone_is_no_letter_spacing() {
+        let font =
+            "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>";
+        let bytes = one_page(
+            "BT /F1 20 Tf 1 0 0 1 20 80 Tm [(T)80(o)(day)15(s)] TJ ET",
+            "<< /Font << /F1 5 0 R >> >>",
+            &[font.to_string()],
+        );
+        let mut ids = IdSource::default();
+        let imp = parse(&bytes, &mut ids).expect("parse");
+        let tracking: Vec<f64> = imp.pages[0]
+            .shapes
+            .iter()
+            .filter_map(|s| match &s.kind {
+                ShapeKind::Text { spans, .. } => Some(spans[0].tracking_pct),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(tracking, [0.0]);
     }
 
     /// A dash pattern with a phase starts that far along it: the phase
