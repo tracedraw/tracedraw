@@ -1792,6 +1792,11 @@ pub struct Settings {
     /// `behavior/plugins.md`).
     #[serde(default)]
     pub plugins: Vec<crate::scripting::Plugin>,
+    /// Links of a plugin's external panel the user has already let open
+    /// its program (#6667, see `behavior/plugins.md`): asked again only
+    /// for a link not in this list.
+    #[serde(default)]
+    pub approved_external_panels: Vec<String>,
     /// Minimize, Maximize and Close at the right end of the menu bar,
     /// for windows without the desktop's title bar (#2574).
     #[serde(default)]
@@ -4084,6 +4089,7 @@ impl Default for Settings {
             pending_update: String::new(),
             script_filters: Vec::new(),
             plugins: Vec::new(),
+            approved_external_panels: Vec::new(),
             window_buttons: false,
             github: Default::default(),
             tracing: Default::default(),

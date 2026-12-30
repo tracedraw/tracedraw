@@ -37,7 +37,7 @@ pub fn title() -> String {
 /// Open the docker now, showing `title` (the one "Opening..." names)
 /// until a real window docks: it shows
 /// empty until its program's window arrives, instead of nothing at all
-/// while the program starts (`native_plugins.rs`, launching).
+/// while the program starts (`plugins::open_plugin_panel`, launching).
 pub fn opening(app: &mut App, title: &str) {
     imp::set_pending(title);
     app.open_docker(DockerTab::External);

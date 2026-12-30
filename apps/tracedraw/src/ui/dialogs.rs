@@ -1849,6 +1849,12 @@ pub enum Dialog {
     ConfirmPixelFlatten {
         dont_ask: bool,
     },
+    /// Tools > Plugins: let a plugin's external panel open its program
+    /// (#6667, `App::open_plugin_panel`)? Asked once per link.
+    ConfirmExternalPanel {
+        plugin: String,
+        link: String,
+    },
     /// Take an item off the Shelf? (Options > Global > Warnings.)
     ConfirmShelfRemove {
         uid: u64,
@@ -4055,6 +4061,20 @@ pub fn show(app: &mut App, ctx: &Context) {
                         app.finish_pixel_edit_now();
                     }
                     _ => {}
+                }
+                close = true;
+            }
+        }
+        Dialog::ConfirmExternalPanel { plugin, link } => {
+            let (open, cancel) = (tr("dialog.plugins_external_open"), tr("dialog.cancel"));
+            if let Some(i) = crate::ui::chrome::message_box(
+                ctx,
+                crate::ui::chrome::MessageIcon::Question,
+                &trf("dialog.plugins_external_confirm", &[("plugin", plugin), ("link", link)]),
+                &[&open, &cancel],
+            ) {
+                if i == 0 {
+                    app.approve_external_panel(plugin, link);
                 }
                 close = true;
             }

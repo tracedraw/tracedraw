@@ -768,10 +768,52 @@ pub struct Plugin {
     /// Interactive tools shown in the Plugins menu.
     #[serde(default)]
     pub canvas_tools: Vec<PluginCanvasTool>,
+    /// A program of the user's own, shown as a Plugins menu row that
+    /// docks it as a panel (#6667, see `behavior/plugins.md`).
+    #[serde(default)]
+    pub external_panel: Option<PluginExternalPanel>,
     /// Off: kept, but its commands are not in the menu.
     #[serde(default = "plugin_on")]
     pub enabled: bool,
     pub source: String,
+}
+
+/// A plugin's declared external panel: its menu row's name, and the link
+/// opened to start (or wake) the program, which then docks itself
+/// through the open window's MCP link (`dock_window`, `external-panel.md`).
+/// Only a link of a registered program handler is taken (#6667): never
+/// `http(s)`, `file`, `javascript`, `data` or another scheme the system
+/// or the browser itself already acts on.
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PluginExternalPanel {
+    pub name: String,
+    pub link: String,
+}
+
+/// Schemes a plugin's external panel link may never use: the system (or
+/// the browser) already gives them a meaning of their own, so a plugin
+/// could not be trusted to merely open a program with one.
+const FORBIDDEN_LINK_SCHEMES: &[&str] = &[
+    "http", "https", "file", "ftp", "ftps", "javascript", "data", "vbscript", "about", "mailto",
+    "tel", "ms-settings", "ms-appinstaller",
+];
+
+/// Whether `link` is a plain `scheme://...` of a registered program
+/// handler: a syntactically valid scheme (RFC 3986), not one of
+/// [`FORBIDDEN_LINK_SCHEMES`], with `://` right after it so no query or
+/// fragment can smuggle another address in before the scheme is checked.
+pub fn is_launchable_link(link: &str) -> bool {
+    let Some((scheme, rest)) = link.split_once("://") else {
+        return false;
+    };
+    !scheme.is_empty()
+        && scheme.starts_with(|c: char| c.is_ascii_alphabetic())
+        && scheme
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '+' | '-' | '.'))
+        && !rest.is_empty()
+        && !FORBIDDEN_LINK_SCHEMES.contains(&scheme.to_ascii_lowercase().as_str())
 }
 
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
@@ -813,7 +855,10 @@ pub fn plugin_info(src: &str) -> Result<Plugin, String> {
          layerCommands: {PLUGIN_LAYER_COMMANDS}.map((c, i) => String(c.name || ('Command ' + (i + 1)))),\
          canvasTools: {PLUGIN_CANVAS_TOOLS}.map((t, i) => ({{\
              name: String(t.name || ('Tool ' + (i + 1))).slice(0, 128),\
-             pointerLabel: String(t.pointerLabel || '').slice(0, 128)}}))}})"
+             pointerLabel: String(t.pointerLabel || '').slice(0, 128)}})),\
+         externalPanel: (TraceDrawPlugin.externalPanel && typeof TraceDrawPlugin.externalPanel === 'object') \
+             ? {{name: String(TraceDrawPlugin.externalPanel.name || ''), link: String(TraceDrawPlugin.externalPanel.link || '')}} \
+             : null}})"
     );
     let ev = evaluate(blank_host(doc, Trust::Untrusted), src, Some(&call), None)?;
     ev.result?;
@@ -845,8 +890,20 @@ pub fn plugin_info(src: &str) -> Result<Plugin, String> {
         .flatten()
         .filter_map(|tool| serde_json::from_value(tool.clone()).ok())
         .collect();
-    if commands.is_empty() && layer_commands.is_empty() && canvas_tools.is_empty() {
-        return Err("TraceDrawPlugin has no command with run() or canvas tool with onClick()".into());
+    let external_panel = v.get("externalPanel").and_then(|ep| {
+        if ep.is_null() {
+            return None;
+        }
+        let name = ep["name"].as_str().unwrap_or("").trim().to_string();
+        let link = ep["link"].as_str().unwrap_or("").trim().to_string();
+        (!name.is_empty() && !link.is_empty()).then_some(PluginExternalPanel { name, link })
+    });
+    if commands.is_empty()
+        && layer_commands.is_empty()
+        && canvas_tools.is_empty()
+        && external_panel.is_none()
+    {
+        return Err("TraceDrawPlugin has no command with run(), canvas tool with onClick(), or externalPanel".into());
     }
     Ok(Plugin {
         source_path: None,
@@ -856,6 +913,7 @@ pub fn plugin_info(src: &str) -> Result<Plugin, String> {
         commands,
         layer_commands,
         canvas_tools,
+        external_panel,
         enabled: true,
         source: src.to_string(),
     })
@@ -4188,5 +4246,45 @@ mod tests {
         )
         .unwrap();
         assert_eq!(out[0], "1,1", "one object on each page");
+    }
+
+    #[test]
+    fn a_launchable_link_is_a_plain_registered_scheme() {
+        assert!(is_launchable_link("myprogram://panel/"));
+        assert!(is_launchable_link("my-program+v2://panel"));
+        assert!(!is_launchable_link("http://panel/"));
+        assert!(!is_launchable_link("https://panel/"));
+        assert!(!is_launchable_link("file:///panel"));
+        assert!(!is_launchable_link("javascript://panel"));
+        assert!(!is_launchable_link("data://panel"));
+        assert!(!is_launchable_link("myprogram"));
+        assert!(!is_launchable_link("myprogram://"));
+        assert!(!is_launchable_link(""));
+        assert!(!is_launchable_link("1program://panel"));
+    }
+
+    #[test]
+    fn a_plugin_can_declare_only_an_external_panel() {
+        let p = plugin_info(
+            "const TraceDrawPlugin = {\
+             name: 'My program',\
+             externalPanel: { name: 'Open my program', link: 'myprogram://panel/' },\
+             };",
+        )
+        .unwrap();
+        assert_eq!(
+            p.external_panel,
+            Some(PluginExternalPanel {
+                name: "Open my program".into(),
+                link: "myprogram://panel/".into(),
+            })
+        );
+        assert!(p.commands.is_empty());
+    }
+
+    #[test]
+    fn a_plugin_with_nothing_to_run_or_dock_is_refused() {
+        let e = plugin_info("const TraceDrawPlugin = { name: 'Empty' };").unwrap_err();
+        assert!(e.contains("externalPanel"), "{e}");
     }
 }
