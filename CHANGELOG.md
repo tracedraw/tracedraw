@@ -57,6 +57,7 @@ full, row-by-row status.
 - Fix: Windows Explorer: the thumbnails and the Preview pane keep TraceDraw's shell extension loaded while they read the installed fonts. The reading ran on unseen by the extension, so Windows could unload it in the middle, and with thousands of fonts Explorer could hang on a .tdraw with the Preview pane open (#5735).
 - Fix: PDF import: letter spacing whose gaps all differ a little comes in as their mean. A text whose producer places every glyph itself as well as adding letter spacing had no two gaps alike, so it came in with none and ran shorter than in the file (#7153).
 - Fix: Property bar: the arrowhead lists offer the user's own arrowheads and, with "More arrowheads in the arrowhead lists" on, the further heads, as the Outline Pen does. They offered the preset heads alone (#7164).
+- Fix: macOS Quick Look: texts in the thumbnails of drawings are drawn as letters. Quick Look drew the page without setting up the fonts, so each text came out as a solid bar from its anchor, running past the page for centred text (#7189).
 
 ## 0.64.1 (2026-12-27)
 
