@@ -6115,7 +6115,7 @@ impl App {
         for (key, mods) in presses {
             let text = crate::shortcuts::format(mods, key);
             if let Some(id) = self.own_shortcut(&text) {
-                if id.starts_with("menu.") && id != crate::ui::NAVIGATOR_KEY {
+                if crate::ui::menus::invoke::is_command_key(&id) && id != crate::ui::NAVIGATOR_KEY {
                     self.pending_command = Some(id);
                     return true;
                 }
@@ -6646,7 +6646,7 @@ impl App {
             if id == crate::ui::NAVIGATOR_KEY {
                 return;
             }
-            if id.starts_with("menu.") {
+            if crate::ui::menus::invoke::is_command_key(&id) {
                 self.pending_command = Some(id);
                 return;
             }
@@ -7963,6 +7963,19 @@ mod paste_shortcut_tests {
         );
         assert_eq!(app.pending_command.as_deref(), Some("menu.view.zoom_selected"));
         assert_eq!(app.tool, Tool::Rectangle, "Space did not pick the Pick tool");
+    }
+
+    /// #7267: a key of the user's own given to a picture effect of the
+    /// Effects menu (Tone Curve) runs it as it runs a menu command.
+    #[test]
+    fn a_key_given_to_a_picture_effect_runs_it() {
+        let ctx = egui::Context::default();
+        let mut app = App::headless();
+        app.canvas_rect = egui::Rect::from_min_max(egui::pos2(50.0, 50.0), egui::pos2(850.0, 650.0));
+        app.settings.shortcuts = vec![("fx.tone_curve".into(), "Ctrl+Alt+T".into())];
+        let mods = Modifiers::COMMAND | Modifiers::ALT;
+        frame(&ctx, &mut app, vec![key_event(Key::T, true, mods), key_event(Key::T, false, mods)]);
+        assert_eq!(app.pending_command.as_deref(), Some("fx.tone_curve"));
     }
 
     #[test]

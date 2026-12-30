@@ -825,18 +825,19 @@ pub(crate) fn item_drawn(
 /// gutter, greyed with the row when it cannot run.
 fn item_picture(
     ui: &mut Ui,
+    key: &str,
     label: &str,
     shortcut: &str,
     enabled: bool,
     picture: Option<egui::TextureId>,
 ) -> bool {
     if invoke::active() {
-        return invoke::hit(label, shortcut, enabled);
+        return invoke::hit(key, shortcut, enabled);
     }
     if !crate::ui::context_menu_filter::show_item(ui, label) {
         return false;
     }
-    let shortcut = invoke::shown_shortcut(label, shortcut);
+    let shortcut = invoke::shown_shortcut(key, shortcut);
     let (r, _) = menu_row(ui, label, &shortcut, enabled, Mark::None);
     row_properties(ui, &r, label, enabled);
     #[cfg(test)]
@@ -1675,10 +1676,16 @@ pub(crate) mod invoke {
         MODE.with(|m| m.borrow().is_some())
     }
 
+    /// A menu command's key: a menu row's, or an effect's of the Effects
+    /// menu (`fx.<id>`, named by its effect's own text).
+    pub fn is_command_key(key: &str) -> bool {
+        key.starts_with("menu.") || key.starts_with("fx.")
+    }
+
     pub fn hit(key: &str, shortcut: &str, enabled: bool) -> bool {
         MODE.with(|m| match m.borrow_mut().as_mut() {
             Some(Mode::Collect { path, out }) => {
-                if key.starts_with("menu.") && !out.iter().any(|e| e.key == key) {
+                if is_command_key(key) && !out.iter().any(|e| e.key == key) {
                     // The macOS desktop app's own key where macOS keeps
                     // the built-in one (#1409).
                     out.push(Entry {
@@ -2639,6 +2646,31 @@ mod tests {
         assert_eq!(app.doc().metadata.facing_start, PageSide::Right);
     }
 
+    /// #7267: the picture effects of the Effects menu, Tone Curve among
+    /// them, are menu commands like any other: listed in Options with
+    /// their built-in shortcut, so they can be given a shortcut of the
+    /// user's own, and run by it on the selected picture.
+    #[test]
+    fn picture_effects_can_be_given_a_shortcut() {
+        let ctx = crate::theme::ui_context();
+        let mut app = mixed_app();
+        let mut entries = Vec::new();
+        run_frame(&ctx, |ui| entries = commands(&mut app, ui.ctx()));
+        let find = |key: &str| entries.iter().find(|e| e.key == key).cloned();
+        let curve = find("fx.tone_curve").expect("Tone Curve listed");
+        assert_eq!(curve.shortcut, "");
+        assert_eq!(crate::i18n::tr(&curve.key), "Tone Curve");
+        let bci = find("fx.brightness_contrast_intensity").expect("listed");
+        assert_eq!(bci.shortcut, "Ctrl+B");
+        let mut ran = false;
+        run_frame(&ctx, |ui| ran = run_command(&mut app, ui.ctx(), "fx.tone_curve"));
+        assert!(ran);
+        assert!(
+            matches!(&app.dialog, crate::ui::dialogs::Dialog::Effect(st) if st.effect.id == "tone_curve"),
+            "the Tone Curve dialog"
+        );
+    }
+
     #[test]
     fn menu_commands_are_listed_and_run_by_key() {
         let ctx = crate::theme::ui_context();
@@ -2700,7 +2732,7 @@ mod tests {
         );
         assert!(entries.len() > 200, "{} commands", entries.len());
         for (i, e) in entries.iter().enumerate() {
-            assert!(e.key.starts_with("menu."), "{e:?}");
+            assert!(invoke::is_command_key(&e.key), "{e:?}");
             assert!(!entries[..i].iter().any(|o| o.key == e.key), "{e:?} twice");
         }
         // Run one: nothing selected, then Select All.
@@ -5781,7 +5813,10 @@ fn effects_menu(app: &mut App, ui: &mut Ui) {
                     };
                     // Bitmaps and vector objects alike (a vector object is
                     // drawn as the picture its effects make of it).
-                    if item_picture(ui, &label, shortcut, has_bitmap || has, picture) {
+                    // Listed by its own key, so it can be given a
+                    // shortcut in Options like any menu command (#7267).
+                    let key = format!("fx.{}", fx.id);
+                    if item_picture(ui, &key, &label, shortcut, has_bitmap || has, picture) {
                         crate::ui::effect_dialog::choose_effect(app, fx.id);
                     }
                 }
