@@ -99,6 +99,7 @@ struct BackKey {
     simulate_overprints: bool,
     complex_effects: bool,
     proof: bool,
+    paper: bool,
 }
 
 /// The whole page drawn small (see [`Raster::backdrop`]).
@@ -531,9 +532,75 @@ fn nearest_level(
         .map(|(i, _)| i)
 }
 
+/// Whether the page's picture needs the white paper beneath its objects:
+/// a page background, or an object that mixes with what lies beneath it
+/// (a merge mode other than Normal, Multiply or Invert, a lens, Blend If,
+/// Displace), which mixes with the paper (#4787). Anything else comes out
+/// the same drawn on nothing and laid over the window's white paper,
+/// which lets the grid go between the paper and the objects (#7159).
+pub fn page_needs_paper(doc: &Document, page: PageId) -> bool {
+    use tracedraw_core::live::{Effect, MergeMode};
+    use tracedraw_core::ShapeKind;
+    fn mixes(m: MergeMode) -> bool {
+        !matches!(m, MergeMode::Normal | MergeMode::Multiply | MergeMode::Invert)
+    }
+    fn effect_mixes(e: &Effect) -> bool {
+        match e {
+            Effect::InnerShadow { merge, .. }
+            | Effect::OuterShadow { merge, .. }
+            | Effect::Glow { merge, .. }
+            | Effect::Transparency { merge, .. } => mixes(*merge),
+            Effect::Lens(_) | Effect::BlendIf { .. } | Effect::Displace { .. } => true,
+            _ => false,
+        }
+    }
+    fn shape_mixes(s: &tracedraw_core::Shape, doc: &Document, depth: usize) -> bool {
+        if depth > 64 {
+            return true;
+        }
+        if s.shadow.as_ref().is_some_and(|sh| mixes(sh.merge)) || s.effects.iter().any(effect_mixes) {
+            return true;
+        }
+        if s
+            .fill_looks
+            .as_ref()
+            .is_some_and(|looks| looks.iter().any(|l| l.effects().iter().any(effect_mixes)))
+        {
+            return true;
+        }
+        match &s.kind {
+            ShapeKind::Group { children } => children.iter().any(|c| shape_mixes(c, doc, depth + 1)),
+            ShapeKind::ClipFrame { frame, contents } => {
+                shape_mixes(frame, doc, depth + 1) || contents.iter().any(|c| shape_mixes(c, doc, depth + 1))
+            }
+            ShapeKind::Table(_) | ShapeKind::SymbolInstance { .. } => {
+                s.expand(&doc.symbols).iter().any(|c| shape_mixes(c, doc, depth + 1))
+            }
+            _ => false,
+        }
+    }
+    let Ok(p) = doc.page(page) else {
+        return true;
+    };
+    if p.background.is_some() {
+        return true;
+    }
+    let Ok(layers) = doc.layers_drawn_for_page(page) else {
+        return true;
+    };
+    layers.iter().any(|l| l.shapes.iter().any(|s| shape_mixes(s, doc, 0)))
+}
+
 #[derive(Default)]
 pub struct Raster {
     exact_front: bool,
+    /// The drawing window's own pictures leave out the white paper when
+    /// nothing on the page mixes with what lies beneath it, so the grid
+    /// can be drawn between the paper and the objects (#7159). Off (the
+    /// paper always in the picture) for the pictures of other pages.
+    paper_when_needed: bool,
+    /// Whether the page at a revision needs the paper in its picture.
+    paper_memo: Option<(u64, PageId, bool)>,
     #[cfg(not(target_arch = "wasm32"))]
     resident_tiles: Vec<(TextureId, Rect, Rect)>,
     picture_page: Option<PageId>,
@@ -1121,6 +1188,8 @@ struct Key {
     /// The Pixels view: the document pixels drawn (dpi, first column, top
     /// row).
     pixels: Option<(u64, i64, i64)>,
+    /// The white paper is in the picture (see [`Raster::lays_paper`]).
+    paper: bool,
 }
 
 /// The document pixels that cover a screen rectangle: `w` by `h` pixels
@@ -1216,7 +1285,7 @@ impl Raster {
                 anti_alias: true,
                 draft: true,
                 focus: None,
-                paper: true,
+                paper: key.paper,
                 smooth_bitmaps: tracedraw_render::smooth_bitmaps(),
             };
             let pixmap = render_page(doc, page, &opts)?;
@@ -1346,7 +1415,7 @@ impl Raster {
                 anti_alias: true,
                 draft: true,
                 focus: None,
-                paper: true,
+                paper: key.paper,
                 smooth_bitmaps: tracedraw_render::smooth_bitmaps(),
             })
             .collect();
@@ -1466,7 +1535,7 @@ impl Raster {
                 anti_alias: true,
                 draft: true,
                 focus: None,
-                paper: true,
+                paper: key.paper,
                 smooth_bitmaps: tracedraw_render::smooth_bitmaps(),
             })
             .collect();
@@ -1899,7 +1968,7 @@ impl Raster {
             anti_alias: true,
             draft: true,
             focus: None,
-            paper: true,
+            paper: key.paper,
             smooth_bitmaps: tracedraw_render::smooth_bitmaps(),
         };
         // The page without them: they are moved far out of every view.
@@ -2211,6 +2280,47 @@ impl Raster {
         self.hold = Some(hold);
     }
 
+    /// Let the pictures leave out the white paper when the page has
+    /// nothing that mixes with it (see [`page_needs_paper`]), or keep it
+    /// always (`false`, as before). The drawing window turns it on while
+    /// the current page is shown alone, so the grid goes beneath the
+    /// objects (#7159).
+    pub fn set_paper_when_needed(&mut self, on: bool) {
+        self.paper_when_needed = on;
+    }
+
+    /// Whether the picture of `page` at `revision` is drawn on the white
+    /// paper, when that is already known without reading the drawing.
+    fn known_paper(&self, page: PageId, revision: u64, proof: bool) -> Option<bool> {
+        if !self.paper_when_needed || proof {
+            return Some(true);
+        }
+        match self.paper_memo {
+            Some((r, p, paper)) if r == revision && p == page => Some(paper),
+            _ => None,
+        }
+    }
+
+    /// Whether the picture of `page` at `revision` is drawn on the white
+    /// paper: always unless [`Raster::set_paper_when_needed`] is on, and
+    /// then when the page has something that mixes with what lies
+    /// beneath it, or a colour proof (the paper is proofed with the
+    /// rest).
+    fn lays_paper(&mut self, doc: &Document, page: PageId, revision: u64, proof: bool) -> bool {
+        if let Some(paper) = self.known_paper(page, revision, proof) {
+            return paper;
+        }
+        let paper = page_needs_paper(doc, page);
+        self.paper_memo = Some((revision, page, paper));
+        paper
+    }
+
+    /// The white paper is in the picture shown now: the drawing window
+    /// draws the grid over it then, and beneath it otherwise (#7159).
+    pub fn picture_has_paper(&self) -> bool {
+        self.key.as_ref().is_none_or(|k| k.paper)
+    }
+
     /// The drawing revision of the picture currently held in `texture`.
     pub fn shown_revision(&self) -> Option<u64> {
         self.texture.as_ref()?;
@@ -2253,6 +2363,10 @@ impl Raster {
             focus: None,
             viewport_grid: None,
             pixels: None,
+            paper: match self.known_paper(page, revision, false) {
+                Some(paper) => paper,
+                None => return false,
+            },
         };
         self.key.as_ref() == Some(&want)
     }
@@ -2361,6 +2475,7 @@ impl Raster {
             pixels: window
                 .zip(pixel_dpi)
                 .map(|(win, dpi)| ((dpi * 1000.0).round() as u64, win.ix0, win.iy1)),
+            paper: self.lays_paper(doc, page, revision, proof),
         };
         #[cfg(not(target_arch = "wasm32"))]
         {
@@ -2752,7 +2867,7 @@ impl Raster {
             anti_alias: true,
             draft: !fine_pass && !tiled_viewport,
             focus,
-            paper: true,
+            paper: self.lays_paper(doc, page, revision, proof),
             smooth_bitmaps: tracedraw_render::smooth_bitmaps(),
         };
         let lut = proof.then(|| {
@@ -3057,7 +3172,9 @@ impl Raster {
             simulate_overprints,
             complex_effects,
             proof,
+            paper: self.lays_paper(doc, page, revision, proof),
         };
+        let back_paper = key.paper;
         let have = self.backdrop.as_ref().is_some_and(|b| b.key == key);
         if !have && self.backdrop_job.is_none() && self.worker_ready(ctx) {
             let now = ctx.input(|i| i.time);
@@ -3092,7 +3209,7 @@ impl Raster {
                         anti_alias: true,
                         draft: true,
                         focus: None,
-                        paper: true,
+                        paper: back_paper,
                         smooth_bitmaps: tracedraw_render::smooth_bitmaps(),
                     };
                     let page_rect = tracedraw_core::geometry::Rect::new(
@@ -3794,6 +3911,7 @@ impl Key {
             && self.proof == other.proof
             && self.focus == other.focus
             && self.pixels == other.pixels
+            && self.paper == other.paper
     }
 }
 
@@ -3812,6 +3930,7 @@ impl Key {
             && self.complex_effects == other.complex_effects
             && self.proof == other.proof
             && self.focus == other.focus
+            && self.paper == other.paper
             && self.pixels.is_none()
             && other.pixels.is_none()
     }
@@ -3821,6 +3940,199 @@ impl Key {
 mod tests {
 
     use super::*;
+
+    /// A page of 100 x 80 mm holding a rectangle whose left side, a 0.5 mm
+    /// black outline, lies on the grid line at x = 20 mm, as after a snap
+    /// to the grid, and the other kinds of object a page usually holds.
+    fn grid_page() -> (Document, PageId) {
+        use tracedraw_core::geometry::{Rect as PageRect, Size};
+        use tracedraw_core::{Color, Fill, Shape, ShapeKind, Stroke};
+        let mut doc = Document::new("grid", Size::new(100.0, 80.0));
+        let page = doc.pages[0].id;
+        let layer = doc.pages[0].layers[0].id;
+        let shapes = &mut doc.layer_mut(layer).expect("layer").shapes;
+        let rect = |id: u64, r: PageRect| {
+            Shape::new(ShapeId(id), ShapeKind::Rect { rect: r, radius: 0.0, corners: None })
+        };
+        let mut outlined = rect(1, PageRect::new(20.0, 10.0, 60.0, 50.0));
+        outlined.fill = Fill::None;
+        outlined.stroke = Some(Stroke::new(Color::BLACK, 0.5));
+        shapes.push(outlined);
+        // Filled, see-through, with a drop shadow (it multiplies).
+        let mut filled = rect(2, PageRect::new(65.0, 15.0, 90.0, 40.0));
+        filled.fill = Fill::Solid(Color::rgb8(20, 90, 200));
+        filled.opacity = 0.6;
+        filled.shadow = Some(tracedraw_core::Shadow::default());
+        shapes.push(filled);
+        let mut ellipse = Shape::new(
+            ShapeId(3),
+            ShapeKind::Ellipse {
+                rect: PageRect::new(30.0, 55.0, 80.0, 75.0),
+                arc: None,
+            },
+        );
+        ellipse.fill = Fill::Solid(Color::rgb8(220, 40, 40));
+        ellipse.stroke = Some(Stroke::new(Color::rgb8(0, 120, 0), 0.8));
+        ellipse.opacity = 0.5;
+        shapes.push(ellipse);
+        (doc, page)
+    }
+
+    /// 4 px per mm: the grid line at x = 20 mm is pixel column 80.
+    fn grid_opts(paper: bool) -> RenderOptions {
+        RenderOptions {
+            width: 400,
+            height: 320,
+            view: ViewTransform { zoom: 4.0, origin_x: 0.0, origin_y: 320.0, stretch_y: 1.0 },
+            preview: None,
+            wireframe: false,
+            simulate_overprints: false,
+            complex_effects: true,
+            anti_alias: true,
+            draft: false,
+            focus: None,
+            paper,
+            smooth_bitmaps: true,
+        }
+    }
+
+    /// The window's white paper, a light grid line at column 80 and the
+    /// picture, in the order given.
+    fn on_screen(picture: &tiny_skia::Pixmap, grid_over: bool) -> tiny_skia::Pixmap {
+        let mut out = tiny_skia::Pixmap::new(picture.width(), picture.height()).expect("pixmap");
+        out.fill(tiny_skia::Color::WHITE);
+        let grid = |out: &mut tiny_skia::Pixmap| {
+            let mut paint = tiny_skia::Paint::default();
+            paint.set_color_rgba8(200, 200, 200, 255);
+            let line = tiny_skia::Rect::from_xywh(80.0, 0.0, 1.0, picture.height() as f32).expect("rect");
+            out.fill_rect(line, &paint, tiny_skia::Transform::identity(), None);
+        };
+        let lay = |out: &mut tiny_skia::Pixmap| {
+            out.draw_pixmap(
+                0,
+                0,
+                picture.as_ref(),
+                &tiny_skia::PixmapPaint::default(),
+                tiny_skia::Transform::identity(),
+                None,
+            );
+        };
+        if grid_over {
+            lay(&mut out);
+            grid(&mut out);
+        } else {
+            grid(&mut out);
+            lay(&mut out);
+        }
+        out
+    }
+
+    fn rgb(p: &tiny_skia::Pixmap, x: u32, y: u32) -> [u8; 3] {
+        let c = p.pixel(x, y).expect("pixel").demultiply();
+        [c.red(), c.green(), c.blue()]
+    }
+
+    /// #7159: an outline that lies on a grid line after a snap is no
+    /// longer covered by the grid. The page is drawn on nothing when
+    /// nothing on it mixes with the paper, and the grid goes between the
+    /// window's paper and the picture; laid on white, that picture is the
+    /// one drawn on the paper, pixel for pixel.
+    #[test]
+    fn the_grid_goes_beneath_an_outline_that_lies_on_it() {
+        let (doc, page) = grid_page();
+        assert!(!page_needs_paper(&doc, page));
+        let with_paper = render_page(&doc, page, &grid_opts(true)).expect("render");
+        let without = render_page(&doc, page, &grid_opts(false)).expect("render");
+        // Nothing else changes: the picture drawn on nothing, on white,
+        // is the picture drawn on the paper.
+        // (The paper stays a pixel inside the page's edge, where the
+        // window's own paper shows: both are compared on that paper.)
+        let on_white = on_screen(&without, false);
+        let papered = on_screen(&with_paper, false);
+        let mut worst = 0u8;
+        for y in 0..with_paper.height() {
+            for x in 0..with_paper.width() {
+                if x == 80 {
+                    continue;
+                }
+                let (a, b) = (rgb(&papered, x, y), rgb(&on_white, x, y));
+                for k in 0..3 {
+                    worst = worst.max(a[k].abs_diff(b[k]));
+                }
+            }
+        }
+        assert!(worst <= 1, "the drawing changed by {worst}");
+        // Before: the grid over the picture greyed the outline on it.
+        let before = on_screen(&with_paper, true);
+        // After: the grid beneath it.
+        let after = on_screen(&without, false);
+        for y in [140, 180, 220, 260] {
+            assert_eq!(rgb(&before, 80, y), [200, 200, 200], "row {y}");
+            assert_eq!(rgb(&after, 80, y), [0, 0, 0], "row {y}");
+            assert_eq!(rgb(&after, 79, y), [0, 0, 0], "row {y}");
+        }
+        // Off the objects the grid shows on the paper as before.
+        assert_eq!(rgb(&after, 80, 300), [200, 200, 200]);
+        assert_eq!(rgb(&after, 80, 10), [200, 200, 200]);
+    }
+
+    /// What mixes with what lies beneath it keeps the paper in the
+    /// picture (and the grid over it, as before): a merge mode such as
+    /// Screen comes out another colour on nothing (#4787), and a page
+    /// background would cover a grid drawn beneath it (#5030).
+    #[test]
+    fn what_mixes_with_the_paper_keeps_it() {
+        use tracedraw_core::live::{Effect, MergeMode};
+        let (doc, page) = grid_page();
+        let mut screen = doc.clone();
+        let layer = screen.pages[0].layers[0].id;
+        let mut red = screen.layer_mut(layer).expect("layer").shapes[2].clone();
+        red.effects.push(Effect::Transparency {
+            mask: tracedraw_core::Fill::Solid(tracedraw_core::Color::WHITE),
+            merge: MergeMode::Screen,
+            target: 2,
+        });
+        let group = tracedraw_core::Shape::new(
+            ShapeId(10),
+            tracedraw_core::ShapeKind::Group { children: vec![red] },
+        );
+        screen.layer_mut(layer).expect("layer").shapes.push(group);
+        assert!(page_needs_paper(&screen, page));
+        let mut shadow = doc.clone();
+        if let Some(sh) = shadow.layer_mut(layer).expect("layer").shapes[1].shadow.as_mut() {
+            sh.merge = MergeMode::Screen;
+        }
+        assert!(page_needs_paper(&shadow, page));
+        let mut background = doc.clone();
+        background.pages[0].background =
+            Some(tracedraw_core::Fill::Solid(tracedraw_core::Color::rgb8(250, 240, 200)));
+        assert!(page_needs_paper(&background, page));
+        // Normal, Multiply and Invert come out the same on nothing.
+        let mut multiply = doc.clone();
+        multiply.layer_mut(layer).expect("layer").shapes[2].effects.push(Effect::Transparency {
+            mask: tracedraw_core::Fill::Solid(tracedraw_core::Color::rgb8(128, 128, 128)),
+            merge: MergeMode::Multiply,
+            target: 2,
+        });
+        assert!(!page_needs_paper(&multiply, page));
+    }
+
+    /// The drawing window asks for the paper only when it is needed; the
+    /// pictures of other pages, and the window beside them, keep it, and
+    /// so does a colour proof (the paper is proofed with the rest).
+    #[test]
+    fn the_window_picture_leaves_out_the_paper_only_when_asked() {
+        let (doc, page) = grid_page();
+        let mut raster = Raster::default();
+        assert!(raster.lays_paper(&doc, page, 1, false));
+        raster.set_paper_when_needed(true);
+        assert!(!raster.lays_paper(&doc, page, 1, false));
+        assert_eq!(raster.known_paper(page, 1, false), Some(false));
+        assert_eq!(raster.known_paper(page, 2, false), None);
+        assert!(raster.lays_paper(&doc, page, 1, true));
+        raster.set_paper_when_needed(false);
+        assert!(raster.lays_paper(&doc, page, 1, false));
+    }
 
     #[cfg(not(target_arch = "wasm32"))]
     #[test]
@@ -3956,6 +4268,7 @@ mod tests {
         let view = View { zoom: 1.0, origin: egui::pos2(0.0, 40.0) };
         let window = Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(64.0, 40.0));
         let key = Key {
+            paper: true,
             viewport_grid: Some(ppp.to_bits()), revision: 1, page, zoom: view.zoom,
             offset: view.origin.to_vec2(), size: (40, 50), preview: None, wireframe: false,
             simulate_overprints: false, complex_effects: true, proof: false, focus: None, pixels: None,
@@ -4037,6 +4350,7 @@ mod tests {
         let view = View { zoom: 1.0, origin: egui::pos2(0.0, 40.0) };
         let window = Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(64.0, 40.0));
         let key = Key {
+            paper: true,
             viewport_grid: Some(ppp.to_bits()), revision: 1, page, zoom: view.zoom,
             offset: view.origin.to_vec2(), size: (40, 50), preview: None, wireframe: false,
             simulate_overprints: false, complex_effects: true, proof: false, focus: None, pixels: None,
@@ -4115,6 +4429,7 @@ mod tests {
         let ctx = Context::default();
         let doc = Document::new("zoom", tracedraw_core::geometry::Size::new(10.0, 10.0));
         let key = Key {
+            paper: true,
             page: doc.pages[0].id,
             revision: 1,
             zoom: 1.0,
@@ -4168,6 +4483,7 @@ mod tests {
         let ctx = Context::default();
         let doc = Document::new("focus", tracedraw_core::geometry::Size::new(10.0, 10.0));
         let key = Key {
+            paper: true,
             viewport_grid: None,
             page: doc.pages[0].id,
             revision: 1,
@@ -4239,6 +4555,7 @@ mod tests {
         let ctx = Context::default();
         let doc = Document::new("zoom", tracedraw_core::geometry::Size::new(10.0, 10.0));
         let key = |zoom: f32, side: usize| Key {
+            paper: true,
             viewport_grid: None,
             page: doc.pages[0].id,
             revision: 1,
@@ -4275,6 +4592,7 @@ mod tests {
         let ctx = Context::default();
         let doc = Document::new("zoom", tracedraw_core::geometry::Size::new(32.0, 24.0));
         let wide = Key {
+            paper: true,
             page: doc.pages[0].id,
             revision: 1,
             zoom: 2.0,
@@ -6406,6 +6724,7 @@ mod tests {
         let back = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
         raster.backdrop_job = Some(BackJob {
             key: BackKey {
+                paper: true,
                 revision: 0,
                 page: doc.pages[0].id,
                 area: [0; 4],
@@ -7388,6 +7707,7 @@ mod tests {
         let doc = Document::new("bands", Size::new(10.0, 10.0));
         let area = tracedraw_core::geometry::Rect::new(0.0, 0.0, 10.0, 10.0);
         let key = Key {
+            paper: true,
             revision: 1,
             page: doc.pages[0].id,
             zoom: 1.0,

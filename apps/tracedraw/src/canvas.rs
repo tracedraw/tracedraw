@@ -1442,6 +1442,11 @@ fn draw_page(app: &App, painter: &Painter, rect: ERect, preview: Option<Affine>)
         // glide has already passed, and when the glide ends the view is put
         // at the same view the picture was drawn for.
         raster.zoom_target = app.zoom_glide.target_view();
+        // The current page shown alone: its picture leaves out the
+        // white paper when nothing on it mixes with it, so the grid can
+        // go beneath the objects (#7159). With other pages beside it the
+        // paper stays: their objects are painted again over this page.
+        raster.set_paper_when_needed(!clean_sheet && !app.shows_other_pages());
     }
     let asked = preview_ids.clone();
     let main = app.raster.borrow_mut().texture(
@@ -1541,11 +1546,13 @@ fn draw_page(app: &App, painter: &Painter, rect: ERect, preview: Option<Affine>)
         painter.line_segment([o + egui::vec2(0.0, -6.0), o + egui::vec2(0.0, 6.0)], mark);
     }
 
-    // The page's picture holds white paper under the objects (#4787)
-    // and any page background (#4914), which covered a grid drawn
-    // beneath it inside the page: the grid goes over the picture, so it
-    // shows on the page as round it (#5030).
-    let grid_over = !clean_sheet;
+    // A picture holding white paper under the objects (#4787), for an
+    // object that mixes with it or a page background (#4914), covered a
+    // grid drawn beneath it inside the page: the grid goes over such a
+    // picture, so it shows on the page as round it (#5030). Otherwise
+    // the picture is drawn on nothing and the grid goes beneath the
+    // objects, so an outline on a grid line is not covered by it (#7159).
+    let grid_over = !clean_sheet && app.raster.borrow().picture_has_paper();
     if app.show_grid && !grid_over {
         draw_grid(app, painter, rect);
     }
