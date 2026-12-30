@@ -144,11 +144,13 @@ rendered the same picture through the DeviceCMYK image.
 
 A drawing can carry the CMYK profile its CMYK values were chosen in: a
 `.cdr` file's profile (under `color/profiles/cmyk/`) comes with the
-drawing and is saved in its `.tdraw` file. While that drawing is the
-active one, its CMYK colours show through its profile (rendering intent
-and black point compensation from the settings); other drawings use the
-profile of the settings. Switching tabs, opening or reverting a drawing
-installs the right one. `tracedraw-cli` renders and exports through the
+drawing and is saved in its `.tdraw` file. A drawing also carries its own
+rendering intent (the Document tab's one; empty means the settings'
+one). While that drawing is the active one, its CMYK colours show
+through its profile and rendering intent (black point compensation from
+the settings); other drawings use the profile of the settings. Switching
+tabs, opening or reverting a drawing, and undo or redo install the right
+ones. `tracedraw-cli` renders and exports through the
 drawing's profile too (relative colorimetric, no black point
 compensation).
 
@@ -169,9 +171,10 @@ the symbols too); Convert spot colors too (off).
   form is found by its model tag, so no part is missed).
 - How: `Color::convert_to`, so the conversion goes through the colour
   engine with the profiles above (the drawing's own CMYK profile when it
-  carries one, else the settings' RGB and CMYK profiles, the rendering
-  intent and black point compensation; Map gray to black applies), and
-  through the built-in press model when no profile is loaded.
+  carries one, else the settings' RGB and CMYK profiles, the drawing's
+  rendering intent or the settings' one when the drawing names none, and
+  black point compensation; Map gray to black applies), and through the
+  built-in press model when no profile is loaded.
 - Registration colour never changes. Spot colours stay unless the box is
   ticked; then each becomes its process stand-in at its tint in the model
   asked for. A colour already in the model stays.
@@ -251,6 +254,9 @@ width.
 - OK in the dialog stores the defaults and gives the drawing the chosen
   grayscale profile, primary mode and intent; both tabs draw and Enter is
   OK (`ui::color_management::tests::ok_sets_the_defaults_and_the_drawings_profiles_and_mode`).
+- The drawing's rendering intent is the one the colour engine uses, and
+  `sync_document_colors` reinstalls the engine when the active drawing's
+  intent changes (`ui::color_management::tests::the_drawings_rendering_intent_reaches_the_colour_engine`).
 - Presets fill the three default profiles
   (`ui::color_management::tests::presets_fill_the_three_default_profiles`).
 - Converting between CMYK profiles keeps pure black when asked, leaves

@@ -256,7 +256,7 @@ impl App {
         gray: &FoundOrName,
         convert: bool,
     ) {
-        let intent = Intent::from_name(&self.settings.color.intent).unwrap_or_default();
+        let intent = Intent::from_name(&self.doc_rendering_intent()).unwrap_or_default();
         let old = self
             .doc()
             .cmyk_profile
