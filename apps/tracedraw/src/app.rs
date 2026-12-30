@@ -7162,10 +7162,18 @@ impl App {
     }
 
     pub fn zoom_step(&mut self, zoom_in: bool) {
+        let anchor = self.canvas_rect.center();
+        self.zoom_step_at(zoom_in, anchor);
+    }
+
+    /// Zoom in or out by the keyboard step about `anchor`, keeping the
+    /// page point under it fixed.
+    pub fn zoom_step_at(&mut self, zoom_in: bool, anchor: Pos2) {
         // Options > Tools > Zoom/Pan: by a fixed percent each time (#5886).
         if let Some(f) = self.settings.key_zoom_factor() {
             let cur = self.zoom_percent();
-            self.set_zoom_percent(if zoom_in { cur * f } else { cur / f });
+            let next = if zoom_in { cur * f } else { cur / f };
+            self.set_zoom_percent_at(next, anchor);
             return;
         }
         let levels = [
@@ -7186,7 +7194,7 @@ impl App {
                 .find(|l| *l < cur - 0.5)
                 .unwrap_or(cur / 2.0)
         };
-        self.set_zoom_percent(next);
+        self.set_zoom_percent_at(next, anchor);
     }
 
     // ----- document helpers --------------------------------------------------
@@ -14597,6 +14605,10 @@ impl App {
 
     pub fn set_zoom_percent(&mut self, pct: f32) {
         let anchor: Pos2 = self.canvas_rect.center();
+        self.set_zoom_percent_at(pct, anchor);
+    }
+
+    fn set_zoom_percent_at(&mut self, pct: f32, anchor: Pos2) {
         let target = pct / 100.0 * self.zoom_100();
         self.view.zoom_at(anchor, target / self.view.zoom);
     }

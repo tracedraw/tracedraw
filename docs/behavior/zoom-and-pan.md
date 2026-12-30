@@ -43,6 +43,13 @@
   tool and nodes chosen `+` and `-` add and delete nodes); the zoom combo
   on the standard toolbar steps through 10, 25, 50, 75, 100, 150, 200,
   300, 400, 800 and 1600 % (beyond the last step the factor doubles).
+- Ctrl++ (or Ctrl+=) and Ctrl+- zoom in and out about the pointer while
+  it lies over the drawing, keeping the page point under it fixed, as
+  the wheel does; with the pointer elsewhere they zoom about the canvas
+  centre. They go to the next level of the list, or by the fixed step
+  when Options > Zoom/Pan > Zoom In and Out by a fixed step is on
+  (#5886,
+  `pick_drag_tests::field_focus_tests::ctrl_plus_and_minus_zoom_about_the_pointer`).
 
 ## Mouse wheel
 

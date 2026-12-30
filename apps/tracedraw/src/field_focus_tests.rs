@@ -443,6 +443,52 @@ fn ctrl_plus_zooms_by_the_fixed_step_when_asked() {
     assert!((app.zoom_percent() - 100.0).abs() < 0.01, "{}", app.zoom_percent());
 }
 
+/// Ctrl++ and Ctrl+- zoom about the pointer over the drawing, keeping
+/// the page point under it fixed as the wheel does; with the pointer off
+/// the drawing they zoom about the canvas centre.
+#[test]
+fn ctrl_plus_and_minus_zoom_about_the_pointer() {
+    let (ctx, mut app, _) = setup();
+    let at = app.canvas_rect.center() + egui::vec2(-150.0, -80.0);
+    frame(&ctx, &mut app, vec![Event::PointerMoved(at)], Modifiers::NONE);
+    let spot = app.view.to_page(at);
+    let zoom = app.view.zoom;
+    tap(&ctx, &mut app, egui::Key::Plus, Modifiers::COMMAND);
+    assert!(app.view.zoom > zoom, "Ctrl++ zooms in");
+    let now = app.view.to_page(at);
+    assert!(
+        close(now.x, spot.x) && close(now.y, spot.y),
+        "Ctrl++ moved the pointed spot: {spot:?} is now at {now:?}"
+    );
+    let zoomed_in = app.view.zoom;
+    tap(&ctx, &mut app, egui::Key::Minus, Modifiers::COMMAND);
+    assert!(app.view.zoom < zoomed_in, "Ctrl+- zooms out");
+    let now = app.view.to_page(at);
+    assert!(
+        close(now.x, spot.x) && close(now.y, spot.y),
+        "Ctrl+- moved the pointed spot: {spot:?} is now at {now:?}"
+    );
+    // Off the drawing the canvas centre is the anchor.
+    let outside = Pos2::new(0.0, 0.0);
+    assert!(!app.canvas_rect.contains(outside));
+    frame(
+        &ctx,
+        &mut app,
+        vec![Event::PointerMoved(outside)],
+        Modifiers::NONE,
+    );
+    let centre = app.canvas_rect.center();
+    let middle = app.view.to_page(centre);
+    let zoom = app.view.zoom;
+    tap(&ctx, &mut app, egui::Key::Plus, Modifiers::COMMAND);
+    assert!(app.view.zoom > zoom);
+    let now = app.view.to_page(centre);
+    assert!(
+        close(now.x, middle.x) && close(now.y, middle.y),
+        "the canvas centre moved: {middle:?} is now at {now:?}"
+    );
+}
+
 /// Edit > Find and Replace: a word copied elsewhere and pasted with
 /// Ctrl+V goes into the Find field (and the Replace field), not on the
 /// drawing (#3331).

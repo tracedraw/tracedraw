@@ -7146,11 +7146,17 @@ impl App {
                 self.step_char_spacing(false);
             }
         }
+        // Ctrl++ and Ctrl+- zoom about the pointer over the drawing, as
+        // the wheel does; elsewhere they zoom about the canvas centre.
+        let key_zoom_anchor = ctx
+            .pointer_hover_pos()
+            .filter(|p| self.canvas_rect.contains(*p))
+            .unwrap_or_else(|| self.canvas_rect.center());
         if pressed(Key::Plus, cmd) || pressed(Key::Equals, cmd) {
-            self.zoom_step(true);
+            self.zoom_step_at(true, key_zoom_anchor);
         }
         if pressed(Key::Minus, cmd) {
-            self.zoom_step(false);
+            self.zoom_step_at(false, key_zoom_anchor);
         }
         if pressed(Key::Delete, Modifiers::NONE) || pressed(Key::Backspace, Modifiers::NONE) {
             // A node marquee still open (Delete pressed before or with the
