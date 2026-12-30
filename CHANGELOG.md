@@ -61,6 +61,7 @@ full, row-by-row status.
 - Fix: Drawing window: the grid is drawn beneath the objects, so an outline that lies on a grid line after a snap is no longer covered by the lighter grid line. Pages whose picture needs the white paper (an object in a merge mode such as Screen, a lens, a page background, colour proofing) keep the grid on top as before (#7159).
 - Fix: Windows: a keyboard program's hot key held with Alt (such as the switch between input languages) no longer puts the keyboard on the menu bar, so the letters typed after switching go to the text instead of the menus (#7313).
 - Fix: Bevel: a strong directional light no longer shows a grid of boxes in the band. The band's pieces no longer leave a thin line between them, and the light is toned in more, finer wedges as its intensity grows (#7319).
+- Fix: PDF: a two-colour pattern of CMYK colours keeps its inks in a plain PDF. Its tiles went in as an RGB picture, so the pattern came out RGB while the file's other colours stayed CMYK (#7316).
 
 ## 0.64.1 (2026-12-27)
 
