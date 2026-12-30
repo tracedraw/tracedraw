@@ -264,13 +264,54 @@ pub fn system_printers() -> Vec<Printer> {
 
 #[cfg(target_os = "windows")]
 pub fn system_printers() -> Vec<Printer> {
-    match powershell().args(["-Command", WINDOWS_LIST]).output() {
-        Ok(o) => parse_windows_list(&String::from_utf8_lossy(&o.stdout)),
+    let listed = match powershell().args(["-Command", WINDOWS_LIST]).output() {
+        Ok(o) => {
+            let listed = parse_windows_list(&String::from_utf8_lossy(&o.stdout));
+            if listed.is_empty() {
+                log::info!(
+                    "no printer list from powershell ({}): {}",
+                    o.status,
+                    String::from_utf8_lossy(&o.stderr).trim()
+                );
+            }
+            listed
+        }
         Err(e) => {
             log::info!("no printer list: powershell: {e}");
             Vec::new()
         }
+    };
+    listed_or_spooler(listed, crate::win_print::installed_printers)
+}
+
+/// The printers to offer: those `listed`, or when that list came back
+/// empty the ones the spooler names (each with whether it is the
+/// default), their state unknown. The list is asked of the system's
+/// management service, which on some computers answers nothing although
+/// printers are installed (#7230).
+#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
+pub fn listed_or_spooler(
+    listed: Vec<Printer>,
+    spooler: impl FnOnce() -> Vec<(String, bool)>,
+) -> Vec<Printer> {
+    if !listed.is_empty() {
+        return listed;
     }
+    let mut out: Vec<Printer> = Vec::new();
+    for (name, default) in spooler() {
+        let name = name.trim();
+        if name.is_empty() || out.iter().any(|p| p.name == name) {
+            continue;
+        }
+        out.push(Printer {
+            name: name.to_string(),
+            default,
+            state: PrinterState::Unknown,
+            location: String::new(),
+            comment: String::new(),
+        });
+    }
+    by_name(out)
 }
 
 /// PowerShell without a profile, a prompt or a console window.
@@ -1690,6 +1731,30 @@ destino padr\u{e3}o do sistema: HP_OfficeJet_Pro_7740\n";
         assert!(parse_windows_list("").is_empty());
         // The listing command asks for every printer Windows has.
         assert!(WINDOWS_LIST.contains("Win32_Printer"));
+    }
+
+    #[test]
+    fn printers_the_list_left_out_come_from_the_spooler() {
+        // The management query answered nothing on a computer with six
+        // printers installed, and the Printer list held none (#7230).
+        let spooler = || {
+            vec![
+                ("Microsoft Print to PDF".to_string(), false),
+                ("EPSON L3210 Series".to_string(), true),
+                ("EPSON L3210 Series".to_string(), true),
+                (String::new(), false),
+            ]
+        };
+        let p = listed_or_spooler(Vec::new(), spooler);
+        let names: Vec<&str> = p.iter().map(|p| p.name.as_str()).collect();
+        assert_eq!(names, ["EPSON L3210 Series", "Microsoft Print to PDF"]);
+        assert!(p[0].default && !p[1].default);
+        assert_eq!(p[0].state, PrinterState::Unknown);
+        // A list that came is kept as it is, and the spooler is not asked.
+        let listed = parse_windows_list("Office\tTrue\t3\tFalse\t\t");
+        let kept = listed_or_spooler(listed.clone(), || panic!("not asked"));
+        assert_eq!(kept.len(), 1);
+        assert_eq!(kept[0].name, "Office");
     }
 
     fn tile(path: &str, x: f64, y: f64, w: f64, h: f64) -> TileFile {

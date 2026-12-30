@@ -41,6 +41,78 @@ fn last_error() -> u32 {
     unsafe { windows_sys::Win32::Foundation::GetLastError() }
 }
 
+/// The printers the spooler knows, each with whether it is the default:
+/// those installed on the computer and the network printers connected
+/// for the user. Asked of the spooler itself, so it answers where the
+/// management query the list usually comes from does not (#7230).
+pub fn installed_printers() -> Vec<(String, bool)> {
+    use windows_sys::Win32::Graphics::Printing::{
+        EnumPrintersW, GetDefaultPrinterW, PRINTER_ENUM_CONNECTIONS, PRINTER_ENUM_LOCAL,
+        PRINTER_INFO_4W,
+    };
+    fn text(p: *const u16) -> String {
+        if p.is_null() {
+            return String::new();
+        }
+        let mut n = 0;
+        // The spooler's strings end with a zero.
+        while unsafe { *p.add(n) } != 0 {
+            n += 1;
+        }
+        String::from_utf16_lossy(unsafe { std::slice::from_raw_parts(p, n) })
+    }
+    let flags = PRINTER_ENUM_LOCAL | PRINTER_ENUM_CONNECTIONS;
+    let (mut needed, mut count) = (0u32, 0u32);
+    unsafe {
+        EnumPrintersW(
+            flags,
+            std::ptr::null(),
+            4,
+            std::ptr::null_mut(),
+            0,
+            &mut needed,
+            &mut count,
+        )
+    };
+    if needed == 0 {
+        return Vec::new();
+    }
+    // Words of eight bytes, so the records in the buffer are aligned.
+    let mut buf = vec![0u64; (needed as usize).div_ceil(8)];
+    let size = (buf.len() * 8) as u32;
+    if unsafe {
+        EnumPrintersW(
+            flags,
+            std::ptr::null(),
+            4,
+            buf.as_mut_ptr().cast(),
+            size,
+            &mut needed,
+            &mut count,
+        )
+    } == 0
+    {
+        log::info!("no printer list from the spooler: error {}", last_error());
+        return Vec::new();
+    }
+    let mut default = [0u16; 512];
+    let mut len = default.len() as u32;
+    let default = if unsafe { GetDefaultPrinterW(default.as_mut_ptr(), &mut len) } != 0 {
+        text(default.as_ptr())
+    } else {
+        String::new()
+    };
+    let records = buf.as_ptr().cast::<PRINTER_INFO_4W>();
+    (0..count as usize)
+        .map(|i| text(unsafe { (*records.add(i)).pPrinterName }))
+        .filter(|name| !name.is_empty())
+        .map(|name| {
+            let is_default = name == default;
+            (name, is_default)
+        })
+        .collect()
+}
+
 /// An open printer, closed when dropped.
 struct Printer(HANDLE);
 
