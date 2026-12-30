@@ -62,6 +62,7 @@ full, row-by-row status.
 - Fix: Windows: a keyboard program's hot key held with Alt (such as the switch between input languages) no longer puts the keyboard on the menu bar, so the letters typed after switching go to the text instead of the menus (#7313).
 - Fix: Bevel: a strong directional light no longer shows a grid of boxes in the band. The band's pieces no longer leave a thin line between them, and the light is toned in more, finer wedges as its intensity grows (#7319).
 - Fix: PDF: a two-colour pattern of CMYK colours keeps its inks in a plain PDF. Its tiles went in as an RGB picture, so the pattern came out RGB while the file's other colours stayed CMYK (#7316).
+- Fix: Shortcuts: the picture effects of the Effects menu (Tone Curve, Levels, the blurs and the rest) are listed in Options > Customization > Commands, so each can be given a shortcut of your own (#7267).
 
 ## 0.64.1 (2026-12-27)
 
