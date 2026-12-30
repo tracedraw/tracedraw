@@ -21,7 +21,7 @@ and **Apply** keeps them for the next time.
   button beside a printer opens its own settings, and the status, location
   and comment of the printer show under it. The dialog starts on the printer
   you printed to last.
-- **Orientation**: match the layout, portrait or landscape.
+- **Orientation**: match the pages, portrait or landscape.
 - **Sheet**: the page's own size, the standard paper sizes, or a custom size
   you can save under a name.
 - **Print range**: the whole document, the current page, a list of pages

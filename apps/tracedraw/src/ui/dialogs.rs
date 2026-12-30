@@ -1035,28 +1035,29 @@ impl PrintState {
         }
     }
 
-    /// Whether the sheet prints turned: the General tab's Orientation when
-    /// it is Portrait or Landscape, else the Layout tab's Landscape box.
-    pub fn landscape_now(&self) -> bool {
+    /// Whether the sheet prints turned for pages like `page`: the General
+    /// tab's Orientation when it is Portrait or Landscape; matching the
+    /// pages, a sheet wider than tall for pages wider than tall.
+    pub fn landscape_for(&self, page: Size) -> bool {
         match self.orientation {
             1 => false,
             2 => true,
-            _ => self.landscape,
+            _ => page.width > page.height,
         }
     }
 
-    /// Tick or clear the Layout tab's Landscape box; a fixed Orientation
-    /// on the General tab follows it (#7024).
+    /// Tick or clear the Layout tab's Landscape box: the General tab's
+    /// Orientation becomes Landscape or Portrait with it (#7024), also
+    /// when it matched the pages, since the box asks for a sheet turned
+    /// one way whatever the pages are.
     pub fn set_landscape(&mut self, landscape: bool) {
         self.landscape = landscape;
-        if self.orientation != 0 {
-            self.orientation = if landscape { 2 } else { 1 };
-        }
+        self.orientation = if landscape { 2 } else { 1 };
     }
 
     /// The sheet for pages like `page`: portrait or landscape as the
-    /// General tab's Orientation says, or as the Layout tab's Landscape box
-    /// when it matches the layout.
+    /// General tab's Orientation says, or as the pages are when it
+    /// matches them.
     pub fn sheet_size_for(&self, page: Size) -> Option<Size> {
         let s = if self.sheet >= CUSTOM_SHEET {
             let c = self.custom_sheet;
@@ -1065,13 +1066,7 @@ impl PrintState {
         } else {
             SHEETS.get(self.sheet).and_then(|(_, s)| *s)?
         };
-        let _ = page;
-        let landscape = match self.orientation {
-            1 => false,
-            2 => true,
-            _ => self.landscape,
-        };
-        Some(if landscape {
+        Some(if self.landscape_for(page) {
             Size::new(s.height, s.width)
         } else {
             s
@@ -1103,12 +1098,7 @@ impl PrintState {
             .sheet_size_for(Size::new(210.0, 297.0))
             .unwrap_or_else(|| {
                 let a4 = Size::new(210.0, 297.0);
-                let landscape = match self.orientation {
-                    1 => false,
-                    2 => true,
-                    _ => self.landscape,
-                };
-                if landscape {
+                if self.landscape_for(a4) {
                     Size::new(a4.height, a4.width)
                 } else {
                     a4
@@ -7807,12 +7797,16 @@ pub(crate) fn print_layout_fields(app: &App, ui: &mut Ui, st: &mut PrintState) {
                                     }
                                 }
                             });
-                        // The box shows the sheet as it prints: with the
-                        // General tab's Orientation set to Portrait or
-                        // Landscape (also by the printer's own settings),
-                        // ticking it turns that setting too, else it did
-                        // nothing (#7024).
-                        let mut landscape = st.landscape_now();
+                        // The box shows the sheet as it prints, and
+                        // ticking it sets the General tab's Orientation
+                        // to Landscape or Portrait (#7024).
+                        let first = app
+                            .doc()
+                            .pages
+                            .first()
+                            .map(|p| p.size)
+                            .unwrap_or(Size::new(210.0, 297.0));
+                        let mut landscape = st.landscape_for(first);
                         if ui
                             .add_enabled(
                                 st.sheet > 0,
@@ -14310,22 +14304,41 @@ mod printer_paper_tests {
             orientation: 1,
             ..Default::default()
         };
-        let upright = st.sheet_size_for(Size::new(210.0, 297.0)).unwrap();
-        assert!(!st.landscape_now());
+        let a4 = Size::new(210.0, 297.0);
+        let upright = st.sheet_size_for(a4).unwrap();
+        assert!(!st.landscape_for(a4));
         st.set_landscape(true);
-        assert!(st.landscape_now());
+        assert!(st.landscape_for(a4));
         assert_eq!(st.orientation, 2);
         let turned = st.sheet_size_for(Size::new(210.0, 297.0)).unwrap();
         assert_eq!(turned, Size::new(upright.height, upright.width));
         st.set_landscape(false);
         assert_eq!(st.orientation, 1);
-        // As the pages are: only the box changes.
+        // Matching the pages, the box asks for a turned sheet whatever
+        // the pages are.
         let mut st = PrintState {
             sheet: 1,
             ..Default::default()
         };
         st.set_landscape(true);
-        assert_eq!((st.orientation, st.landscape_now()), (0, true));
+        assert_eq!((st.orientation, st.landscape_for(a4)), (2, true));
+    }
+
+    #[test]
+    fn matching_the_orientation_turns_the_sheet_as_the_pages_are() {
+        // An upright page with Orientation left at Match orientation went
+        // on a sheet turned sideways whenever the Landscape box had been
+        // ticked for an earlier print.
+        let st = PrintState {
+            sheet: 1,
+            orientation: 0,
+            landscape: true,
+            ..Default::default()
+        };
+        let upright = st.sheet_size_for(Size::new(210.0, 297.0)).unwrap();
+        assert!(upright.height > upright.width, "{upright:?}");
+        let turned = st.sheet_size_for(Size::new(297.0, 210.0)).unwrap();
+        assert_eq!(turned, Size::new(upright.height, upright.width));
     }
 }
 

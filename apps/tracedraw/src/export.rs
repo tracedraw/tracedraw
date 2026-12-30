@@ -8920,7 +8920,7 @@ mod tests {
             cols: 4,
             rows: 0,
             sheet: 2,
-            landscape: true,
+            orientation: 2,
             crop_marks: true,
             ..Default::default()
         };
@@ -8936,7 +8936,7 @@ mod tests {
         assert_eq!(print_layout(&app, &st, app.doc()).bleed, 0.0);
         st.bleed = true;
         assert_eq!(print_layout(&app, &st, app.doc()).bleed, 3.0);
-        // Orientation overrides the Landscape box.
+        // Portrait turns the sheet upright again.
         st.orientation = 1;
         assert_eq!(
             print_layout(&app, &st, app.doc()).sheet,
