@@ -74,6 +74,9 @@ pub struct Engine {
     /// Consecutive isolated edits of a single shape `(shape, base_rev, latest_rev)`,
     /// so the canvas can keep the page texture from `base_rev` while typing (#3904).
     single_shape_run: Option<(ShapeId, u64, u64)>,
+    /// The curve whose outline was last replaced in place, and the
+    /// revision that left (#6591).
+    path_edit: Option<(ShapeId, u64)>,
     /// Buffers for measuring a step, kept between steps.
     measure: Measure,
 }
@@ -242,6 +245,7 @@ impl Engine {
             undone_bytes: None,
             ids_ahead: None,
             single_shape_run: None,
+            path_edit: None,
             measure: Measure::default(),
         };
         let uid_state = &mut e.uid_state;
@@ -525,10 +529,11 @@ impl Engine {
             return Ok(());
         }
         // The same for a curve's outline replaced (a node dragged, #4904).
-        if let Some(id) = isolated_path_shape(&self.doc, cmd) {
+        if let Some(id) = self.isolated_path(cmd) {
             cmd.apply(self.doc_mut())?;
             self.revision += 1;
             self.step_revision = self.revision;
+            self.path_edit = Some((id, self.revision));
             self.note_single_shape_edit(id, before_rev);
             return Ok(());
         }
@@ -616,12 +621,13 @@ impl Engine {
         // One curve's outline replaced: changed in place, as in
         // [`Self::amend`] (#4904).
         if let [cmd] = cmds {
-            if let Some(id) = isolated_path_shape(&self.doc, cmd) {
+            if let Some(id) = self.isolated_path(cmd) {
                 let before_rev = self.revision;
                 cmd.apply(self.doc_mut())?;
                 self.clear_redo();
                 self.revision += 1;
                 self.step_revision = self.revision;
+                self.path_edit = Some((id, self.revision));
                 self.note_single_shape_edit(id, before_rev);
                 return Ok(());
             }
@@ -682,6 +688,23 @@ impl Engine {
                 e.id = last;
             }
         }
+    }
+
+    /// [`isolated_path_shape`], which looks through the drawing for text
+    /// fitted to the curve and for groups that wrap text around it: not
+    /// asked again while the last change replaced this curve's outline in
+    /// place, which changes neither (#6591).
+    fn isolated_path(&self, cmd: &Command) -> Option<ShapeId> {
+        if let Command::SetShapeKind {
+            shape,
+            kind: crate::document::ShapeKind::Path { .. },
+        } = cmd
+        {
+            if self.path_edit == Some((*shape, self.revision)) {
+                return Some(*shape);
+            }
+        }
+        isolated_path_shape(&self.doc, cmd)
     }
 
     /// Mint a fresh shape id. Ids never rewind on undo.
@@ -2110,6 +2133,69 @@ mod tests {
         e.redo().unwrap();
         e.redo().unwrap();
         assert!(e.redo().is_err());
+    }
+
+    /// #6591: the amends of a drag look through the drawing once; a text
+    /// fitted to the curve since, inside a group, is seen.
+    #[test]
+    fn a_curve_drag_looks_for_fitted_text_again_after_another_change() {
+        use crate::document::{Shape, ShapeKind};
+        use crate::geometry::BezPath;
+        let mut e = Engine::default();
+        let layer = e.document().pages[0].layers[0].id;
+        let curve = |y: f64| {
+            let mut p = BezPath::new();
+            p.move_to((0.0, y));
+            p.line_to((10.0, y));
+            ShapeKind::Path {
+                path: p,
+                closed: false,
+            }
+        };
+        let id = e.new_shape_id();
+        e.run(&Command::AddShape {
+            layer,
+            shape: Shape::new(id, curve(0.0)),
+        })
+        .unwrap();
+        let moved = |y: f64| Command::SetShapeKind {
+            shape: id,
+            kind: curve(y),
+        };
+        e.run(&moved(1.0)).unwrap();
+        e.amend(&moved(2.0)).unwrap();
+        assert_eq!(e.path_edit, Some((id, e.revision())));
+        let uid = e.document().find_shape(id).unwrap().uid.unwrap();
+        let text = Shape::new(
+            e.new_shape_id(),
+            ShapeKind::Text {
+                spans: Vec::new(),
+                origin: crate::geometry::Point::ZERO,
+                frame: None,
+                align: Default::default(),
+                para: Default::default(),
+                on_path: Some(crate::document::TextOnPath {
+                    path: BezPath::new(),
+                    source: Some(crate::text_path::PathSource { shape: id, uid }),
+                    ..Default::default()
+                }),
+            },
+        );
+        let group = Shape::new(
+            e.new_shape_id(),
+            ShapeKind::Group {
+                children: vec![text],
+            },
+        );
+        e.run(&Command::AddShape {
+            layer,
+            shape: group,
+        })
+        .unwrap();
+        assert!(e.document().text_follows_path(id));
+        assert!(e.isolated_path(&moved(3.0)).is_none());
+        e.undo().unwrap();
+        assert_eq!(e.isolated_path(&moved(3.0)), Some(id));
     }
 
     /// A node dragged on one curve: the amends change that curve in place

@@ -129,13 +129,21 @@ impl Document {
     /// Whether a text is fitted to the shape `id` and follows it when it
     /// changes (#4904).
     pub fn text_follows_path(&self, id: ShapeId) -> bool {
-        let mut found = false;
-        each_text(self, &mut |s| {
-            if let ShapeKind::Text { on_path: Some(tp), .. } = &s.kind {
-                found |= tp.source.is_some_and(|src| src.shape == id);
+        // The first such text answers: no look past it (#6591).
+        fn follows(s: &Shape, id: ShapeId) -> bool {
+            match &s.kind {
+                ShapeKind::Text {
+                    on_path: Some(tp), ..
+                } => tp.source.is_some_and(|src| src.shape == id),
+                ShapeKind::Group { children } => children.iter().any(|c| follows(c, id)),
+                ShapeKind::ClipFrame { frame, contents } => {
+                    follows(frame, id) || contents.iter().any(|c| follows(c, id))
+                }
+                _ => false,
             }
-        });
-        found
+        }
+        self.all_layers()
+            .any(|l| l.shapes.iter().any(|s| follows(s, id)))
     }
 
     /// Bring every link's texts to the same characters after a change
