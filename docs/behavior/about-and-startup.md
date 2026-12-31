@@ -485,11 +485,13 @@ and `--reset-settings` starts open windows of their own.
   more to build names its slowest steps (before the interface, the
   menus, the bars, the dockers, the drawing, the dialogs, after the
   interface), and a frame asked for at once that came 250 ms or more
-  after the one before says how long that one took to reach the screen
-  (drawn on the graphics card and shown) and which renderer draws the
-  window. At most one line every 5 s, counting the slow frames in
-  between ("slow frame: built in 1946 ms (the drawing 1900 ms, ...)";
-  `frame_stats::tests::slow_frames_name_their_slowest_steps`).
+  after the end of the one before says how long that gap was and which
+  renderer draws the window. The gap is not the time on the screen: it
+  holds the event loop, the texture uploads, the painting and the wait
+  for the screen together. At most one line every 5 s, counting the slow
+  frames in between ("slow frame: built in 1946 ms (the drawing 1900 ms,
+  ...)"; `frame_stats::tests::slow_frames_name_their_slowest_steps`,
+  `frame_stats::tests::the_gap_between_frames_is_not_named_as_screen_time`).
 - The Windows builds link the C runtime statically (`.cargo/config.toml`,
   `+crt-static`): they do not need `vcruntime140.dll` (#570).
 - The browser build draws with WebGL.

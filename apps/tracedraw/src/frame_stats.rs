@@ -110,8 +110,8 @@ impl Stats {
     }
 }
 
-/// A frame this long or longer to build, or to reach the screen, is
-/// logged.
+/// A frame this long or longer to build, or that came this long after
+/// the frame that asked for it, is logged.
 pub const SLOW: Duration = Duration::from_millis(250);
 
 /// The slow-frame lines come at most this often.
@@ -127,9 +127,11 @@ pub struct Slow {
 
 impl Slow {
     /// A frame built in `built` through `steps` (each step's name and
-    /// time, in order), which came `waited` after the frame before when
-    /// that one asked for it at once (the time the frame before took to
-    /// be drawn and shown), seen at `now`. The line for the log when it
+    /// time, in order), which came `waited` after the end of the frame
+    /// before when that one asked for it at once, seen at `now`. The gap
+    /// holds the drawing and showing of that frame, and the event loop,
+    /// the texture uploads and the wait for the screen with it: it is not
+    /// the time any one of them took. The line for the log when it
     /// was slow and none was written in the last [`REPORT_EVERY`].
     pub fn frame(
         &mut self,
@@ -139,8 +141,8 @@ impl Slow {
         steps: &[(&'static str, Duration)],
         renderer: &str,
     ) -> Option<String> {
-        let screen = waited.filter(|w| *w >= SLOW);
-        if built < SLOW && screen.is_none() {
+        let gap = waited.filter(|w| *w >= SLOW);
+        if built < SLOW && gap.is_none() {
             return None;
         }
         self.unreported += 1;
@@ -168,9 +170,9 @@ impl Slow {
                 format!("built in {:.0} ms ({})", ms(built), named.join(", "))
             });
         }
-        if let Some(w) = screen {
+        if let Some(w) = gap {
             parts.push(format!(
-                "the frame before took {:.0} ms to reach the screen ({renderer})",
+                "{:.0} ms from the end of the frame before to this one, asked for at once ({renderer})",
                 ms(w)
             ));
         }
@@ -358,8 +360,8 @@ mod tests {
         );
     }
 
-    /// A slow frame is logged with its slowest steps, or with how long the
-    /// frame before took to reach the screen; quick frames are not, and
+    /// A slow frame is logged with its slowest steps, or with the gap since
+    /// the frame before asked for it; quick frames are not, and
     /// the slow ones within 5 s of a line are counted in the next one
     /// (d#2729, d#2670).
     #[test]
@@ -397,7 +399,7 @@ mod tests {
             .expect("logged");
         assert_eq!(
             line,
-            "slow frame: the frame before took 1800 ms to reach the screen (gl); 2 more slow frame(s) since the last report"
+            "slow frame: 1800 ms from the end of the frame before to this one, asked for at once (gl); 2 more slow frame(s) since the last report"
         );
         // The steps between the marks, the rest after the last one.
         let marks = [("menus", t0 + ms(5)), ("the drawing", t0 + ms(25))];
@@ -409,5 +411,26 @@ mod tests {
                 ("after the interface", ms(5))
             ]
         );
+    }
+
+    /// The gap before a frame is named apart from the time to build it,
+    /// and only when it is itself slow; it says nothing of the screen,
+    /// which is not measured (#7236).
+    #[test]
+    fn the_gap_between_frames_is_not_named_as_screen_time() {
+        let t0 = Instant::now();
+        let ms = Duration::from_millis;
+        let steps = [("the drawing", ms(900))];
+        let line = Slow::default()
+            .frame(t0, ms(5), Some(ms(400)), &steps[..0], "gl")
+            .expect("logged");
+        assert_eq!(
+            line,
+            "slow frame: 400 ms from the end of the frame before to this one, asked for at once (gl)"
+        );
+        let line = Slow::default()
+            .frame(t0, ms(900), Some(ms(16)), &steps, "gl")
+            .expect("logged");
+        assert_eq!(line, "slow frame: built in 900 ms (the drawing 900 ms)");
     }
 }
