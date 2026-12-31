@@ -47,7 +47,8 @@ impl TileCache {
 }
 
 /// Render the visible surface on a page-aligned device grid. Publish each
-/// completed row of tiles before starting the next. Callers snap the page
+/// completed row of tiles before starting the next, the row holding output
+/// row `first` first and the others outward from it. Callers snap the page
 /// origin to the physical pixel grid and use the same mapping for later views.
 /// Return `None` when the scene needs a whole surface or the job is cancelled.
 pub fn render_page_viewport_tiles(
@@ -57,6 +58,7 @@ pub fn render_page_viewport_tiles(
     cancel: &AtomicBool,
     band: &dyn Fn(u32, &Pixmap),
     prepared: &ProgressivePage,
+    first: u32,
 ) -> Option<Pixmap> {
     let view = opts.view;
     let cancelled = || cancel.load(Ordering::Relaxed);
@@ -112,7 +114,17 @@ pub fn render_page_viewport_tiles(
     let core = IntRect::from_xywh(margin as i32, margin as i32, SIDE as u32, SIDE as u32)?;
     let stride = opts.width as usize * 4;
     let tile_stride = SIDE as usize * 4;
-    for y in (top.div_euclid(SIDE) * SIDE..bottom).step_by(SIDE as usize) {
+    // The pointer's row first, as for the bands of a whole page (#7234).
+    let first = top + i64::from(first);
+    let mut rows: Vec<i64> = (top.div_euclid(SIDE) * SIDE..bottom)
+        .step_by(SIDE as usize)
+        .collect();
+    rows.sort_by_key(|&y| {
+        let (from, to) = (y.max(top), (y + SIDE).min(bottom));
+        let gap = (from - first).max(first - (to - 1)).max(0);
+        (gap, (from + to).abs_diff(2 * first))
+    });
+    for y in rows {
         let from_y = y.max(top);
         let to_y = (y + SIDE).min(bottom);
         for x in (left.div_euclid(SIDE) * SIDE..right).step_by(SIDE as usize) {
@@ -217,17 +229,20 @@ mod tests {
                 collected.borrow_mut().push((y, pixels.height()));
             },
             &prepared,
+            0,
         )
         .expect("cold tiles");
-        let repeat = render_page_viewport_tiles(&doc, page, &opts, &cancel, &|_, _| {}, &prepared)
-            .expect("cached tiles");
+        let repeat =
+            render_page_viewport_tiles(&doc, page, &opts, &cancel, &|_, _| {}, &prepared, 0)
+                .expect("cached tiles");
         let rows = collected.into_inner();
         assert_eq!(first.data(), repeat.data());
         assert!(rows.len() > 1);
         assert_eq!(rows.iter().map(|(_, h)| h).sum::<u32>(), opts.height);
         opts.view.origin_x -= 139.0;
-        let moved = render_page_viewport_tiles(&doc, page, &opts, &cancel, &|_, _| {}, &prepared)
-            .expect("panned tiles");
+        let moved =
+            render_page_viewport_tiles(&doc, page, &opts, &cancel, &|_, _| {}, &prepared, 0)
+                .expect("panned tiles");
         for (early, later) in first
             .data()
             .chunks_exact(389 * 4)
@@ -235,5 +250,58 @@ mod tests {
         {
             assert_eq!(&early[139 * 4..], &later[..250 * 4]);
         }
+    }
+
+    #[test]
+    fn the_row_of_tiles_asked_for_is_published_first() {
+        let mut doc = Document::new("rows", Size::new(500.0, 1200.0));
+        let page = doc.pages[0].id;
+        let layer = doc.pages[0].layers[0].id;
+        let mut shape = Shape::new(
+            ShapeId(12),
+            ShapeKind::Rect {
+                rect: Rect::new(5.0, 10.0, 90.0, 990.0),
+                radius: 4.0,
+                corners: None,
+            },
+        );
+        shape.fill = Fill::Solid(Color::rgb8(20, 60, 240));
+        doc.layer_mut(layer).expect("layer").shapes.push(shape);
+        let doc = Arc::new(doc);
+        let cancel = AtomicBool::new(false);
+        let opts = RenderOptions {
+            width: 100,
+            height: 1000,
+            view: ViewTransform {
+                zoom: 1.0,
+                origin_x: 0.0,
+                origin_y: 0.0,
+                stretch_y: 1.0,
+            },
+            ..Default::default()
+        };
+        let draw = |first: u32| {
+            let prepared = ProgressivePage::new(Arc::clone(&doc), page);
+            let rows = std::cell::RefCell::new(Vec::new());
+            let picture = render_page_viewport_tiles(
+                &doc,
+                page,
+                &opts,
+                &cancel,
+                &|y, _| rows.borrow_mut().push(y),
+                &prepared,
+                first,
+            )
+            .expect("tiles");
+            (picture, rows.into_inner())
+        };
+        let (top_down, rows) = draw(0);
+        assert_eq!(rows, [0, 256, 512, 768]);
+        let (from_pointer, rows) = draw(600);
+        assert_eq!(rows, [512, 256, 768, 0]);
+        assert_eq!(top_down.data(), from_pointer.data());
+        // The window's last row, past the picture: the bottom row first.
+        let (_, rows) = draw(1000);
+        assert_eq!(rows, [768, 512, 256, 0]);
     }
 }
