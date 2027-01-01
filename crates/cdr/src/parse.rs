@@ -1560,23 +1560,26 @@ pub(crate) fn parse_document_kept_data(
             if record.name == format!("Page {}", i + 1) {
                 record.name.clear();
             }
-            let right_of_spine = sides(&record).1;
             let (has_left, has_right) = if i == 0 {
                 (!starts_right, true)
             } else if i + 1 == n {
-                (true, right_of_spine)
+                (true, sides(&record).1)
             } else {
                 (true, true)
             };
-            for (k, on_left) in [(0, true), (1, false)] {
-                if (on_left && !has_left) || (!on_left && !has_right) {
-                    continue;
-                }
-                let first = k == 0 || !has_left;
-                let alone = !(has_left && has_right);
-                let w = record.size.width;
+            let w = record.size.width;
+            // The record's own guidelines, for each of its pages.
+            let record_guides = std::mem::take(&mut record.guides);
+            // A page alone keeps everything of its record.
+            let halves = if has_left && has_right {
+                let right = split_off_right(&mut record, w / 2.0);
+                vec![(true, record), (false, right)]
+            } else {
+                vec![(has_left, record)]
+            };
+            for (k, (on_left, mut page)) in halves.into_iter().enumerate() {
+                let first = k == 0;
                 let dx = spine_shift(w, !on_left);
-                let mut page = record.clone();
                 if !first {
                     page.id = doc.ids_mut().page();
                     page.name.clear();
@@ -1584,7 +1587,7 @@ pub(crate) fn parse_document_kept_data(
                 // The record's own guidelines: those of this side, moved
                 // onto the page, and the horizontal ones (#4443).
                 let mut own: Vec<tracedraw_core::document::Guide> = Vec::new();
-                for g in &record.guides {
+                for g in &record_guides {
                     match guide_side(g, w / 2.0) {
                         Some(left) if left != on_left => {}
                         _ => own.push(shifted_guide(g, dx)),
@@ -1600,14 +1603,6 @@ pub(crate) fn parse_document_kept_data(
                 for l in page.layers.iter_mut() {
                     if !first {
                         l.id = doc.ids_mut().layer();
-                    }
-                    // A page alone keeps everything of its record.
-                    if !alone {
-                        l.shapes.retain(|s| {
-                            let b = s.bounds();
-                            let c = (b.x0 + b.x1) / 2.0;
-                            (c.is_finite() && c < w / 2.0 - SPINE_SLACK_MM) == on_left
-                        });
                     }
                     for s in l.shapes.iter_mut() {
                         s.transform = Affine::translate((dx, 0.0)) * s.transform;
@@ -11292,6 +11287,29 @@ fn file_corners(radii: &[f64], w: f64, h: f64) -> Corners {
     c
 }
 
+/// Take the objects right of the spine of a spread off it, into a page of
+/// their own with the same settings and layers. Each object is looked at
+/// once and moved: the record used to be copied whole for both of its
+/// pages, which then dropped the other side's objects (#7145). An object
+/// whose bounds say nothing goes right.
+fn split_off_right(left: &mut Page, spine: f64) -> Page {
+    let shapes: Vec<_> = left
+        .layers
+        .iter_mut()
+        .map(|l| std::mem::take(&mut l.shapes))
+        .collect();
+    // The page and its layers without their objects.
+    let mut right = left.clone();
+    for ((l, r), shapes) in left.layers.iter_mut().zip(&mut right.layers).zip(shapes) {
+        (l.shapes, r.shapes) = shapes.into_iter().partition(|s| {
+            let b = s.bounds();
+            let c = (b.x0 + b.x1) / 2.0;
+            c.is_finite() && c < spine - SPINE_SLACK_MM
+        });
+    }
+    right
+}
+
 /// Which side of the spine at `spine` (record space) a guideline is on:
 /// `Some(true)` left, `Some(false)` right, `None` for a horizontal one,
 /// which every page of a spread shows.
@@ -14476,6 +14494,41 @@ pub(crate) mod tests {
             }
             other => panic!("{other:?}"),
         }
+    }
+
+    /// #7145: splitting a spread moves each object to its side, in the
+    /// order it had on its layer; both pages keep the layers' settings.
+    #[test]
+    fn splitting_a_spread_keeps_the_order_and_the_layers() {
+        let mut doc = Document::new("spread", Size::new(200.0, 150.0));
+        let rect = |doc: &mut Document, x0: f64| {
+            Shape::new(
+                doc.ids_mut().shape(),
+                ShapeKind::Rect {
+                    rect: Rect::new(x0, 0.0, x0 + 20.0, 10.0),
+                    radius: 0.0,
+                    corners: None,
+                },
+            )
+        };
+        let mut first = Layer::new(doc.ids_mut().layer(), "Art");
+        // Right, left, on the spine (goes right), right, left.
+        first.shapes = [150.0, 10.0, 90.0, 120.0, 40.0]
+            .map(|x| rect(&mut doc, x))
+            .to_vec();
+        let ids: Vec<_> = first.shapes.iter().map(|s| s.id).collect();
+        let mut hidden = Layer::new(doc.ids_mut().layer(), "Hidden");
+        hidden.visible = false;
+        let mut left = doc.pages[0].clone();
+        left.layers = vec![first, hidden];
+        let right = split_off_right(&mut left, 100.0);
+        let on = |p: &Page| p.layers[0].shapes.iter().map(|s| s.id).collect::<Vec<_>>();
+        assert_eq!(on(&left), [ids[1], ids[4]]);
+        assert_eq!(on(&right), [ids[0], ids[2], ids[3]]);
+        assert_eq!(right.size, left.size);
+        assert_eq!(right.layers.len(), 2);
+        assert_eq!(right.layers[1].name, "Hidden");
+        assert!(!right.layers[1].visible && right.layers[1].shapes.is_empty());
     }
 
     /// A book on facing pages (version 21, `mcfg` byte 26) keeps one
