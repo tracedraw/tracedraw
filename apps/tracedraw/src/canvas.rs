@@ -5255,6 +5255,10 @@ fn draw_nodes(app: &App, painter: &Painter) {
         Some(k) if k != id => secondary,
         _ => main,
     };
+    // The chosen nodes, for the control points of B-splines: searching
+    // their list for each point compared points times chosen nodes on
+    // every redraw (#7139).
+    let chosen_nodes = std::cell::OnceCell::new();
     // A clip frame shows its frame's nodes.
     for s in app.shape_tool_shapes() {
         // A picture shows a node at each corner; dragging one crops it.
@@ -5332,9 +5336,15 @@ fn draw_nodes(app: &App, painter: &Painter) {
                     3.0,
                 ));
             }
+            let chosen = chosen_nodes.get_or_init(|| {
+                app.node_selection
+                    .iter()
+                    .copied()
+                    .collect::<std::collections::HashSet<_>>()
+            });
             for (index, p) in poly.into_iter().enumerate() {
                 // Chosen control points are filled, as chosen nodes are.
-                let fill = if app.node_selection.contains(&(s.id, index)) {
+                let fill = if chosen.contains(&(s.id, index)) {
                     Some(main)
                 } else {
                     prefs.unselected_filled.then_some(Color32::WHITE)
@@ -6699,6 +6709,59 @@ mod node_look_tests {
         let [r, g, b] = prefs.smooth_rgb;
         assert_eq!(colors[1], Some(Color32::from_rgb(r, g, b)));
         assert!(colors[0] != colors[1] && colors[1] != colors[2] && colors[0] != colors[2]);
+    }
+
+    /// #7139: exactly the chosen control points of B-splines are filled,
+    /// each curve by its own numbers.
+    #[test]
+    fn chosen_b_spline_points_are_filled() {
+        let ctx = egui::Context::default();
+        let mut app = App::headless();
+        app.settings.nodes.cusp = crate::settings::NodeShape::Square;
+        let points = |y: f64| [10.0, 20.0, 30.0, 40.0].map(|x| Point::new(x, y)).to_vec();
+        let spline = |app: &mut App, y: f64| {
+            let mut path = BezPath::new();
+            path.move_to(Point::new(10.0, y));
+            path.line_to(Point::new(40.0, y));
+            app.new_shape_styled(
+                ShapeKind::Path {
+                    path,
+                    closed: false,
+                },
+                |s| s.spline = Some(points(y)),
+            )
+            .expect("spline")
+        };
+        let a = spline(&mut app, 10.0);
+        let b = spline(&mut app, 50.0);
+        app.select(vec![a, b]);
+        app.tool = Tool::Shape;
+        let [r, g, bl] = app.settings.nodes.main_rgb;
+        let main = Color32::from_rgb(r, g, bl);
+        let mut filled = |app: &App| {
+            let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
+                draw_nodes(app, ui.painter());
+            });
+            out.textures_delta.clear();
+            out.shapes
+                .iter()
+                .filter_map(|c| match &c.shape {
+                    egui::Shape::Rect(r) if r.fill == main => Some(r.rect.center()),
+                    _ => None,
+                })
+                .collect::<Vec<Pos2>>()
+        };
+        app.node_selection = Vec::new();
+        assert!(filled(&app).is_empty());
+        app.node_selection = vec![(a, 1), (a, 3), (b, 0)];
+        let marks = filled(&app);
+        assert_eq!(marks.len(), 3, "{marks:?}");
+        for (x, y) in [(20.0, 10.0), (40.0, 10.0), (10.0, 50.0)] {
+            let at = app.view.to_screen(Point::new(x, y));
+            assert!(marks.iter().any(|m| m.distance(at) < 1.0), "{x} {y}: {marks:?}");
+        }
+        app.node_selection = (0..4).flat_map(|i| [(a, i), (b, i)]).collect();
+        assert_eq!(filled(&app).len(), 8);
     }
 
     /// The text spacing handles show an arrow head at each end, as the
