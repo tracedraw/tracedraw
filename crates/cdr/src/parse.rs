@@ -11420,7 +11420,7 @@ fn split_master_layers(doc: &mut Document, left: &[bool], width: f64) {
     };
     let layers = std::mem::take(&mut doc.master);
     let mut out = Vec::with_capacity(layers.len() * 2);
-    for layer in layers {
+    for mut layer in layers {
         if layer.scope != MasterScope::All || layer.page_range.is_some() || layer.shapes.is_empty() {
             out.push(layer);
             continue;
@@ -11430,24 +11430,26 @@ fn split_master_layers(doc: &mut Document, left: &[bool], width: f64) {
             let c = (b.x0 + b.x1) / 2.0;
             c.is_finite() && c < width / 2.0 - SPINE_SLACK_MM
         };
-        for side in [true, false] {
-            let shapes: Vec<tracedraw_core::Shape> = layer
-                .shapes
-                .iter()
-                .filter(|s| on_left(s) == side)
-                .map(|s| {
-                    let mut s = s.clone();
-                    s.transform = Affine::translate((spine_shift(width, !side), 0.0)) * s.transform;
-                    s
-                })
-                .collect();
+        // Each object is looked at once and moved to its side's list, in
+        // order: the layer is then copied without its objects (#7209).
+        let (mut lefts, mut rights) = (Vec::new(), Vec::new());
+        for mut s in std::mem::take(&mut layer.shapes) {
+            let side = on_left(&s);
+            s.transform = Affine::translate((spine_shift(width, !side), 0.0)) * s.transform;
+            if side {
+                lefts.push(s);
+            } else {
+                rights.push(s);
+            }
+        }
+        // The first part keeps the layer's id.
+        let split = !lefts.is_empty() && !rights.is_empty();
+        for (side, shapes) in [(true, lefts), (false, rights)] {
             if shapes.is_empty() {
                 continue;
             }
             let mut l = layer.clone();
-            if side || !layer.shapes.iter().any(on_left) {
-                // The first part keeps the layer's id.
-            } else {
+            if !side && split {
                 l.id = doc.ids_mut().layer();
             }
             l.shapes = shapes;
@@ -14600,6 +14602,58 @@ pub(crate) mod tests {
         assert_eq!(x0(left), 60.0);
         assert_eq!(x0(right), 10.0);
         assert_ne!(left.id, right.id);
+    }
+
+    /// #7209: each master object moves to its side once, in order. A
+    /// layer of one side keeps its id and is not doubled, a layer of both
+    /// gets one new id for its right pages, an object on the spine goes
+    /// right, and a layer of odd pages or of a page range is left alone.
+    #[test]
+    fn a_split_master_layer_keeps_order_and_ids() {
+        use tracedraw_core::document::MasterScope;
+        let mut doc = Document::new("book", Size::new(100.0, 150.0));
+        let layer = |doc: &mut Document, xs: &[f64]| {
+            let mut layer = Layer::new(doc.ids_mut().layer(), "Master");
+            for &x0 in xs {
+                layer.shapes.push(Shape::new(
+                    doc.ids_mut().shape(),
+                    ShapeKind::Rect {
+                        rect: Rect::new(x0, 0.0, x0 + 20.0, 10.0),
+                        radius: 0.0,
+                        corners: None,
+                    },
+                ));
+            }
+            layer
+        };
+        // Page 100 wide, two to a spread: the spine is at 50.
+        let lefts = layer(&mut doc, &[0.0, 20.0]);
+        let rights = layer(&mut doc, &[60.0, 40.0]);
+        let mixed = layer(&mut doc, &[70.0, 10.0, 80.0, 0.0]);
+        let mut odd = layer(&mut doc, &[60.0]);
+        odd.scope = MasterScope::Odd;
+        let before = [lefts.clone(), rights.clone(), mixed.clone(), odd.clone()];
+        doc.master = before.to_vec();
+        split_master_layers(&mut doc, &[true, false], 100.0);
+        let ids = |l: &Layer| l.shapes.iter().map(|s| s.id).collect::<Vec<_>>();
+        let x0 = |l: &Layer| l.shapes.iter().map(|s| s.bounds().x0.round()).collect::<Vec<_>>();
+        assert_eq!(doc.master.len(), 5);
+        let [a, b, c, d, e] = &doc.master[..] else {
+            panic!("five layers");
+        };
+        // All on the left pages (the first page's side, the odd ones).
+        assert_eq!((a.id, a.scope), (before[0].id, MasterScope::Odd));
+        assert_eq!((ids(a), x0(a)), (ids(&before[0]), vec![50.0, 70.0]));
+        // All on the right: the one on the spine (centre at 50) too.
+        assert_eq!((b.id, b.scope), (before[1].id, MasterScope::Even));
+        assert_eq!((ids(b), x0(b)), (ids(&before[1]), vec![10.0, -10.0]));
+        // Both sides.
+        let m = ids(&before[2]);
+        assert_eq!((c.id, ids(c), x0(c)), (before[2].id, vec![m[1], m[3]], vec![60.0, 50.0]));
+        assert_eq!((ids(d), x0(d)), (vec![m[0], m[2]], vec![20.0, 30.0]));
+        assert!(before.iter().all(|l| l.id != d.id));
+        assert_eq!((c.scope, d.scope), (MasterScope::Odd, MasterScope::Even));
+        assert_eq!((e.id, x0(e)), (before[3].id, vec![60.0]));
     }
 
     #[test]
