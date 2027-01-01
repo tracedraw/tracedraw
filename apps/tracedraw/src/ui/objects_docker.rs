@@ -4373,13 +4373,12 @@ fn delete_layers(app: &mut App, aimed: Vec<LayerId>) {
     }
     // A frame of a linked chain on a layer leaves its text to the
     // frames left, as a deleted frame does (#1986).
-    let mut ids: Vec<ShapeId> = Vec::new();
-    for id in &aimed {
-        if let Ok(l) = app.doc().layer(*id) {
-            ids.extend(l.shapes.iter().map(|s| s.id));
-        }
-    }
-    let flow = app.flow_around_deleted(&ids);
+    let flow = app.flow_around_deleted_shapes(
+        aimed
+            .iter()
+            .filter_map(|id| app.doc().layer(*id).ok())
+            .flat_map(|l| &l.shapes),
+    );
     let revision = app.engine.revision();
     if let [one] = aimed.as_slice() {
         app.run(Command::DeleteLayer { layer: *one });

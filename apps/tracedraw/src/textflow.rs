@@ -212,6 +212,26 @@ pub fn imported_flow_links(shapes: &[&Shape]) -> Vec<(ShapeId, Vec<(String, Stri
     out
 }
 
+/// The text frames in `s`: itself, or those inside it when it is a group
+/// or a clip frame.
+fn frames_in(s: &Shape, out: &mut Vec<ShapeId>) {
+    match &s.kind {
+        ShapeKind::Text { frame: Some(_), .. } => out.push(s.id),
+        ShapeKind::Group { children } => {
+            for c in children {
+                frames_in(c, out);
+            }
+        }
+        ShapeKind::ClipFrame { frame, contents } => {
+            frames_in(frame, out);
+            for c in contents {
+                frames_in(c, out);
+            }
+        }
+        _ => {}
+    }
+}
+
 impl App {
     /// Link the paragraph frames a PDF import marked as one chain among
     /// the objects `ids` just brought in (see [`imported_flow_links`]).
@@ -794,29 +814,31 @@ impl App {
     /// run after the deletion, in its step, so one Undo brings the frame
     /// and the flow back together. Empty when no frame of a chain goes.
     pub fn flow_around_deleted(&self, shapes: &[ShapeId]) -> Vec<Command> {
-        fn frames_in(s: &Shape, out: &mut Vec<ShapeId>) {
-            match &s.kind {
-                ShapeKind::Text { frame: Some(_), .. } => out.push(s.id),
-                ShapeKind::Group { children } => {
-                    for c in children {
-                        frames_in(c, out);
-                    }
-                }
-                ShapeKind::ClipFrame { frame, contents } => {
-                    frames_in(frame, out);
-                    for c in contents {
-                        frames_in(c, out);
-                    }
-                }
-                _ => {}
-            }
-        }
         let mut gone = Vec::new();
         for id in shapes {
             if let Some(s) = self.doc().find_shape(*id) {
                 frames_in(s, &mut gone);
             }
         }
+        self.flow_around_frames(gone)
+    }
+
+    /// [`Self::flow_around_deleted`] for objects already at hand, such as
+    /// a deleted layer's: none of them is looked up by its ID (#7207).
+    pub(crate) fn flow_around_deleted_shapes<'a>(
+        &self,
+        shapes: impl IntoIterator<Item = &'a Shape>,
+    ) -> Vec<Command> {
+        let mut gone = Vec::new();
+        for s in shapes {
+            frames_in(s, &mut gone);
+        }
+        self.flow_around_frames(gone)
+    }
+
+    /// The commands of [`Self::flow_around_deleted`] for the text frames
+    /// `gone`, linked or not.
+    fn flow_around_frames(&self, mut gone: Vec<ShapeId>) -> Vec<Command> {
         gone.retain(|id| self.is_linked_frame(*id));
         let mut heads: Vec<ShapeId> = Vec::new();
         for id in &gone {
@@ -1773,6 +1795,52 @@ mod tests {
         assert!(app.doc().layer(layer).is_err(), "the layer is gone");
         kept(&app);
         back(&mut app);
+    }
+
+    /// #7207: several layers deleted at once, with frames of a chain in a
+    /// group on one and in a clip frame on another: the frame left on the
+    /// surviving layer takes the whole text, in one undo step.
+    #[test]
+    fn deleting_layers_with_nested_frames_keeps_the_chains_text() {
+        use crate::ui::objects_docker::{delete_current, move_to_layer, new_layer};
+        tracedraw_text::install();
+        let mut app = App::headless();
+        let ([a, b, c], [ta, tb, tc]) = chain_of_three(&mut app);
+        let grouped = frame(&mut app, "aside", 20.0, 20.0);
+        app.select(vec![b, grouped]);
+        app.group_selection();
+        let group = app.selection[0];
+        let clip = frame(&mut app, "holder", 80.0, 80.0);
+        app.run(Command::PlaceInside {
+            contents: vec![c],
+            frame: clip,
+        });
+        let layers: Vec<_> = [group, clip]
+            .into_iter()
+            .map(|id| {
+                new_layer(&mut app);
+                let layer = app.doc().pages[0]
+                    .layers
+                    .last()
+                    .map(|l| l.id)
+                    .expect("layer");
+                move_to_layer(&mut app, &[id], layer);
+                layer
+            })
+            .collect();
+        let steps = app.engine.history_labels().0.len();
+        app.select(vec![]);
+        app.selected_layers = layers.clone();
+        app.picked_layer = layers.last().copied();
+        delete_current(&mut app);
+        assert!(layers.iter().all(|l| app.doc().layer(*l).is_err()));
+        assert_eq!(app.engine.history_labels().0.len(), steps + 1, "one step");
+        assert!(!app.is_linked_frame(a));
+        assert_eq!(text_of(&app, a), format!("{ta}{tb}{tc}"));
+        app.undo();
+        assert_eq!(app.chain_of(a), vec![a, b, c]);
+        assert_eq!(text_of(&app, b), tb);
+        assert_eq!(text_of(&app, c), tc);
     }
 
     /// A page duplicated with its contents: its copied chain of frames is
