@@ -5,7 +5,8 @@
 //! (no step of the drawing is undone), and Redo makes it again.
 
 use crate::app::App;
-use tracedraw_core::{PageId, Shape, ShapeId, ShapeKind};
+use std::collections::HashSet;
+use tracedraw_core::{LayerId, PageId, Shape, ShapeId, ShapeKind};
 
 /// What Select Similar compares with the selected objects.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -249,9 +250,10 @@ impl App {
     /// unlocked layers neither locked nor holding a locked object (the
     /// contents only while a clip frame's are edited).
     pub fn selectable_ids(&self) -> Vec<ShapeId> {
+        let in_reach = self.reach_of_layers();
         self.page_layers()
             .into_iter()
-            .filter(|l| !l.locked && self.layer_in_reach(l.id))
+            .filter(|l| !l.locked && in_reach(l.id))
             .flat_map(|l| &l.shapes)
             // A locked object is never taken, nor a group holding one,
             // which would carry it along (#2901).
@@ -282,22 +284,29 @@ impl App {
                 .collect(),
         };
         let mut ids = if add { self.selection.clone() } else { Vec::new() };
-        for id in texts {
-            if !ids.contains(&id) {
-                ids.push(id);
-            }
-        }
+        // Looked up in a set: the list was searched once for each text.
+        let mut taken: HashSet<ShapeId> = ids.iter().copied().collect();
+        ids.extend(texts.into_iter().filter(|id| taken.insert(*id)));
         self.select(ids);
     }
 
     /// The top-level objects of the page Select All takes, as shapes.
     fn selectable_shapes(&self) -> Vec<&Shape> {
+        let in_reach = self.reach_of_layers();
         self.page_layers()
             .into_iter()
-            .filter(|l| !l.locked && self.layer_in_reach(l.id))
+            .filter(|l| !l.locked && in_reach(l.id))
             .flat_map(|l| &l.shapes)
             .filter(|s| !holds_locked(s) && !self.outside_clip_edit(s.id))
             .collect()
+    }
+
+    /// [`App::layer_in_reach`] for a walk of the layers: the active layer
+    /// is found once, not again for each layer (#7210).
+    fn reach_of_layers(&self) -> impl Fn(LayerId) -> bool {
+        let all = self.settings.edit_across_layers;
+        let active = if all { None } else { self.active_layer() };
+        move |layer| all || active == Some(layer)
     }
 
     /// Edit > Invert Selection: every object Select All would take that
@@ -1135,6 +1144,33 @@ mod tests {
             sorted(app.selection.clone()),
             sorted(vec![free, locked, group, clip])
         );
+    }
+
+    /// #7210: with Edit Across Layers off, Select All Text takes the
+    /// active layer's texts alone; Shift keeps the selection in its order
+    /// and adds no object twice.
+    #[test]
+    fn select_all_text_keeps_the_selections_order_and_the_active_layer() {
+        let mut app = App::headless();
+        let below = text(&mut app, 0.0, "Arial", 12.0);
+        app.run(tracedraw_core::Command::AddLayer {
+            page: app.page,
+            name: "Second".into(),
+        });
+        let second = app.page_layers().last().expect("layer").id;
+        app.picked_layer = Some(second);
+        let a = text(&mut app, 20.0, "Arial", 12.0);
+        let r = rect(&mut app, 40.0, red(), None);
+        let b = text(&mut app, 60.0, "Arial", 12.0);
+        app.settings.edit_across_layers = false;
+        app.select_all_text(false);
+        assert_eq!(app.selection, vec![a, b]);
+        app.select(vec![b, r]);
+        app.select_all_text(true);
+        assert_eq!(app.selection, vec![b, r, a]);
+        app.settings.edit_across_layers = true;
+        app.select_all_text(true);
+        assert_eq!(app.selection, vec![b, r, a, below]);
     }
 
     /// A double click on the Text tool (Edit > Select All > Text) takes
