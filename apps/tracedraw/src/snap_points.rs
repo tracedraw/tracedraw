@@ -796,8 +796,17 @@ pub fn targets(
             .iter()
             .map(|(_, _, s)| chords_in(s, reach, step))
             .collect();
+        // Segments whose chords lie apart cannot cross: they are not
+        // tried chord against chord (#7138).
+        let boxes: Vec<Option<Rect>> = pieces.iter().map(|c| chord_bounds(c)).collect();
         for i in 0..near.len() {
             for j in i + 1..near.len() {
+                let (Some(x), Some(y)) = (boxes[i], boxes[j]) else {
+                    continue;
+                };
+                if !boxes_meet(x, y) {
+                    continue;
+                }
                 let (_, _, a) = &near[i];
                 let (_, _, b) = &near[j];
                 // Segments joined end to end meet at a node, not a crossing.
@@ -862,6 +871,24 @@ fn chords_in(s: &PathSeg, r: Rect, step: f64) -> Vec<Chord> {
         prev = (t, q);
     }
     out
+}
+
+/// The box around `chords`, a hair wider than they are, as [`crossing`]
+/// takes a crossing that little past a chord's end. `None` without chords.
+fn chord_bounds(chords: &[Chord]) -> Option<Rect> {
+    chords
+        .iter()
+        .map(|c| {
+            let l = &c.line;
+            let pad = 1e-8 * ((l.p1.x - l.p0.x).abs() + (l.p1.y - l.p0.y).abs()) + 1e-9;
+            Rect::from_points(l.p0, l.p1).inflate(pad, pad)
+        })
+        .reduce(|a, b| a.union(b))
+}
+
+/// True when the two boxes share a point.
+fn boxes_meet(a: Rect, b: Rect) -> bool {
+    a.x0 <= b.x1 && b.x0 <= a.x1 && a.y0 <= b.y1 && b.y0 <= a.y1
 }
 
 /// Where segments `a` and `b` cross near their chords `ca` and `cb`: the
@@ -1049,6 +1076,53 @@ mod tests {
         let t = snap(&[a, b], Point::new(10.3, 19.6), None).unwrap();
         assert_eq!(t.mode, SnapMode::Intersection);
         assert!((t.point - Point::new(10.0, 20.0)).hypot() < 1e-6, "{t:?}");
+    }
+
+    /// #7138: a pair of segments is left out only when no chord of one
+    /// can cross a chord of the other: ends touching and T joins stay.
+    #[test]
+    fn only_segments_apart_are_left_out_of_intersections() {
+        let line = |a: (f64, f64), b: (f64, f64)| PathSeg::Line(Line::new(a, b));
+        let segments = [
+            line((0.0, 0.0), (10.0, 0.0)),
+            // Parallel to the first, apart from it.
+            line((0.0, 1.0), (10.0, 1.0)),
+            // Across both.
+            line((5.0, -1.0), (5.0, 2.0)),
+            // From the first's end, and a T on its middle.
+            line((10.0, 0.0), (10.0, -5.0)),
+            line((2.0, 0.0), (2.0, -3.0)),
+            PathSeg::Cubic(tracedraw_core::geometry::CubicBez::new(
+                (0.0, 3.0),
+                (3.0, -1.0),
+                (7.0, -1.0),
+                (10.0, 3.0),
+            )),
+        ];
+        let reach = Rect::new(-20.0, -20.0, 20.0, 20.0);
+        let chords: Vec<_> = segments
+            .iter()
+            .map(|s| chords_in(s, reach, 0.25))
+            .collect();
+        let mut left_out = 0;
+        for i in 0..segments.len() {
+            for j in i + 1..segments.len() {
+                let crosses = chords[i].iter().any(|ca| {
+                    chords[j]
+                        .iter()
+                        .any(|cb| crossing(&segments[i], ca, &segments[j], cb, 0.25).is_some())
+                });
+                let meet = chord_bounds(&chords[i])
+                    .zip(chord_bounds(&chords[j]))
+                    .is_some_and(|(a, b)| boxes_meet(a, b));
+                assert!(meet || !crosses, "{i} {j}");
+                if !meet {
+                    left_out += 1;
+                }
+            }
+        }
+        assert!(left_out > 0);
+        assert!(chord_bounds(&[]).is_none());
     }
 
     /// Two curves cross where their equations meet, exactly, not where
