@@ -1294,6 +1294,10 @@ pub struct App {
     /// step it made and its new colour (see
     /// `App::patch_selection_stroke_live`).
     pub live_stroke: Option<(u64, Option<Color>)>,
+    /// The page last searched for lenses during a colour drag and found
+    /// without any: the drawing, page and revision this holds for
+    /// (#7146).
+    pub(crate) no_lens: std::cell::Cell<Option<(u64, PageId, u64)>>,
     /// A colour is being dragged in a picker: the colours it passes over
     /// do not join the document palette (see `App::remember_colors_of`).
     pub palette_hold: bool,
@@ -3922,6 +3926,7 @@ impl App {
             live_fill: None,
             palette_hold: false,
             live_stroke: None,
+            no_lens: Default::default(),
             file: None,
             file_holds: Default::default(),
             opened_from: None,
@@ -10273,8 +10278,10 @@ impl App {
             Fill::Solid(c) => Some(*c),
             _ => None,
         };
+        let mut replaced = None;
         if let Some((rev, c)) = self.live_fill {
             if rev == self.engine.revision() {
+                replaced = Some(rev);
                 let _ = self.engine.undo();
                 // A non-uniform fill keeps the colour from before.
                 color = color.or(c);
@@ -10286,6 +10293,20 @@ impl App {
         self.palette_hold = false;
         let after = self.engine.revision();
         self.live_fill = (after != before).then_some((after, color));
+        if let Some(from) = replaced {
+            self.keep_no_lens(from, after);
+        }
+    }
+
+    /// A colour drag's step was replaced by the next one, which differs
+    /// from it only in paint: a page found without lenses at revision
+    /// `from` has none at `to` either (#7146).
+    pub(crate) fn keep_no_lens(&self, from: u64, to: u64) {
+        if let Some((drawing, page, revision)) = self.no_lens.get() {
+            if (drawing, page, revision) == (self.engine.instance(), self.page, from) {
+                self.no_lens.set(Some((drawing, page, to)));
+            }
+        }
     }
 
     /// The button is up: a fill dragged in a colour picker is done, and
@@ -10541,8 +10562,10 @@ impl App {
     /// joins the document palette only when the button is let go
     /// (`end_live_stroke`), not every shade passed over (#6030).
     pub fn apply_outline_color_live(&mut self, c: Color) {
+        let mut replaced = None;
         if let Some((rev, _)) = self.live_stroke {
             if rev == self.engine.revision() {
+                replaced = Some(rev);
                 let _ = self.engine.undo();
             }
         }
@@ -10552,6 +10575,9 @@ impl App {
         self.palette_hold = false;
         let after = self.engine.revision();
         self.live_stroke = (after != before).then_some((after, Some(c)));
+        if let Some(from) = replaced {
+            self.keep_no_lens(from, after);
+        }
     }
 
     pub fn apply_outline_color(&mut self, color: Option<Color>) {

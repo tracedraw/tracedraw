@@ -1720,14 +1720,24 @@ fn live_colour_region(app: &App, preview: Option<Affine>) -> Option<Rect> {
     let mut region = region?.inflate(pad, pad);
     // A lens over the region draws what lies under it again, displaced
     // (a magnifying lens shows it larger): the whole lens is drawn anew,
-    // or the colour seen through it stayed as it was (#4765).
+    // or the colour seen through it stayed as it was (#4765). A page
+    // without lenses is searched once a drag, not at every frame (#7146).
+    let searched = (app.engine.instance(), app.page, app.engine.revision());
+    if app.no_lens.get() == Some(searched) {
+        return Some(region);
+    }
+    let mut lenses = false;
     for l in app.page_layers().iter().filter(|l| l.visible) {
         for s in l.shapes.iter().filter(|s| holds_a_lens(s)) {
+            lenses = true;
             let b = app.visual_bounds(s);
             if b.is_finite() && b.intersect(region).area() > 0.0 {
                 region = region.union(b);
             }
         }
+    }
+    if !lenses {
+        app.no_lens.set(Some(searched));
     }
     Some(region)
 }
@@ -7029,6 +7039,46 @@ mod tests {
             .expect("rect");
         app.select(vec![id]);
         app.live_fill = Some((0, Some(Color::rgb8(0, 0, 0))));
+        let region = live_colour_region(&app, None).expect("bounded");
+        assert!(region.x1 >= 90.0 && region.y1 >= 90.0, "{region:?}");
+    }
+
+    /// #7146: a page found without lenses stays so through the steps of a
+    /// colour drag, and another change has it searched again.
+    #[test]
+    fn a_colour_drag_searches_a_page_without_lenses_once() {
+        use tracedraw_core::live::{Effect, Lens};
+        use tracedraw_core::{Command, Fill};
+        let mut app = App::headless();
+        let id = app
+            .new_shape(ShapeKind::Rect {
+                rect: Rect::new(0.0, 0.0, 50.0, 40.0),
+                radius: 0.0,
+                corners: None,
+            })
+            .expect("rect");
+        app.select(vec![id]);
+        app.apply_fill_live(Fill::Solid(Color::rgb8(10, 0, 0)));
+        live_colour_region(&app, None).expect("bounded");
+        let first = app.no_lens.get().expect("no lens on the page");
+        app.apply_fill_live(Fill::Solid(Color::rgb8(20, 0, 0)));
+        let kept = app.no_lens.get().expect("kept");
+        assert_eq!(kept.2, app.engine.revision());
+        assert_ne!(kept.2, first.2);
+        app.end_live_fill();
+        // A lens added since is found by the next drag.
+        let lens = app
+            .new_shape(ShapeKind::Ellipse {
+                rect: Rect::new(30.0, 30.0, 90.0, 90.0),
+                arc: None,
+            })
+            .expect("lens");
+        app.run(Command::SetEffects {
+            shape: lens,
+            effects: vec![Effect::Lens(Lens::Magnify { amount: 2.0 })],
+        });
+        app.select(vec![id]);
+        app.apply_fill_live(Fill::Solid(Color::rgb8(30, 0, 0)));
         let region = live_colour_region(&app, None).expect("bounded");
         assert!(region.x1 >= 90.0 && region.y1 >= 90.0, "{region:?}");
     }
