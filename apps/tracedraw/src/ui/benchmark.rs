@@ -73,8 +73,6 @@ pub struct Bench {
     phase: Phase,
     /// The run just finished.
     pub done: Option<Measured>,
-    /// Light zoom was turned on because the score is low.
-    pub light_zoom_turned_on: bool,
     /// The score is low, but the run used another renderer than a normal
     /// start does (Test Without / With the Graphics Card): Light zoom was
     /// left as it is (#3664).
@@ -180,7 +178,6 @@ fn measure(
 /// Start a run.
 pub fn start(app: &mut App, level: Level) {
     app.benchmark.done = None;
-    app.benchmark.light_zoom_turned_on = false;
     app.benchmark.light_zoom_left_alone = false;
     let card = level == Level::Advanced && card_blurs();
     #[cfg(not(target_arch = "wasm32"))]
@@ -349,11 +346,9 @@ fn step(app: &mut App, ui: &mut Ui) {
     ctx.request_repaint();
 }
 
-/// A run measured: kept, and Light zoom turned on when the computer is
-/// slow for large drawings. A run made with another renderer than a
-/// normal start uses (Test Without the Graphics Card) only compares: it
-/// changes no option, or the software renderer's low score turned Light
-/// zoom on for everyday use with the card (#3664).
+/// Keep the measurement and leave the selected zoom style alone.
+/// A slow comparison run also explains why it leaves Light zoom alone
+/// (#3664).
 pub fn finish(app: &mut App, m: Measured) {
     let usual = usual_renderer(&app.settings);
     finish_with(app, m, usual);
@@ -365,13 +360,8 @@ fn finish_with(app: &mut App, m: Measured, usual: bool) {
         "benchmark: {}",
         bench::report(&m, env!("CARGO_PKG_VERSION")).replace('\n', "; ")
     );
-    if m.slow() && !app.settings.light_zoom {
-        if usual {
-            app.settings.light_zoom = true;
-            app.benchmark.light_zoom_turned_on = true;
-        } else {
-            app.benchmark.light_zoom_left_alone = true;
-        }
+    if !usual && m.slow() && !app.settings.light_zoom {
+        app.benchmark.light_zoom_left_alone = true;
     }
     bench::remember(&mut app.settings.benchmarks, m.clone());
     app.settings.save();
@@ -547,9 +537,6 @@ fn results(app: &App, ui: &mut Ui, m: &Measured) {
         }
     } else {
         ui.label(tr("benchmark.fast"));
-    }
-    if app.benchmark.light_zoom_turned_on {
-        ui.label(RichText::new(tr("benchmark.light_zoom_turned_on")).strong());
     }
     if app.benchmark.light_zoom_left_alone {
         ui.label(tr("benchmark.light_zoom_left_alone"));
@@ -835,13 +822,19 @@ mod tests {
     }
 
     #[test]
-    fn a_slow_computer_turns_light_zoom_on() {
-        let mut app = App::headless();
-        app.settings.light_zoom = false;
-        finish(&mut app, slow_run());
-        assert!(app.settings.light_zoom);
-        assert!(app.benchmark.light_zoom_turned_on);
-        assert_eq!(app.settings.benchmarks.len(), 1);
+    fn a_slow_computer_recommends_light_zoom_without_switching() {
+        for style in [ZoomStyle::Instant, ZoomStyle::Smooth] {
+            let mut app = App::headless();
+            style.apply(&mut app.settings);
+            let slow = slow_run();
+            finish(&mut app, slow.clone());
+            assert_eq!(ZoomStyle::of(&app.settings), style);
+            assert_eq!(
+                app.benchmark.done.as_ref().map(Measured::suggested_zoom),
+                Some(ZoomStyle::Light)
+            );
+            assert_eq!(app.settings.benchmarks, vec![slow]);
+        }
         // A fast one leaves the choice alone.
         let mut app = App::headless();
         app.settings.light_zoom = false;
@@ -853,7 +846,6 @@ mod tests {
         assert!(!fast.slow());
         finish(&mut app, fast);
         assert!(!app.settings.light_zoom);
-        assert!(!app.benchmark.light_zoom_turned_on);
     }
 
     /// #3664: a slow run made with another renderer than a normal start
@@ -865,7 +857,6 @@ mod tests {
         app.settings.light_zoom = false;
         finish_with(&mut app, slow_run(), false);
         assert!(!app.settings.light_zoom);
-        assert!(!app.benchmark.light_zoom_turned_on);
         assert!(app.benchmark.light_zoom_left_alone);
         assert_eq!(app.settings.benchmarks.len(), 1);
     }
