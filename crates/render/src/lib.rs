@@ -1671,6 +1671,16 @@ fn surface_shading(
     })
 }
 
+/// Whether drawing the group `shape` only draws its members: it is shown,
+/// with no effect, shadow or look of its own.
+fn passes_opacity_on(shape: &Shape) -> bool {
+    shape.visible
+        && shape.effects.is_empty()
+        && shape.raster_fx.is_none()
+        && shape.shadow.is_none()
+        && shape.group_look.is_none_or(|look| look.is_plain())
+}
+
 /// The first Halftone effect of `shape`, when it has one switched on.
 fn halftone_of(shape: &Shape) -> Option<tracedraw_core::live::Effect> {
     shape
@@ -2971,6 +2981,33 @@ impl Renderer<'_> {
             .draw_pixmap(0, 0, layer.as_ref(), &pp, Transform::identity(), None);
     }
 
+    /// The members of a group at `opacity` below 1, each drawn at that
+    /// share of its own. A group among them with nothing of its own to
+    /// draw is walked with the two shares multiplied: copied to take the
+    /// share, its whole subtree was copied again at every level of
+    /// nesting (#7144).
+    fn draw_faded_members(&mut self, children: &[Shape], opacity: f64, transform: Affine) {
+        let sight = self.sight();
+        for c in children {
+            if sight.is_some_and(|v| self.out_of_sight_in(c, transform, &v)) {
+                continue;
+            }
+            let t = self.child_transform(c, transform);
+            if let ShapeKind::Group { children } = &c.kind {
+                let faded = (c.opacity * opacity).clamp(0.0, 1.0);
+                if passes_opacity_on(c) && faded < 1.0 {
+                    if faded > 0.0 {
+                        self.draw_faded_members(children, faded, t * c.transform);
+                    }
+                    continue;
+                }
+            }
+            let mut c = c.clone();
+            c.absorb_opacity(opacity);
+            self.draw_shape(&c, t);
+        }
+    }
+
     fn child_transform(&self, child: &Shape, transform: Affine) -> Affine {
         match self.preview {
             Some(p) if p.shapes.contains(&child.id) => p.transform * transform,
@@ -3403,16 +3440,7 @@ impl Renderer<'_> {
                 if shape.opacity <= 0.0 {
                     return;
                 }
-                let sight = self.sight();
-                for c in children {
-                    if sight.is_some_and(|v| self.out_of_sight_in(c, transform, &v)) {
-                        continue;
-                    }
-                    let mut c = c.clone();
-                    c.absorb_opacity(shape.opacity);
-                    let t = self.child_transform(&c, transform);
-                    self.draw_shape(&c, t);
-                }
+                self.draw_faded_members(children, shape.opacity, transform);
                 return;
             }
             // Only the members that can show in this picture: zoomed in on
@@ -17302,6 +17330,56 @@ mod tests {
         }
         let want = render_page_image(&each, page, 25.4).unwrap();
         assert_eq!(img.data(), want.data());
+    }
+
+    /// #7144: opacity passed down through groups in groups draws the same
+    /// pixels as the same shares set on the objects themselves, with the
+    /// groups turned and moved, an object's own transparency, a hidden
+    /// group and a group with a shadow among them.
+    #[test]
+    fn opacity_through_nested_groups_is_as_set_on_each_object() {
+        let build = |outer: f64, middle: f64, share: [f64; 2]| {
+            let (mut doc, page) = group_of_two_squares(1.0);
+            let layer = doc.pages[0].layers[0].id;
+            let mut each = doc.layer_mut(layer).unwrap().shapes.remove(0);
+            let ShapeKind::Group { children } = &mut each.kind else {
+                panic!("the group of squares");
+            };
+            children[0].opacity = 0.8 * share[0];
+            children[1].opacity = share[0];
+            each.transform = Affine::rotate(0.2);
+            let mut hidden = each.clone();
+            hidden.visible = false;
+            let mut shaded = each.clone();
+            shaded.transform = Affine::translate((3.0, 4.0));
+            shaded.opacity = share[1];
+            if let ShapeKind::Group { children } = &mut shaded.kind {
+                children[0].opacity = 0.8;
+                children[1].opacity = 1.0;
+            }
+            shaded.shadow = Some(tracedraw_core::Shadow::default());
+            let mut inner = Shape::new(
+                doc.ids_mut().shape(),
+                ShapeKind::Group {
+                    children: vec![each, hidden, shaded],
+                },
+            );
+            inner.opacity = middle;
+            inner.transform = Affine::translate((1.0, -2.0));
+            let mut top = Shape::new(
+                doc.ids_mut().shape(),
+                ShapeKind::Group {
+                    children: vec![inner],
+                },
+            );
+            top.opacity = outer;
+            doc.layer_mut(layer).unwrap().shapes.push(top);
+            render_page_image(&doc, page, 25.4).unwrap()
+        };
+        let through = build(0.5, 0.5, [1.0, 1.0]);
+        let set_on_each = build(1.0, 1.0, [0.25, 0.25]);
+        assert_eq!(through.data(), set_on_each.data());
+        assert_ne!(through.data(), build(1.0, 1.0, [1.0, 1.0]).data());
     }
 
     /// Nested groups multiply their transparencies, and a member's own.
