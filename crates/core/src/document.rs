@@ -9444,14 +9444,14 @@ impl Document {
         walk(top, id)
     }
 
-    /// The transform taking the space of `id` to the page: the product of
-    /// the transforms of the groups and clip frames it is in (the identity
-    /// for an object lying on a layer). `None` when there is no such
-    /// object.
-    pub fn parent_transform(&self, id: ShapeId) -> Option<Affine> {
-        fn walk(s: &Shape, id: ShapeId, above: Affine) -> Option<Affine> {
+    /// The object `id` and the transform taking its space to the page,
+    /// both from one descent: the product of the transforms of the groups
+    /// and clip frames it is in (the identity for an object lying on a
+    /// layer).
+    fn find_under(&self, id: ShapeId) -> Option<(&Shape, Affine)> {
+        fn walk(s: &Shape, id: ShapeId, above: Affine) -> Option<(&Shape, Affine)> {
             if s.id == id {
-                return Some(above);
+                return Some((s, above));
             }
             let inner = above * s.transform;
             match &s.kind {
@@ -9466,14 +9466,20 @@ impl Document {
         walk(top, id, Affine::IDENTITY)
     }
 
+    /// The transform taking the space of `id` to the page (see
+    /// [`Self::find_under`]). `None` when there is no such object.
+    pub fn parent_transform(&self, id: ShapeId) -> Option<Affine> {
+        self.find_under(id).map(|(_, above)| above)
+    }
+
     /// A copy of any object, nested ones too, whose transform takes it
     /// straight to the page, so its paths and bounds are in page space.
     pub fn shape_on_page(&self, id: ShapeId) -> Option<Shape> {
         if let Ok((_, s)) = self.shape(id) {
             return Some(s.clone());
         }
-        let parent = self.parent_transform(id)?;
-        let mut s = self.find_shape(id)?.clone();
+        let (s, parent) = self.find_under(id)?;
+        let mut s = s.clone();
         // The effects stay as stored (in the parent's space): what reads
         // them here writes them back to the object.
         s.transform = parent * s.transform;
@@ -14269,5 +14275,46 @@ mod tests {
         assert_eq!(doc.locate(shape).expect("found"), (last, 0));
         doc.shape_mut(shape).expect("found").name = Some("x".into());
         assert_eq!(doc.find_shape(shape).and_then(|s| s.name.clone()).as_deref(), Some("x"));
+    }
+
+    /// #6594: a nested object comes with the transforms above it, and an
+    /// object on a layer before a nested one of the same id.
+    #[test]
+    fn a_nested_object_is_found_with_its_transform_in_one_descent() {
+        use super::{Affine, Document, Shape, ShapeKind};
+        use crate::geometry::Size;
+        use crate::id::ShapeId;
+        let group = |id, children| Shape::new(ShapeId(id), ShapeKind::Group { children });
+        let mut leaf = group(1, vec![]);
+        leaf.transform = Affine::translate((1.0, 0.0));
+        let mut inner = group(2, vec![leaf]);
+        inner.transform = Affine::scale(2.0);
+        let mut clip = Shape::new(
+            ShapeId(3),
+            ShapeKind::ClipFrame {
+                frame: Box::new(group(4, vec![])),
+                contents: vec![inner, group(5, vec![])],
+            },
+        );
+        clip.transform = Affine::translate((10.0, 20.0));
+        let mut doc = Document::new("nested", Size::new(100.0, 100.0));
+        let layer = doc.pages[0].layers[0].id;
+        let shapes = &mut doc.layer_mut(layer).expect("layer").shapes;
+        shapes.push(clip);
+        // On the layer, with the id of an object inside the clip frame.
+        shapes.push(group(5, vec![]));
+
+        let found = doc.shape_on_page(ShapeId(1)).expect("nested");
+        let want = Affine::translate((10.0, 20.0))
+            * Affine::scale(2.0)
+            * Affine::translate((1.0, 0.0));
+        assert_eq!(found.transform, want);
+        assert_eq!(
+            doc.parent_transform(ShapeId(1)),
+            Some(Affine::translate((10.0, 20.0)) * Affine::scale(2.0))
+        );
+        let top = doc.shape_on_page(ShapeId(5)).expect("on the layer");
+        assert_eq!(top.transform, Affine::IDENTITY);
+        assert!(doc.shape_on_page(ShapeId(9)).is_none());
     }
 }
