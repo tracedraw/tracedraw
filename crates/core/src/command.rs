@@ -3309,21 +3309,11 @@ pub fn close_subpaths(path: &BezPath) -> BezPath {
     out
 }
 
+/// A copy of `s` with new ids all through: copied once, then renumbered.
 fn reid_shape(s: &Shape, doc: &mut Document) -> Shape {
     let mut c = s.clone();
-    c.id = doc.ids_mut().shape();
-    match &mut c.kind {
-        ShapeKind::Group { children } => {
-            let copies: Vec<Shape> = children.iter().map(|ch| reid_shape(ch, doc)).collect();
-            *children = copies;
-        }
-        ShapeKind::ClipFrame { frame, contents } => {
-            **frame = reid_shape(frame, doc);
-            let copies: Vec<Shape> = contents.iter().map(|ch| reid_shape(ch, doc)).collect();
-            *contents = copies;
-        }
-        _ => {}
-    }
+    let ids = doc.ids_mut();
+    c.visit_tree_mut(&mut |node| node.id = ids.shape());
     c
 }
 

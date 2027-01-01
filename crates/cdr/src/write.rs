@@ -256,22 +256,6 @@ fn master_objects_on_pages(doc: &Document) -> Option<Document> {
         let indexes: Vec<_> = (0..doc.pages.len()).collect();
         return Some(doc.with_master_layers_on_pages(&indexes));
     }
-    use tracedraw_core::id::IdSource;
-    fn reid(s: &Shape, ids: &mut IdSource) -> Shape {
-        let mut c = s.clone();
-        c.id = ids.shape();
-        match &mut c.kind {
-            ShapeKind::Group { children } => {
-                *children = children.iter().map(|k| reid(k, ids)).collect();
-            }
-            ShapeKind::ClipFrame { frame, contents } => {
-                **frame = reid(frame, ids);
-                *contents = contents.iter().map(|k| reid(k, ids)).collect();
-            }
-            _ => {}
-        }
-        c
-    }
     if doc
         .master
         .iter()
@@ -306,7 +290,9 @@ fn master_objects_on_pages(doc: &Document) -> Option<Document> {
             copy.scope = tracedraw_core::MasterScope::All;
             copy.page_range = None;
             if !first {
-                copy.shapes = copy.shapes.iter().map(|s| reid(s, &mut ids)).collect();
+                for shape in &mut copy.shapes {
+                    shape.visit_tree_mut(&mut |node| node.id = ids.shape());
+                }
             }
             layers.push(copy);
         }
