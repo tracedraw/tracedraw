@@ -3077,8 +3077,12 @@ impl Renderer<'_> {
             return;
         }
         // Bitmap effects on a vector object: its picture in its place.
-        if let Some(pic) = shape.drawn_as().filter(|_| !self.flags.wireframe) {
-            return self.draw_shape(&pic, parent);
+        // Wireframe does not ask for the picture: making it copies the
+        // object, only to be thrown away (#7147).
+        if !self.flags.wireframe {
+            if let Some(pic) = shape.drawn_as() {
+                return self.draw_shape(&pic, parent);
+            }
         }
         if !shape.visible {
             return;
@@ -13537,6 +13541,39 @@ mod tests {
             let darkest = line.iter().map(|p| p.0).min().unwrap();
             assert!(darkest < 200, "a dark hairline, darkest {darkest}");
         }
+    }
+
+    /// #7147: an object with bitmap effects is drawn as their picture,
+    /// but as its own outlines in the Wireframe view.
+    #[test]
+    fn wireframe_draws_the_object_not_its_effects_picture() {
+        let square = Rect::new(20.0, 20.0, 80.0, 80.0);
+        let mut s = rect(1, square, Color::rgb8(255, 0, 0));
+        let mut blue = Pixmap::new(8, 8).unwrap();
+        blue.fill(tiny_skia::Color::from_rgba8(0, 0, 255, 255));
+        s.raster_fx = Some(Box::new(tracedraw_core::document::RasterFx {
+            effects: vec![tracedraw_core::document::BitmapEffect {
+                id: "gaussian_blur".into(),
+                params: Default::default(),
+                visible: true,
+            }],
+            rect: square,
+            width_px: 8,
+            height_px: 8,
+            png: blue.encode_png().unwrap().into(),
+            source: 0,
+        }));
+        let (doc, page) = doc_with(vec![s]);
+        let pm = render_page_image(&doc, page, 25.4).unwrap();
+        assert_eq!(px(&pm, 50, 50), (0, 0, 255), "the picture");
+        let opts = RenderOptions {
+            wireframe: true,
+            ..RenderOptions::default()
+        };
+        let pm = render_page_image_with(&doc, page, 25.4, &opts).unwrap();
+        assert_eq!(px(&pm, 50, 50), (255, 255, 255), "no picture, no fill");
+        let edge = (18..23).map(|x| px(&pm, x, 50).0).min().unwrap();
+        assert!(edge < 200, "the object's hairline, darkest {edge}");
     }
 
     /// The Wireframe view cuts a clip frame's contents to the frame, as
