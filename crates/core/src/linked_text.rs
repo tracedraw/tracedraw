@@ -24,7 +24,7 @@ use crate::document::{
     spans_char_count, spans_delete, spans_insert, spans_text, Document, Shape, ShapeKind, TextSpan,
 };
 use crate::id::ShapeId;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 /// The characters of a text object (`None` for any other kind).
 pub fn text_of(shape: &Shape) -> Option<String> {
@@ -108,6 +108,18 @@ impl Document {
         let mut out = Vec::new();
         each_linked_text(self, &mut |l, s| {
             if l == link {
+                out.push(s.id);
+            }
+        });
+        out
+    }
+
+    /// The text objects linked to any key of `links`, in drawing order,
+    /// from one walk of the drawing.
+    pub(crate) fn members_of_content_links(&self, links: &BTreeSet<u64>) -> Vec<ShapeId> {
+        let mut out = Vec::new();
+        each_linked_text(self, &mut |l, s| {
+            if links.contains(&l) {
                 out.push(s.id);
             }
         });
@@ -473,6 +485,37 @@ mod tests {
         assert_eq!(spans_text(&spans_of(doc, 3)), "SALE");
         let key = doc.find_shape(ShapeId(1)).unwrap().content_link;
         assert_eq!(doc.content_link_members(key.unwrap()).len(), 3);
+    }
+
+    #[test]
+    fn linking_two_links_merges_all_their_texts_under_the_lower_key() {
+        let doc = doc_with(vec![
+            text(1, vec![span("NINE", "A")], Some(9)),
+            text(2, vec![span("NINE", "B")], Some(9)),
+            text(3, vec![span("FOUR", "C")], Some(4)),
+            text(4, vec![span("FOUR", "D")], Some(4)),
+            text(5, vec![span("NEW", "E")], None),
+            text(6, vec![span("OUT", "F")], Some(7)),
+            text(7, vec![span("OUT", "G")], Some(7)),
+        ]);
+        let mut eng = crate::Engine::new(doc);
+        // The first text is the source; repeated IDs count once.
+        eng.run(&crate::Command::LinkTextContent {
+            shapes: [5, 1, 3, 5, 1].map(ShapeId).to_vec(),
+        })
+        .unwrap();
+        for id in 1..=5 {
+            assert_eq!(spans_text(&spans_of(eng.document(), id)), "NEW");
+            let s = eng.document().find_shape(ShapeId(id)).unwrap();
+            assert_eq!(s.content_link, Some(4));
+        }
+        assert_eq!(spans_text(&spans_of(eng.document(), 6)), "OUT");
+        assert_eq!(eng.document().content_link_members(7).len(), 2);
+        eng.undo().unwrap();
+        assert_eq!(eng.document().content_link_members(9).len(), 2);
+        assert_eq!(eng.document().content_link_members(4).len(), 2);
+        assert_eq!(spans_text(&spans_of(eng.document(), 5)), "NEW");
+        assert_eq!(spans_text(&spans_of(eng.document(), 1)), "NINE");
     }
 
     #[test]
