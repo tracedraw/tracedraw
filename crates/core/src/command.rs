@@ -5024,6 +5024,36 @@ mod tests {
         assert_eq!(short, vec![ids[2], ids[30]]);
     }
 
+    /// #7208: a long list is checked by the IDs it asks for. One named
+    /// twice stays twice, and a clip frame's own shape and contents are
+    /// found, with all of them there or with one gone.
+    #[test]
+    fn retain_existing_keeps_repeats_and_clip_frame_members() {
+        let mut doc = Document::default();
+        let layer = doc.pages[0].layers[0].id;
+        let mut ids = Vec::new();
+        for k in 0..20 {
+            let s = rect(&mut doc, k as f64 * 20.0);
+            ids.push(s.id);
+            Command::AddShape { layer, shape: s }.apply(&mut doc).unwrap();
+        }
+        Command::PlaceInside {
+            contents: ids[..3].to_vec(),
+            frame: ids[3],
+        }
+        .apply(&mut doc)
+        .unwrap();
+        let mut asked: Vec<ShapeId> = ids.iter().rev().copied().collect();
+        asked.extend_from_slice(&ids[..5]);
+        let want = asked.clone();
+        doc.retain_existing(&mut asked);
+        assert_eq!(asked, want);
+        let gone = doc.ids_mut().shape();
+        asked.insert(7, gone);
+        doc.retain_existing(&mut asked);
+        assert_eq!(asked, want);
+    }
+
     /// #5007: a long list of objects nested in groups (turned and moved)
     /// is found in one walk, the same as one by one, in its order with
     /// repeated and missing ones, also after a reorder and a delete.
