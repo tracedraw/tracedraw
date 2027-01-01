@@ -2883,6 +2883,10 @@ pub struct App {
     /// changes made outside [`App::run`] (the property bar's outline
     /// width, the Shape tool's nodes) refit them once a frame (#5435).
     pub live_areas_checked: u64,
+    /// The drawing, revision and page [`App::run`] left the live area
+    /// objects fitted at, so the frame after does not look for them again
+    /// (#6589).
+    pub(crate) live_areas_fitted: Option<(u64, u64, PageId)>,
     /// The cell, caret and state of the drawing the text fields were
     /// last read from while a table cell is edited (see
     /// [`App::sync_text_bar_from_cell`]).
@@ -4571,6 +4575,7 @@ impl App {
             area_fill_live: false,
             live_area_sig: None,
             live_areas_checked: 0,
+            live_areas_fitted: None,
             cell_bar_read: None,
             live_fill_pick: None,
             area_fill_guides: false,
@@ -7786,6 +7791,8 @@ impl App {
             }
         }
         self.remember_colors_of(std::slice::from_ref(&cmd));
+        // The areas were fitted just now, and the palette touches none.
+        self.live_areas_fitted = Some((self.engine.instance(), self.engine.revision(), self.page));
         // Default page names follow the pages' order (#2374).
         if crate::page_names::changes_page_order(&cmd) {
             self.renumber_default_pages();
