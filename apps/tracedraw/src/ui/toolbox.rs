@@ -931,7 +931,10 @@ fn tool_button(
         }
     }
     if app.flyout_open == Some(gi) {
-        flyout(app, ui, gi, rect, dock);
+        let held_press = ui
+            .ctx()
+            .data(|d| d.get_temp::<bool>(flyout_press_id).unwrap_or(false));
+        flyout(app, ui, gi, rect, dock, held_press);
     }
     if primary_released {
         ui.ctx().data_mut(|d| d.remove::<bool>(flyout_press_id));
@@ -941,7 +944,14 @@ fn tool_button(
 /// The flyout of group `gi`, opened beside its button: to the right of a
 /// toolbox on the left or floating, to the left of one on the right,
 /// below one along the top and above one along the bottom.
-fn flyout(app: &mut App, ui: &mut Ui, gi: usize, button: Rect, dock: crate::ui::bars::Dock) {
+fn flyout(
+    app: &mut App,
+    ui: &mut Ui,
+    gi: usize,
+    button: Rect,
+    dock: crate::ui::bars::Dock,
+    held_press: bool,
+) {
     use crate::ui::bars::Dock;
     let Some(group) = GROUPS.get(gi) else {
         return;
@@ -984,6 +994,7 @@ fn flyout(app: &mut App, ui: &mut Ui, gi: usize, button: Rect, dock: crate::ui::
         .filter(|t| listed.contains(t))
         .unwrap_or(listed[0]);
     let (fly_icon, fly_row) = flyout_metrics();
+    let primary_released = ui.input(|i| i.pointer.primary_released());
     let mut close = false;
     let area = egui::Area::new(egui::Id::new(("flyout", gi)))
         .pivot(pivot)
@@ -1014,7 +1025,9 @@ fn flyout(app: &mut App, ui: &mut Ui, gi: usize, button: Rect, dock: crate::ui::
                         let tool_now = app.toolbox_tool();
                         let current =
                             *t == tool_now || (*t == shown && !group.tools.contains(&tool_now));
-                        if rr.hovered() {
+                        // The pointer over the row, even while the press that
+                        // opened the list is still held on its button.
+                        if rr.contains_pointer() {
                             ui.painter().rect_filled(r, 0.0, Tokens::tool_hover());
                         }
                         // A check mark beside the tool the button shows.
@@ -1057,7 +1070,12 @@ fn flyout(app: &mut App, ui: &mut Ui, gi: usize, button: Rect, dock: crate::ui::
                                 Tokens::text(),
                             );
                         }
-                        if rr.on_hover_ui(|ui| tool_tooltip(ui, *t, &keys)).clicked() {
+                        // Releasing the press that opened the list over a row
+                        // picks its tool, as the release itself is the click.
+                        let released_here = held_press && primary_released && rr.contains_pointer();
+                        if rr.on_hover_ui(|ui| tool_tooltip(ui, *t, &keys)).clicked()
+                            || released_here
+                        {
                             if crate::ui::bar_items::customization_open(app) {
                                 crate::ui::options::pick_bar_item(app, t.id());
                             } else {
@@ -1515,12 +1533,12 @@ mod tests {
         assert_eq!(tool_keys(&app, Tool::Rectangle), "F6, Z");
     }
 
-    fn flyout_pointer_frame(
+    fn flyout_pointer_output(
         ctx: &egui::Context,
         app: &mut App,
         events: Vec<egui::Event>,
         elapsed: f64,
-    ) -> [Rect; 3] {
+    ) -> ([Rect; 3], egui::FullOutput) {
         let mut buttons = [Rect::NOTHING; 3];
         let input = egui::RawInput {
             screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(600.0, 400.0))),
@@ -1548,7 +1566,31 @@ mod tests {
             }
         });
         out.textures_delta.clear();
-        buttons
+        (buttons, out)
+    }
+
+    fn flyout_pointer_frame(
+        ctx: &egui::Context,
+        app: &mut App,
+        events: Vec<egui::Event>,
+        elapsed: f64,
+    ) -> [Rect; 3] {
+        flyout_pointer_output(ctx, app, events, elapsed).0
+    }
+
+    fn has_filled_rect_at(
+        shapes: &[egui::epaint::ClippedShape],
+        color: egui::Color32,
+        at: Pos2,
+    ) -> bool {
+        fn walk(shape: &egui::Shape, color: egui::Color32, at: Pos2) -> bool {
+            match shape {
+                egui::Shape::Rect(r) => r.fill == color && r.rect.contains(at),
+                egui::Shape::Vec(v) => v.iter().any(|s| walk(s, color, at)),
+                _ => false,
+            }
+        }
+        shapes.iter().any(|c| walk(&c.shape, color, at))
     }
 
     fn flyout_press(pos: Pos2, pressed: bool) -> egui::Event {
@@ -1680,6 +1722,74 @@ mod tests {
         assert!(!in_wedge(a, list, Pos2::new(50.0, 60.0)));
         assert!(!in_wedge(a, list, Pos2::new(40.0, 10.0)));
         assert!(!in_wedge(a, list, Pos2::new(90.0, -20.0)));
+    }
+
+    /// The row under the pointer is tinted while the press that opened
+    /// the list is still held on the toolbox button.
+    #[test]
+    fn the_flyout_highlights_tools_under_a_held_press() {
+        let ctx = crate::theme::ui_context();
+        let mut app = App::headless();
+        flyout_pointer_frame(&ctx, &mut app, Vec::new(), 0.02);
+        let buttons = flyout_pointer_frame(&ctx, &mut app, Vec::new(), 0.02);
+        let center = buttons[0].center();
+        flyout_pointer_frame(
+            &ctx,
+            &mut app,
+            vec![egui::Event::PointerMoved(center)],
+            0.02,
+        );
+        flyout_pointer_frame(&ctx, &mut app, vec![flyout_press(center, true)], 0.02);
+        flyout_pointer_frame(&ctx, &mut app, Vec::new(), 0.5);
+        flyout_pointer_frame(&ctx, &mut app, Vec::new(), 0.02);
+        assert_eq!(app.flyout_open, Some(group_of(Tool::Shape)));
+        let list = ctx
+            .data(|d| d.get_temp::<FlyoutAim>(flyout_aim_id()))
+            .expect("the open list is kept")
+            .list;
+        let (_, fly_row) = flyout_metrics();
+        let row = Pos2::new(list.center().x, list.top() + 3.0 + fly_row / 2.0);
+        let (_, out) =
+            flyout_pointer_output(&ctx, &mut app, vec![egui::Event::PointerMoved(row)], 0.02);
+        assert_eq!(app.flyout_open, Some(group_of(Tool::Shape)));
+        assert!(
+            has_filled_rect_at(&out.shapes, Tokens::tool_hover(), row),
+            "the row under the held pointer is highlighted"
+        );
+    }
+
+    /// Releasing the held press over a flyout row picks its tool; the
+    /// release itself is the click, with no second click needed.
+    #[test]
+    fn releasing_on_a_flyout_tool_after_a_held_open_picks_it() {
+        let ctx = crate::theme::ui_context();
+        let mut app = App::headless();
+        flyout_pointer_frame(&ctx, &mut app, Vec::new(), 0.02);
+        let buttons = flyout_pointer_frame(&ctx, &mut app, Vec::new(), 0.02);
+        let center = buttons[0].center();
+        flyout_pointer_frame(
+            &ctx,
+            &mut app,
+            vec![egui::Event::PointerMoved(center)],
+            0.02,
+        );
+        flyout_pointer_frame(&ctx, &mut app, vec![flyout_press(center, true)], 0.02);
+        flyout_pointer_frame(&ctx, &mut app, Vec::new(), 0.5);
+        flyout_pointer_frame(&ctx, &mut app, Vec::new(), 0.02);
+        assert_eq!(app.flyout_open, Some(group_of(Tool::Shape)));
+        let list = ctx
+            .data(|d| d.get_temp::<FlyoutAim>(flyout_aim_id()))
+            .expect("the open list is kept")
+            .list;
+        let (_, fly_row) = flyout_metrics();
+        // The second row of the Shape group: Join.
+        let row = Pos2::new(list.center().x, list.top() + 3.0 + fly_row * 1.5);
+        flyout_pointer_frame(&ctx, &mut app, vec![egui::Event::PointerMoved(row)], 0.02);
+        let chosen = app.tool_chosen;
+        flyout_pointer_frame(&ctx, &mut app, vec![flyout_press(row, false)], 0.02);
+        assert_eq!(app.tool, Tool::Join);
+        assert_eq!(app.flyout_open, None, "the release closes the list");
+        assert_eq!(app.tool_chosen, chosen + 1, "the tool is picked once");
     }
 
     /// Letting go after a hold or a sideways drag keeps the list open.
