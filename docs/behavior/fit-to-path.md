@@ -7,8 +7,9 @@ contiguous) or along its first subpath only; a closed path is walked
 all the way round, its closing side included. The code is in
 `apps/tracedraw/src/fit_path.rs`.
 
-The panel starts from the defaults below, with no preview, each time
-other objects are selected or another drawing is active (#1136). Once a
+For ordinary selections the panel starts from the defaults below, with
+no preview, each time other objects are selected or another drawing is
+active (#1136). Once a
 value changes, dashed outlines on the canvas show where every object and
 copy will go. Apply is one undo step ("Fit Objects to Path"). The panel
 shows how many objects are selected (all but the path) and what kind of
@@ -217,5 +218,7 @@ objects each object previews as its bounding box. Selections of more than
 ## Reusable sprayer presets
 
 The panel can save a vector motif or a live fit's sources and settings for
-use on a new guide in any drawing. See [Sprayer presets](sprayer-presets.md)
+use on a new guide in any drawing. With a preset and a single guide,
+adjust the placement controls, including Live, before applying the preset.
+See [Sprayer presets](sprayer-presets.md)
 for saving, replacing, deleting and applying presets and supported content.
