@@ -364,7 +364,8 @@ impl App {
         let guide_id = guide.id;
         shapes.push(guide);
         // Direct callers without a panel choice still get the stored placement.
-        let placement = if self.sprayer_preset_pick == Some(index) {
+        let from_panel = self.sprayer_preset_pick == Some(index);
+        let placement = if from_panel {
             self.fit_path_follow_selection();
             self.fit_path
         } else {
@@ -380,7 +381,17 @@ impl App {
         if !applied {
             return Err("sprayer.cannot_fit");
         }
-        self.select(vec![guide_id]);
+        if from_panel {
+            // Finish the panel operation only after the fit succeeded. A selected
+            // live guide would immediately display its own settings again.
+            self.sprayer_preset_pick = None;
+            self.sprayer_preset_name.clear();
+            self.sprayer_library.selected = None;
+            self.select(Vec::new());
+            self.fit_path_follow_selection();
+        } else {
+            self.select(vec![guide_id]);
+        }
         Ok(())
     }
 }
@@ -1124,12 +1135,50 @@ mod tests {
             for (i, x) in xs.iter().enumerate() {
                 assert!((x - (20. + 2. * i as f64)).abs() < 1e-6);
             }
+            assert!(app.selection.is_empty());
+            assert_eq!(app.sprayer_preset_pick, None);
+            assert!(app.sprayer_preset_name.is_empty());
+            assert_eq!(app.fit_path, FitPathSettings::default());
+            assert!(!app.fit_path_edited);
+            app.select(vec![path]);
             let (_, fit) = app.live_fit_for_selection().unwrap();
             assert_eq!(fit.settings.distance, 2.);
             assert_eq!(fit.copies.len(), 30);
             assert_eq!(app.settings.sprayer_presets[0], saved);
             app.undo();
             assert_eq!(app.doc().pages, before);
+        }
+    }
+
+    #[test]
+    fn sprayer_resets_between_guides_and_accepts_fresh_repeat_settings() {
+        let mut app = App::headless();
+        let source = motif(&mut app, 110.);
+        app.select(vec![source]);
+        app.save_sprayer_preset("One mark", None).unwrap();
+        for (y, edit_first) in [(20., false), (40., false), (60., true)] {
+            let path = guide(&mut app, y);
+            app.select(vec![path]);
+            app.fit_path_follow_selection();
+            if !edit_first {
+                choose(&mut app, 0);
+            }
+            app.fit_path.spacing = FitSpacing::Distance;
+            app.fit_path.distance = 2.;
+            app.fit_path.copies = FitCopies::Fill;
+            app.fit_path_edited = true;
+            if edit_first {
+                choose(&mut app, 0);
+            }
+            let before = count(&app);
+            app.apply_sprayer_preset(0).unwrap();
+            assert_eq!(count(&app), before + 31);
+            assert_eq!(app.sprayer_preset_pick, None);
+            app.open_sprayer_library();
+            assert_eq!(app.sprayer_library.selected, None);
+            app.sprayer_library.open = false;
+            assert_eq!(app.fit_path, FitPathSettings::default());
+            assert!(!app.fit_path_edited);
         }
     }
 
@@ -1163,6 +1212,8 @@ mod tests {
 
         app.select(vec![other]);
         app.fit_path_follow_selection();
+        assert_eq!(app.fit_path, FitPathSettings::default());
+        choose(&mut app, 1);
         assert_eq!(app.fit_path, saved);
         choose(&mut app, 0);
         assert_eq!(app.fit_path, FitPathSettings::default());
@@ -1394,12 +1445,20 @@ mod tests {
             .unwrap();
         app.select(vec![empty]);
         let before = count(&app);
+        choose(&mut app, 0);
+        app.fit_path.distance = 2.;
+        app.fit_path_edited = true;
         assert_eq!(app.apply_sprayer_preset(0), Err("sprayer.cannot_fit"));
         assert_eq!(count(&app), before);
+        assert_eq!(app.sprayer_preset_pick, Some(0));
+        assert_eq!(app.sprayer_preset_name, "Test");
+        assert_eq!(app.fit_path.distance, 2.);
+        assert!(app.fit_path_edited);
         let path = guide(&mut app, 40.);
         app.select(vec![path]);
         app.apply_sprayer_preset(0).unwrap();
         let before = count(&app);
+        app.select(vec![path]);
         assert_eq!(app.apply_sprayer_preset(0), Err("sprayer.select_path"));
         assert_eq!(count(&app), before);
         let other = motif(&mut app, 120.);
