@@ -2911,8 +2911,8 @@ impl App {
 
     /// The Fit Objects to Path panel for the objects selected now: values
     /// set for other objects (or in another drawing) are not carried
-    /// over; the panel starts again from the defaults, with no preview
-    /// until a value is entered (#1136).
+    /// over. A lone guide starts from the chosen preset, other selections
+    /// from the defaults, with no preview until a value is entered (#1136).
     pub fn fit_path_follow_selection(&mut self) {
         let drawing = self.docs.get(self.active_doc).map(|d| d.drawing);
         let same = self
@@ -2920,7 +2920,10 @@ impl App {
             .as_ref()
             .is_some_and(|(d, sel)| *d == drawing && *sel == self.selection);
         if !same {
-            self.fit_path = FitPathSettings::default();
+            self.fit_path = self
+                .sprayer_for_guide()
+                .map(|p| p.settings)
+                .unwrap_or_default();
             self.fit_path_edited = false;
             self.fit_path_for = Some((drawing, self.selection.clone()));
         }

@@ -4490,7 +4490,12 @@ fn fit_to_path(app: &mut App, ui: &mut Ui) {
             .rich_tip(crate::ui::tips::keyed(key))
             .clicked()
     };
-    dim(ui, tr("docker.fit_to_path_hint"));
+    let preset = app.sprayer_for_guide().filter(|_| live.is_none());
+    if let Some(preset) = preset {
+        dim(ui, preset.name.clone());
+    } else {
+        dim(ui, tr("docker.fit_to_path_hint"));
+    }
     let check = |ui: &mut Ui, on: &mut bool, key: &str| {
         ui.checkbox(on, tr(key))
             .rich_tip(crate::ui::tips::keyed(key));
@@ -4513,23 +4518,29 @@ fn fit_to_path(app: &mut App, ui: &mut Ui) {
 
     // What is fitted: the objects (all but the last selected) and the path.
     ui.strong(tr("docker.fit_to_path_objects"));
-    let objects = live
-        .as_ref()
-        .map_or(app.selection.len().saturating_sub(1), |(_, l)| {
-            l.members.len()
-        });
-    dim(
-        ui,
+    let objects = if let Some((_, fit)) = &live {
+        fit.members.len()
+    } else if let Some(preset) = preset {
+        preset.motifs.len()
+    } else {
+        app.selection.len().saturating_sub(1)
+    };
+    let label = if preset.is_some() {
+        trf("sprayer.motif_count", &[("count", &objects.to_string())])
+    } else {
         trf(
             "docker.fit_to_path_selected",
             &[("n", &objects.to_string())],
-        ),
-    );
-    check(
-        ui,
-        &mut f.keep_originals,
-        "docker.fit_to_path_keep_originals",
-    );
+        )
+    };
+    dim(ui, label);
+    ui.add_enabled_ui(preset.is_none(), |ui| {
+        check(
+            ui,
+            &mut f.keep_originals,
+            "docker.fit_to_path_keep_originals",
+        );
+    });
     // Live sits beside Group all objects, so the panel keeps its height.
     ui.horizontal(|ui| {
         if live.is_none() {

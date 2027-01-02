@@ -300,6 +300,19 @@ impl App {
         }
     }
 
+    /// Only a single guide uses the preset as the panel's starting point.
+    /// Ordinary source selections keep their own placement controls.
+    pub(crate) fn sprayer_for_guide(&self) -> Option<&SprayerPreset> {
+        let index = self.sprayer_preset_pick?;
+        let [id] = self.selection.as_slice() else {
+            return None;
+        };
+        if !matches!(self.doc().find_shape(*id)?.kind, ShapeKind::Path { .. }) {
+            return None;
+        }
+        self.settings.sprayer_presets.get(index)
+    }
+
     /// Insert sources and place them in one undo step, with fresh identities.
     pub fn apply_sprayer_preset(&mut self, index: usize) -> Result<(), &'static str> {
         if self.selection.len() != 1 || self.live_fit_for_selection().is_some() {
@@ -350,10 +363,17 @@ impl App {
         }
         let guide_id = guide.id;
         shapes.push(guide);
+        // Direct callers without a panel choice still get the stored placement.
+        let placement = if self.sprayer_preset_pick == Some(index) {
+            self.fit_path_follow_selection();
+            self.fit_path
+        } else {
+            preset.settings
+        };
         let previous = self.fit_path;
         self.fit_path = FitPathSettings {
             keep_originals: false,
-            ..preset.settings
+            ..placement
         };
         let applied = self.fit_shapes_to_path(&shapes, commands);
         self.fit_path = previous;
@@ -660,8 +680,18 @@ impl App {
         let Some(preset) = self.settings.sprayer_presets.get(index) else {
             return false;
         };
-        self.sprayer_preset_pick = Some(index);
         self.sprayer_preset_name = preset.name.clone();
+        let previous = self.sprayer_preset_pick.replace(index);
+        if let Some(saved) = self.sprayer_for_guide().map(|p| p.settings) {
+            self.fit_path_follow_selection();
+            // Keep placement entered on this guide before the first library pick.
+            // Choosing again explicitly reloads the saved values.
+            if previous.is_some() || !self.fit_path_edited {
+                self.fit_path = saved;
+                self.fit_path_edited = false;
+            }
+            self.fit_path.keep_originals = false;
+        }
         self.sprayer_library.open = false;
         true
     }
@@ -1047,6 +1077,104 @@ mod tests {
     }
     fn count(app: &App) -> usize {
         app.doc().all_layers().map(|l| l.shapes.len()).sum()
+    }
+
+    fn choose(app: &mut App, index: usize) {
+        app.open_sprayer_library();
+        app.sprayer_library.selected = Some(index);
+        assert!(app.use_sprayer_library_selection());
+    }
+
+    #[test]
+    fn sprayer_single_mark_can_fill_a_guide_every_two_mm_without_changing_the_preset() {
+        for edit_first in [false, true] {
+            let mut app = App::headless();
+            let source = motif(&mut app, 110.);
+            app.select(vec![source]);
+            app.save_sprayer_preset("One mark", None).unwrap();
+            let saved = app.settings.sprayer_presets[0].clone();
+            assert_eq!(saved.settings.copies, FitCopies::None);
+            let path = guide(&mut app, 20.);
+            app.select(vec![path]);
+            app.fit_path_follow_selection();
+            let before = app.doc().pages.clone();
+            if !edit_first {
+                choose(&mut app, 0);
+            }
+            app.fit_path.spacing = FitSpacing::Distance;
+            app.fit_path.distance = 2.;
+            app.fit_path.copies = FitCopies::Fill;
+            app.fit_path.live = true;
+            app.fit_path_edited = true;
+            if edit_first {
+                choose(&mut app, 0);
+            }
+            app.fit_path_follow_selection();
+            assert_eq!(app.doc().pages, before);
+            app.apply_sprayer_preset(0).unwrap();
+            let mut xs: Vec<_> = app
+                .doc()
+                .all_layers()
+                .flat_map(|l| &l.shapes)
+                .filter(|s| s.id != path && s.id != source)
+                .map(|s| s.bounds().center().x)
+                .collect();
+            xs.sort_by(f64::total_cmp);
+            assert_eq!(xs.len(), 31);
+            for (i, x) in xs.iter().enumerate() {
+                assert!((x - (20. + 2. * i as f64)).abs() < 1e-6);
+            }
+            let (_, fit) = app.live_fit_for_selection().unwrap();
+            assert_eq!(fit.settings.distance, 2.);
+            assert_eq!(fit.copies.len(), 30);
+            assert_eq!(app.settings.sprayer_presets[0], saved);
+            app.undo();
+            assert_eq!(app.doc().pages, before);
+        }
+    }
+
+    #[test]
+    fn sprayer_panel_loads_saved_placement_and_scopes_edits_to_one_guide() {
+        let mut app = App::headless();
+        let source = motif(&mut app, 110.);
+        app.select(vec![source]);
+        app.save_sprayer_preset("Single", None).unwrap();
+        settings(&mut app);
+        let saved = app.fit_path;
+        app.save_sprayer_preset("Repeated", None).unwrap();
+        let path = guide(&mut app, 20.);
+        let other = guide(&mut app, 40.);
+        app.select(vec![path]);
+        app.fit_path_follow_selection();
+        choose(&mut app, 1);
+        assert_eq!(app.fit_path, saved);
+        app.fit_path.distance = 5.;
+        app.fit_path.live = false;
+        app.fit_path_edited = true;
+        app.open_sprayer_library();
+        app.sprayer_library.selected = Some(0);
+        app.sprayer_library.open = false;
+        app.fit_path_follow_selection();
+        let before = count(&app);
+        app.apply_sprayer_preset(1).unwrap();
+        assert_eq!(count(&app), before + 13);
+        assert!(app.live_fits().is_empty());
+        assert_eq!(app.settings.sprayer_presets[1].settings, saved);
+
+        app.select(vec![other]);
+        app.fit_path_follow_selection();
+        assert_eq!(app.fit_path, saved);
+        choose(&mut app, 0);
+        assert_eq!(app.fit_path, FitPathSettings::default());
+        app.apply_sprayer_preset(0).unwrap();
+        assert_eq!(count(&app), before + 14);
+        app.select(vec![source, path]);
+        app.fit_path_follow_selection();
+        app.fit_path.angle = 42.;
+        app.fit_path_edited = true;
+        choose(&mut app, 1);
+        assert_eq!(app.fit_path.angle, 42.);
+        assert!(!app.fit_path.live);
     }
 
     #[test]

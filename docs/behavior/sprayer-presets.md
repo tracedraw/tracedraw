@@ -32,13 +32,24 @@ a grouped motif, a live fit to save and a spare guide for reuse.
 3. Enter a name and click Save new. A duplicate name is rejected.
    To replace or rename an existing preset, choose it in the list, select
    the new source, enter the desired name and click Replace selected.
-4. In this or another drawing, select one new guide curve, open Browse library, find the
-   saved preset, click Use selected preset, then Apply preset to path. The saved settings are
-   used. For live presets, edit the guide or the fit settings normally.
+4. In this or another drawing, select one new guide curve, open Browse
+   library, find the saved preset and click Use selected preset.
+5. Check the placement controls above Sprayer presets. For example, to
+   repeat one mark every 2 mm, choose Fixed distance, set Distance to
+   2 mm, measure between Centers and choose Fill the path. Each object
+   once places a single mark in the middle of an open path with even spacing.
+6. Turn on Live if the objects should follow later edits to the guide.
+   Click Apply preset to path. The panel settings apply to this fit and
+   the saved preset stays unchanged.
 
-Selecting a preset alone does not modify the drawing or the panel's
-placement fields. The library can rename the selected entry without a
-source object selected; duplicate names are rejected. Library rename and
+Each new guide starts with the chosen preset's settings. If you already
+edited the panel for this guide before choosing your first preset, those
+values take precedence. Choosing again reloads the saved settings.
+Browsing and cancelling leave the placement controls alone. Selecting a
+preset does not change the drawing or edit an existing live fit.
+
+The library can rename the selected entry without a source object
+selected. Duplicate names are rejected. Library rename and
 delete actions save immediately. Closing the library does not undo them.
 The existing Shelf stores reusable objects; sprayer presets additionally
 keep placement settings, so this library extends Fit Objects to Path and
