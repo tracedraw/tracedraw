@@ -421,6 +421,12 @@ pub enum Command {
         shapes: Vec<ShapeId>,
         visible: bool,
     },
+    /// The Objects panel eye sets the whole branch to the clicked row's
+    /// new state, including members of closed groups and clip frames.
+    SetVisibleWithContents {
+        shapes: Vec<ShapeId>,
+        visible: bool,
+    },
     /// Replace the live effect stack of a shape.
     SetEffects {
         shape: ShapeId,
@@ -875,8 +881,9 @@ impl Command {
             Command::SetOpacity { .. } => "Transparency",
             Command::SetLocked { locked: true, .. } => "Lock Object",
             Command::SetLocked { .. } => "Unlock Object",
-            Command::SetVisible { visible: false, .. } => "Hide Object",
-            Command::SetVisible { .. } => "Show Object",
+            Command::SetVisible { visible: false, .. }
+            | Command::SetVisibleWithContents { visible: false, .. } => "Hide Object",
+            Command::SetVisible { .. } | Command::SetVisibleWithContents { .. } => "Show Object",
             Command::SetEffects { effects, .. } if effects.is_empty() => "Clear Effects",
             Command::SetEffects { .. } => "Effect",
             Command::SetEffectStack { .. } => "Effects",
@@ -1910,12 +1917,18 @@ impl Command {
                     any_mut(doc, *id)?.locked = *locked;
                 }
             }
-            Command::SetVisible { shapes, visible } => {
+            Command::SetVisible { shapes, visible }
+            | Command::SetVisibleWithContents { shapes, visible } => {
                 for id in shapes {
                     any(doc, *id)?;
                 }
                 for id in shapes {
-                    any_mut(doc, *id)?.visible = *visible;
+                    let shape = any_mut(doc, *id)?;
+                    if matches!(self, Command::SetVisibleWithContents { .. }) {
+                        set_visible_with_contents(shape, *visible);
+                    } else {
+                        shape.visible = *visible;
+                    }
                 }
             }
             Command::SetEffects { shape, effects } => {
@@ -3447,6 +3460,20 @@ fn swap_own_colors(shape: &mut Shape) {
             .as_ref()
             .map(|p| crate::patch::patch_stroke(s.stroke.as_ref(), p, &fields));
     });
+}
+
+/// Follow the children listed in the Objects panel. A clip frame lists
+/// its contents and keeps its clipping geometry private.
+fn set_visible_with_contents(shape: &mut Shape, visible: bool) {
+    shape.visible = visible;
+    let children = match &mut shape.kind {
+        ShapeKind::Group { children } => children,
+        ShapeKind::ClipFrame { contents, .. } => contents,
+        _ => return,
+    };
+    for child in children {
+        set_visible_with_contents(child, visible);
+    }
 }
 
 fn for_group_deep(shape: &mut Shape, f: &mut dyn FnMut(&mut Shape)) {
@@ -6193,6 +6220,45 @@ mod tests {
         );
         let logo_now = d.shape_on_page(lg).unwrap().bounds();
         assert!((logo_now.x0 - logo_shown.x0).abs() < 1e-9, "the first stays: {logo_now:?}");
+    }
+
+    #[test]
+    fn visibility_with_contents_follows_clip_rows_and_validates_all_targets_first() {
+        let mut doc = Document::default();
+        let frame = rect(&mut doc, 0.0);
+        let mut child = rect(&mut doc, 5.0);
+        child.locked = true;
+        let (mask, object) = (frame.id, child.id);
+        let clip = doc.ids_mut().shape();
+        doc.pages[0].layers[0].shapes.push(Shape::new(
+            clip,
+            ShapeKind::ClipFrame {
+                frame: Box::new(frame),
+                contents: vec![child],
+            },
+        ));
+        let hide = |shapes| Command::SetVisibleWithContents {
+            shapes,
+            visible: false,
+        };
+        let missing = doc.ids_mut().shape();
+        assert!(hide(vec![clip, missing]).apply(&mut doc).is_err());
+        assert!(doc.find_shape(clip).unwrap().visible);
+        assert!(doc.find_shape(object).unwrap().visible);
+        hide(vec![clip]).apply(&mut doc).unwrap();
+        assert!(!doc.find_shape(clip).unwrap().visible);
+        assert!(!doc.find_shape(object).unwrap().visible);
+        assert!(doc.find_shape(object).unwrap().locked);
+        assert!(doc.find_shape(mask).unwrap().visible);
+
+        // A direct property change still addresses the named object alone.
+        Command::SetVisible {
+            shapes: vec![clip],
+            visible: true,
+        }
+        .apply(&mut doc)
+        .unwrap();
+        assert!(!doc.find_shape(object).unwrap().visible);
     }
 
     #[test]

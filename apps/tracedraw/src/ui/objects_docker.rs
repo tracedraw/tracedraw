@@ -5305,7 +5305,7 @@ fn apply(app: &mut App, ui: &Ui, mut act: Actions) {
         } else {
             vec![id]
         };
-        app.run(Command::SetVisible { shapes, visible });
+        app.run(Command::SetVisibleWithContents { shapes, visible });
     }
     if let Some((id, on)) = act.object_fx {
         set_object_effects_on(app, id, on);
@@ -6768,6 +6768,70 @@ pub(crate) mod tests {
         assert_eq!(app.doc().master[0].scope, MasterScope::Even);
     }
 
+    fn click_eye(ctx: &egui::Context, app: &mut App, id: ShapeId) {
+        let run = |app: &mut App, events: Vec<egui::Event>| {
+            let input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(400.0, 600.0),
+                )),
+                events,
+                ..Default::default()
+            };
+            let mut out = ctx.run_ui(input, |ui| objects_docker(app, ui));
+            out.textures_delta.clear();
+        };
+        run(app, Vec::new());
+        let wid = egui::Id::new(("objects_object", id.raw())).with("eye");
+        let at = ctx.read_response(wid).expect("drawn").rect.center();
+        run(app, vec![egui::Event::PointerMoved(at)]);
+        let button = |pressed| egui::Event::PointerButton {
+            pos: at,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        };
+        run(app, vec![button(true)]);
+        run(app, vec![button(false)]);
+    }
+
+    #[test]
+    fn the_eye_of_a_group_sets_every_nested_row_in_one_step() {
+        let ctx = crate::theme::ui_context();
+        let mut app = App::headless();
+        let a = app.new_shape(rect_kind()).expect("a");
+        let b = app.new_shape(rect_kind()).expect("b");
+        app.select(vec![a, b]);
+        app.group_selection();
+        let inner = app.selection[0];
+        let c = app.new_shape(rect_kind()).expect("c");
+        app.select(vec![inner, c]);
+        app.group_selection();
+        let outer = app.selection[0];
+        let other = app.new_shape(rect_kind()).expect("other");
+        app.select(vec![other]);
+        app.run(Command::SetVisible {
+            shapes: vec![b],
+            visible: false,
+        });
+        let states = |app: &App| {
+            [outer, inner, a, b, c, other]
+                .map(|id| app.doc().find_shape(id).expect("shape").visible)
+        };
+        let before = states(&app);
+        click_eye(&ctx, &mut app, outer);
+        assert_eq!(states(&app), [false, false, false, false, false, true]);
+        app.undo();
+        assert_eq!(states(&app), before);
+        app.redo();
+        assert_eq!(states(&app), [false, false, false, false, false, true]);
+        click_eye(&ctx, &mut app, outer);
+        assert_eq!(states(&app), [true; 6]);
+        app.objects_open_groups.insert(outer);
+        click_eye(&ctx, &mut app, inner);
+        assert_eq!(states(&app), [true, false, false, false, true, true]);
+    }
+
     /// With several objects selected, the eye of one of them hides them
     /// all, or shows them all when it is hidden, whatever each was; they
     /// stay selected and one undo brings them back. An object outside
@@ -6786,35 +6850,9 @@ pub(crate) mod tests {
             visible: false,
         });
         app.select(vec![a, b, c]);
-        let run = |app: &mut App, events: Vec<egui::Event>| {
-            let input = egui::RawInput {
-                screen_rect: Some(egui::Rect::from_min_size(
-                    egui::Pos2::ZERO,
-                    egui::vec2(400.0, 600.0),
-                )),
-                events,
-                ..Default::default()
-            };
-            let mut out = ctx.run_ui(input, |ui| objects_docker(app, ui));
-            out.textures_delta.clear();
-        };
-        let eye = |app: &mut App, id: ShapeId| {
-            run(app, Vec::new());
-            let wid = egui::Id::new(("objects_object", id.raw())).with("eye");
-            let at = ctx.read_response(wid).expect("drawn").rect.center();
-            run(app, vec![egui::Event::PointerMoved(at)]);
-            let button = |pressed| egui::Event::PointerButton {
-                pos: at,
-                button: egui::PointerButton::Primary,
-                pressed,
-                modifiers: egui::Modifiers::NONE,
-            };
-            run(app, vec![button(true)]);
-            run(app, vec![button(false)]);
-        };
         let visible = |app: &App, id: ShapeId| app.doc().find_shape(id).expect("shape").visible;
         // A visible one's eye hides the three.
-        eye(&mut app, a);
+        click_eye(&ctx, &mut app, a);
         assert!(!visible(&app, a) && !visible(&app, b) && !visible(&app, c));
         assert!(visible(&app, other));
         let mut sel = app.selection.clone();
@@ -6826,10 +6864,10 @@ pub(crate) mod tests {
         app.undo();
         assert!(visible(&app, a) && visible(&app, b) && !visible(&app, c));
         // A hidden one's eye shows them all.
-        eye(&mut app, c);
+        click_eye(&ctx, &mut app, c);
         assert!(visible(&app, a) && visible(&app, b) && visible(&app, c));
         // The eye of an object outside the selection hides it alone.
-        eye(&mut app, other);
+        click_eye(&ctx, &mut app, other);
         assert!(!visible(&app, other));
         assert!(visible(&app, a) && visible(&app, b) && visible(&app, c));
     }
