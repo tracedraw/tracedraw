@@ -46,9 +46,16 @@ the right.
 - With several objects selected, the eye of one of them hides them all
   when it is visible and shows them all when it is hidden, whatever each
   was; they stay selected, and one undo step brings each back as it
-  was. The eye of an object outside the selection hides or shows only
-  it (#2571,
+  was. The eye of an unselected object acts only on that object and
+  its contents (#2571,
   `ui::objects_docker::tests::the_eye_of_a_selected_object_hides_and_shows_the_whole_selection`).
+- When the eye acts on a group or clip frame, every object inside takes
+  the same visibility, even inside a closed subgroup. For example, hide
+  one rectangle in a group, then hide and show the group. Both the
+  rectangle and its siblings are now visible. Undo twice to recover the
+  original mix. With nothing selected, clicking a subgroup's eye affects
+  just that subgroup and its contents (#7356,
+  `ui::objects_docker::tests::the_eye_of_a_group_sets_every_nested_row_in_one_step`).
 - When the selection changes (picked on the page, Select All, an undo),
   the list scrolls just enough to show the first selected object's row,
   if its layer and groups are open; a selection that stays the same
